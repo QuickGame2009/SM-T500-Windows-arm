@@ -30,6 +30,12 @@
 #define OBS_STATUS        0x08
 #define OBS_RDATA0        0x18
 #define OP_EXT_READL      1u
+#define SPMI_CHNLS_PHYS   0x01E00000ULL     /* canales de escritura: + 0x10000 * apid */
+#define RW_CMD            0x00
+#define RW_STATUS         0x08
+#define RW_WDATA0         0x10
+#define OP_EXT_WRITEL     0u
+#define REG_OTG           0x1140            /* DCDC_CMD_OTG, bit0 = OTG encendido */
 
 #define PMI_SID           2
 
@@ -91,6 +97,7 @@ static PUCHAR MapPhys(ULONGLONG Phys, SIZE_T Len)
 
 static VOID Unmap(PMIC_STATE *p)
 {
+    if (p->DcdcRw) { MmUnmapIoSpace(p->DcdcRw, PAGE_SIZE);     p->DcdcRw = NULL; }
     if (p->Core)   { MmUnmapIoSpace(p->Core, SPMI_CORE_LEN);  p->Core = NULL; }
     if (p->Cnfg)   { MmUnmapIoSpace(p->Cnfg, SPMI_CNFG_LEN);  p->Cnfg = NULL; }
     if (p->Obsrvr) { MmUnmapIoSpace(p->Obsrvr, SPMI_OBS_LEN); p->Obsrvr = NULL; }
@@ -142,17 +149,37 @@ static BOOLEAN SpmiRead(PMIC_STATE *p, USHORT Addr, UCHAR *Buf, ULONG Len)
     return TRUE;
 }
 
-static VOID DumpPeriph(PMIC_STATE *p, USHORT Base, ULONG Count)
+/* Escribe un byte. Solo se permite 0x1140 (OTG). */
+static BOOLEAN SpmiWriteOtg(PMIC_STATE *p, UCHAR Val)
 {
-    for (ULONG row = 0; row < Count; row += 16) {
-        UCHAR b[16];
-        for (ULONG k = 0; k < 16; k += 4)
-            if (!SpmiRead(p, (USHORT)(Base + row + k), b + k, 4))
-                b[k] = b[k + 1] = b[k + 2] = b[k + 3] = 0xEE;
-        HxLog("PMIC: %04X: %02X %02X %02X %02X %02X %02X %02X %02X  %02X %02X %02X %02X %02X %02X %02X %02X",
-              Base + row, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-              b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    if (!p->DcdcRw) return FALSE;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->DcdcRw + RW_WDATA0), Val);
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->DcdcRw + RW_CMD),
+                         (OP_EXT_WRITEL << 27) | ((ULONG)(REG_OTG & 0xFF) << 4));
+    ULONG st = 0;
+    for (ULONG t = 0; t < 1000; t++) {
+        st = Rd32(p->DcdcRw, RW_STATUS);
+        if (st & 1) break;
+        KeStallExecutionProcessor(1);
     }
+    UCHAR rb = 0xEE;
+    (VOID)SpmiRead(p, REG_OTG, &rb, 1);
+    HxLog("PMIC: escribir OTG=%u -> estado %08X, lectura %02X", Val, st, rb);
+    return (st & 1) && !(st & 0xE) && ((rb & 1) == (Val & 1));
+}
+
+/* % por tensión en circuito abierto (aprox. celda de 4,4 V; 3,71 V ~ 5 % según el CW2017). */
+static LONG OcvToPct(LONG mv)
+{
+    static const SHORT ocv[] = { 3400, 3600, 3700, 3740, 3780, 3810, 3850, 3900, 3960, 4040, 4120, 4210, 4330 };
+    static const SHORT pct[] = {    0,    2,    5,   10,   20,   30,   40,   50,   60,   70,   80,   90,  100 };
+    const ULONG n = sizeof(ocv) / sizeof(ocv[0]);
+    if (mv <= ocv[0]) return 0;
+    if (mv >= ocv[n - 1]) return 100;
+    for (ULONG i = 1; i < n; i++)
+        if (mv < ocv[i])
+            return pct[i - 1] + (mv - ocv[i - 1]) * (pct[i] - pct[i - 1]) / (ocv[i] - ocv[i - 1]);
+    return 100;
 }
 
 static const char *ChgState(UCHAR s)
@@ -174,26 +201,39 @@ static const char *Apsd(UCHAR a)
     return "ninguno";
 }
 
-static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, BOOLEAN Changed)
+/* Lee tensión y corriente del QG. */
+static BOOLEAN ReadVi(PMIC_STATE *p, LONG *Mv, LONG *Ma)
 {
     UCHAR v[4] = { 0 };
-    LONG mv = -1, ma = 0;
-    if (SpmiRead(p, 0x48C0, v, 4)) {
-        ULONG vr = v[0] | ((ULONG)v[1] << 8);
-        SHORT ir = (SHORT)(v[2] | ((USHORT)v[3] << 8));
-        mv = (LONG)(((ULONGLONG)vr * 194637ULL) / 1000000ULL);
-        ma = (LONG)(((LONGLONG)ir * 152588LL) / 1000000LL);
-    }
-    /* Índices en Watch[]: 0=1006 7=1308 8=1310 10=1506 11=1508 12=1509 13=150B 15=1510 16=1544 5=1140 */
-    UCHAR misc = w[13];
-    HxLog("PMIC:%s CC=%s %s orient=%u snk=%02X src=%02X sm=%02X | USBIN=%s APSD=%s | carga=%s st2=%02X | OTG=%u pp=%02X | modo=%02X | Vbat=%ld mV Ibat=%ld mA",
-          Changed ? " CAMBIO" : "",
-          (misc & 1) ? "conectado" : "libre",
-          (misc & 1) ? ((misc & 0x40) ? "(tablet=SOURCE/host)" : "(tablet=SINK/carga)") : "",
-          (misc >> 1) & 1, w[10], w[11], w[12],
-          (w[8] & 0x10) ? "si" : "no", Apsd(w[7]),
-          ChgState(w[0]), w[1], w[5] & 1, w[3], w[16], mv, ma);
+    if (!SpmiRead(p, 0x48C0, v, 4)) return FALSE;
+    ULONG vr = v[0] | ((ULONG)v[1] << 8);
+    SHORT ir = (SHORT)(v[2] | ((USHORT)v[3] << 8));
+    *Mv = (LONG)(((ULONGLONG)vr * 194637ULL) / 1000000ULL);
+    *Ma = (LONG)(((LONGLONG)ir * 152588LL) / 1000000LL);
+    return *Mv > 2500 && *Mv < 4600;
 }
+
+/* Índices en Watch[] */
+#define W_CHG1   0   /* 0x1006 */
+#define W_OTG    5   /* 0x1140 */
+#define W_APSD   7   /* 0x1308 */
+#define W_USBRT  8   /* 0x1310 */
+#define W_SNK   10   /* 0x1506 */
+#define W_SRC   11   /* 0x1508 */
+#define W_SM    12   /* 0x1509 */
+#define W_MISC  13   /* 0x150B */
+#define W_MODE  16   /* 0x1544 */
+
+static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
+{
+    UCHAR misc = w[W_MISC];
+    HxLog("PMIC:%s %ld%% Vbat=%ld mV Ibat=%ld mA | red=%ld carga=%ld (%s) | CC=%s sm=%02X misc=%02X snk=%02X | USBIN=%s APSD=%s | OTG=%u modo=%02X",
+          Tag, p->Pct, p->Mv, p->Ma, p->Online, p->Charging, ChgState(w[W_CHG1]),
+          (misc & 1) ? "conectado" : "libre", w[W_SM], misc, w[W_SNK],
+          (w[W_USBRT] & 0x10) ? "si" : "no", Apsd(w[W_APSD]), w[W_OTG] & 1, w[W_MODE]);
+}
+
+enum { ST_OTG = 0, ST_CHARGER = 1 };
 
 static VOID PmicThread(PVOID Context)
 {
@@ -202,12 +242,12 @@ static VOID PmicThread(PVOID Context)
     LARGE_INTEGER due;
 
     /* Que el táctil arranque primero. */
-    due.QuadPart = -(LONGLONG)20 * 1000 * 10000;
+    due.QuadPart = -(LONGLONG)10 * 1000 * 10000;
     if (KeWaitForSingleObject(&p->Stop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS)
         goto out;
 
     if (ParamGet(L"PmicGuard", 0)) {
-        HxLog("PMIC: el arranque anterior se cortó leyendo el SPMI; diagnóstico desactivado (PmicDiag=0)");
+        HxLog("PMIC: el arranque anterior se cortó leyendo el SPMI; PMIC desactivado (PmicDiag=0)");
         ParamSet(L"PmicDiag", 0, FALSE);
         ParamSet(L"PmicGuard", 0, TRUE);
         goto out;
@@ -219,7 +259,6 @@ static VOID PmicThread(PVOID Context)
     if (!p->Core || !p->Cnfg || !p->Obsrvr) { HxLog("PMIC: no se pudo mapear el SPMI"); goto out; }
 
     ParamSet(L"PmicGuard", 1, FALSE);
-    HxLog("PMIC: ANTES de leer el árbitro SPMI");
     ULONG ver = Rd32(p->Core, ARB_VERSION);
     HxLog("PMIC: versión del árbitro %08X", ver);
     if (ver < 0x50000000 || ver >= 0x60000000) {
@@ -228,46 +267,106 @@ static VOID PmicThread(PVOID Context)
         goto out;
     }
     FindApids(p);
-    for (ULONG i = 0; i < NPERIPH; i++)
-        if (p->Apid[i] == 0xFFFF) HxLog("PMIC: %s sin APID", PmicNames[i]);
-
     UCHAR id[4] = { 0 };
-    HxLog("PMIC: ANTES de la primera lectura SPMI");
     BOOLEAN ok = SpmiRead(p, 0x1004, id, 2);
     ParamSet(L"PmicGuard", 0, TRUE);
     HxLog("PMIC: primera lectura %s: CHGR tipo=%02X subtipo=%02X", ok ? "OK" : "FALLIDA", id[0], id[1]);
-    if (!ok) goto out;
+    if (!ok || id[0] != 0x02) goto out;
 
-    /* Volcado inicial de los bloques del cargador y del QG. */
-    DumpPeriph(p, 0x1000, 0x60);
-    DumpPeriph(p, 0x1100, 0x60);
-    DumpPeriph(p, 0x1200, 0x60);
-    DumpPeriph(p, 0x1300, 0x60);
-    DumpPeriph(p, 0x1500, 0x80);
-    DumpPeriph(p, 0x1600, 0x60);
-    DumpPeriph(p, 0x4800, 0x60);
-    DumpPeriph(p, 0x48C0, 0x10);
+    BOOLEAN autoOtg = ParamGet(L"PmicAuto", 1) != 0;
+    if (autoOtg) {
+        /* Canal de escritura del DCDC: solo el APID cuyo dueño es el EE 0. */
+        LONG i = PeriphIndex(REG_OTG);
+        USHORT apid = p->Apid[i];
+        if (apid != 0xFFFF && (Rd32(p->Cnfg, ARB_OWNER(apid)) & 7) == 0)
+            p->DcdcRw = MapPhys(SPMI_CHNLS_PHYS + 0x10000ULL * apid, PAGE_SIZE);
+        if (!p->DcdcRw) { HxLog("PMIC: sin canal de escritura del DCDC; solo lectura"); autoOtg = FALSE; }
+    }
+    HxLog("PMIC: cambio automático del OTG %s", autoOtg ? "ACTIVO" : "desactivado (PmicAuto=0)");
 
-    ULONG ms = ParamGet(L"PmicMs", 1000);
+    ULONG ms = ParamGet(L"PmicMs", 500);
     if (ms < 100) ms = 100;
     UCHAR prev[NWATCH], cur[NWATCH];
     RtlFillMemory(prev, sizeof(prev), 0xEE);
     ULONG ticks = 0, errs = 0;
+    ULONG state = ST_OTG, vbusErrN = 0, absentN = 0, sinceSwitch = 0, backoff = 0, notifyEvery = 0;
+    LONG pctF = -1;   /* % en décimas, filtrado */
+    {
+        UCHAR otg = 0xEE;
+        if (SpmiRead(p, REG_OTG, &otg, 1) && otg != 0xEE && !(otg & 1)) {
+            state = ST_CHARGER; sinceSwitch = 4000 / ms + 2;   /* ya estaba cargando */
+            HxLog("PMIC: el OTG ya estaba apagado al arrancar");
+        }
+    }
+
     for (;;) {
         BOOLEAN changed = FALSE;
         for (ULONG k = 0; k < NWATCH; k++) {
             if (!SpmiRead(p, Watch[k], &cur[k], 1)) { cur[k] = 0xEE; errs++; }
             if (cur[k] != prev[k]) changed = TRUE;
         }
+        BOOLEAN rdOk = cur[W_MISC] != 0xEE && cur[W_USBRT] != 0xEE && cur[W_OTG] != 0xEE;
+        sinceSwitch++;
+        if (backoff) backoff--;
+
+        /* --- cambio automático del OTG --- */
+        if (autoOtg && rdOk) {
+            BOOLEAN vbusErr = (cur[W_MISC] & 0x10) != 0;
+            BOOLEAN present = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
+            ULONG grace = 4000 / ms + 1;
+            if (state == ST_OTG) {
+                vbusErrN = vbusErr ? vbusErrN + 1 : 0;
+                if (vbusErrN >= 2 && !backoff) {
+                    HxLog("PMIC: cargador detectado (VBUS externo con OTG encendido) -> apagar OTG");
+                    if (SpmiWriteOtg(p, 0)) { state = ST_CHARGER; sinceSwitch = 0; absentN = 0; }
+                    vbusErrN = 0;
+                }
+            } else {
+                absentN = present ? 0 : absentN + 1;
+                if (sinceSwitch == grace && !present) {
+                    HxLog("PMIC: tras apagar el OTG no aparece entrada; era falsa alarma -> encender OTG");
+                    (VOID)SpmiWriteOtg(p, 1); state = ST_OTG; sinceSwitch = 0;
+                    backoff = 60000 / ms;   /* no reintentar en 1 min */
+                } else if (sinceSwitch > grace && absentN >= 3) {
+                    HxLog("PMIC: cargador retirado -> encender OTG");
+                    (VOID)SpmiWriteOtg(p, 1); state = ST_OTG; sinceSwitch = 0;
+                    backoff = 3000 / ms;
+                }
+            }
+        }
+
+        /* --- batería para Windows --- */
+        LONG mv = 0, ma = 0;
+        LONG oldPct = p->Pct, oldOn = p->Online, oldCh = p->Charging, oldValid = p->BattValid;
+        if (ReadVi(p, &mv, &ma)) {
+            LONG ocv = mv + ma / 10;                 /* ~100 mOhm de resistencia interna */
+            LONG raw = OcvToPct(ocv) * 10;
+            if (pctF < 0) pctF = raw;
+            else {
+                LONG f = (pctF * 49 + raw) / 50;     /* filtro lento */
+                /* descargando: el % solo baja; cargando: solo sube */
+                if (ma > 30 && f > pctF) f = pctF;
+                if (ma < -30 && f < pctF) f = pctF;
+                pctF = f;
+            }
+            p->Mv = mv; p->Ma = ma; p->Pct = (pctF + 5) / 10;
+            p->Online = (state == ST_CHARGER) && ((cur[W_USBRT] & 0x10) || (cur[W_MISC] & 1));
+            ULONG cs = cur[W_CHG1] & 7;
+            p->Charging = p->Online && cs >= 1 && cs <= 4;
+            p->BattValid = 1;
+        }
+        BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
+        if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
+
         if (changed) {
             HxLog("PMIC: 1006=%02X 1007=%02X 1010=%02X 110B=%02X 1110=%02X 1140=%02X 1210=%02X 1308=%02X 1310=%02X 1340=%02X",
                   cur[0], cur[1], cur[2], cur[3], cur[4], cur[5], cur[6], cur[7], cur[8], cur[9]);
             HxLog("PMIC: 1506=%02X 1508=%02X 1509=%02X 150B=%02X 150F=%02X 1510=%02X 1544=%02X 4808=%02X errores=%u",
                   cur[10], cur[11], cur[12], cur[13], cur[14], cur[15], cur[16], cur[17], errs);
-            LogDecoded(p, cur, TRUE);
+            LogDecoded(p, cur, " CAMBIO");
             RtlCopyMemory(prev, cur, sizeof(prev));
-        } else if ((++ticks % (30000 / ms + 1)) == 0) {
-            LogDecoded(p, cur, FALSE);   /* cada ~30 s: tensión y corriente */
+        } else if (battChanged || (++ticks % (60000 / ms + 1)) == 0) {
+            LogDecoded(p, cur, "");
         }
         due.QuadPart = -(LONGLONG)ms * 10000;
         if (KeWaitForSingleObject(&p->Stop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS)

@@ -21,6 +21,9 @@ static EVT_WDF_DEVICE_RELEASE_HARDWARE  EvtReleaseHardware;
 static EVT_WDF_DEVICE_D0_ENTRY          EvtD0Entry;
 static EVT_WDF_DEVICE_D0_EXIT           EvtD0Exit;
 static KSTART_ROUTINE                   WorkerThread;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT    EvtSelfManagedIoInit;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP EvtSelfManagedIoCleanup;
+static EVT_WDFDEVICE_WDM_IRP_PREPROCESS       EvtPreprocessDeviceControl;
 
 /* ---- mapeo de MMIO ---- */
 
@@ -427,6 +430,27 @@ static VOID EvtDeviceCleanup(WDFOBJECT Device)
     if (c->TxBuffer) { ExFreePoolWithTag(c->TxBuffer, 'xmiH'); c->TxBuffer = NULL; }
 }
 
+/* Batería para Windows (battery.c): la clase de batería se engancha al propio dispositivo del táctil. */
+static NTSTATUS EvtSelfManagedIoInit(WDFDEVICE Device)
+{
+    return BattInit(GetDeviceContext(Device));
+}
+
+static VOID EvtSelfManagedIoCleanup(WDFDEVICE Device)
+{
+    BattUnload(GetDeviceContext(Device));
+}
+
+static NTSTATUS EvtPreprocessDeviceControl(WDFDEVICE Device, PIRP Irp)
+{
+    NTSTATUS s = BattIoctl(GetDeviceContext(Device), Irp);
+    if (s == STATUS_NOT_SUPPORTED) {
+        IoSkipCurrentIrpStackLocation(Irp);
+        s = WdfDeviceWdmDispatchPreprocessedIrp(Device, Irp);
+    }
+    return s;
+}
+
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 {
     UNREFERENCED_PARAMETER(Driver);
@@ -438,7 +462,14 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     pnp.EvtDeviceReleaseHardware = EvtReleaseHardware;
     pnp.EvtDeviceD0Entry = EvtD0Entry;
     pnp.EvtDeviceD0Exit = EvtD0Exit;
+    pnp.EvtDeviceSelfManagedIoInit = EvtSelfManagedIoInit;
+    pnp.EvtDeviceSelfManagedIoCleanup = EvtSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
+
+    status = WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit, EvtPreprocessDeviceControl,
+                                                         IRP_MJ_DEVICE_CONTROL, NULL, 0);
+    HxLog("EvtDeviceAdd: preproceso IOCTL = %08X", status);
+    if (!NT_SUCCESS(status)) return status;
 
     WDF_OBJECT_ATTRIBUTES attr;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, DEVICE_CONTEXT);
@@ -456,6 +487,8 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     KeInitializeMutex(&c->SpiLock, 0);
     KeInitializeEvent(&c->StopEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&c->InitEvent, NotificationEvent, FALSE);
+    KeInitializeMutex(&c->Pmic.ClassLock, 0);
+    c->Pmic.ClassLockInit = TRUE;
     c->InitStatus = STATUS_PENDING;
     KeQueryPerformanceCounter(&c->QpcFreq);
 
