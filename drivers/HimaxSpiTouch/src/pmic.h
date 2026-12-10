@@ -25,6 +25,9 @@
  *   PmicBattery (por defecto 1) 0 = no dar la batería a Windows.
  *   PmicMs      (por defecto 500) intervalo de sondeo.
  *   PmicRescan  (por defecto 1) 0 = no señalar el reescaneo.
+ *   PmicXhci    (por defecto 1) leer PORTSC del xHCI (bit de conectado) para saber cuándo
+ *               se enchufa algo; solo si el GDSC y el reloj del USB están encendidos.
+ *               XhciGuard: como PmicGuard (si se cuelga, se desactiva solo).
  *   CwBus       (por defecto 0 = probar SE2 y luego SE1) 1 o 2 = solo ese. 9 = no usar el CW2017.
  *   CwGuard/CwBadBus  como AccelGuard: si arrancar el I2C de un bus reinicia la
  *               tablet, ese bus se apunta en CwBadBus y no se vuelve a tocar.
@@ -67,6 +70,7 @@ typedef struct _PMIC_STATE {
     volatile LONG TempDc;     /* temperatura en décimas de °C (CW2017), o -9999 */
     volatile LONG PctSrc;     /* 1 = CW2017, 0 = estimado por tensión */
     CW_BUS   Cw;
+    PUCHAR   Xhci;            /* controlador USB (dwc3/xHCI 0x04E00000), solo lectura de PORTSC */
     PKEVENT  RescanEvent;     /* \BaseNamedObjects\HimaxUsbRescan: lo espera la tarea programada */
     HANDLE   RescanHandle;
 } PMIC_STATE;

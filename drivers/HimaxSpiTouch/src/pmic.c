@@ -39,6 +39,12 @@
 
 #define PMI_SID           2
 
+#define XHCI_PHYS        0x04E00000ULL
+#define XHCI_LEN         0xD000
+#define DWC3_GCTL        0xC110        /* bits 13:12 PRTCAPDIR: 1 = host */
+#define GCC_USB30_GDSCR  0x1A004       /* bit31 PWR_ON, bit0 SW_COLLAPSE */
+#define GCC_USB30_MASTER 0x1A010       /* CBCR, bit31 CLK_OFF */
+
 /* Periféricos del PMI632 que se leen (dirección alta). */
 static const UCHAR PmicPeriphs[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x48 };
 static const char *PmicNames[]   = { "CHGR", "DCDC", "BATIF", "USBIN", "TYPEC", "MISC", "QG" };
@@ -98,6 +104,7 @@ static PUCHAR MapPhys(ULONGLONG Phys, SIZE_T Len)
 static VOID Unmap(PMIC_STATE *p)
 {
     if (p->DcdcRw) { MmUnmapIoSpace(p->DcdcRw, PAGE_SIZE);     p->DcdcRw = NULL; }
+    if (p->Xhci)   { MmUnmapIoSpace(p->Xhci, XHCI_LEN);        p->Xhci = NULL; }
     if (p->Core)   { MmUnmapIoSpace(p->Core, SPMI_CORE_LEN);  p->Core = NULL; }
     if (p->Cnfg)   { MmUnmapIoSpace(p->Cnfg, SPMI_CNFG_LEN);  p->Cnfg = NULL; }
     if (p->Obsrvr) { MmUnmapIoSpace(p->Obsrvr, SPMI_OBS_LEN); p->Obsrvr = NULL; }
@@ -171,8 +178,9 @@ static BOOLEAN SpmiWriteOtg(PMIC_STATE *p, UCHAR Val)
 /* % por tensión en circuito abierto (aprox. celda de 4,4 V; 3,71 V ~ 5 % según el CW2017). */
 static LONG OcvToPct(LONG mv)
 {
-    static const SHORT ocv[] = { 3400, 3600, 3700, 3740, 3780, 3810, 3850, 3900, 3960, 4040, 4120, 4210, 4330 };
-    static const SHORT pct[] = {    0,    2,    5,   10,   20,   30,   40,   50,   60,   70,   80,   90,  100 };
+    /* Aproximada para una celda de 4,4 V; el QG de Linux daba 21 % con OCV 3,747 V. */
+    static const SHORT ocv[] = { 3400, 3600, 3700, 3750, 3800, 3850, 3900, 3950, 4000, 4100, 4200, 4300, 4350 };
+    static const SHORT pct[] = {    0,    3,    8,   20,   33,   45,   55,   62,   69,   81,   91,   98,  100 };
     const ULONG n = sizeof(ocv) / sizeof(ocv[0]);
     if (mv <= ocv[0]) return 0;
     if (mv >= ocv[n - 1]) return 100;
@@ -234,6 +242,31 @@ static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
 }
 
 enum { ST_OTG = 0, ST_CHARGER = 1 };
+
+/* ---------- USB: bit "conectado" de los puertos del xHCI ---------- */
+
+/* Devuelve FALSE si el USB está apagado o no está en modo host (no se lee nada del USB). */
+static BOOLEAN XhciPorts(PDEVICE_CONTEXT c, ULONG *Mask, ULONG *Ports, ULONG *Sc0)
+{
+    PMIC_STATE *p = &c->Pmic;
+    if (!p->Xhci || !c->Gcc) return FALSE;
+    ULONG gdsc = READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_GDSCR));
+    ULONG mclk = READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_MASTER));
+    if (!(gdsc & 0x80000000u) || (gdsc & 1) || (mclk & 0x80000000u)) return FALSE;
+    ULONG gctl = Rd32(p->Xhci, DWC3_GCTL);
+    if (((gctl >> 12) & 3) != 1) return FALSE;
+    ULONG caplen = Rd32(p->Xhci, 0) & 0xFF;
+    ULONG n = Rd32(p->Xhci, 4) >> 24;
+    if (caplen < 0x10 || caplen > 0x80 || n == 0 || n > 4) return FALSE;
+    ULONG m = 0;
+    for (ULONG i = 0; i < n; i++) {
+        ULONG sc = Rd32(p->Xhci, caplen + 0x400 + 0x10 * i);
+        if (i == 0 && Sc0) *Sc0 = sc;
+        if (sc & 1) m |= 1u << i;
+    }
+    *Mask = m; *Ports = n;
+    return TRUE;
+}
 
 /* ---------- medidor de batería CW2017 (I2C 0x63) ---------- */
 #define CW_ADDR        0x63
@@ -375,13 +408,38 @@ static VOID PmicThread(PVOID Context)
 
     CwSetup(c);
 
+    ULONG usbMask = 0xFFFFFFFF;
+    if (ParamGet(L"PmicXhci", 1)) {
+        if (ParamGet(L"XhciGuard", 0)) {
+            HxLog("USB: el arranque anterior se cortó leyendo el xHCI; desactivado (PmicXhci=0)");
+            ParamSet(L"PmicXhci", 0, FALSE);
+            ParamSet(L"XhciGuard", 0, TRUE);
+        } else {
+            p->Xhci = MapPhys(XHCI_PHYS, XHCI_LEN);
+            ULONG m = 0, n = 0, sc0 = 0;
+            ParamSet(L"XhciGuard", 1, FALSE);
+            BOOLEAN ok = XhciPorts(c, &m, &n, &sc0);
+            ParamSet(L"XhciGuard", 0, TRUE);
+            HxLog("USB: GDSCR=%08X MASTER=%08X -> %s; puertos=%u conectados=%X PORTSC0=%08X",
+                  c->Gcc ? READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_GDSCR)) : 0,
+                  c->Gcc ? READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_MASTER)) : 0,
+                  ok ? "host activo" : "apagado o no es host", n, m, sc0);
+            if (ok) usbMask = m;
+        }
+    }
+
     ULONG ms = ParamGet(L"PmicMs", 500);
     if (ms < 100) ms = 100;
     UCHAR prev[NWATCH], cur[NWATCH];
     RtlFillMemory(prev, sizeof(prev), 0xEE);
     ULONG ticks = 0, errs = 0;
     ULONG state = ST_OTG, vbusErrN = 0, absentN = 0, sinceSwitch = 0, backoff = 0, notifyEvery = 0;
-    LONG pctF = -1;   /* % en décimas, filtrado */
+    /* % por contador de carga (coulombs): se ancla con la tensión al arrancar y luego se
+     * integra la corriente del QG. Capacidad en mA·ms. */
+    const LONGLONG fullMams = 7040LL * 3600LL * 1000LL;
+    LONGLONG capMams = -1;
+    LONG anchorSum = 0, anchorN = 0;
+    ULONGLONG lastT = 0;
     ULONG rescanA = 0, rescanB = 0, cwTick = 0, cwErr = 0;
     LONG cwPct = -1;
     {
@@ -428,7 +486,22 @@ static VOID PmicThread(PVOID Context)
             }
         }
 
-        /* --- reescaneo de PnP al cambiar el USB-C o el OTG --- */
+        /* --- reescaneo de PnP al cambiar el USB-C, el OTG o un puerto del xHCI --- */
+        BOOLEAN portChange = FALSE;
+        {
+            ULONG m = 0, n = 0;
+            if (XhciPorts(c, &m, &n, NULL)) {
+                if (usbMask != 0xFFFFFFFF && m != usbMask) {
+                    HxLog("USB: puertos conectados %X -> %X", usbMask, m);
+                    portChange = TRUE;
+                }
+                usbMask = m;
+            }
+        }
+        if (p->RescanEvent && portChange) {
+            rescanA = 1000 / ms + 1;
+            rescanB = 4000 / ms + 1;
+        }
         if (p->RescanEvent && rdOk) {
             BOOLEAN usbChange = cur[W_OTG] != prev[W_OTG];
             for (ULONG k = 10; k <= 15; k++) if (cur[k] != prev[k]) usbChange = TRUE;
@@ -455,23 +528,32 @@ static VOID PmicThread(PVOID Context)
         LONG mv = 0, ma = 0;
         LONG oldPct = p->Pct, oldOn = p->Online, oldCh = p->Charging, oldValid = p->BattValid;
         if (ReadVi(p, &mv, &ma)) {
-            LONG ocv = mv + ma / 10;                 /* ~100 mOhm de resistencia interna */
-            LONG raw = OcvToPct(ocv) * 10;
-            if (pctF < 0) pctF = raw;
-            else {
-                LONG f = (pctF * 49 + raw) / 50;     /* filtro lento */
-                /* descargando: el % solo baja; cargando: solo sube */
-                if (ma > 30 && f > pctF) f = pctF;
-                if (ma < -30 && f < pctF) f = pctF;
-                pctF = f;
+            ULONGLONG now = KeQueryInterruptTime();             /* 100 ns */
+            ULONG cs0 = cur[W_CHG1] & 7;
+            if (capMams < 0) {
+                /* Anclaje: media de 20 lecturas (10 s) de la tensión compensada (R ~ 170 mOhm). */
+                anchorSum += mv + ma * 17 / 100; anchorN++;
+                if (anchorN >= 20) {
+                    LONG ocv = anchorSum / anchorN;
+                    capMams = fullMams * OcvToPct(ocv) / 100;
+                    HxLog("BAT: anclaje por tensión: OCV ~%ld mV -> %ld%%", ocv, OcvToPct(ocv));
+                }
+            } else {
+                LONGLONG dtMs = (LONGLONG)((now - lastT) / 10000);
+                if (dtMs > 0 && dtMs < 10000) capMams -= (LONGLONG)ma * dtMs;   /* ma > 0 = descarga */
+                if (capMams > fullMams) capMams = fullMams;
+                if (capMams < 0) capMams = 0;
+                if (cs0 == 5 && state == ST_CHARGER) capMams = fullMams;    /* carga terminada */
+                if (mv < 3450 && capMams > fullMams * 2 / 100) capMams = fullMams * 2 / 100;
             }
+            lastT = now;
             p->Mv = mv; p->Ma = ma;
             if (cwPct >= 0) { p->Pct = cwPct; p->PctSrc = 1; }
-            else            { p->Pct = (pctF + 5) / 10; p->PctSrc = 0; }
+            else if (capMams >= 0) { p->Pct = (LONG)((capMams * 100 + fullMams / 2) / fullMams); p->PctSrc = 0; }
             p->Online = (state == ST_CHARGER) && ((cur[W_USBRT] & 0x10) || (cur[W_MISC] & 1));
             ULONG cs = cur[W_CHG1] & 7;
             p->Charging = p->Online && cs >= 1 && cs <= 4;
-            p->BattValid = 1;
+            if (cwPct >= 0 || capMams >= 0) p->BattValid = 1;
         }
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
