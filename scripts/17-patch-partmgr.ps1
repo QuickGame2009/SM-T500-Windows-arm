@@ -197,10 +197,14 @@ if ($lw) {
             & icacls.exe $pm /grant "*S-1-5-32-544:F" | Out-Null
         }
         # Version ya parcheada Y firmada con el certificado de prueba (igual que canary3.sys): el parche sin firma daba 0xC0000428
-        $pat = @("$kit\partmgr-parcheado.sys", "$kit\scripts\partmgr-parcheado.sys") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        # 22621.1 -> partmgr-parcheado.sys ; 22631.7714 -> partmgr-parcheado-22631.sys
         $h0 = (Get-FileHash "$pm.orig" -Algorithm SHA256).Hash
         Write-Host "SHA256 partmgr.sys.orig: $h0"
-        if ($h0 -ne '6B9F427CA3ED805E00EA9596D7DF337D440C6E455175E3121D15C8F119AB8D37') {
+        $pmVer = @{ '6B9F427CA3ED805E00EA9596D7DF337D440C6E455175E3121D15C8F119AB8D37' = 'partmgr-parcheado.sys';
+                    'D4098BBE5914763238A8548F3E72407840BEFA19F54DA5BF4AE21D0AAA930179' = 'partmgr-parcheado-22631.sys' }
+        $pat = $null
+        if ($pmVer.ContainsKey($h0)) { $pat = @("$kit\$($pmVer[$h0])", "$kit\scripts\$($pmVer[$h0])") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+        if (-not $pmVer.ContainsKey($h0)) {
             Write-Host "ERROR: partmgr.sys.orig no es la version esperada; no se toca" -ForegroundColor Red
         } elseif (-not $pat) {
             Write-Host "ERROR: falta partmgr-parcheado.sys en la carpeta del kit" -ForegroundColor Red
@@ -221,11 +225,14 @@ if ($lw) {
         if (-not (Test-Path "$vm.orig")) { Copy-Item $vm "$vm.orig" -Force; Write-Host "Copia original: $vm.orig" }
         $hv = (Get-FileHash "$vm.orig" -Algorithm SHA256).Hash
         Write-Host "SHA256 volmgr.sys.orig: $hv"
-        $vpat = @("$kit\volmgr-parcheado.sys", "$kit\scripts\volmgr-parcheado.sys") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $vmVer = @{ '0769135F1C9E8A3020E23DCAB52D69F590B0716916BD627117F48F9633B1A8AB' = 'volmgr-parcheado.sys';
+                    'EF6F1126EEAEC98C91943BCB78E4E36B981CEF264B8688E5A4040D8CB4712AB5' = 'volmgr-parcheado-22631.sys' }
+        $vpat = $null
+        if ($vmVer.ContainsKey($hv)) { $vpat = @("$kit\$($vmVer[$hv])", "$kit\scripts\$($vmVer[$hv])") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
         if ($SinVolmgr) {
             Copy-Item "$vm.orig" $vm -Force
             Write-Host "volmgr.sys original restaurado." -ForegroundColor Yellow
-        } elseif ($hv -ne '0769135F1C9E8A3020E23DCAB52D69F590B0716916BD627117F48F9633B1A8AB') {
+        } elseif (-not $vmVer.ContainsKey($hv)) {
             Write-Host "ERROR: volmgr.sys.orig no es la version esperada; no se toca" -ForegroundColor Red
         } elseif (-not $vpat) {
             Write-Host "AVISO: falta volmgr-parcheado.sys en la carpeta del kit; volmgr sin parchear" -ForegroundColor Yellow
