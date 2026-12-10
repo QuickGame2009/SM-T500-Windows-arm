@@ -5,10 +5,10 @@
 #include <ntddk.h>
 #include <wdf.h>
 
-/* HX_BATTERY = 1 enlaza con battc.sys (clase de batería). En la imagen 22631 ARM64 de la tablet
- * battc.sys no existe, y un driver que lo importe no cargaría (ni el táctil). */
+/* HX_BATTERY = 1 enlaza con battc.sys (clase de batería; está en System32\\drivers de la imagen 22631).
+ * Sin battc.sys un driver que lo importe no cargaría (ni el táctil): HX_BATTERY=0 lo quita. */
 #ifndef HX_BATTERY
-#define HX_BATTERY 0
+#define HX_BATTERY 1
 #endif
 
 #if HX_BATTERY
