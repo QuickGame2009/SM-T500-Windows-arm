@@ -64,6 +64,7 @@
     <ClCompile Include="src\fileio.c" />
     <ClCompile Include="src\report.c" />
     <ClCompile Include="src\vhf.c" />
+    <ClCompile Include="src\pmic.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\device.h" />
@@ -77,6 +78,7 @@
     <ClInclude Include="src\report.h" />
     <ClInclude Include="src\hid_desc.h" />
     <ClInclude Include="src\vhfdev.h" />
+    <ClInclude Include="src\pmic.h" />
   </ItemGroup>
   <ItemGroup>
     <Inf Include="inf\HimaxSpiTouch.inf" />

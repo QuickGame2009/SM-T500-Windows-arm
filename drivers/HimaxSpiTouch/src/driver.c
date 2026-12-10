@@ -11,6 +11,7 @@
 #include "fileio.h"
 #include "report.h"
 #include "vhfdev.h"
+#include "pmic.h"
 #include "util.h"
 
 DRIVER_INITIALIZE DriverEntry;
@@ -394,6 +395,8 @@ static NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)
         FwFreeFile(c);
         return s;
     }
+    /* Diagnóstico del PMIC: hilo propio, solo lectura, nunca hace fallar al táctil. */
+    (VOID)PmicStart(c);
     return STATUS_SUCCESS;
 }
 
@@ -410,6 +413,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
         ObDereferenceObject(c->WorkerThread);
         c->WorkerThread = NULL;
     }
+    PmicStop(c);
     if (c->ChipDetected) HimaxSenseOff(c, FALSE);
     /* No se fuerza el reset en bajo: en un TDDI apaga también la pantalla. */
     FwFreeFile(c);
