@@ -46,7 +46,7 @@
       <!-- El driver es "HID source" de VHF: necesita vhf.h y VhfKm.lib -->
     </ClCompile>
     <Link>
-      <AdditionalDependencies>$(DDK_LIB_PATH)VhfKm.lib;$(DDK_LIB_PATH)battc.lib;$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(DDK_LIB_PATH)VhfKm.lib;$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Inf>
       <SpecifyArchitecture>true</SpecifyArchitecture>

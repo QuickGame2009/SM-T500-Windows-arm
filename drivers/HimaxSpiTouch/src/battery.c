@@ -4,6 +4,14 @@
  */
 #include <ntddk.h>
 #include <wdf.h>
+
+/* HX_BATTERY = 1 enlaza con battc.sys (clase de batería). En la imagen 22631 ARM64 de la tablet
+ * battc.sys no existe, y un driver que lo importe no cargaría (ni el táctil). */
+#ifndef HX_BATTERY
+#define HX_BATTERY 0
+#endif
+
+#if HX_BATTERY
 #include <batclass.h>
 #include <ntstrsafe.h>
 #include "device.h"
@@ -222,3 +230,13 @@ NTSTATUS BattIoctl(PDEVICE_CONTEXT c, PIRP Irp)
     KeReleaseMutex(&p->ClassLock, FALSE);
     return s;
 }
+
+#else  /* !HX_BATTERY: sin clase de batería; el % y el estado solo van al log */
+#include "device.h"
+#include "pmic.h"
+#include "util.h"
+NTSTATUS BattInit(PDEVICE_CONTEXT c) { UNREFERENCED_PARAMETER(c); HxLog("BAT: compilado sin battc.sys (sin icono de batería)"); return STATUS_SUCCESS; }
+VOID BattUnload(PDEVICE_CONTEXT c) { UNREFERENCED_PARAMETER(c); }
+VOID BattNotify(PDEVICE_CONTEXT c) { UNREFERENCED_PARAMETER(c); }
+NTSTATUS BattIoctl(PDEVICE_CONTEXT c, PIRP Irp) { UNREFERENCED_PARAMETER(c); UNREFERENCED_PARAMETER(Irp); return STATUS_NOT_SUPPORTED; }
+#endif
