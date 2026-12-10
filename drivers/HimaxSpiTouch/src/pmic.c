@@ -418,13 +418,13 @@ static VOID PmicThread(PVOID Context)
             p->Xhci = MapPhys(XHCI_PHYS, XHCI_LEN);
             ULONG m = 0, n = 0, sc0 = 0;
             ParamSet(L"XhciGuard", 1, FALSE);
-            BOOLEAN ok = XhciPorts(c, &m, &n, &sc0);
+            BOOLEAN xok = XhciPorts(c, &m, &n, &sc0);
             ParamSet(L"XhciGuard", 0, TRUE);
             HxLog("USB: GDSCR=%08X MASTER=%08X -> %s; puertos=%u conectados=%X PORTSC0=%08X",
                   c->Gcc ? READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_GDSCR)) : 0,
                   c->Gcc ? READ_REGISTER_ULONG((volatile ULONG *)(c->Gcc + GCC_USB30_MASTER)) : 0,
-                  ok ? "host activo" : "apagado o no es host", n, m, sc0);
-            if (ok) usbMask = m;
+                  xok ? "host activo" : "apagado o no es host", n, m, sc0);
+            if (xok) usbMask = m;
         }
     }
 
