@@ -1,6 +1,6 @@
 ﻿# Como 5-preparar (y 14), pero con parche de partmgr.sys;  SIN dejar que Windows reescriba la GPT: el cambio de tipo de las particiones ESP/Windows
 # se hace directamente en la tabla (con disco offline), y despues Windows solo monta los volumenes y copia archivos.
-param([int]$Esp = 76, [int]$Win = 80, [switch]$SinVolmgr, [string[]]$Desactivar = @('dam'), [int]$Numproc = -1, [string[]]$Activar = @(), [int]$Keepalive = -1, [switch]$ArreglarSetup, [switch]$ArreglarLogon, [switch]$Consola, [switch]$QuitarConsola)
+param([int]$Esp = 76, [int]$Win = 80, [switch]$SinVolmgr, [string[]]$Desactivar = @(), [int]$Numproc = -1, [string[]]$Activar = @(), [int]$Keepalive = -1, [switch]$ArreglarSetup, [switch]$ArreglarLogon, [switch]$Consola, [switch]$QuitarConsola)
 $ErrorActionPreference = 'Continue'
 $kit = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $kit 'diag-partmgr-patch.txt'
@@ -242,8 +242,8 @@ if ($lw) {
         }
     } else { Write-Host "No encuentro $vm" -ForegroundColor Red }
 }
-# --- Servicios que se desactivan (Start=4) en el registro de Windows. Por defecto: dam (pantalla azul 0xCE en dam.sys) ---
-# Para no desactivar ninguno: -Desactivar @()
+# --- Servicios que se desactivan (Start=4) en el registro de Windows. Por defecto: ninguno ---
+# dam ya no se desactiva por defecto (la 0xCE era el mapa de memoria). Para desactivarlo: -Desactivar dam
 $Desactivar = @($Desactivar | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($lw -and ($Desactivar.Count -gt 0 -or $Activar.Count -gt 0 -or $Keepalive -ne -1)) {
     $hive = "${lw}:\Windows\System32\config\SYSTEM"
