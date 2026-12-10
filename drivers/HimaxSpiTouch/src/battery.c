@@ -89,6 +89,12 @@ static NTSTATUS BqQueryInformation(PVOID Context, ULONG BatteryTag, BATTERY_QUER
         }
         return CopyOut(&t, sizeof(t), Buffer, BufferLength, ReturnedLength);
     }
+    case BatteryTemperature: {
+        LONG t = p->TempDc;
+        if (t == -9999) return STATUS_INVALID_DEVICE_REQUEST;
+        ULONG k = (ULONG)(t + 2732);   /* décimas de kelvin */
+        return CopyOut(&k, sizeof(k), Buffer, BufferLength, ReturnedLength);
+    }
     case BatteryDeviceName: {
         static const WCHAR n[] = L"Bateria SM-T500";
         return CopyOut(n, sizeof(n), Buffer, BufferLength, ReturnedLength);

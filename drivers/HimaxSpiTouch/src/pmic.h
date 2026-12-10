@@ -11,8 +11,12 @@
  *   - Detecta un cargador (bit VBUS error de 0x150B: entra VBUS externo con el
  *     OTG encendido) -> apaga el OTG (0x1140 = 0) -> la tablet carga.
  *   - Al quitar el cargador (sin USBIN y sin CC) -> enciende el OTG otra vez.
- *   - Da a Windows una batería (clase de batería, battc.sys) con % estimado
- *     por la tensión del QG y si está cargando.
+ *   - Da a Windows una batería (clase de batería, battc.sys): % del medidor
+ *     CW2017 de Samsung por I2C (0x63), o estimado por la tensión del QG si no
+ *     contesta, y si está cargando.
+ *   - Al cambiar algo del USB-C (o el OTG) señala el evento
+ *     Global\HimaxUsbRescan: una tarea programada lo espera y lanza
+ *     "pnputil /scan-devices" (el USB no detecta solo los dispositivos).
  * La única escritura al PMIC es 0x1140 (DCDC_CMD_OTG), como hace Linux.
  *
  * Valores en HKLM\SYSTEM\CurrentControlSet\Services\HimaxSpiTouch\Parameters:
@@ -20,9 +24,24 @@
  *   PmicAuto    (por defecto 1) 0 = solo leer (no cambia el OTG).
  *   PmicBattery (por defecto 1) 0 = no dar la batería a Windows.
  *   PmicMs      (por defecto 500) intervalo de sondeo.
+ *   PmicRescan  (por defecto 1) 0 = no señalar el reescaneo.
+ *   CwBus       (por defecto 0 = probar SE2 y luego SE1) 1 o 2 = solo ese. 9 = no usar el CW2017.
+ *   CwGuard/CwBadBus  como AccelGuard: si arrancar el I2C de un bus reinicia la
+ *               tablet, ese bus se apunta en CwBadBus y no se vuelve a tocar.
  *   PmicGuard   lo pone el driver antes del primer acceso y lo borra si sale bien.
  *               Si al arrancar sigue puesto, se desactiva solo (PmicDiag=0).
  */
+
+/* Bus I2C del medidor de batería CW2017 (cw_bus.c, copia del I2C del acelerómetro). */
+typedef struct _CW_BUS {
+    PUCHAR   Se;          /* SE GENI mapeado (0x4000) */
+    ULONG    Bus;         /* 1 (0x04A84000, GPIO 4/5) o 2 (0x04A88000, GPIO 6/7) */
+    ULONG    ClkSel;
+    ULONG    FifoDepth;
+    UCHAR    Addr;        /* 0x63 */
+    UCHAR    ReadMode;    /* 0 = inicio repetido */
+    BOOLEAN  Ok;          /* contesta y da datos válidos */
+} CW_BUS;
 
 typedef struct _PMIC_STATE {
     PETHREAD Thread;
@@ -45,11 +64,27 @@ typedef struct _PMIC_STATE {
     volatile LONG Pct;        /* % estimado */
     volatile LONG Online;     /* cargador conectado y OTG apagado */
     volatile LONG Charging;   /* el cargador está cargando */
+    volatile LONG TempDc;     /* temperatura en décimas de °C (CW2017), o -9999 */
+    volatile LONG PctSrc;     /* 1 = CW2017, 0 = estimado por tensión */
+    CW_BUS   Cw;
+    PKEVENT  RescanEvent;     /* \BaseNamedObjects\HimaxUsbRescan: lo espera la tarea programada */
+    HANDLE   RescanHandle;
 } PMIC_STATE;
 
 struct _DEVICE_CONTEXT;
 NTSTATUS PmicStart(struct _DEVICE_CONTEXT *Ctx);
 VOID     PmicStop (struct _DEVICE_CONTEXT *Ctx);
+
+/* cw_bus.c */
+#define CW_SE_PHYS(bus)   (0x04A80000ULL + 0x4000ULL * (bus))
+#define CW_SE_LEN         0x4000
+NTSTATUS CwBusClocks(struct _DEVICE_CONTEXT *Ctx);
+NTSTATUS CwBusIdent (struct _DEVICE_CONTEXT *Ctx);
+NTSTATUS CwBusPins  (struct _DEVICE_CONTEXT *Ctx, BOOLEAN PullUp);
+NTSTATUS CwBusInit  (struct _DEVICE_CONTEXT *Ctx, ULONG Khz);
+VOID     CwBusScan  (struct _DEVICE_CONTEXT *Ctx);
+NTSTATUS CwRegWrite (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, const UCHAR *Data, ULONG Len);
+NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG Len);
 
 /* battery.c */
 NTSTATUS BattInit  (struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoInit */

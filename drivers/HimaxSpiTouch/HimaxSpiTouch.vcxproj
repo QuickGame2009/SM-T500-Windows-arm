@@ -66,6 +66,7 @@
     <ClCompile Include="src\vhf.c" />
     <ClCompile Include="src\pmic.c" />
     <ClCompile Include="src\battery.c" />
+    <ClCompile Include="src\cw_bus.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\device.h" />

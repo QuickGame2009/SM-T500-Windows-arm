@@ -227,13 +227,93 @@ static BOOLEAN ReadVi(PMIC_STATE *p, LONG *Mv, LONG *Ma)
 static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
 {
     UCHAR misc = w[W_MISC];
-    HxLog("PMIC:%s %ld%% Vbat=%ld mV Ibat=%ld mA | red=%ld carga=%ld (%s) | CC=%s sm=%02X misc=%02X snk=%02X | USBIN=%s APSD=%s | OTG=%u modo=%02X",
-          Tag, p->Pct, p->Mv, p->Ma, p->Online, p->Charging, ChgState(w[W_CHG1]),
+    HxLog("PMIC:%s %ld%%%s Vbat=%ld mV Ibat=%ld mA | red=%ld carga=%ld (%s) | CC=%s sm=%02X misc=%02X snk=%02X | USBIN=%s APSD=%s | OTG=%u modo=%02X",
+          Tag, p->Pct, p->PctSrc ? "(CW2017)" : "(estimado)", p->Mv, p->Ma, p->Online, p->Charging, ChgState(w[W_CHG1]),
           (misc & 1) ? "conectado" : "libre", w[W_SM], misc, w[W_SNK],
           (w[W_USBRT] & 0x10) ? "si" : "no", Apsd(w[W_APSD]), w[W_OTG] & 1, w[W_MODE]);
 }
 
 enum { ST_OTG = 0, ST_CHARGER = 1 };
+
+/* ---------- medidor de batería CW2017 (I2C 0x63) ---------- */
+#define CW_ADDR        0x63
+#define CW_REG_VERSION 0x00
+#define CW_REG_VCELL   0x02   /* 2 bytes, big-endian, x 5/16 = mV */
+#define CW_REG_SOC     0x04   /* % entero; 0x05 = decimales /256 */
+#define CW_REG_TEMP    0x06   /* x 10 / 2 - 400 = décimas de °C */
+#define CW_REG_MODE    0x08   /* 0x00 = funcionando */
+
+static VOID CwGuard(ULONG Bus, ULONG Step) { ParamSet(L"CwGuard", 10 * Bus + Step, FALSE); }
+
+static VOID CwUnmap(PMIC_STATE *p)
+{
+    if (p->Cw.Se) { MmUnmapIoSpace(p->Cw.Se, CW_SE_LEN); p->Cw.Se = NULL; }
+}
+
+/* Lee % / mV / temperatura / modo. */
+static BOOLEAN CwSample(PDEVICE_CONTEXT c, LONG *Pct, LONG *Mv, LONG *TempDc, UCHAR *Mode)
+{
+    UCHAR b[7] = { 0 };
+    if (!NT_SUCCESS(CwRegRead(c, CW_REG_VCELL, b, 7))) return FALSE;   /* 0x02..0x08 */
+    *Mv = (LONG)((((ULONG)b[0] << 8) | b[1]) * 5 / 16);
+    *Pct = b[2] + (b[3] >= 128 ? 1 : 0);
+    if (*Pct > 100) *Pct = 100;
+    *TempDc = (LONG)b[4] * 10 / 2 - 400;
+    *Mode = b[6];
+    return b[2] <= 100 && *Mv > 2500 && *Mv < 4600;
+}
+
+static VOID CwSetup(PDEVICE_CONTEXT c)
+{
+    PMIC_STATE *p = &c->Pmic;
+    ULONG want = ParamGet(L"CwBus", 0);
+    ULONG bad = ParamGet(L"CwBadBus", 0);
+    ULONG g = ParamGet(L"CwGuard", 0);
+    if (g) {
+        bad |= 1u << ((g / 10) & 7);
+        HxLog("CW: el arranque anterior se cortó en el bus SE%u (paso %u); se apunta en CwBadBus=%X", g / 10, g % 10, bad);
+        ParamSet(L"CwBadBus", bad, FALSE);
+        ParamSet(L"CwGuard", 0, TRUE);
+    }
+    if (want == 9) { HxLog("CW: desactivado (CwBus=9)"); return; }
+
+    ULONG order[2] = { 2, 1 };
+    for (ULONG k = 0; k < 2; k++) {
+        ULONG bus = order[k];
+        if (want && want != bus) continue;
+        if (bad & (1u << bus)) { HxLog("CW: SE%u marcado como malo (CwBadBus); se salta", bus); continue; }
+
+        RtlZeroMemory(&p->Cw, sizeof(p->Cw));
+        p->Cw.Bus = bus;
+        p->Cw.Addr = CW_ADDR;
+        PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)CW_SE_PHYS(bus);
+        p->Cw.Se = (PUCHAR)MmMapIoSpaceEx(pa, CW_SE_LEN, PAGE_READWRITE | PAGE_NOCACHE);
+        if (!p->Cw.Se) continue;
+
+        NTSTATUS s;
+        CwGuard(bus, 1); s = CwBusClocks(c);
+        if (NT_SUCCESS(s)) { CwGuard(bus, 2); s = CwBusIdent(c); }
+        if (NT_SUCCESS(s)) { CwGuard(bus, 3); s = CwBusPins(c, FALSE); }
+        if (NT_SUCCESS(s)) { CwGuard(bus, 4); s = CwBusInit(c, 400); }
+        UCHAR ver = 0;
+        if (NT_SUCCESS(s)) { CwGuard(bus, 5); s = CwRegRead(c, CW_REG_VERSION, &ver, 1); }
+        ParamSet(L"CwGuard", 0, TRUE);
+        if (!NT_SUCCESS(s)) {
+            HxLog("CW: SE%u: no contesta en 0x%02X (%08X)", bus, CW_ADDR, s);
+            CwUnmap(p);
+            continue;
+        }
+        LONG pct = 0, mv = 0, t = 0; UCHAR mode = 0xFF;
+        BOOLEAN ok = CwSample(c, &pct, &mv, &t, &mode);
+        HxLog("CW: SE%u: CW2017 versión=%02X -> %ld%% %ld mV %ld.%ld C modo=%02X %s",
+              bus, ver, pct, mv, t / 10, (t < 0 ? -t : t) % 10, mode, ok ? "" : "(datos no válidos)");
+        if (ok && mode == 0x00) { p->Cw.Ok = TRUE; return; }
+        if (ok) HxLog("CW: el CW2017 no está en modo normal (modo=%02X); se usa la estimación por tensión", mode);
+        CwUnmap(p);
+        return;   /* el chip está en este bus aunque no sirva */
+    }
+    HxLog("CW: no se encontró el CW2017; el %% se estima por la tensión");
+}
 
 static VOID PmicThread(PVOID Context)
 {
@@ -284,6 +364,17 @@ static VOID PmicThread(PVOID Context)
     }
     HxLog("PMIC: cambio automático del OTG %s", autoOtg ? "ACTIVO" : "desactivado (PmicAuto=0)");
 
+    p->TempDc = -9999;
+    BOOLEAN rescanOn = ParamGet(L"PmicRescan", 1) != 0;
+    if (rescanOn) {
+        UNICODE_STRING en = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\HimaxUsbRescan");
+        p->RescanEvent = IoCreateSynchronizationEvent(&en, &p->RescanHandle);
+        if (p->RescanEvent) KeClearEvent(p->RescanEvent);
+        HxLog("PMIC: evento Global\\HimaxUsbRescan %s", p->RescanEvent ? "creado" : "NO creado");
+    }
+
+    CwSetup(c);
+
     ULONG ms = ParamGet(L"PmicMs", 500);
     if (ms < 100) ms = 100;
     UCHAR prev[NWATCH], cur[NWATCH];
@@ -291,6 +382,8 @@ static VOID PmicThread(PVOID Context)
     ULONG ticks = 0, errs = 0;
     ULONG state = ST_OTG, vbusErrN = 0, absentN = 0, sinceSwitch = 0, backoff = 0, notifyEvery = 0;
     LONG pctF = -1;   /* % en décimas, filtrado */
+    ULONG rescanA = 0, rescanB = 0, cwTick = 0, cwErr = 0;
+    LONG cwPct = -1;
     {
         UCHAR otg = 0xEE;
         if (SpmiRead(p, REG_OTG, &otg, 1) && otg != 0xEE && !(otg & 1)) {
@@ -335,6 +428,29 @@ static VOID PmicThread(PVOID Context)
             }
         }
 
+        /* --- reescaneo de PnP al cambiar el USB-C o el OTG --- */
+        if (p->RescanEvent && rdOk) {
+            BOOLEAN usbChange = cur[W_OTG] != prev[W_OTG];
+            for (ULONG k = 10; k <= 15; k++) if (cur[k] != prev[k]) usbChange = TRUE;
+            if (usbChange && prev[W_OTG] != 0xEE) {
+                rescanA = 1500 / ms + 1;     /* a los 1,5 s */
+                rescanB = 5000 / ms + 1;     /* y otra vez a los 5 s */
+            }
+            if (rescanA && --rescanA == 0) { KeSetEvent(p->RescanEvent, IO_NO_INCREMENT, FALSE); HxLog("PMIC: reescaneo PnP pedido"); }
+            if (rescanB && --rescanB == 0) { KeSetEvent(p->RescanEvent, IO_NO_INCREMENT, FALSE); HxLog("PMIC: reescaneo PnP pedido (2)"); }
+        }
+
+        /* --- CW2017: % real cada ~4 s --- */
+        if (p->Cw.Ok && (cwTick++ % (4000 / ms + 1)) == 0) {
+            LONG cp = 0, cmv = 0, ct = 0; UCHAR mode = 0;
+            if (CwSample(c, &cp, &cmv, &ct, &mode) && mode == 0x00) {
+                cwPct = cp; p->TempDc = ct; cwErr = 0;
+            } else if (++cwErr >= 5) {
+                HxLog("CW: 5 lecturas fallidas seguidas; se pasa a la estimación por tensión");
+                p->Cw.Ok = FALSE; cwPct = -1; p->TempDc = -9999;
+            }
+        }
+
         /* --- batería para Windows --- */
         LONG mv = 0, ma = 0;
         LONG oldPct = p->Pct, oldOn = p->Online, oldCh = p->Charging, oldValid = p->BattValid;
@@ -349,7 +465,9 @@ static VOID PmicThread(PVOID Context)
                 if (ma < -30 && f < pctF) f = pctF;
                 pctF = f;
             }
-            p->Mv = mv; p->Ma = ma; p->Pct = (pctF + 5) / 10;
+            p->Mv = mv; p->Ma = ma;
+            if (cwPct >= 0) { p->Pct = cwPct; p->PctSrc = 1; }
+            else            { p->Pct = (pctF + 5) / 10; p->PctSrc = 0; }
             p->Online = (state == ST_CHARGER) && ((cur[W_USBRT] & 0x10) || (cur[W_MISC] & 1));
             ULONG cs = cur[W_CHG1] & 7;
             p->Charging = p->Online && cs >= 1 && cs <= 4;
@@ -374,6 +492,8 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    CwUnmap(p);
+    if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }
     Unmap(p);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
