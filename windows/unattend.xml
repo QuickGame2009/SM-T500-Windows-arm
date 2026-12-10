@@ -4,9 +4,18 @@
   Salta el asistente inicial (OOBE), crea una cuenta local con inicio de sesión
   automático y pone idioma/zona horaria de España.
   CAMBIA la contraseña (aparece dos veces) antes de usarlo si te importa.
-  Usuario: tablet   Contraseña: Cambiar123
+  Usuario: tablet   Contraseña: Cambiar123   Equipo: TABLET-T500
+  El nombre de equipo fijo y <Domain> en AutoLogon evitan "El dominio especificado no existe".
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64"
+               publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"
+               xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"
+               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+      <ComputerName>TABLET-T500</ComputerName>
+    </component>
+  </settings>
   <settings pass="oobeSystem">
     <component name="Microsoft-Windows-International-Core" processorArchitecture="arm64"
                publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"
@@ -47,6 +56,7 @@
       <AutoLogon>
         <Enabled>true</Enabled>
         <Username>tablet</Username>
+        <Domain>TABLET-T500</Domain>
         <LogonCount>999</LogonCount>
         <Password>
           <Value>Cambiar123</Value>
