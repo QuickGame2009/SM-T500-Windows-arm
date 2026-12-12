@@ -54,6 +54,8 @@ typedef struct _DEVICE_CONTEXT {
     BOOLEAN     PrevDown[TOUCH_MAX_CONTACTS];
     USHORT      PrevX[TOUCH_MAX_CONTACTS];
     USHORT      PrevY[TOUCH_MAX_CONTACTS];
+    UCHAR       UpCount[TOUCH_MAX_CONTACTS];   /* lecturas seguidas sin el dedo (report.c) */
+    ULONGLONG   LastReport;                     /* KeQueryInterruptTime del último informe */
     LARGE_INTEGER QpcFreq;
 
     /* Diagnóstico del PMIC (pmic.c) */

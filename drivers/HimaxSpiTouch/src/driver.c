@@ -263,7 +263,10 @@ static VOID WorkerThread(PVOID Context)
         return;
     }
 
-    HxLog("táctil listo; entrando en el bucle de sondeo");
+    /* Prioridad de tiempo real baja: con la CPU al máximo el hilo normal se quedaba sin turno,
+     * dejaban de llegar informes y Windows soltaba el dedo al arrastrar. */
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    HxLog("táctil listo; entrando en el bucle de sondeo (prioridad %d)", LOW_REALTIME_PRIORITY);
     {
         /* Estado inicial de la línea IRQ y del chip tras sense_on. */
         HxLog("GPIO80 tras sense_on: CTL=%08X IO=%08X INTR_CFG=%08X INTR_STATUS=%08X",
@@ -293,8 +296,15 @@ static VOID WorkerThread(PVOID Context)
         if (pending) edges++;
         BOOLEAN low = (io & TLMM_IO_IN) == 0;
         if (low) lows++;
-        if (!pending && !low)
+        if (!pending && !low) {
+            /* Dedos retenidos y sin lecturas nuevas en 60 ms: levantarlos ya. */
+            if (ReportAnyHeld(c) && KeQueryInterruptTime() - c->LastReport > 60ULL * 10000) {
+                RtlZeroMemory(&td, sizeof(td));
+                ReportBuildHid(c, &td, &rep, TRUE);
+                VhfDeviceSubmit(c, &rep);
+            }
             continue;
+        }
 
         KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
         s = HimaxReadEventStack(c, buf, HX_TOUCH_INFO_SIZE);
@@ -333,7 +343,7 @@ static VOID WorkerThread(PVOID Context)
         good++;
         if (good <= 3)
             HxLog("toque: n=%u x0=%u y0=%u", td.Count, td.Contacts[0].X, td.Contacts[0].Y);
-        ReportBuildHid(c, &td, &rep);
+        ReportBuildHid(c, &td, &rep, FALSE);
         VhfDeviceSubmit(c, &rep);
     }
     PsTerminateSystemThread(STATUS_SUCCESS);

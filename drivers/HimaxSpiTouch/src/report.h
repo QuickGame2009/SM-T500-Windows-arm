@@ -48,4 +48,6 @@ typedef struct _HID_TOUCH_REPORT {
 
 BOOLEAN  ReportChecksumOk(const UCHAR *Buf, ULONG Len);
 NTSTATUS ReportParse(const UCHAR *Buf, TOUCH_DATA *Out);
-VOID     ReportBuildHid(PDEVICE_CONTEXT Ctx, const TOUCH_DATA *In, HID_TOUCH_REPORT *Out);
+/* Force = TRUE: levantar ya los dedos retenidos (no llegan más lecturas). */
+VOID     ReportBuildHid(PDEVICE_CONTEXT Ctx, const TOUCH_DATA *In, HID_TOUCH_REPORT *Out, BOOLEAN Force);
+BOOLEAN  ReportAnyDown(PDEVICE_CONTEXT Ctx);
