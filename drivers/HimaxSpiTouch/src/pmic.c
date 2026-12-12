@@ -244,6 +244,52 @@ static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
 
 enum { ST_OTG = 0, ST_CHARGER = 1 };
 
+/* ---------- CPU: bloque de frecuencia por hardware (qcom,cpufreq-hw, linux qcom-cpufreq-hw.c) ----------
+ * Dominio 0 = núcleos 0-3 (Silver, A53) en 0x0F521000; dominio 1 = núcleos 4-7 (Gold, A75) en 0x0F523000.
+ * Registros: ENABLE 0x0, tabla de frecuencias 0x110 + 32*i (bits 7:0 lval, 18:16 núcleos, 31:30 fuente;
+ * frecuencia = 19,2 MHz * lval si fuente != 0), tensión 0x114 + 32*i (bits 11:0 mV), PERF_STATE 0x920
+ * (índice de la tabla que pide el sistema), contador de ciclos 0x9C0.
+ * Sin el PEP de Qualcomm, Windows nunca escribe PERF_STATE: la CPU va al índice que dejó la UEFI.
+ * Parámetros CpuPerf0 / CpuPerf1 (DWORD): índice a pedir al arrancar.  Sin valor = no se toca. */
+static PUCHAR g_Cpuf[2];
+
+static VOID CpuFreqReport(BOOLEAN Full)
+{
+    static const ULONGLONG phys[2] = { 0x0F521000ULL, 0x0F523000ULL };
+    static const char *name[2] = { "Silver 0-3", "Gold 4-7" };
+    for (ULONG d = 0; d < 2; d++) {
+        if (!g_Cpuf[d]) g_Cpuf[d] = MapPhys(phys[d], 0x1000);
+        PUCHAR b = g_Cpuf[d];
+        if (!b) continue;
+        if (Full) {
+            ULONG want = ParamGet(L"CpuPerf0", 0xFFFFFFFF);
+            if (d == 1) want = ParamGet(L"CpuPerf1", 0xFFFFFFFF);
+            HxLog("CPU: dominio %u (%s): ENABLE=%08X PERF_STATE=%u", d, name[d], Rd32(b, 0), Rd32(b, 0x920));
+            ULONG last = 0;
+            for (ULONG i = 0; i < 12; i++) {
+                ULONG f = Rd32(b, 0x110 + 32 * i), v = Rd32(b, 0x114 + 32 * i);
+                ULONG lval = f & 0xFF, src = f >> 30, cc = (f >> 16) & 7;
+                ULONG mhz = src ? lval * 192 / 10 : 300;
+                HxLog("CPU:   indice %2u: %4u MHz (lval=%u fuente=%u nucleos=%u) %u mV  [%08X %08X]",
+                      i, mhz, lval, src, cc, v & 0xFFF, f, v);
+                if (i && f == last) break;   /* la tabla se repite al final */
+                last = f;
+            }
+            if (want != 0xFFFFFFFF && want < 12) {
+                HxLog("CPU: dominio %u: pedir indice %u (CpuPerf%u)", d, want, d);
+                WRITE_REGISTER_ULONG((volatile ULONG *)(b + 0x920), want);
+                HxSleepMs(5);
+                HxLog("CPU: dominio %u: PERF_STATE ahora %u", d, Rd32(b, 0x920));
+            }
+        }
+        ULONG c0 = Rd32(b, 0x9C0);
+        HxSleepMs(200);
+        ULONG c1 = Rd32(b, 0x9C0);
+        HxLog("CPU: dominio %u (%s): PERF_STATE=%u, contador %u ciclos en 200 ms = %u MHz",
+              d, name[d], Rd32(b, 0x920), c1 - c0, (c1 - c0) / 200000);
+    }
+}
+
 /* ---------- USB: bit "conectado" de los puertos del xHCI ---------- */
 
 /* Devuelve FALSE si el USB está apagado o no está en modo host (no se lee nada del USB). */
@@ -387,6 +433,7 @@ static VOID PmicThread(PVOID Context)
     }
 
     CwSetup(c);
+    CpuFreqReport(TRUE);
 
     ULONG usbMask = 0xFFFFFFFF;
     if (ParamGet(L"PmicXhci", 1)) {
@@ -547,6 +594,7 @@ static VOID PmicThread(PVOID Context)
             RtlCopyMemory(prev, cur, sizeof(prev));
         } else if (battChanged || (++ticks % (60000 / ms + 1)) == 0) {
             LogDecoded(p, cur, "");
+            { static ULONG beat = 0; if ((++beat % 5) == 0) CpuFreqReport(FALSE); }   /* cada ~5 min */
         }
         due.QuadPart = -(LONGLONG)ms * 10000;
         if (KeWaitForSingleObject(&p->Stop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS)
