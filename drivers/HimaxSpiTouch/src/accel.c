@@ -9,7 +9,11 @@
 
 static KSTART_ROUTINE AccelThread;
 
-#define ACCEL_STAGE_DEFAULT    6
+/* 0 = desactivado por defecto (2026-12-12): el BMI26x no está en ningún bus del AP.  En SE1 solo
+ * hay amplificadores FS18xx (0x34-0x37) y en SE2 el CW2017 (0x63).  SE4 (GPIO12/13) es la UART de
+ * depuración y tocar los pines del SE5 (GPIO14/15, sin dueño en el DT del AP) reinicia la tablet:
+ * probablemente es el bus de sensores del ADSP, protegido.  Ver claude/mapa-hardware-sm-t500.md. */
+#define ACCEL_STAGE_DEFAULT    0
 #define ACCEL_AXISMAP_DEFAULT  0xA10   /* Xw = +x, Yw = +y, Zw = -z (ver MapAxes) */
 #define ACCEL_START_DELAY_MS   15000   /* empezar con el escritorio ya cargado */
 
@@ -158,9 +162,9 @@ static NTSTATUS BringUp(PDEVICE_CONTEXT c)
     {
         /* SE1 y SE2 ya se miraron: solo el CW2017 (0x63) y algo en 0x34-0x37.  El BMI26x lo lleva
          * el ADSP en Android, así que probablemente está en un SE del ADSP: SE4 o SE5. */
-        ULONG list[4] = { 4, 5, 2, 1 };
-        ULONG count = 4;
-        if (busSel >= 1 && busSel <= 5 && busSel != 3) { list[0] = busSel; count = 1; }
+        ULONG list[2] = { 2, 1 };
+        ULONG count = 2;
+        if (busSel == 1 || busSel == 2) { list[0] = busSel; count = 1; }
         for (ULONG i = 0; i < count; i++) {
             if (bad & (1u << list[i])) {
                 HxLog("ACC: bus SE%u descartado (AccelBadBus); borra ese valor para reintentar", list[i]);

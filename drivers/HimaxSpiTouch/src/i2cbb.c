@@ -19,7 +19,8 @@
 typedef struct { ULONG Sda, Scl; ULONG Ctl[2]; BOOLEAN Ready; } BB_BUS;
 /* Pares SDA/SCL de los SE del QUP con pines en el bloque WEST del TLMM (pinctrl-bengal.c).
  * El SE3 (GPIO 8/9) está en el bloque EAST, que no está mapeado: no se usa. */
-static BB_BUS g_Bus[BB_MAX_BUS + 1] = { { 0, 0 }, { 4, 5 }, { 6, 7 }, { 0, 0 }, { 12, 13 }, { 14, 15 } };
+/* SE4 (GPIO12/13) es la UART de depuración y SE5 (GPIO14/15) reinicia la tablet al tocarlo: no se usan. */
+static BB_BUS g_Bus[BB_MAX_BUS + 1] = { { 0, 0 }, { 4, 5 }, { 6, 7 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
 
 static VOID Lo(PDEVICE_CONTEXT c, BB_BUS *b, ULONG i)
 {
