@@ -46,8 +46,13 @@ RESUELTO
 
 --- USB, carga y bateria (rama feat/pmic-usb-bateria, dentro de HimaxSpiTouch.sys) ---
 [OK] USB host: USBXHCI, UrsSynopsys, UrsCx01000, USBHUB3 con Start=3 (funcionan con la UEFI xhci).
-[OK] Deteccion en caliente de teclado/raton/hub: el USB solo veia los dispositivos al "buscar cambios
-     de hardware".  El driver lee el bit "conectado" de los puertos del xHCI (PORTSC, 0x04E00000) y
+[OK] Deteccion en caliente de teclado/raton/hub, NATIVA (2026-12-12): la causa era el ahorro de
+     energia del USB: Windows dormia el controlador y sin el PEP de Qualcomm no despierta al enchufar.
+     Solucion: quitar la suspension selectiva de USB (powercfg ... 2a737441-1930-4402-8d77-b2bebba308a3
+     48e6b7a6-50f5-4782-a5d4-53bb8f07e226 = 0, AC y DC) y desmarcar "Permitir que el equipo apague
+     este dispositivo" en el concentrador raiz y la controladora.  Con eso la tarea UsbRescan sobra
+     (desactivada).  Solucion anterior, por si hiciera falta: el USB solo veia los dispositivos al
+     "buscar cambios de hardware".  El driver lee el bit "conectado" de los puertos del xHCI (PORTSC, 0x04E00000) y
      avisa por el evento Global\HimaxUsbRescan; la tarea programada UsbRescan (SYSTEM, al arrancar)
      ejecuta C:\usb-rescan.ps1 -> pnputil /scan-devices.
      La tarea se crea con windows\instalar-rescan.cmd (Register-ScheduledTask con
@@ -73,7 +78,10 @@ PENDIENTE (orden propuesto)
         en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
 [--] 3. keepalive.sys: comprobar si sigue haciendo falta con el mapa nuevo (sc config keepalive
         start= disabled y reprobar).  El bit 2 (hilo que no duerme) gasta bateria.
-[--] 4. Giro AUTOMATICO de la pantalla: el giro manual ya funciona; falta el acelerometro (BMI26x,
+[--] 4. Giro AUTOMATICO de la pantalla (2026-12-12): el BMI26x NO esta en el SE2 (solo el CW2017, 0x63)
+        ni en el SE1 (solo algo en 0x34-0x37).  En Android lo lleva el ADSP: se busca en SE4
+        (GPIO12/13) y SE5 (GPIO14/15), run 49015370020.  Puede que no tenga alimentacion sin el ADSP.
+        Antes:: el giro manual ya funciona; falta el acelerometro (BMI26x,
         rama feat/acelerometro-bmi26x, escrito pero sin probar).  Ojo: puede ir en el mismo SE2 que
         el CW2017 (que en modo FIFO se cuelga): habria que leerlo tambien por I2C por software.
 [--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
