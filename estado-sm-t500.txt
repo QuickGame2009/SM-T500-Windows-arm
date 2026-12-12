@@ -78,12 +78,10 @@ PENDIENTE (orden propuesto)
         en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
 [--] 3. keepalive.sys: comprobar si sigue haciendo falta con el mapa nuevo (sc config keepalive
         start= disabled y reprobar).  El bit 2 (hilo que no duerme) gasta bateria.
-[--] 4. Giro AUTOMATICO de la pantalla (2026-12-12): el BMI26x NO esta en el SE2 (solo el CW2017, 0x63)
-        ni en el SE1 (solo algo en 0x34-0x37).  En Android lo lleva el ADSP: se busca en SE4
-        (GPIO12/13) y SE5 (GPIO14/15), run 49015370020.  Puede que no tenga alimentacion sin el ADSP.
-        Antes:: el giro manual ya funciona; falta el acelerometro (BMI26x,
-        rama feat/acelerometro-bmi26x, escrito pero sin probar).  Ojo: puede ir en el mismo SE2 que
-        el CW2017 (que en modo FIFO se cuelga): habria que leerlo tambien por I2C por software.
+[X] 4. Giro AUTOMATICO de la pantalla: el BMI26x no esta en ningun bus del AP (SE1: amplificadores
+       FS18xx 0x34-0x37; SE2: CW2017 0x63).  Lo lleva el ADSP; su bus (SE5, GPIO14/15) esta protegido:
+       tocar esos pines reinicia la tablet.  Haria falta arrancar el ADSP con su firmware.  Aparcado.
+       El giro manual funciona.  AccelStage queda en 0 por defecto.  Mapa: claude/mapa-hardware-sm-t500.md.
 [--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
 [--] 6. Reloj de la tablet mal (fecha 2022-05-07): sin RTC utilizable.  Molesta para leer logs.
 [--] 7. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
