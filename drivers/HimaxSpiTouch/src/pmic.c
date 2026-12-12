@@ -275,8 +275,6 @@ static VOID CpuFreqReport(BOOLEAN Full)
         PUCHAR b = g_Cpuf[d];
         if (!b) continue;
         if (Full) {
-            ULONG want = ParamGet(L"CpuPerf0", 0xFFFFFFFF);
-            if (d == 1) want = ParamGet(L"CpuPerf1", 0xFFFFFFFF);
             HxLog("CPU: dominio %u (%s): ENABLE=%08X PERF_STATE=%u", d, name[d], Rd32(b, 0), Rd32(b, 0x920));
             ULONG last = 0;
             for (ULONG i = 0; i < 12; i++) {
@@ -287,12 +285,6 @@ static VOID CpuFreqReport(BOOLEAN Full)
                       i, mhz, lval, src, cc, v & 0xFFF, f, v);
                 if (i && f == last) break;   /* la tabla se repite al final */
                 last = f;
-            }
-            if (want != 0xFFFFFFFF && want < 12) {
-                HxLog("CPU: dominio %u: pedir indice %u (CpuPerf%u)", d, want, d);
-                WRITE_REGISTER_ULONG((volatile ULONG *)(b + 0x920), want);
-                HxSleepMs(5);
-                HxLog("CPU: dominio %u: PERF_STATE ahora %u", d, Rd32(b, 0x920));
             }
         }
         ULONG c0 = Rd32(b, 0x9C0);
@@ -448,6 +440,7 @@ static VOID PmicThread(PVOID Context)
 
     CwSetup(c);
     CpuFreqReport(TRUE);
+    if (!g_CpufOff) CpuGovStart();
 
     ULONG usbMask = 0xFFFFFFFF;
     if (ParamGet(L"PmicXhci", 1)) {
@@ -616,6 +609,7 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    CpuGovStop();
     CwUnmap(p);
     if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }
     Unmap(p);

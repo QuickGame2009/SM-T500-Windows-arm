@@ -90,6 +90,10 @@ VOID     CwBusScan  (struct _DEVICE_CONTEXT *Ctx);
 NTSTATUS CwRegWrite (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, const UCHAR *Data, ULONG Len);
 NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG Len);
 
+/* cpugov.c */
+VOID CpuGovStart(VOID);
+VOID CpuGovStop(VOID);
+
 /* battery.c */
 NTSTATUS BattInit  (struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoInit */
 VOID     BattUnload(struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoCleanup */
