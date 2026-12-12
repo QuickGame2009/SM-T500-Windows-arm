@@ -47,8 +47,12 @@
 #define GCC_USB30_MASTER 0x1A010       /* CBCR, bit31 CLK_OFF */
 
 /* Periféricos del PMI632 que se leen (dirección alta). */
-static const UCHAR PmicPeriphs[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x48 };
-static const char *PmicNames[]   = { "CHGR", "DCDC", "BATIF", "USBIN", "TYPEC", "MISC", "QG" };
+/* SID 2 (PMI632): cargador y QG.  SID 0 (PM6125): PON (encendido/Volumen-), GPIO5 (Volumen+), RTC.
+ * Las direcciones de SID 0 se escriben como 0x1xxxx en el código (bit 16 = SID 0). */
+static const UCHAR PmicSid[]     = { 2, 2, 2, 2, 2, 2, 2, 0, 0, 0 };
+static const UCHAR PmicPeriphs[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x48, 0x08, 0xC4, 0x60 };
+static const char *PmicNames[]   = { "CHGR", "DCDC", "BATIF", "USBIN", "TYPEC", "MISC", "QG", "PON", "GPIO5", "RTC" };
+#define PM0(a) (0x10000u | (a))      /* registro del PM6125 (SID 0) */
 #define NPERIPH (sizeof(PmicPeriphs) / sizeof(PmicPeriphs[0]))
 
 /* Registros de estado que se vigilan (se registra cualquier cambio). */
@@ -119,26 +123,26 @@ static VOID FindApids(PMIC_STATE *p)
         ULONG reg = Rd32(p->Core, ARB_APID_MAP(n));
         if (!reg) continue;
         ULONG ppid = (reg >> 8) & 0xFFF;
-        if ((ppid >> 8) != PMI_SID) continue;
         ULONG owner = Rd32(p->Cnfg, ARB_OWNER(n)) & 7;
         for (ULONG i = 0; i < NPERIPH; i++) {
-            if ((ppid & 0xFF) != PmicPeriphs[i]) continue;
+            if ((ppid & 0xFF) != PmicPeriphs[i] || (ppid >> 8) != PmicSid[i]) continue;
             HxLog("PMIC: APID %u -> SID%u %s (0x%02X00) dueño=EE%u irq=%u",
-                  n, PMI_SID, PmicNames[i], PmicPeriphs[i], owner, (reg >> 24) & 1);
+                  n, PmicSid[i], PmicNames[i], PmicPeriphs[i], owner, (reg >> 24) & 1);
             if (p->Apid[i] == 0xFFFF || owner == 0) p->Apid[i] = (USHORT)n;
         }
     }
 }
 
-static LONG PeriphIndex(USHORT Addr)
+static LONG PeriphIndex(ULONG Addr)
 {
+    UCHAR sid = (Addr & 0x10000) ? 0 : 2;
     for (ULONG i = 0; i < NPERIPH; i++)
-        if (PmicPeriphs[i] == (Addr >> 8)) return (LONG)i;
+        if (PmicPeriphs[i] == ((Addr >> 8) & 0xFF) && PmicSid[i] == sid) return (LONG)i;
     return -1;
 }
 
-/* Lee Len (1..4) bytes de SID 2 a partir de Addr. Devuelve FALSE si falla. */
-static BOOLEAN SpmiRead(PMIC_STATE *p, USHORT Addr, UCHAR *Buf, ULONG Len)
+/* Lee Len (1..4) bytes a partir de Addr (SID 2, o SID 0 con PM0()). Devuelve FALSE si falla. */
+static BOOLEAN SpmiRead(PMIC_STATE *p, ULONG Addr, UCHAR *Buf, ULONG Len)
 {
     LONG i = PeriphIndex(Addr);
     if (i < 0 || p->Apid[i] == 0xFFFF || Len == 0 || Len > 4) return FALSE;
@@ -243,6 +247,73 @@ static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
 }
 
 enum { ST_OTG = 0, ST_CHARGER = 1 };
+
+/* ---------- Reloj: RTC del PM6125 (0x6000) ----------
+ * RTC_RW_RDATA0..3 (0x6040..0x6043) = segundos, little-endian; RTC_EN_CTL 0x6046 bit7.
+ * En Android el RTC no se escribe: el sistema guarda un desfase.  Aquí igual: Parameters\RtcOffset
+ * (segundos, con signo) = hora de Windows - RTC.  Se guarda cuando la hora de Windows parece buena
+ * (año >= 2025: la pusiste a mano o se sincronizó) y se aplica al arrancar. */
+NTSYSAPI NTSTATUS NTAPI ZwSetSystemTime(PLARGE_INTEGER NewTime, PLARGE_INTEGER OldTime);
+#define UNIX_TO_NT(s)  ((LONGLONG)(s) * 10000000LL + 116444736000000000LL)
+#define NT_TO_UNIX(t)  (((t) - 116444736000000000LL) / 10000000LL)
+#define UNIX_2025      1735689600LL
+#define NO_OFFSET      0x7FFFFFFF
+
+static BOOLEAN RtcRead(PMIC_STATE *p, ULONG *Secs)
+{
+    UCHAR a[4], b[4];
+    for (ULONG t = 0; t < 3; t++) {
+        if (!SpmiRead(p, PM0(0x6040), a, 4) || !SpmiRead(p, PM0(0x6040), b, 4)) return FALSE;
+        if (RtlCompareMemory(a, b, 4) == 4 || a[0] + 1 == b[0]) {
+            *Secs = b[0] | ((ULONG)b[1] << 8) | ((ULONG)b[2] << 16) | ((ULONG)b[3] << 24);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static VOID RtcSync(PMIC_STATE *p, BOOLEAN Boot)
+{
+    ULONG rtc = 0;
+    if (!RtcRead(p, &rtc)) { if (Boot) HxLog("RTC: no se puede leer"); return; }
+    LARGE_INTEGER now; KeQuerySystemTime(&now);
+    LONGLONG unixNow = NT_TO_UNIX(now.QuadPart);
+    LONG off = (LONG)ParamGet(L"RtcOffset", NO_OFFSET);
+    if (Boot) {
+        UCHAR en = 0; (VOID)SpmiRead(p, PM0(0x6046), &en, 1);
+        HxLog("RTC: PM6125 RTC=%u s (EN_CTL=%02X), hora de Windows (unix)=%I64d, desfase guardado=%ld",
+              rtc, en, unixNow, off == NO_OFFSET ? 0 : off);
+        if (off != NO_OFFSET && ParamGet(L"RtcSync", 1)) {
+            LONGLONG want = (LONGLONG)rtc + off;
+            if (want > unixNow + 60 || want < unixNow - 60) {
+                LARGE_INTEGER t; t.QuadPart = UNIX_TO_NT(want);
+                NTSTATUS s = ZwSetSystemTime(&t, NULL);
+                HxLog("RTC: hora de Windows puesta a unix %I64d (%08X)", want, (ULONG)s);
+            }
+        }
+        return;
+    }
+    /* Periódico: si la hora de Windows es buena y el desfase cambió (hora puesta a mano), guardarlo. */
+    if (unixNow >= UNIX_2025) {
+        LONGLONG d = unixNow - (LONGLONG)rtc;
+        if (off == NO_OFFSET || d > (LONGLONG)off + 30 || d < (LONGLONG)off - 30) {
+            ParamSet(L"RtcOffset", (ULONG)(LONG)d, FALSE);
+            HxLog("RTC: nuevo desfase guardado: %I64d s", d);
+        }
+    }
+}
+
+/* ---------- Botones (PM6125) ---------- */
+static UCHAR ReadButtons(PMIC_STATE *p, BOOLEAN *Ok)
+{
+    UCHAR pon = 0, g5 = 0, b = 0;
+    BOOLEAN a = SpmiRead(p, PM0(0x0810), &pon, 1);   /* PON INT_RT_STS: bit0 encendido, bit1 RESIN (Vol-) */
+    BOOLEAN c = SpmiRead(p, PM0(0xC408), &g5, 1);    /* GPIO5 STATUS1: bit0 nivel (activo bajo = Vol+) */
+    if (a) { if (pon & 2) b |= 2; if (pon & 1) b |= 4; }
+    if (c && !(g5 & 1)) b |= 1;
+    *Ok = a;
+    return b;
+}
 
 /* ---------- CPU: bloque de frecuencia por hardware (qcom,cpufreq-hw, linux qcom-cpufreq-hw.c) ----------
  * Dominio 0 = núcleos 0-3 (Silver, A53) en 0x0F521000; dominio 1 = núcleos 4-7 (Gold, A75) en 0x0F523000.
@@ -442,6 +513,23 @@ static VOID PmicThread(PVOID Context)
     CpuFreqReport(TRUE);
     if (!g_CpufOff) CpuGovStart();
 
+    RtcSync(p, TRUE);
+    UCHAR btnPrev = 0;
+    BOOLEAN btnOn = ParamGet(L"Buttons", 1) != 0;
+    if (btnOn) {
+        UCHAR g[4] = { 0 }, po[2] = { 0 };
+        (VOID)SpmiRead(p, PM0(0xC440), g, 4);   /* GPIO5: MODE_CTL, DIG_VIN, DIG_PULL, DIG_IN */
+        (VOID)SpmiRead(p, PM0(0x0810), po, 1);
+        BOOLEAN ok = FALSE;
+        btnPrev = ReadButtons(p, &ok);
+        HxLog("BTN: GPIO5 MODE=%02X VIN=%02X PULL=%02X | PON RT=%02X | pulsados=%X (lectura %s)",
+              g[0], g[1], g[2], po[0], btnPrev, ok ? "OK" : "FALLIDA");
+        if (!ok || !NT_SUCCESS(BtnHidCreate(c))) btnOn = FALSE;
+        if (btnPrev & 1) HxLog("BTN: Volumen+ sale pulsado sin tocarlo: GPIO5 no configurado; se ignora");
+    }
+    UCHAR btnMask = (btnPrev & 1) ? 6 : 7;   /* si Vol+ da siempre pulsado, no se usa */
+    btnPrev &= btnMask;
+
     ULONG usbMask = 0xFFFFFFFF;
     if (ParamGet(L"PmicXhci", 1)) {
         if (ParamGet(L"XhciGuard", 0)) {
@@ -462,7 +550,7 @@ static VOID PmicThread(PVOID Context)
         }
     }
 
-    ULONG ms = ParamGet(L"PmicMs", 500);
+    ULONG ms = ParamGet(L"PmicMs", 100);   /* 100 ms: lo bastante rápido para los botones */
     if (ms < 100) ms = 100;
     UCHAR prev[NWATCH], cur[NWATCH];
     RtlFillMemory(prev, sizeof(prev), 0xEE);
@@ -484,8 +572,19 @@ static VOID PmicThread(PVOID Context)
         }
     }
 
+    ULONG rtcTick = 0;
     for (;;) {
         BOOLEAN changed = FALSE;
+        if (btnOn) {
+            BOOLEAN ok = FALSE;
+            UCHAR b = ReadButtons(p, &ok) & btnMask;
+            if (ok && b != btnPrev) {
+                HxLog("BTN: %s%s%s", (b & 1) ? "Vol+ " : "", (b & 2) ? "Vol- " : "", (b & 4) ? "Encendido" : (b ? "" : "soltados"));
+                BtnHidSubmit(c, b, btnPrev);
+                btnPrev = b;
+            }
+        }
+        if ((++rtcTick % (60000 / ms + 1)) == 0) RtcSync(p, FALSE);
         for (ULONG k = 0; k < NWATCH; k++) {
             if (!SpmiRead(p, Watch[k], &cur[k], 1)) { cur[k] = 0xEE; errs++; }
             if (cur[k] != prev[k]) changed = TRUE;
@@ -609,6 +708,7 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    BtnHidDelete(c);
     CpuGovStop();
     CwUnmap(p);
     if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }

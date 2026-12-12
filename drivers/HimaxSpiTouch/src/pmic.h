@@ -1,5 +1,6 @@
 #pragma once
 #include <ntddk.h>
+#include <vhf.h>
 
 /*
  * pmic — PMI632 (cargador, USB-C y medidor QG) por el árbitro SPMI v5
@@ -71,6 +72,8 @@ typedef struct _PMIC_STATE {
     volatile LONG PctSrc;     /* 1 = CW2017, 0 = estimado por tensión */
     CW_BUS   Cw;
     PUCHAR   Xhci;            /* controlador USB (dwc3/xHCI 0x04E00000), solo lectura de PORTSC */
+    VHFHANDLE BtnVhf;         /* botones (buttons.c) */
+    BOOLEAN  BtnStarted;
     PKEVENT  RescanEvent;     /* \BaseNamedObjects\HimaxUsbRescan: lo espera la tarea programada */
     HANDLE   RescanHandle;
 } PMIC_STATE;
@@ -93,6 +96,11 @@ NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG 
 /* cpugov.c */
 VOID CpuGovStart(VOID);
 VOID CpuGovStop(VOID);
+
+/* buttons.c */
+NTSTATUS BtnHidCreate(struct _DEVICE_CONTEXT *Ctx);
+VOID     BtnHidDelete(struct _DEVICE_CONTEXT *Ctx);
+VOID     BtnHidSubmit(struct _DEVICE_CONTEXT *Ctx, UCHAR Now, UCHAR Before);
 
 /* battery.c */
 NTSTATUS BattInit  (struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoInit */
