@@ -82,19 +82,15 @@ static NTSTATUS TryBus(PDEVICE_CONTEXT c, ULONG Bus)
 {
     ACCEL_STATE *a = &c->Accel;
     NTSTATUS s;
-    PHYSICAL_ADDRESS pa;
 
     a->Bus = Bus;
-    HxLog("ACC: --- bus SE%u (GPIO%u/%u) ---", Bus, (Bus == 1) ? 4 : 6, (Bus == 1) ? 5 : 7);
+    static const UCHAR sda[6] = { 0, 4, 6, 8, 12, 14 };
+    HxLog("ACC: --- bus SE%u (GPIO%u/%u) ---", Bus, sda[Bus % 6], sda[Bus % 6] + 1);
 
     Guard(c, 1);
     HxLog("ACC: paso 1: relojes");
     if (!NT_SUCCESS(s = AccelBusClocks(c))) return s;
     if (a->Stage < 2) return STATUS_NOT_FOUND;
-
-    pa.QuadPart = (LONGLONG)ACCEL_SE_PHYS(Bus);
-    a->Se = (PUCHAR)MmMapIoSpaceEx(pa, ACCEL_SE_LEN, PAGE_READWRITE | PAGE_NOCACHE);
-    if (!a->Se) return STATUS_INSUFFICIENT_RESOURCES;
 
     Guard(c, 2);
     HxLog("ACC: paso 2: leer el SE");
@@ -160,9 +156,11 @@ static NTSTATUS BringUp(PDEVICE_CONTEXT c)
     }
 
     {
-        ULONG list[2] = { 2, 1 };
-        ULONG count = 2;
-        if (busSel == 1 || busSel == 2) { list[0] = busSel; count = 1; }
+        /* SE1 y SE2 ya se miraron: solo el CW2017 (0x63) y algo en 0x34-0x37.  El BMI26x lo lleva
+         * el ADSP en Android, así que probablemente está en un SE del ADSP: SE4 o SE5. */
+        ULONG list[4] = { 4, 5, 2, 1 };
+        ULONG count = 4;
+        if (busSel >= 1 && busSel <= 5 && busSel != 3) { list[0] = busSel; count = 1; }
         for (ULONG i = 0; i < count; i++) {
             if (bad & (1u << list[i])) {
                 HxLog("ACC: bus SE%u descartado (AccelBadBus); borra ese valor para reintentar", list[i]);

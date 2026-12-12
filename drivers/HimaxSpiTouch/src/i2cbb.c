@@ -17,7 +17,9 @@
 #define BB_US 5   /* medio periodo: ~100 kHz */
 
 typedef struct { ULONG Sda, Scl; ULONG Ctl[2]; BOOLEAN Ready; } BB_BUS;
-static BB_BUS g_Bus[3] = { { 0, 0 }, { 4, 5 }, { 6, 7 } };
+/* Pares SDA/SCL de los SE del QUP con pines en el bloque WEST del TLMM (pinctrl-bengal.c).
+ * El SE3 (GPIO 8/9) está en el bloque EAST, que no está mapeado: no se usa. */
+static BB_BUS g_Bus[BB_MAX_BUS + 1] = { { 0, 0 }, { 4, 5 }, { 6, 7 }, { 0, 0 }, { 12, 13 }, { 14, 15 } };
 
 static VOID Lo(PDEVICE_CONTEXT c, BB_BUS *b, ULONG i)
 {
@@ -89,12 +91,21 @@ static VOID Unlock(PDEVICE_CONTEXT c) { KeReleaseMutex(&c->BbLock, FALSE); }
 
 NTSTATUS BbInit(PDEVICE_CONTEXT c, ULONG Bus)
 {
-    if (!c->Tlmm || Bus < 1 || Bus > 2) return STATUS_INVALID_PARAMETER;
+    if (!c->Tlmm || Bus < 1 || Bus > BB_MAX_BUS || !g_Bus[Bus].Sda) return STATUS_INVALID_PARAMETER;
     BB_BUS *b = &g_Bus[Bus];
     NTSTATUS s = STATUS_SUCCESS;
     Lock(c);
     if (!b->Ready) {
         ULONG g[2] = { b->Sda, b->Scl };
+        /* Si la UEFI dejó un pin como salida GPIO, lo usa otra cosa: no se toca. */
+        for (ULONG i = 0; i < 2; i++) {
+            ULONG ctl = TlmmReadRaw(c, g[i], 0);
+            if (((ctl & TLMM_CTL_FUNC_MASK) == 0) && (ctl & TLMM_CTL_OE)) {
+                HxLog("I2C%u: GPIO%u es una salida (CTL=%08X); bus descartado", Bus, g[i], ctl);
+                Unlock(c);
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            }
+        }
         for (ULONG i = 0; i < 2; i++) {
             ULONG ctl = TlmmReadRaw(c, g[i], 0);
             /* función 0 (GPIO), sin pull interno, fuerza 2 mA, OE=0 */
@@ -118,7 +129,7 @@ NTSTATUS BbInit(PDEVICE_CONTEXT c, ULONG Bus)
 
 NTSTATUS BbRead(PDEVICE_CONTEXT c, ULONG Bus, UCHAR Addr, UCHAR Reg, UCHAR *Data, ULONG Len)
 {
-    if (Bus < 1 || Bus > 2 || !g_Bus[Bus].Ready) return STATUS_DEVICE_NOT_READY;
+    if (Bus < 1 || Bus > BB_MAX_BUS || !g_Bus[Bus].Ready) return STATUS_DEVICE_NOT_READY;
     BB_BUS *b = &g_Bus[Bus];
     KIRQL old;
     NTSTATUS s = STATUS_SUCCESS;
@@ -140,7 +151,7 @@ done:
 
 NTSTATUS BbWrite(PDEVICE_CONTEXT c, ULONG Bus, UCHAR Addr, UCHAR Reg, const UCHAR *Data, ULONG Len)
 {
-    if (Bus < 1 || Bus > 2 || !g_Bus[Bus].Ready) return STATUS_DEVICE_NOT_READY;
+    if (Bus < 1 || Bus > BB_MAX_BUS || !g_Bus[Bus].Ready) return STATUS_DEVICE_NOT_READY;
     BB_BUS *b = &g_Bus[Bus];
     KIRQL old;
     NTSTATUS s = STATUS_SUCCESS;
@@ -161,7 +172,7 @@ done:
 
 BOOLEAN BbProbe(PDEVICE_CONTEXT c, ULONG Bus, UCHAR Addr)
 {
-    if (Bus < 1 || Bus > 2 || !g_Bus[Bus].Ready) return FALSE;
+    if (Bus < 1 || Bus > BB_MAX_BUS || !g_Bus[Bus].Ready) return FALSE;
     BB_BUS *b = &g_Bus[Bus];
     KIRQL old;
     BOOLEAN ack = FALSE;
