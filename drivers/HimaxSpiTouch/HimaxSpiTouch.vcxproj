@@ -66,7 +66,12 @@
     <ClCompile Include="src\vhf.c" />
     <ClCompile Include="src\pmic.c" />
     <ClCompile Include="src\battery.c" />
-    <ClCompile Include="src\cw_bb.c" />
+    <ClCompile Include="src\i2cbb.c" />
+    <ClCompile Include="src\accel.c" />
+    <ClCompile Include="src\accel_bus_bb.c" />
+    <ClCompile Include="src\accel_bmi2.c" />
+    <ClCompile Include="src\accel_hid.c" />
+    <ClCompile Include="src\accel_blobs.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\device.h" />
@@ -81,6 +86,10 @@
     <ClInclude Include="src\hid_desc.h" />
     <ClInclude Include="src\vhfdev.h" />
     <ClInclude Include="src\pmic.h" />
+    <ClInclude Include="src\i2cbb.h" />
+    <ClInclude Include="src\accel.h" />
+    <ClInclude Include="src\accel_types.h" />
+    <ClInclude Include="src\accel_blobs.h" />
   </ItemGroup>
   <ItemGroup>
     <Inf Include="inf\HimaxSpiTouch.inf" />

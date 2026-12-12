@@ -90,10 +90,6 @@ VOID     CwBusScan  (struct _DEVICE_CONTEXT *Ctx);
 NTSTATUS CwRegWrite (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, const UCHAR *Data, ULONG Len);
 NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG Len);
 
-/* cw_bb.c: I2C por software en GPIO6 (SDA) / GPIO7 (SCL) */
-NTSTATUS CwBbInit(struct _DEVICE_CONTEXT *Ctx);
-NTSTATUS CwBbRead(struct _DEVICE_CONTEXT *Ctx, UCHAR Addr, UCHAR Reg, UCHAR *Data, ULONG Len);
-
 /* battery.c */
 NTSTATUS BattInit  (struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoInit */
 VOID     BattUnload(struct _DEVICE_CONTEXT *Ctx);   /* SelfManagedIoCleanup */

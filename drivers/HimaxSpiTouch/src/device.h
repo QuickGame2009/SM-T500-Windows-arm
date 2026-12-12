@@ -2,6 +2,7 @@
 #include <ntddk.h>
 #include <wdf.h>
 #include <vhf.h>
+#include "accel_types.h"
 #include "pmic.h"
 
 #define TOUCH_MAX_X        1200   /* FIX_HX_X_RES del driver Android */
@@ -60,6 +61,10 @@ typedef struct _DEVICE_CONTEXT {
 
     /* Diagnóstico del PMIC (pmic.c) */
     PMIC_STATE  Pmic;
+
+    /* Acelerómetro (accel*.c) e I2C por software compartido (i2cbb.c) */
+    ACCEL_STATE Accel;
+    KMUTEX      BbLock;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetDeviceContext)

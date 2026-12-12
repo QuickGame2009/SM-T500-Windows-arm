@@ -12,6 +12,7 @@
 #include "report.h"
 #include "vhfdev.h"
 #include "pmic.h"
+#include "accel.h"
 #include "util.h"
 
 DRIVER_INITIALIZE DriverEntry;
@@ -410,6 +411,8 @@ static NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)
     }
     /* Diagnóstico del PMIC: hilo propio, solo lectura, nunca hace fallar al táctil. */
     (VOID)PmicStart(c);
+    /* El acelerómetro va en su propio hilo y nunca hace fallar al táctil. */
+    (VOID)AccelStart(c);
     return STATUS_SUCCESS;
 }
 
@@ -426,6 +429,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
         ObDereferenceObject(c->WorkerThread);
         c->WorkerThread = NULL;
     }
+    AccelStop(c);
     PmicStop(c);
     if (c->ChipDetected) HimaxSenseOff(c, FALSE);
     /* No se fuerza el reset en bajo: en un TDDI apaga también la pantalla. */
@@ -498,6 +502,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     KeInitializeEvent(&c->StopEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&c->InitEvent, NotificationEvent, FALSE);
     KeInitializeMutex(&c->Pmic.ClassLock, 0);
+    KeInitializeMutex(&c->BbLock, 0);
     c->Pmic.ClassLockInit = TRUE;
     c->InitStatus = STATUS_PENDING;
     KeQueryPerformanceCounter(&c->QpcFreq);

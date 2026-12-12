@@ -15,6 +15,7 @@
 #include "device.h"
 #include "pmic.h"
 #include "util.h"
+#include "i2cbb.h"
 
 #define SPMI_CORE_PHYS    0x01C40000ULL
 #define SPMI_CORE_LEN     0x1100
@@ -287,7 +288,7 @@ static VOID CwUnmap(PMIC_STATE *p)
 static BOOLEAN CwSample(PDEVICE_CONTEXT c, LONG *Pct, LONG *Mv, LONG *TempDc, UCHAR *Mode)
 {
     UCHAR b[7] = { 0 };
-    if (!NT_SUCCESS(CwBbRead(c, CW_ADDR, CW_REG_VCELL, b, 7))) return FALSE;   /* 0x02..0x08 */
+    if (!NT_SUCCESS(BbRead(c, 2, CW_ADDR, CW_REG_VCELL, b, 7))) return FALSE;   /* 0x02..0x08 */
     *Mv = (LONG)((((ULONG)b[0] << 8) | b[1]) * 5 / 16);
     *Pct = b[2] + (b[3] >= 128 ? 1 : 0);
     if (*Pct > 100) *Pct = 100;
@@ -314,9 +315,9 @@ static VOID CwSetup(PDEVICE_CONTEXT c)
     p->Cw.Bus = 2;
     p->Cw.Addr = CW_ADDR;
     CwGuard(2, 1);
-    NTSTATUS s = CwBbInit(c);
+    NTSTATUS s = BbInit(c, 2);
     UCHAR ver = 0;
-    if (NT_SUCCESS(s)) { CwGuard(2, 2); s = CwBbRead(c, CW_ADDR, CW_REG_VERSION, &ver, 1); }
+    if (NT_SUCCESS(s)) { CwGuard(2, 2); s = BbRead(c, 2, CW_ADDR, CW_REG_VERSION, &ver, 1); }
     ParamSet(L"CwGuard", 0, TRUE);
     if (!NT_SUCCESS(s)) { HxLog("CW: I2C por software: no contesta en 0x%02X (%08X)", CW_ADDR, s); return; }
     LONG pct = 0, mv = 0, t = 0; UCHAR mode = 0xFF;
