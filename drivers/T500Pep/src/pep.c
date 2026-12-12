@@ -23,7 +23,7 @@ DRIVER_INITIALIZE DriverEntry;
 static KSTART_ROUTINE LogThread;
 
 #define MAXN    0x100
-#define MAXDEV  96
+#define MAXDEV  200
 #define IDLEN   120
 
 static volatile LONG g_DpmCount[MAXN];
@@ -38,16 +38,29 @@ static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
 
+static volatile LONG g_SaveLock;
 static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
 {
     if (!Id || !Id->Buffer) return;
-    LONG i = InterlockedIncrement(&g_DevN) - 1;
-    if (i >= MAXDEV) return;
     ULONG n = Id->Length / sizeof(WCHAR);
     if (n >= IDLEN) n = IDLEN - 1;
-    RtlCopyMemory(g_DevId[i], Id->Buffer, n * sizeof(WCHAR));
-    g_DevId[i][n] = 0;
-    g_DevVer[i] = Ver;
+    /* Los volúmenes (STORAGE\Volume) son decenas y no interesan: solo se cuentan. */
+    static const WCHAR vol[] = L"STORAGE\\Volume";
+    if (n >= 14 && RtlCompareMemory(Id->Buffer, vol, 14 * sizeof(WCHAR)) == 14 * sizeof(WCHAR)) return;
+    while (InterlockedCompareExchange(&g_SaveLock, 1, 0)) { }
+    LONG cnt = g_DevN; if (cnt > MAXDEV) cnt = MAXDEV;
+    for (LONG k = 0; k < cnt; k++) {                     /* sin repetidos */
+        if (wcslen(g_DevId[k]) == n && RtlCompareMemory(g_DevId[k], Id->Buffer, n * sizeof(WCHAR)) == n * sizeof(WCHAR)) {
+            InterlockedExchange(&g_SaveLock, 0); return;
+        }
+    }
+    LONG i = g_DevN++;
+    if (i < MAXDEV) {
+        RtlCopyMemory(g_DevId[i], Id->Buffer, n * sizeof(WCHAR));
+        g_DevId[i][n] = 0;
+        g_DevVer[i] = Ver;
+    }
+    InterlockedExchange(&g_SaveLock, 0);
 }
 
 /* Dispositivos: Windows pregunta por cada dispositivo con PEP_DPM_PREPARE_DEVICE (1).
@@ -127,7 +140,7 @@ static VOID Dump(HANDLE h, ULONG Pass)
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
     LONG n = g_DevN; if (n > MAXDEV) n = MAXDEV;
-    W(h, "Dispositivos ofrecidos al PEP (PEP_DPM_PREPARE_DEVICE): %d", g_DevN);
+    W(h, "Dispositivos distintos ofrecidos al PEP (PEP_DPM_PREPARE_DEVICE, sin volúmenes): %d", g_DevN);
     for (LONG i = 0; i < n; i++) W(h, "  %2d: %ws", i, g_DevId[i]);
     W(h, "DPM_REGISTER_DEVICE=%u PPM_QUERY_CAPABILITIES=%u PPM_QUERY_IDLE_STATES_V2=%u PPM_IDLE_EXECUTE=%u PPM_PERF_SET=%u",
       PEP_DPM_REGISTER_DEVICE, PEP_NOTIFY_PPM_QUERY_CAPABILITIES, PEP_NOTIFY_PPM_QUERY_IDLE_STATES_V2,
