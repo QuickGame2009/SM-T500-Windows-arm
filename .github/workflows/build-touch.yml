@@ -2,7 +2,7 @@ name: Build HimaxSpiTouch (ARM64)
 
 on:
   push:
-    paths: ["drivers/HimaxSpiTouch/**", ".github/workflows/build-touch.yml"]
+    paths: ["drivers/HimaxSpiTouch/**", "drivers/T500Pep/**", ".github/workflows/build-touch.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -81,6 +81,22 @@ jobs:
       - name: Compilar (Debug|ARM64)
         shell: pwsh
         run: msbuild drivers/HimaxSpiTouch/HimaxSpiTouch.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
+
+      - name: Compilar T500Pep (Debug|ARM64)
+        if: always()
+        shell: pwsh
+        run: msbuild drivers/T500Pep/T500Pep.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
+
+      - name: Subir T500Pep
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T500Pep-ARM64
+          path: |
+            drivers/T500Pep/**/ARM64/Debug/**/*.sys
+            drivers/T500Pep/**/ARM64/Debug/**/*.pdb
+            drivers/T500Pep/**/ARM64/Debug/**/*.cer
+          if-no-files-found: warn
 
       - name: Listar salida (diagnóstico)
         if: always()

@@ -1,0 +1,174 @@
+/*
+ * T500Pep — "Platform Extension Plug-in" (PEP) propio del Galaxy Tab A7 SM-T500 (SM6115).
+ *
+ * En Windows para ARM la gestión de energía del procesador (reposo de los núcleos y
+ * velocidad) la hace un PEP del fabricante.  Para este chip no existe, así que los núcleos
+ * nunca entran en reposo profundo y la velocidad la lleva el gobernador de HimaxSpiTouch.
+ *
+ * FASE 1 (esta): solo OBSERVA.  Se registra en el gestor de energía (PoFx) con los manejadores
+ * de dispositivos (DPM) y de procesadores (PPM) y apunta qué le pide Windows, sin aceptar nada:
+ * devuelve FALSE ("no lo gestiono") a todo, así que Windows sigue como sin PEP.
+ * El resultado va a C:\Windows\T500Pep.log (se escribe cuando el disco ya está disponible).
+ *
+ * Instalación: servicio de arranque (Start=0, Type=1) en el grupo "Core Platform Extensions",
+ * sin dispositivo: el registro con PoFx se hace en DriverEntry, como la muestra de Microsoft.
+ * Para desactivarlo desde la torre: Services\T500Pep\Start = 4 (o Parameters\Enable = 0).
+ */
+#include <ntddk.h>
+#include <pep_x.h>
+#include <ntstrsafe.h>
+
+DRIVER_INITIALIZE DriverEntry;
+static KSTART_ROUTINE LogThread;
+
+#define MAXN    0x100
+#define MAXDEV  96
+#define IDLEN   120
+
+static volatile LONG g_DpmCount[MAXN];
+static volatile LONG g_PpmCount[MAXN];
+static volatile LONG g_AcpiCount[MAXN];
+static volatile LONG g_DpmOther, g_PpmOther;
+static volatile LONG g_DevN;
+static WCHAR g_DevId[MAXDEV][IDLEN];
+static ULONG g_DevVer[MAXDEV];
+static PEP_KERNEL_INFORMATION g_Kernel;
+static NTSTATUS g_RegStatus = STATUS_PENDING;
+static LARGE_INTEGER g_T0;
+
+static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
+{
+    if (!Id || !Id->Buffer) return;
+    LONG i = InterlockedIncrement(&g_DevN) - 1;
+    if (i >= MAXDEV) return;
+    ULONG n = Id->Length / sizeof(WCHAR);
+    if (n >= IDLEN) n = IDLEN - 1;
+    RtlCopyMemory(g_DevId[i], Id->Buffer, n * sizeof(WCHAR));
+    g_DevId[i][n] = 0;
+    g_DevVer[i] = Ver;
+}
+
+/* Dispositivos: Windows ofrece cada dispositivo (procesadores incluidos) al PEP con
+ * PEP_DPM_REGISTER_DEVICE.  Se apunta el identificador y no se acepta ninguno. */
+static BOOLEAN PepDpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    if (Notification < MAXN) InterlockedIncrement(&g_DpmCount[Notification]); else InterlockedIncrement(&g_DpmOther);
+    if (Notification == PEP_DPM_REGISTER_DEVICE && Data && KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        PPEP_REGISTER_DEVICE_V2 r = (PPEP_REGISTER_DEVICE_V2)Data;
+        SaveDeviceId(r->DeviceId, 2);
+    }
+    return FALSE;   /* no gestionado: Windows sigue como sin PEP */
+}
+
+/* Procesadores: solo llegan si se acepta el procesador como dispositivo; en esta fase se cuentan. */
+static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
+{
+    UNREFERENCED_PARAMETER(Handle); UNREFERENCED_PARAMETER(Data);
+    if (Notification < MAXN) InterlockedIncrement(&g_PpmCount[Notification]); else InterlockedIncrement(&g_PpmOther);
+    return FALSE;
+}
+
+static BOOLEAN PepAcpiNotify(ULONG Notification, PVOID Data)
+{
+    UNREFERENCED_PARAMETER(Data);
+    if (Notification < MAXN) InterlockedIncrement(&g_AcpiCount[Notification]);
+    return FALSE;
+}
+
+/* ---------- log ---------- */
+static HANDLE OpenLog(VOID)
+{
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\SystemRoot\\T500Pep.log");
+    OBJECT_ATTRIBUTES oa; IO_STATUS_BLOCK io; HANDLE h = NULL;
+    InitializeObjectAttributes(&oa, &name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    NTSTATUS s = ZwCreateFile(&h, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
+                              FILE_SHARE_READ, FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    return NT_SUCCESS(s) ? h : NULL;
+}
+
+static VOID W(HANDLE h, PCSTR Fmt, ...)
+{
+    char buf[512]; va_list ap; IO_STATUS_BLOCK io; size_t len = 0;
+    va_start(ap, Fmt);
+    if (NT_SUCCESS(RtlStringCbVPrintfA(buf, sizeof(buf) - 2, Fmt, ap)) &&
+        NT_SUCCESS(RtlStringCbLengthA(buf, sizeof(buf), &len))) {
+        buf[len++] = '\r'; buf[len++] = '\n';
+        (VOID)ZwWriteFile(h, NULL, NULL, NULL, &io, buf, (ULONG)len, NULL, NULL);
+    }
+    va_end(ap);
+}
+
+static VOID Dump(HANDLE h, ULONG Pass)
+{
+    LARGE_INTEGER now; KeQuerySystemTime(&now);
+    W(h, "=== T500Pep fase 1 (solo observa) — volcado %u, %I64d s desde el arranque del driver ===",
+      Pass, (now.QuadPart - g_T0.QuadPart) / 10000000);
+    W(h, "PoFxRegisterPlugin = %08X", g_RegStatus);
+    for (ULONG i = 0; i < MAXN; i++) if (g_DpmCount[i])  W(h, "DPM  notificacion %3u (0x%02X): %d veces", i, i, g_DpmCount[i]);
+    for (ULONG i = 0; i < MAXN; i++) if (g_PpmCount[i])  W(h, "PPM  notificacion %3u (0x%02X): %d veces", i, i, g_PpmCount[i]);
+    for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
+    if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
+    LONG n = g_DevN; if (n > MAXDEV) n = MAXDEV;
+    W(h, "Dispositivos ofrecidos al PEP (PEP_DPM_REGISTER_DEVICE): %d", g_DevN);
+    for (LONG i = 0; i < n; i++) W(h, "  %2d: %ws", i, g_DevId[i]);
+    W(h, "DPM_REGISTER_DEVICE=%u PPM_QUERY_CAPABILITIES=%u PPM_QUERY_IDLE_STATES_V2=%u PPM_IDLE_EXECUTE=%u PPM_PERF_SET=%u",
+      PEP_DPM_REGISTER_DEVICE, PEP_NOTIFY_PPM_QUERY_CAPABILITIES, PEP_NOTIFY_PPM_QUERY_IDLE_STATES_V2,
+      PEP_NOTIFY_PPM_IDLE_EXECUTE, PEP_NOTIFY_PPM_PERF_SET);
+}
+
+static VOID LogThread(PVOID Ctx)
+{
+    UNREFERENCED_PARAMETER(Ctx);
+    LARGE_INTEGER d;
+    /* Esperar a que el disco esté disponible (el driver arranca antes que el sistema de archivos). */
+    for (ULONG pass = 0; pass < 40; ) {
+        d.QuadPart = -(LONGLONG)(pass == 0 ? 5 : 30) * 10000000;
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+        HANDLE h = OpenLog();
+        if (!h) continue;          /* todavía no: reintentar */
+        Dump(h, pass++);
+        ZwClose(h);
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static ULONG ReadEnable(PUNICODE_STRING RegPath)
+{
+    ULONG en = 1;
+    WCHAR path[260];
+    if (!NT_SUCCESS(RtlStringCbPrintfW(path, sizeof(path), L"%wZ\\Parameters", RegPath))) return en;
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    RtlZeroMemory(q, sizeof(q));
+    ULONG def = 1;
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"Enable"; q[0].EntryContext = &en;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    q[0].DefaultData = &def; q[0].DefaultLength = sizeof(ULONG);
+    (VOID)RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, path, q, NULL, NULL);
+    return en;
+}
+
+NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+    UNREFERENCED_PARAMETER(DriverObject);
+    KeQuerySystemTime(&g_T0);
+    if (ReadEnable(RegistryPath) == 0) return STATUS_SUCCESS;   /* desactivado: no hace nada */
+
+    PEP_INFORMATION info;
+    RtlZeroMemory(&info, sizeof(info));
+    info.Version = PEP_INFORMATION_VERSION;
+    info.Size = sizeof(info);
+    info.AcceptDeviceNotification = PepDpmNotify;
+    info.AcceptProcessorNotification = PepPpmNotify;
+    info.AcceptAcpiNotification = PepAcpiNotify;
+    RtlZeroMemory(&g_Kernel, sizeof(g_Kernel));
+    g_Kernel.Version = PEP_KERNEL_INFORMATION_V3;
+    g_Kernel.Size = sizeof(g_Kernel);
+    g_RegStatus = PoFxRegisterPlugin(&info, &g_Kernel);
+
+    HANDLE t; OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, LogThread, NULL))) ZwClose(t);
+    return STATUS_SUCCESS;   /* el driver se queda cargado (sin DriverUnload) */
+}
