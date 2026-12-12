@@ -15,7 +15,8 @@
  * Para desactivarlo desde la torre: Services\T500Pep\Start = 4 (o Parameters\Enable = 0).
  */
 #include <ntddk.h>
-#include <pep_x.h>
+#include <ntpoapi.h>
+#include <pepfx.h>
 #include <ntstrsafe.h>
 
 DRIVER_INITIALIZE DriverEntry;
@@ -50,9 +51,8 @@ static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
 
 /* Dispositivos: Windows ofrece cada dispositivo (procesadores incluidos) al PEP con
  * PEP_DPM_REGISTER_DEVICE.  Se apunta el identificador y no se acepta ninguno. */
-static BOOLEAN PepDpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
+static BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
 {
-    UNREFERENCED_PARAMETER(Handle);
     if (Notification < MAXN) InterlockedIncrement(&g_DpmCount[Notification]); else InterlockedIncrement(&g_DpmOther);
     if (Notification == PEP_DPM_REGISTER_DEVICE && Data && KeGetCurrentIrql() == PASSIVE_LEVEL) {
         PPEP_REGISTER_DEVICE_V2 r = (PPEP_REGISTER_DEVICE_V2)Data;
