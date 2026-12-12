@@ -35,7 +35,9 @@ RESUELTO
      lo desactiva por defecto (-Desactivar dam si hiciera falta).
 [OK] Apagado: el boton de apagar se quedaba en pantalla negra.  Era el inicio rapido (hibernacion).
      Solucion: powercfg /h off.  (shutdown /s ya funcionaba.)
-[OK] Linea verde de keepalive: es el bit 16 de Modo.  17-patch-partmgr.cmd -Keepalive 7 (23 - 16).
+[OK] Linea verde de keepalive: es el bit 16 de Modo.  Puesto Modo 7 (23 - 16) con
+     17-patch-partmgr.cmd -Keepalive 7.
+[OK] Pantalla en horizontal: se puede girar a mano desde Configuracion > Pantalla > Orientacion.
 
 --- Tactil ---
 [OK] Himax HX83102E por SPI: driver HimaxSpiTouch (KMDF + VHF).  En 22631 instalado offline con
@@ -69,9 +71,9 @@ PENDIENTE (orden propuesto)
         en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
 [--] 3. keepalive.sys: comprobar si sigue haciendo falta con el mapa nuevo (sc config keepalive
         start= disabled y reprobar).  El bit 2 (hilo que no duerme) gasta bateria.
-[--] 4. Pantalla en horizontal: BasicDisplay solo 0/180.  Hace falta un driver de pantalla propio
-        (KMDOD) que gire por software.  El acelerometro (BMI26x, rama feat/acelerometro-bmi26x)
-        esta escrito pero sin probar; ojo: puede ir en el mismo SE2 que el CW2017.
+[--] 4. Giro AUTOMATICO de la pantalla: el giro manual ya funciona; falta el acelerometro (BMI26x,
+        rama feat/acelerometro-bmi26x, escrito pero sin probar).  Ojo: puede ir en el mismo SE2 que
+        el CW2017 (que en modo FIFO se cuelga): habria que leerlo tambien por I2C por software.
 [--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
 [--] 6. Reloj de la tablet mal (fecha 2022-05-07): sin RTC utilizable.  Molesta para leer logs.
 [--] 7. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
