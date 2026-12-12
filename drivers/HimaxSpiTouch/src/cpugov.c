@@ -183,11 +183,11 @@ static VOID GovThread(PVOID Ctx)
         /* --- temperatura: cada ~1 s --- */
         if (g_Tsens && (++thermTick % (1000 / ms + 1)) == 0) {
             LONG tmax = -1000, tcpu = -1000;
-            for (ULONG n = 0; n < NSENS; n++) {
+            for (ULONG sn = 0; sn < NSENS; sn++) {
                 LONG t;
-                if (!ReadTemp(n, &t)) continue;
+                if (!ReadTemp(sn, &t)) continue;
                 if (t > tmax) tmax = t;
-                if (n >= 6 && n <= 12 && t > tcpu) tcpu = t;
+                if (sn >= 6 && sn <= 12 && t > tcpu) tcpu = t;
             }
             if ((ULONG)(tmax > 0 ? tmax : 0) > maxSeen) maxSeen = (ULONG)tmax;
             static ULONG hotTick = 0;
