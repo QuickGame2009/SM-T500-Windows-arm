@@ -1,0 +1,117 @@
+ESTADO DEL PORT DE WINDOWS 11 ARM64 AL SAMSUNG GALAXY TAB A7 SM-T500 (gta4lwifi, SM6115)
+Actualizado: 2026-12-12
+
+Leyenda: [OK] resuelto · [--] pendiente · [??] sin verificar / a reprobar · [X] descartado
+
+=========================================================================
+RESUMEN
+=========================================================================
+Windows 11 Pro 22631.7714 ARM64 (instalacion limpia del 2026-12-10) arranca hasta el escritorio con
+menu Inicio y Configuracion.  Funcionan: tactil, USB (teclado, raton, hub) con deteccion en caliente,
+carga de la bateria, icono de bateria con % (aproximado), apagado completo.
+
+=========================================================================
+RESUELTO
+=========================================================================
+--- Arranque e instalacion ---
+[OK] UEFI Mu-Silicium gta4lwifi con el mapa de memoria corregido (zonas reservadas del DTB: PIL
+     ADSP/IPA/GPU, QSEE/TZApps, XBL AOP/sec_apps, ss_plog/ramoops; DXE Heap en 0x63900000).  Era la
+     causa de las congelaciones aleatorias.  Variante con xHCI + URS0 activos para el USB.
+[OK] Particiones esp (FAT32) + win (NTFS) en lugar de userdata.
+[OK] 0x7B INACCESSIBLE_BOOT_DEVICE: partmgr.sys parcheado (GPT con GUIDs repetidos -> disco OFFLINE).
+[OK] Espera infinita en mountmgr: volmgr.sys parcheado (tipo userdata 1b81e7e6-... reconocido).
+     17-patch-partmgr elige el parche por la huella del original: 22621 y 22631.7714
+     (partmgr-parcheado-22631.sys: offset 0x19308; volmgr-parcheado-22631.sys: GUID en 0x4DB0).
+[OK] Menu Inicio / Configuracion / BrokerInfrastructure (error 1344): la fase SPECIALIZE nunca
+     terminaba.  Causa: la tarea Sysprep_Online_Specialize_Bcd (spbcd.dll) falla con 0xC0000452
+     porque Windows no reconoce la ESP (particion 76 'cache') como particion de sistema.
+     Solucion en la reinstalacion 22631: quitar las 3 entradas Sysprep_Online_Specialize_Bcd de
+     Sysprep\ActionFiles\Specialize.xml antes del primer arranque; al final, setup.exe falla en
+     ModifyBootEntries (mismo motivo) -> ChildCompletion\setup.exe = 3 offline (ya con specialize
+     terminado).  Procedimiento completo: claude/reinstalacion-22631-specialize.md.
+[OK] Nombre del equipo e inicio de sesion automatico: unattend.xml con ComputerName TABLET-T500 en
+     specialize y <Domain>TABLET-T500</Domain> en AutoLogon (ya no hace falta -ArreglarLogon).
+[OK] dam activo (Start=1): ya no da 0xCE con el mapa de memoria corregido.  17-patch-partmgr ya no
+     lo desactiva por defecto (-Desactivar dam si hiciera falta).
+[OK] Apagado: el boton de apagar se quedaba en pantalla negra.  Era el inicio rapido (hibernacion).
+     Solucion: powercfg /h off.  (shutdown /s ya funcionaba.)
+[OK] Linea verde de keepalive: es el bit 16 de Modo.  17-patch-partmgr.cmd -Keepalive 7 (23 - 16).
+
+--- Tactil ---
+[OK] Himax HX83102E por SPI: driver HimaxSpiTouch (KMDF + VHF).  En 22631 instalado offline con
+     dism /add-driver /forceunsigned; firmware en System32\drivers\Himax_firmware_lide_hsd.bin.
+     Stage=6, ResetGpio=0 (reset por software).  Documentado en claude/avance-tactil-funcionando.md.
+
+--- USB, carga y bateria (rama feat/pmic-usb-bateria, dentro de HimaxSpiTouch.sys) ---
+[OK] USB host: USBXHCI, UrsSynopsys, UrsCx01000, USBHUB3 con Start=3 (funcionan con la UEFI xhci).
+[OK] Deteccion en caliente de teclado/raton/hub: el USB solo veia los dispositivos al "buscar cambios
+     de hardware".  El driver lee el bit "conectado" de los puertos del xHCI (PORTSC, 0x04E00000) y
+     avisa por el evento Global\HimaxUsbRescan; la tarea programada UsbRescan (SYSTEM, al arrancar)
+     ejecuta C:\usb-rescan.ps1 -> pnputil /scan-devices.
+     La tarea se crea con windows\instalar-rescan.cmd (Register-ScheduledTask con
+     AllowStartIfOnBatteries: con schtasks no arrancaba porque Windows ya ve una bateria).
+[OK] Carga en Windows: la UEFI deja el OTG (5 V de salida) siempre encendido y el Type-C en solo
+     SINK, asi que nunca cargaba.  El driver lee el PMI632 por SPMI; al detectar un cargador (VBUS
+     externo con el OTG encendido) apaga el OTG (registro 0x1140) y carga a ~1,85 A; al quitarlo lo
+     vuelve a encender para el teclado.  Es la unica escritura al PMIC.
+[OK] Bateria en Windows: clase de bateria (battc.sys) enganchada al dispositivo del tactil.  Icono,
+     %, enchufado/cargando, temperatura (si hay CW2017).
+     Documentado en claude/pmic-usb-c-carga.md.
+
+=========================================================================
+PENDIENTE (orden propuesto)
+=========================================================================
+[??] 1. % REAL DE LA BATERIA: el medidor CW2017 (I2C 0x63, bus SE2 = GPIO6 SDA / GPIO7 SCL) no
+        contestaba: en modo FIFO el SE2 se cuelga (en Android usa DMA GPI).  Nueva version con I2C
+        por software en los pines (run 48999825054, 98816 bytes): SIN PROBAR.  Mientras tanto el %
+        sale de un contador de carga anclado por la tension al arrancar (puede desviarse).
+[--] 2. CPU: nucleos 4-7 (gold, Kryo 260 A75) con problema 10 / 0xC0000225.  Workaround: numproc 4
+        en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
+[--] 3. keepalive.sys: comprobar si sigue haciendo falta con el mapa nuevo (sc config keepalive
+        start= disabled y reprobar).  El bit 2 (hilo que no duerme) gasta bateria.
+[--] 4. Pantalla en horizontal: BasicDisplay solo 0/180.  Hace falta un driver de pantalla propio
+        (KMDOD) que gire por software.  El acelerometro (BMI26x, rama feat/acelerometro-bmi26x)
+        esta escrito pero sin probar; ojo: puede ir en el mismo SE2 que el CW2017.
+[--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
+[--] 6. Reloj de la tablet mal (fecha 2022-05-07): sin RTC utilizable.  Molesta para leer logs.
+[--] 7. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
+[--] 8. Fusionar las ramas probadas (fix/himax-vhf-lowerfilter, feat/pmic-usb-bateria) en main.
+[--] 9. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c).
+[--] 10. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
+[--] 11. Utilman.exe: restaurar el original si se volvio a cambiar en esta instalacion.
+[??] netprofm y Schedule tardaban en arrancar en la OOBE (instalacion vieja).  Sin reprobar.
+[??] WinRE no configurado (recoveryenabled no).  No critico.
+
+=========================================================================
+DESCARTADO
+=========================================================================
+[X] Watchdog APSS como causa de las congelaciones (W000 7FFFF/FFFFF, apagado).
+[X] CNTFRQ / parche de frecuencia del timer (solo Exynos).
+[X] bootmgfw.efi, BCD, GPT como causa del primer cuelgue (era el mapa de memoria).
+[X] Reset del tactil por GPIO 71 y GPIO 74 (escribir el CTL de 31/74 reinicia el SoC).
+[X] dam.sys como causa de BrokerInfrastructure (era specialize sin terminar).
+[X] Detectar el teclado por el PMIC: con el OTG siempre encendido el Type-C no ve nada; se usa PORTSC.
+[X] CW2017 en el SE1 (0x04A84000): NACK en 0x63; ahi solo estaba el pm8008 (no montado).
+
+=========================================================================
+CPU (SM6115)
+=========================================================================
+4x Kryo 260 Silver (Cortex-A53, cpu0-3) hasta 1,8 GHz + 4x Kryo 260 Gold (Cortex-A75, cpu4-7) hasta
+2,0 GHz.  Sin PEP de Qualcomm, Windows no gestiona la frecuencia: los nucleos van a lo que deje la
+UEFI.  Medir antes de tocar nada.
+
+=========================================================================
+OPERATIVA
+=========================================================================
+- Modo disco: TWRP + 3-massstorage.cmd.  OJO: la letra cambia (J:, K:...); comprobar con Get-Volume.
+- Registro offline: reg load HKLM\T <letra>:\Windows\System32\config\SYSTEM ... reg unload HKLM\T.
+  En PowerShell usar sc.exe (sc es Set-Content).
+- Driver tactil/PMIC: sobrescribir el .sys en
+  <letra>:\Windows\System32\DriverStore\FileRepository\himaxspitouch.inf_arm64_*\ (desde PowerShell
+  con Get-ChildItem ... | % { Copy-Item ... }).  Artefactos: GitHub Actions del repo, rama del driver.
+- Logs: C:\Windows\HimaxSpiTouch.log (lineas PMIC/CW/BAT/USB), C:\Windows\usb-rescan.log.
+- Parametros del driver (Services\HimaxSpiTouch\Parameters): Stage, ResetGpio, PmicDiag, PmicAuto,
+  PmicBattery, PmicRescan, PmicXhci, PmicMs, CwBus (9 = sin CW2017).  Guardas que se ponen solas
+  si algo reinicia: PmicGuard, XhciGuard, CwGuard.
+- Reinstalar: claude/reinstalacion-22631-specialize.md.  ISO 22631.7714 Pro de uupdump.
+- Respaldo privado (kit, logs, backup de particiones): repo QuickGame2009/SM-T500-respaldo.
