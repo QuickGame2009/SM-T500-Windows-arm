@@ -65,7 +65,7 @@ PENDIENTE (orden propuesto)
 =========================================================================
 [??] 1. % REAL DE LA BATERIA: el medidor CW2017 (I2C 0x63, bus SE2 = GPIO6 SDA / GPIO7 SCL) no
         contestaba: en modo FIFO el SE2 se cuelga (en Android usa DMA GPI).  Nueva version con I2C
-        por software en los pines (run 48999825054, 98816 bytes): SIN PROBAR.  Mientras tanto el %
+        por software en los pines (run 49001183105, 99840 bytes): SIN PROBAR.  Mientras tanto el %
         sale de un contador de carga anclado por la tension al arrancar (puede desviarse).
 [--] 2. CPU: nucleos 4-7 (gold, Kryo 260 A75) con problema 10 / 0xC0000225.  Workaround: numproc 4
         en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
@@ -76,7 +76,10 @@ PENDIENTE (orden propuesto)
         el CW2017 (que en modo FIFO se cuelga): habria que leerlo tambien por I2C por software.
 [--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
 [--] 6. Reloj de la tablet mal (fecha 2022-05-07): sin RTC utilizable.  Molesta para leer logs.
-[--] 7. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
+[??] 7. Tactil: al arrastrar con el rendimiento al maximo deja de detectar el dedo.  Version con el
+        hilo del tactil en prioridad de tiempo real y retencion de 2 lecturas antes de soltar un
+        dedo (run 49001183105, 99840 bytes; incluye tambien el CW2017 por I2C por software): SIN PROBAR.
+[--] 7b. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
 [--] 8. Fusionar las ramas probadas (fix/himax-vhf-lowerfilter, feat/pmic-usb-bateria) en main.
 [--] 9. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c).
 [--] 10. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
