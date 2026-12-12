@@ -520,11 +520,11 @@ static VOID PmicThread(PVOID Context)
         UCHAR g[4] = { 0 }, po[2] = { 0 };
         (VOID)SpmiRead(p, PM0(0xC440), g, 4);   /* GPIO5: MODE_CTL, DIG_VIN, DIG_PULL, DIG_IN */
         (VOID)SpmiRead(p, PM0(0x0810), po, 1);
-        BOOLEAN ok = FALSE;
-        btnPrev = ReadButtons(p, &ok);
+        BOOLEAN bok = FALSE;
+        btnPrev = ReadButtons(p, &bok);
         HxLog("BTN: GPIO5 MODE=%02X VIN=%02X PULL=%02X | PON RT=%02X | pulsados=%X (lectura %s)",
-              g[0], g[1], g[2], po[0], btnPrev, ok ? "OK" : "FALLIDA");
-        if (!ok || !NT_SUCCESS(BtnHidCreate(c))) btnOn = FALSE;
+              g[0], g[1], g[2], po[0], btnPrev, bok ? "OK" : "FALLIDA");
+        if (!bok || !NT_SUCCESS(BtnHidCreate(c))) btnOn = FALSE;
         if (btnPrev & 1) HxLog("BTN: Volumen+ sale pulsado sin tocarlo: GPIO5 no configurado; se ignora");
     }
     UCHAR btnMask = (btnPrev & 1) ? 6 : 7;   /* si Vol+ da siempre pulsado, no se usa */
@@ -576,9 +576,9 @@ static VOID PmicThread(PVOID Context)
     for (;;) {
         BOOLEAN changed = FALSE;
         if (btnOn) {
-            BOOLEAN ok = FALSE;
-            UCHAR b = ReadButtons(p, &ok) & btnMask;
-            if (ok && b != btnPrev) {
+            BOOLEAN bok = FALSE;
+            UCHAR b = ReadButtons(p, &bok) & btnMask;
+            if (bok && b != btnPrev) {
                 HxLog("BTN: %s%s%s", (b & 1) ? "Vol+ " : "", (b & 2) ? "Vol- " : "", (b & 4) ? "Encendido" : (b ? "" : "soltados"));
                 BtnHidSubmit(c, b, btnPrev);
                 btnPrev = b;
