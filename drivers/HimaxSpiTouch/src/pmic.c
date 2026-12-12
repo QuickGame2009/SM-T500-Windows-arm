@@ -253,8 +253,21 @@ enum { ST_OTG = 0, ST_CHARGER = 1 };
  * Parámetros CpuPerf0 / CpuPerf1 (DWORD): índice a pedir al arrancar.  Sin valor = no se toca. */
 static PUCHAR g_Cpuf[2];
 
+static BOOLEAN g_CpufOff;
+
 static VOID CpuFreqReport(BOOLEAN Full)
 {
+    if (g_CpufOff) return;
+    if (Full) {
+        /* Guarda: si leer el bloque reinicia la tablet, en el siguiente arranque no se vuelve a tocar. */
+        if (ParamGet(L"CpuGuard", 0) || ParamGet(L"CpuReport", 1) == 0) {
+            HxLog("CPU: informe desactivado (CpuGuard puesto o CpuReport=0)");
+            if (ParamGet(L"CpuGuard", 0)) { ParamSet(L"CpuReport", 0, FALSE); ParamSet(L"CpuGuard", 0, TRUE); }
+            g_CpufOff = TRUE;
+            return;
+        }
+        ParamSet(L"CpuGuard", 1, FALSE);
+    }
     static const ULONGLONG phys[2] = { 0x0F521000ULL, 0x0F523000ULL };
     static const char *name[2] = { "Silver 0-3", "Gold 4-7" };
     for (ULONG d = 0; d < 2; d++) {
@@ -288,6 +301,7 @@ static VOID CpuFreqReport(BOOLEAN Full)
         HxLog("CPU: dominio %u (%s): PERF_STATE=%u, contador %u ciclos en 200 ms = %u MHz",
               d, name[d], Rd32(b, 0x920), c1 - c0, (c1 - c0) / 200000);
     }
+    if (Full) ParamSet(L"CpuGuard", 0, TRUE);
 }
 
 /* ---------- USB: bit "conectado" de los puertos del xHCI ---------- */
