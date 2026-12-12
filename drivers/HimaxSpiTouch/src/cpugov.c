@@ -26,6 +26,31 @@ typedef struct _SPPI {
 NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG Class, PVOID Info, ULONG Len, PULONG Ret);
 #define SystemProcessorPerformanceInformation 8
 
+/* Temperaturas: TSENS (qcom,tsens24xx), TM en 0x04411000; estado del sensor n en TM + 0xA0 + 4n:
+ * bits 11:0 temperatura en décimas de °C (con signo), bit 21 válido.  Sensores del DT de la tablet:
+ * 0 mapss, 1 cdsp, 2 wlan, 3 cámara, 4 vídeo, 5 mdm1, 6-9 Gold (cpu-1-0..3), 10-12 Silver (cpuss-0..2),
+ * 13 mdm0, 14 pantalla, 15 GPU.
+ * Limitación térmica (además de la del propio hardware, LMh): con la CPU >= CpuHotC (85 °C) el tope
+ * de los dos grupos baja un escalón cada 2 s; por debajo de CpuHotC - 10 vuelve a subir. */
+#define TSENS_TM_PHYS 0x04411000ULL
+#define NSENS 16
+static PUCHAR g_Tsens;
+
+static BOOLEAN ReadTemp(ULONG n, LONG *Dc)
+{
+    if (!g_Tsens) return FALSE;
+    for (ULONG t = 0; t < 3; t++) {
+        ULONG v = READ_REGISTER_ULONG((volatile ULONG *)(g_Tsens + 0xA0 + 4 * n));
+        if (v & (1u << 21)) {
+            LONG x = (LONG)(v & 0xFFF);
+            if (x & 0x800) x |= ~0xFFF;
+            *Dc = x;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 #define MAXCPU 8
 #define NIDX   12
 
@@ -65,6 +90,7 @@ typedef struct {
     ULONG  Cur;
     ULONG  Fixed;      /* 0xFFFFFFFF = gobernador */
     ULONG  Low;        /* muestras seguidas pidiendo menos */
+    ULONG  Cap;        /* tope térmico (índice máximo permitido) */
 } DOM;
 
 static VOID SetIdx(DOM *d, ULONG i)
@@ -110,6 +136,20 @@ static VOID GovThread(PVOID Ctx)
               dom[d].Fixed != 0xFFFFFFFF ? "fijo (CpuPerf)" : "gobernador");
     }
 
+    for (ULONG d = 0; d < 2; d++) dom[d].Cap = dom[d].N ? dom[d].N - 1 : 0;
+    {
+        PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)TSENS_TM_PHYS;
+        g_Tsens = (PUCHAR)MmMapIoSpaceEx(pa, 0x200, PAGE_READWRITE | PAGE_NOCACHE);
+        LONG t6 = 0, t10 = 0, t15 = 0;
+        BOOLEAN ok = ReadTemp(6, &t6) && ReadTemp(10, &t10);
+        (VOID)ReadTemp(15, &t15);
+        HxLog("GOV: TSENS %s: Gold %ld.%ld C, Silver %ld.%ld C, GPU %ld.%ld C", ok ? "OK" : "sin datos",
+              t6 / 10, t6 % 10, t10 / 10, t10 % 10, t15 / 10, t15 % 10);
+        if (!ok && g_Tsens) { MmUnmapIoSpace(g_Tsens, 0x200); g_Tsens = NULL; }
+    }
+    LONG hot = (LONG)GovParam(L"CpuHotC", 85) * 10;
+    ULONG thermTick = 0, maxSeen = 0;
+
     ULONG ms = GovParam(L"CpuGovMs", 50);
     if (ms < 10) ms = 10;
     ULONG ncpu = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
@@ -140,6 +180,35 @@ static VOID GovThread(PVOID Ctx)
             if (l > load[d]) load[d] = l;
             prev[i] = cur[i];
         }
+        /* --- temperatura: cada ~1 s --- */
+        if (g_Tsens && (++thermTick % (1000 / ms + 1)) == 0) {
+            LONG tmax = -1000, tcpu = -1000;
+            for (ULONG n = 0; n < NSENS; n++) {
+                LONG t;
+                if (!ReadTemp(n, &t)) continue;
+                if (t > tmax) tmax = t;
+                if (n >= 6 && n <= 12 && t > tcpu) tcpu = t;
+            }
+            if ((ULONG)(tmax > 0 ? tmax : 0) > maxSeen) maxSeen = (ULONG)tmax;
+            static ULONG hotTick = 0;
+            if (tcpu >= hot) {
+                if ((++hotTick % 2) == 0)
+                    for (ULONG d = 0; d < 2; d++) if (dom[d].Cap > 3) {
+                        dom[d].Cap--;
+                        HxLog("GOV: CPU a %ld.%ld C: tope del dominio %u -> %u MHz", tcpu / 10, tcpu % 10, d, dom[d].Mhz[dom[d].Cap]);
+                    }
+            } else if (tcpu < hot - 100) {
+                hotTick = 0;
+                for (ULONG d = 0; d < 2; d++) if (dom[d].N && dom[d].Cap < dom[d].N - 1) dom[d].Cap++;
+            }
+            for (ULONG d = 0; d < 2; d++) if (dom[d].Fixed == 0xFFFFFFFF && dom[d].Cur > dom[d].Cap && dom[d].Cur < dom[d].N) SetIdx(&dom[d], dom[d].Cap);
+            /* Para consultarlo desde Windows: reg query ...\HimaxSpiTouch\Parameters /v TempCpu */
+            if ((thermTick % (10 * (1000 / ms + 1))) == 0) {
+                GovSet(L"TempCpu", (ULONG)tcpu, FALSE);
+                GovSet(L"TempMax", (ULONG)tmax, FALSE);
+            }
+        }
+
         for (ULONG d = 0; d < 2; d++) {
             DOM *x = &dom[d];
             if (x->Fixed != 0xFFFFFFFF || !x->N) continue;
@@ -149,6 +218,7 @@ static VOID GovThread(PVOID Ctx)
             ULONG want = x->N - 1;
             for (ULONG i = 0; i < x->N; i++) if (x->Mhz[i] >= target) { want = i; break; }
             if (load[d] >= 90) want = x->N - 1;                       /* saturado: al máximo */
+            if (want > x->Cap) want = x->Cap;                          /* tope térmico */
             if (want > x->Cur || x->Cur >= x->N) { SetIdx(x, want); x->Low = 0; changes[d]++; }
             else if (want < x->Cur) { if (++x->Low >= 3) { SetIdx(x, want); x->Low = 0; changes[d]++; } }
             else x->Low = 0;
@@ -161,10 +231,18 @@ static VOID GovThread(PVOID Ctx)
                   upSum[0] / t, (upSum[0] * 10 / t) % 10, dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], changes[0],
                   upSum[1] / t, (upSum[1] * 10 / t) % 10, dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0], changes[1]);
             upSum[0] = upSum[1] = changes[0] = changes[1] = 0;
+            if (g_Tsens) {
+                LONG a = 0, b = 0, g = 0, sk = 0;
+                (VOID)ReadTemp(6, &a); (VOID)ReadTemp(10, &b); (VOID)ReadTemp(15, &g); (VOID)ReadTemp(14, &sk);
+                HxLog("GOV: temperaturas: Gold %ld.%ld C, Silver %ld.%ld C, GPU %ld.%ld C, pantalla %ld.%ld C (máx. del minuto %lu.%lu C)",
+                      a / 10, a % 10, b / 10, b % 10, g / 10, g % 10, sk / 10, sk % 10, maxSeen / 10, maxSeen % 10);
+                maxSeen = 0;
+            }
         }
     }
 out:
     for (ULONG d = 0; d < 2; d++) if (dom[d].Base) MmUnmapIoSpace(dom[d].Base, 0x1000);
+    if (g_Tsens) { MmUnmapIoSpace(g_Tsens, 0x200); g_Tsens = NULL; }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
