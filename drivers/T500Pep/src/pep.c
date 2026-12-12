@@ -50,16 +50,30 @@ static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
     g_DevVer[i] = Ver;
 }
 
-/* Dispositivos: Windows ofrece cada dispositivo (procesadores incluidos) al PEP con
- * PEP_DPM_REGISTER_DEVICE.  Se apunta el identificador y no se acepta ninguno. */
+/* Dispositivos: Windows pregunta por cada dispositivo con PEP_DPM_PREPARE_DEVICE (1).
+ * Esa notificación es OBLIGATORIA: hay que devolver TRUE ("la he procesado") y decir que no
+ * se acepta con DeviceAccepted = FALSE.  Devolver FALSE provoca INTERNAL_POWER_ERROR 0x605
+ * (parámetro 2 = id de la notificación).  Lo mismo con ABANDON (2) y REGISTER (3). */
 static BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
 {
     if (Notification < MAXN) InterlockedIncrement(&g_DpmCount[Notification]); else InterlockedIncrement(&g_DpmOther);
-    if (Notification == PEP_DPM_REGISTER_DEVICE && Data && KeGetCurrentIrql() == PASSIVE_LEVEL) {
-        PPEP_REGISTER_DEVICE_V2 r = (PPEP_REGISTER_DEVICE_V2)Data;
-        SaveDeviceId(r->DeviceId, 2);
+    if (!Data) return FALSE;
+    switch (Notification) {
+    case PEP_DPM_PREPARE_DEVICE: {
+        PPEP_PREPARE_DEVICE r = (PPEP_PREPARE_DEVICE)Data;
+        if (KeGetCurrentIrql() <= DISPATCH_LEVEL) SaveDeviceId(r->DeviceId, 1);
+        r->DeviceAccepted = FALSE;
+        return TRUE;
     }
-    return FALSE;   /* no gestionado: Windows sigue como sin PEP */
+    case PEP_DPM_ABANDON_DEVICE:
+        ((PPEP_ABANDON_DEVICE)Data)->DeviceAccepted = FALSE;
+        return TRUE;
+    case PEP_DPM_REGISTER_DEVICE:
+        ((PPEP_REGISTER_DEVICE_V2)Data)->DeviceAccepted = PepDeviceNotAccepted;
+        return TRUE;
+    default:
+        return FALSE;   /* el resto solo llega para dispositivos aceptados */
+    }
 }
 
 /* Procesadores: solo llegan si se acepta el procesador como dispositivo; en esta fase se cuentan. */
@@ -72,8 +86,10 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
 
 static BOOLEAN PepAcpiNotify(ULONG Notification, PVOID Data)
 {
-    UNREFERENCED_PARAMETER(Data);
     if (Notification < MAXN) InterlockedIncrement(&g_AcpiCount[Notification]);
+    if (!Data) return FALSE;
+    if (Notification == PEP_NOTIFY_ACPI_PREPARE_DEVICE) { ((PPEP_ACPI_PREPARE_DEVICE)Data)->DeviceAccepted = FALSE; return TRUE; }
+    if (Notification == PEP_NOTIFY_ACPI_ABANDON_DEVICE) { ((PPEP_ACPI_ABANDON_DEVICE)Data)->DeviceAccepted = FALSE; return TRUE; }
     return FALSE;
 }
 
@@ -111,7 +127,7 @@ static VOID Dump(HANDLE h, ULONG Pass)
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
     LONG n = g_DevN; if (n > MAXDEV) n = MAXDEV;
-    W(h, "Dispositivos ofrecidos al PEP (PEP_DPM_REGISTER_DEVICE): %d", g_DevN);
+    W(h, "Dispositivos ofrecidos al PEP (PEP_DPM_PREPARE_DEVICE): %d", g_DevN);
     for (LONG i = 0; i < n; i++) W(h, "  %2d: %ws", i, g_DevId[i]);
     W(h, "DPM_REGISTER_DEVICE=%u PPM_QUERY_CAPABILITIES=%u PPM_QUERY_IDLE_STATES_V2=%u PPM_IDLE_EXECUTE=%u PPM_PERF_SET=%u",
       PEP_DPM_REGISTER_DEVICE, PEP_NOTIFY_PPM_QUERY_CAPABILITIES, PEP_NOTIFY_PPM_QUERY_IDLE_STATES_V2,
