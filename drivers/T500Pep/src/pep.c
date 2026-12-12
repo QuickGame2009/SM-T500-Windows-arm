@@ -10,8 +10,8 @@
  * devuelve FALSE ("no lo gestiono") a todo, así que Windows sigue como sin PEP.
  * El resultado va a C:\Windows\T500Pep.log (se escribe cuando el disco ya está disponible).
  *
- * Instalación: servicio de arranque (Start=0, Type=1) en el grupo "Core Platform Extensions",
- * sin dispositivo: el registro con PoFx se hace en DriverEntry, como la muestra de Microsoft.
+ * Instalación: servicio de arranque (Start=0, Type=1) en el grupo "Boot Bus Extender" (en "Core Platform Extensions"
+ * winload lo rechaza: 0xc0430007), sin dispositivo: el registro con PoFx se hace en DriverEntry, como la muestra de Microsoft.
  * Para desactivarlo desde la torre: Services\T500Pep\Start = 4 (o Parameters\Enable = 0).
  */
 #include <ntddk.h>
@@ -104,7 +104,7 @@ static VOID Dump(HANDLE h, ULONG Pass)
     LARGE_INTEGER now; KeQuerySystemTime(&now);
     W(h, "=== T500Pep fase 1 (solo observa) — volcado %u, %I64d s desde el arranque del driver ===",
       Pass, (now.QuadPart - g_T0.QuadPart) / 10000000);
-    W(h, "PoFxRegisterPlugin = %08X", g_RegStatus);
+    W(h, "PoFxRegisterPlugin = %08X  (Modo=%u)", g_RegStatus, g_Modo);
     for (ULONG i = 0; i < MAXN; i++) if (g_DpmCount[i])  W(h, "DPM  notificacion %3u (0x%02X): %d veces", i, i, g_DpmCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_PpmCount[i])  W(h, "PPM  notificacion %3u (0x%02X): %d veces", i, i, g_PpmCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
@@ -133,14 +133,22 @@ static VOID LogThread(PVOID Ctx)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* Parameters\Modo: bit0 = interfaz de dispositivos (DPM), bit1 = procesadores (PPM),
+ * bit2 = ACPI.  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
+ * Windows paraba con INTERNAL_POWER_ERROR (0xA0). */
+static ULONG g_Modo = 1;
 static ULONG ReadEnable(PUNICODE_STRING RegPath)
 {
     ULONG en = 1;
     WCHAR path[260];
     if (!NT_SUCCESS(RtlStringCbPrintfW(path, sizeof(path), L"%wZ\\Parameters", RegPath))) return en;
-    RTL_QUERY_REGISTRY_TABLE q[2];
+    RTL_QUERY_REGISTRY_TABLE q[3];
     RtlZeroMemory(q, sizeof(q));
     ULONG def = 1;
+    q[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[1].Name = L"Modo"; q[1].EntryContext = &g_Modo;
+    q[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    q[1].DefaultData = &def; q[1].DefaultLength = sizeof(ULONG);
     q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     q[0].Name = L"Enable"; q[0].EntryContext = &en;
     q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
@@ -159,9 +167,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     RtlZeroMemory(&info, sizeof(info));
     info.Version = PEP_INFORMATION_VERSION;
     info.Size = sizeof(info);
-    info.AcceptDeviceNotification = PepDpmNotify;
-    info.AcceptProcessorNotification = PepPpmNotify;
-    info.AcceptAcpiNotification = PepAcpiNotify;
+    if (g_Modo & 1) info.AcceptDeviceNotification = PepDpmNotify;
+    if (g_Modo & 2) info.AcceptProcessorNotification = PepPpmNotify;
+    if (g_Modo & 4) info.AcceptAcpiNotification = PepAcpiNotify;
     RtlZeroMemory(&g_Kernel, sizeof(g_Kernel));
     g_Kernel.Version = PEP_KERNEL_INFORMATION_V3;
     g_Kernel.Size = sizeof(g_Kernel);
