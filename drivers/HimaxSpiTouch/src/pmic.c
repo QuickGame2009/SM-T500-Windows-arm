@@ -109,6 +109,7 @@ static PUCHAR MapPhys(ULONGLONG Phys, SIZE_T Len)
 static VOID Unmap(PMIC_STATE *p)
 {
     if (p->DcdcRw) { MmUnmapIoSpace(p->DcdcRw, PAGE_SIZE);     p->DcdcRw = NULL; }
+    if (p->TypecRw){ MmUnmapIoSpace(p->TypecRw, PAGE_SIZE);    p->TypecRw = NULL; }
     if (p->Xhci)   { MmUnmapIoSpace(p->Xhci, XHCI_LEN);        p->Xhci = NULL; }
     if (p->Core)   { MmUnmapIoSpace(p->Core, SPMI_CORE_LEN);  p->Core = NULL; }
     if (p->Cnfg)   { MmUnmapIoSpace(p->Cnfg, SPMI_CNFG_LEN);  p->Cnfg = NULL; }
@@ -180,6 +181,20 @@ static BOOLEAN SpmiWriteOtg(PMIC_STATE *p, UCHAR Val)
     return (st & 1) && !(st & 0xE) && ((rb & 1) == (Val & 1));
 }
 
+/* Escribe 0x1544 (TYPE_C_MODE_CFG): 0x00 = DRP, 0x02 = solo sink (como la UEFI). */
+static BOOLEAN SpmiWriteTypecMode(PMIC_STATE *p, UCHAR Val)
+{
+    if (!p->TypecRw) return FALSE;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->TypecRw + RW_WDATA0), Val);
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->TypecRw + RW_CMD), (OP_EXT_WRITEL << 27) | (0x44u << 4));
+    ULONG st = 0;
+    for (ULONG t = 0; t < 1000; t++) { st = Rd32(p->TypecRw, RW_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
+    UCHAR rb = 0xEE;
+    (VOID)SpmiRead(p, 0x1544, &rb, 1);
+    HxLog("PMIC: escribir TYPE_C_MODE_CFG=%02X -> estado %08X, lectura %02X", Val, st, rb);
+    return (st & 1) && !(st & 0xE) && rb == Val;
+}
+
 /* % por tensión en circuito abierto (aprox. celda de 4,4 V; 3,71 V ~ 5 % según el CW2017). */
 static LONG OcvToPct(LONG mv)
 {
@@ -246,7 +261,7 @@ static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
           (w[W_USBRT] & 0x10) ? "si" : "no", Apsd(w[W_APSD]), w[W_OTG] & 1, w[W_MODE]);
 }
 
-enum { ST_OTG = 0, ST_CHARGER = 1 };
+enum { ST_OTG = 0, ST_CHARGER = 1, ST_IDLE = 2 };
 
 /* ---------- Reloj: RTC del PM6125 (0x6000) ----------
  * RTC_RW_RDATA0..3 (0x6040..0x6043) = segundos, little-endian; RTC_EN_CTL 0x6046 bit7.
@@ -498,6 +513,19 @@ static VOID PmicThread(PVOID Context)
             p->DcdcRw = MapPhys(SPMI_CHNLS_PHYS + 0x10000ULL * apid, PAGE_SIZE);
         if (!p->DcdcRw) { HxLog("PMIC: sin canal de escritura del DCDC; solo lectura"); autoOtg = FALSE; }
     }
+    ULONG usbMode = autoOtg ? ParamGet(L"UsbMode", 1) : 0;
+    if (usbMode == 1) {
+        USHORT apid = p->Apid[PeriphIndex(0x1544)];
+        if (apid != 0xFFFF && (Rd32(p->Cnfg, ARB_OWNER(apid)) & 7) == 0)
+            p->TypecRw = MapPhys(SPMI_CHNLS_PHYS + 0x10000ULL * apid, PAGE_SIZE);
+        if (!p->TypecRw || !SpmiWriteTypecMode(p, 0x00)) {
+            HxLog("PMIC: no se pudo poner el Type-C en DRP; se sigue como la UEFI");
+            usbMode = 0;
+        } else {
+            HxLog("PMIC: Type-C en DRP: 5 V solo con un periférico conectado");
+            HxSleepMs(1500);   /* que termine la detección por CC */
+        }
+    }
     HxLog("PMIC: cambio automático del OTG %s", autoOtg ? "ACTIVO" : "desactivado (PmicAuto=0)");
 
     p->TempDc = -9999;
@@ -593,8 +621,23 @@ static VOID PmicThread(PVOID Context)
         sinceSwitch++;
         if (backoff) backoff--;
 
-        /* --- cambio automático del OTG --- */
-        if (autoOtg && rdOk) {
+        /* --- modo DRP: la tensión sigue a lo que diga el CC --- */
+        if (usbMode == 1 && rdOk) {
+            BOOLEAN att = (cur[W_MISC] & 0x01) != 0;
+            BOOLEAN src = (cur[W_MISC] & 0x40) != 0;          /* SNK_SRC_MODE: la tablet da corriente */
+            ULONG want = !att ? ST_IDLE : (src ? ST_OTG : ST_CHARGER);
+            if (want == state) { absentN = 0; }
+            else if (++absentN >= ((want == ST_IDLE) ? 3u : 2u)) {   /* antirrebote */
+                absentN = 0;
+                BOOLEAN otg = (want == ST_OTG);
+                HxLog("PMIC: USB-C %s -> %s", state == ST_OTG ? "periférico" : state == ST_CHARGER ? "cargador" : "nada",
+                      want == ST_OTG ? "periférico (5 V encendidos)" : want == ST_CHARGER ? "cargador (carga)" : "nada (sin tensión)");
+                if (((cur[W_OTG] & 1) != 0) != otg) (VOID)SpmiWriteOtg(p, otg ? 1 : 0);
+                state = want; sinceSwitch = 0;
+            }
+        }
+        /* --- modo UEFI (UsbMode=0): OTG siempre encendido salvo con cargador --- */
+        else if (autoOtg && rdOk) {
             BOOLEAN vbusErr = (cur[W_MISC] & 0x10) != 0;
             BOOLEAN present = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
             ULONG grace = 4000 / ms + 1;

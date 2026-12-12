@@ -23,6 +23,8 @@
  * Valores en HKLM\SYSTEM\CurrentControlSet\Services\HimaxSpiTouch\Parameters:
  *   PmicDiag    (por defecto 1) 0 = no tocar el PMIC en absoluto.
  *   PmicAuto    (por defecto 1) 0 = solo leer (no cambia el OTG).
+ *   UsbMode     (por defecto 1) 1 = Type-C en DRP: 5 V solo cuando hay un periférico (CC),
+ *               nada conectado = sin tensión.  0 = como la UEFI: 5 V siempre (menos al cargar).
  *   PmicBattery (por defecto 1) 0 = no dar la batería a Windows.
  *   PmicMs      (por defecto 500) intervalo de sondeo.
  *   PmicRescan  (por defecto 1) 0 = no señalar el reescaneo.
@@ -55,6 +57,7 @@ typedef struct _PMIC_STATE {
     PUCHAR   Cnfg;     /* 0x01C0A000, 0x1000 */
     PUCHAR   Obsrvr;   /* 0x03E00000, 0x10000 (EE 0) */
     PUCHAR   DcdcRw;   /* canal de escritura del APID del DCDC (0x01E00000 + 0x10000*apid) */
+    PUCHAR   TypecRw;  /* canal de escritura del APID del Type-C (solo 0x1544, modo DRP) */
     USHORT   Apid[16]; /* APID por periférico de la tabla PmicPeriphs; 0xFFFF = no hay */
 
     /* Batería para Windows (battery.c). La escribe el hilo y la leen las llamadas de battc. */
