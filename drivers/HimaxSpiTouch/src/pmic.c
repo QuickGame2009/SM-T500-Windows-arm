@@ -181,19 +181,21 @@ static BOOLEAN SpmiWriteOtg(PMIC_STATE *p, UCHAR Val)
     return (st & 1) && !(st & 0xE) && ((rb & 1) == (Val & 1));
 }
 
-/* Escribe 0x1544 (TYPE_C_MODE_CFG): 0x00 = DRP, 0x02 = solo sink (como la UEFI). */
-static BOOLEAN SpmiWriteTypecMode(PMIC_STATE *p, UCHAR Val)
+/* Escribe un registro del Type-C (0x15xx).  Solo se usan 0x1544 (TYPE_C_MODE_CFG: 0x00 = DRP,
+ * 0x02 = solo sink, como la UEFI) y 0x1572 (protección contra humedad del micro-USB). */
+static BOOLEAN SpmiWriteTypec(PMIC_STATE *p, UCHAR Reg, UCHAR Val)
 {
-    if (!p->TypecRw) return FALSE;
+    if (!p->TypecRw || (Reg != 0x44 && Reg != 0x72)) return FALSE;
     WRITE_REGISTER_ULONG((volatile ULONG *)(p->TypecRw + RW_WDATA0), Val);
-    WRITE_REGISTER_ULONG((volatile ULONG *)(p->TypecRw + RW_CMD), (OP_EXT_WRITEL << 27) | (0x44u << 4));
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->TypecRw + RW_CMD), (OP_EXT_WRITEL << 27) | ((ULONG)Reg << 4));
     ULONG st = 0;
     for (ULONG t = 0; t < 1000; t++) { st = Rd32(p->TypecRw, RW_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
     UCHAR rb = 0xEE;
-    (VOID)SpmiRead(p, 0x1544, &rb, 1);
-    HxLog("PMIC: escribir TYPE_C_MODE_CFG=%02X -> estado %08X, lectura %02X", Val, st, rb);
+    (VOID)SpmiRead(p, 0x1500 | Reg, &rb, 1);
+    HxLog("PMIC: escribir 0x15%02X=%02X -> estado %08X, lectura %02X", Reg, Val, st, rb);
     return (st & 1) && !(st & 0xE) && rb == Val;
 }
+#define SpmiWriteTypecMode(p, v) SpmiWriteTypec((p), 0x44, (v))
 
 /* % por tensión en circuito abierto (aprox. celda de 4,4 V; 3,71 V ~ 5 % según el CW2017). */
 static LONG OcvToPct(LONG mv)
@@ -518,6 +520,11 @@ static VOID PmicThread(PVOID Context)
         USHORT apid = p->Apid[PeriphIndex(0x1544)];
         if (apid != 0xFFFF && (Rd32(p->Cnfg, ARB_OWNER(apid)) & 7) == 0)
             p->TypecRw = MapPhys(SPMI_CHNLS_PHYS + 0x10000ULL * apid, PAGE_SIZE);
+        /* La UEFI deja activa la protección contra humedad (0x1572 bit4): en la prueba marcaba
+         * "agua" (0x150B bit7) y al dar 5 V el Type-C se desconectaba.  Android la desactiva. */
+        UCHAR wp = 0;
+        if (p->TypecRw && SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10))
+            (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
         if (!p->TypecRw || !SpmiWriteTypecMode(p, 0x00)) {
             HxLog("PMIC: no se pudo poner el Type-C en DRP; se sigue como la UEFI");
             usbMode = 0;
@@ -583,6 +590,7 @@ static VOID PmicThread(PVOID Context)
     UCHAR prev[NWATCH], cur[NWATCH];
     RtlFillMemory(prev, sizeof(prev), 0xEE);
     ULONG ticks = 0, errs = 0;
+    ULONG flaps = 0;
     ULONG state = ST_OTG, vbusErrN = 0, absentN = 0, sinceSwitch = 0, backoff = 0, notifyEvery = 0;
     /* % por contador de carga (coulombs): se ancla con la tensión al arrancar y luego se
      * integra la corriente del QG. Capacidad en mA·ms. */
@@ -627,6 +635,20 @@ static VOID PmicThread(PVOID Context)
             BOOLEAN src = (cur[W_MISC] & 0x40) != 0;          /* SNK_SRC_MODE: la tablet da corriente */
             ULONG want = !att ? ST_IDLE : (src ? ST_OTG : ST_CHARGER);
             if (want == state) { absentN = 0; }
+            else if (state == ST_OTG && want == ST_IDLE && sinceSwitch < 3000 / ms) {
+                /* El periférico se desconecta justo al dar 5 V: si pasa 2 veces, volver al modo de la UEFI
+                 * (5 V siempre) para no quedarse sin teclado. */
+                if (++flaps >= 2) {
+                    HxLog("PMIC: el periférico se desconecta al dar 5 V; se vuelve al modo de la UEFI (UsbMode=0)");
+                    (VOID)SpmiWriteTypecMode(p, 0x02);
+                    if (!(cur[W_OTG] & 1)) (VOID)SpmiWriteOtg(p, 1);
+                    usbMode = 0; state = ST_OTG; sinceSwitch = 0; absentN = 0;
+                    ParamSet(L"UsbModeFallo", 1, FALSE);
+                } else {
+                    HxLog("PMIC: el periférico se desconectó al dar 5 V (%u); se apagan y se reintenta", flaps);
+                    (VOID)SpmiWriteOtg(p, 0); state = ST_IDLE; sinceSwitch = 0; absentN = 0;
+                }
+            }
             else if (++absentN >= ((want == ST_IDLE) ? 3u : 2u)) {   /* antirrebote */
                 absentN = 0;
                 BOOLEAN otg = (want == ST_OTG);
