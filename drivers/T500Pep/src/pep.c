@@ -36,6 +36,7 @@ static ULONG g_DevVer[MAXDEV];
 static PEP_KERNEL_INFORMATION g_Kernel;
 static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
+static ULONG g_Modo = 1;
 
 static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
 {
@@ -136,7 +137,6 @@ static VOID LogThread(PVOID Ctx)
 /* Parameters\Modo: bit0 = interfaz de dispositivos (DPM), bit1 = procesadores (PPM),
  * bit2 = ACPI.  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
  * Windows paraba con INTERNAL_POWER_ERROR (0xA0). */
-static ULONG g_Modo = 1;
 static ULONG ReadEnable(PUNICODE_STRING RegPath)
 {
     ULONG en = 1;
