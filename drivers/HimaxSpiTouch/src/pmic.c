@@ -287,7 +287,7 @@ static VOID CwUnmap(PMIC_STATE *p)
 static BOOLEAN CwSample(PDEVICE_CONTEXT c, LONG *Pct, LONG *Mv, LONG *TempDc, UCHAR *Mode)
 {
     UCHAR b[7] = { 0 };
-    if (!NT_SUCCESS(CwRegRead(c, CW_REG_VCELL, b, 7))) return FALSE;   /* 0x02..0x08 */
+    if (!NT_SUCCESS(CwBbRead(c, CW_ADDR, CW_REG_VCELL, b, 7))) return FALSE;   /* 0x02..0x08 */
     *Mv = (LONG)((((ULONG)b[0] << 8) | b[1]) * 5 / 16);
     *Pct = b[2] + (b[3] >= 128 ? 1 : 0);
     if (*Pct > 100) *Pct = 100;
@@ -300,52 +300,31 @@ static VOID CwSetup(PDEVICE_CONTEXT c)
 {
     PMIC_STATE *p = &c->Pmic;
     ULONG want = ParamGet(L"CwBus", 0);
-    ULONG bad = ParamGet(L"CwBadBus", 0);
     ULONG g = ParamGet(L"CwGuard", 0);
     if (g) {
-        bad |= 1u << ((g / 10) & 7);
-        HxLog("CW: el arranque anterior se cortó en el bus SE%u (paso %u); se apunta en CwBadBus=%X", g / 10, g % 10, bad);
-        ParamSet(L"CwBadBus", bad, FALSE);
+        HxLog("CW: el arranque anterior se cortó con el I2C por software (paso %u); CW desactivado (CwBus=9)", g);
+        ParamSet(L"CwBus", 9, FALSE);
         ParamSet(L"CwGuard", 0, TRUE);
+        return;
     }
     if (want == 9) { HxLog("CW: desactivado (CwBus=9)"); return; }
 
-    ULONG order[2] = { 2, 1 };
-    for (ULONG k = 0; k < 2; k++) {
-        ULONG bus = order[k];
-        if (want && want != bus) continue;
-        if (bad & (1u << bus)) { HxLog("CW: SE%u marcado como malo (CwBadBus); se salta", bus); continue; }
-
-        RtlZeroMemory(&p->Cw, sizeof(p->Cw));
-        p->Cw.Bus = bus;
-        p->Cw.Addr = CW_ADDR;
-        PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)CW_SE_PHYS(bus);
-        p->Cw.Se = (PUCHAR)MmMapIoSpaceEx(pa, CW_SE_LEN, PAGE_READWRITE | PAGE_NOCACHE);
-        if (!p->Cw.Se) continue;
-
-        NTSTATUS s;
-        CwGuard(bus, 1); s = CwBusClocks(c);
-        if (NT_SUCCESS(s)) { CwGuard(bus, 2); s = CwBusIdent(c); }
-        if (NT_SUCCESS(s)) { CwGuard(bus, 3); s = CwBusPins(c, FALSE); }
-        if (NT_SUCCESS(s)) { CwGuard(bus, 4); s = CwBusInit(c, 400); }
-        UCHAR ver = 0;
-        if (NT_SUCCESS(s)) { CwGuard(bus, 5); s = CwRegRead(c, CW_REG_VERSION, &ver, 1); }
-        ParamSet(L"CwGuard", 0, TRUE);
-        if (!NT_SUCCESS(s)) {
-            HxLog("CW: SE%u: no contesta en 0x%02X (%08X)", bus, CW_ADDR, s);
-            CwUnmap(p);
-            continue;
-        }
-        LONG pct = 0, mv = 0, t = 0; UCHAR mode = 0xFF;
-        BOOLEAN ok = CwSample(c, &pct, &mv, &t, &mode);
-        HxLog("CW: SE%u: CW2017 versión=%02X -> %ld%% %ld mV %ld.%ld C modo=%02X %s",
-              bus, ver, pct, mv, t / 10, (t < 0 ? -t : t) % 10, mode, ok ? "" : "(datos no válidos)");
-        if (ok && mode == 0x00) { p->Cw.Ok = TRUE; return; }
-        if (ok) HxLog("CW: el CW2017 no está en modo normal (modo=%02X); se usa la estimación por tensión", mode);
-        CwUnmap(p);
-        return;   /* el chip está en este bus aunque no sirva */
-    }
-    HxLog("CW: no se encontró el CW2017; el %% se estima por la tensión");
+    /* El CW2017 está en el SE2 (dmesg de TWRP: se sondea justo tras i2c_geni 4a88000). */
+    RtlZeroMemory(&p->Cw, sizeof(p->Cw));
+    p->Cw.Bus = 2;
+    p->Cw.Addr = CW_ADDR;
+    CwGuard(2, 1);
+    NTSTATUS s = CwBbInit(c);
+    UCHAR ver = 0;
+    if (NT_SUCCESS(s)) { CwGuard(2, 2); s = CwBbRead(c, CW_ADDR, CW_REG_VERSION, &ver, 1); }
+    ParamSet(L"CwGuard", 0, TRUE);
+    if (!NT_SUCCESS(s)) { HxLog("CW: I2C por software: no contesta en 0x%02X (%08X)", CW_ADDR, s); return; }
+    LONG pct = 0, mv = 0, t = 0; UCHAR mode = 0xFF;
+    BOOLEAN ok = CwSample(c, &pct, &mv, &t, &mode);
+    HxLog("CW: CW2017 versión=%02X -> %ld%% %ld mV %ld.%ld C modo=%02X %s",
+          ver, pct, mv, t / 10, (t < 0 ? -t : t) % 10, mode, ok ? "" : "(datos no válidos)");
+    if (ok && mode == 0x00) p->Cw.Ok = TRUE;
+    else if (ok) HxLog("CW: el CW2017 no está en modo normal (modo=%02X); se usa el contador de carga", mode);
 }
 
 static VOID PmicThread(PVOID Context)
