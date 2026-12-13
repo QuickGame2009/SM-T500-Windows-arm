@@ -163,7 +163,6 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     case PEP_NOTIFY_PPM_QUERY_VETO_REASONS: {
         PPEP_PPM_QUERY_VETO_REASONS v = (PPEP_PPM_QUERY_VETO_REASONS)Data;
         v->VetoReasonCount = 0;
-        v->MaximumNameLength = 0;
         return TRUE;
     }
     case PEP_NOTIFY_PPM_IDLE_PRE_EXECUTE:
