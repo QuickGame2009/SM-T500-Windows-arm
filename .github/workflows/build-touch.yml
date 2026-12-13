@@ -127,7 +127,7 @@ jobs:
         shell: pwsh
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /out:tools/T500Brillo/T500Brillo.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll tools/T500Brillo/T500Brillo.cs
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/out:tools\T500Brillo\T500Brillo.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "tools\T500Brillo\T500Brillo.cs"
           if ($LASTEXITCODE) { throw "csc falló" }
           (Get-Item tools/T500Brillo/T500Brillo.exe).Length
 
