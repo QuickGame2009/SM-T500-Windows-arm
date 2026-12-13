@@ -44,6 +44,13 @@ jobs:
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
 
+      - name: Reloj con dia valido (como la UEFI que lleva la tablet)
+        run: |
+          f=upstream/Silicon/Silicium/SiliciumNullPkg/Library/RealTimeClockLibNull/RealTimeClockNull.c
+          grep -q "Time->Day = (ElapsedSeconds / SecondsPerDay);" "$f"
+          sed -i 's|Time->Day = (ElapsedSeconds / SecondsPerDay);|Time->Day = (ElapsedSeconds / SecondsPerDay) + 1;|' "$f"
+          grep -n "Time->Day" "$f"
+
       - name: Elegir DTB
         if: ${{ inputs.dtb == 'boardid' }}
         run: cp upstream/Resources/DTBs/gta4lwifi-boardid.dtb upstream/Resources/DTBs/gta4lwifi.dtb
