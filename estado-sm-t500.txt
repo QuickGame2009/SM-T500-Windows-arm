@@ -26,6 +26,11 @@ RESUELTO
      ARRANCA WINDOWS.  OJO: las UEFI compiladas de nuevo el 13-dic (RELEASE, DEBUG silenciosa, con _LPI)
      se cuelgan todas tras bootmgfw aunque el codigo sea casi igual: el fallo del _LPI puede no ser
      del _LPI.  Usar compilaciones de noviembre como base mientras no se aclare.
+     Prueba 13-dic (noche): la DEBUG con _LPI con la fecha/SMBIOS de noviembre copiada (identica a la
+     buena salvo el SSDT) TAMBIEN se cuelga, con CorePC desactivado, con PEP Modo 1 y con Modo 59.
+     Sin ntbtlog ni log del PEP: se cuelga muy pronto (antes del sistema de archivos).  Conclusion: el
+     _LPI de por si cuelga Windows.  Ideas: _OSC de plataforma, contenedor de procesadores (ACPI0010),
+     registros de contadores, o formato del estado WFI.  Imagenes en sm-t500-kit\uefi-pruebas.
 [OK] Particiones esp (FAT32) + win (NTFS) en lugar de userdata.
 [OK] 0x7B INACCESSIBLE_BOOT_DEVICE: partmgr.sys parcheado (GPT con GUIDs repetidos -> disco OFFLINE).
 [OK] Espera infinita en mountmgr: volmgr.sys parcheado (tipo userdata 1b81e7e6-... reconocido).
