@@ -61,8 +61,14 @@ static class Programa
         brillo = v;
         try
         {
-            using (var k = Registry.LocalMachine.CreateSubKey(Clave))
+            // Solo se pide permiso para escribir valores (es lo que da instalar-brillo.cmd a Usuarios).
+            using (var k = Registry.LocalMachine.OpenSubKey(Clave, RegistryKeyPermissionCheck.ReadWriteSubTree,
+                                                            System.Security.AccessControl.RegistryRights.SetValue |
+                                                            System.Security.AccessControl.RegistryRights.QueryValues))
+            {
+                if (k == null) throw new InvalidOperationException("no existe HKLM\\" + Clave);
                 k.SetValue("Brillo", v, RegistryValueKind.DWord);
+            }
         }
         catch (Exception ex)
         {
