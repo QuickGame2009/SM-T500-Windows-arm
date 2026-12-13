@@ -160,6 +160,12 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     case PEP_NOTIFY_PPM_TEST_IDLE_STATE:
         ((PPEP_PPM_TEST_IDLE_STATE)Data)->VetoReason = 0;
         return TRUE;
+    case PEP_NOTIFY_PPM_QUERY_VETO_REASONS: {
+        PPEP_PPM_QUERY_VETO_REASONS v = (PPEP_PPM_QUERY_VETO_REASONS)Data;
+        v->VetoReasonCount = 0;
+        v->MaximumNameLength = 0;
+        return TRUE;
+    }
     case PEP_NOTIFY_PPM_IDLE_PRE_EXECUTE:
         return TRUE;
     case PEP_NOTIFY_PPM_IDLE_EXECUTE: {
@@ -180,7 +186,9 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         ((PPEP_PPM_INITIATE_WAKE)Data)->NeedInterruptForCompletion = TRUE;
         return TRUE;
     case PEP_NOTIFY_PPM_LPI_SUPPORTED:
-        ((PPEP_PPM_LPI_SUPPORTED)Data)->OverrideLpiStates = FALSE;
+        /* TRUE: usar los estados de este PEP en vez de _LPI del ACPI (el DSDT no tiene _LPI).
+         * Con FALSE Windows aceptaba los procesadores pero nunca llamaba a IDLE_EXECUTE. */
+        ((PPEP_PPM_LPI_SUPPORTED)Data)->OverrideLpiStates = (g_Modo & 16) ? FALSE : TRUE;
         return TRUE;
     default:
         if (Notification < MAXN) InterlockedIncrement(&g_PpmUnhandled[Notification]);
