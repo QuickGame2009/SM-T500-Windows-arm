@@ -106,6 +106,28 @@ static VOID PerfInit(VOID)
     PHYSICAL_ADDRESS tp; tp.QuadPart = 0x04411000LL;
     g_Tsens = (PUCHAR)MmMapIoSpaceEx(tp, 0x200, PAGE_READWRITE | PAGE_NOCACHE);
 }
+/* Contador de "rendimiento real" por grupo (Windows lo usa para decidir la velocidad):
+ * se integra el tiempo (KeQueryPerformanceCounter) por la frecuencia actual del grupo.
+ * Relativo: Actual/Nominal = MHz actuales / MHz máximos. */
+typedef struct { volatile LONG Lock; ULONG64 LastQpc; ULONG64 Nominal; ULONG64 Actual; } FBK;
+static FBK g_Fbk[NDOM];
+static ULONG64 g_QpcHz;
+static volatile LONG g_FbkReads;
+static VOID FbkRead(ULONG d, ULONG64 *Nom, ULONG64 *Act)
+{
+    FBK *f = &g_Fbk[d]; PDOM *p = &g_Dom[d];
+    while (InterlockedCompareExchange(&f->Lock, 1, 0)) YieldProcessor();
+    ULONG64 now = (ULONG64)KeQueryPerformanceCounter(NULL).QuadPart;
+    if (f->LastQpc && now > f->LastQpc && g_QpcHz && p->N) {
+        ULONG64 dt = now - f->LastQpc;                     /* ticks de QPC */
+        ULONG cur = ((ULONG)p->Last < p->N) ? p->Mhz[p->Last] : p->Mhz[p->N - 1];
+        f->Nominal += dt * p->Mhz[p->N - 1];
+        f->Actual  += dt * cur;
+    }
+    f->LastQpc = now;
+    *Nom = f->Nominal; *Act = f->Actual;
+    InterlockedExchange(&f->Lock, 0);
+}
 static ULONG CpuDom(CPUCTX *c) { return (c && c->Index >= 4) ? 1 : 0; }
 static VOID PerfApply(PDOM *p)
 {
@@ -274,7 +296,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     switch (Notification) {
     case PEP_NOTIFY_PPM_QUERY_CAPABILITIES: {
         PPEP_PPM_QUERY_CAPABILITIES q = (PPEP_PPM_QUERY_CAPABILITIES)Data;
-        q->FeedbackCounterCount = 0;
+        q->FeedbackCounterCount = ((g_Modo & 128) && g_Dom[CpuDom(cpu)].N) ? 1 : 0;
         q->IdleStateCount = (g_Modo & 32) ? 0 : 1;   /* modo LPI: los estados van por LPI_PROCESSOR_STATES */
         {
             ULONG d = CpuDom(cpu);
@@ -354,6 +376,27 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         ULONG lut = p->N - 1;
         for (ULONG i = 0; i < p->N; i++) if (p->Mhz[i] >= q->DesiredPerformance) { lut = i; break; }
         PerfSetLut(d, lut);
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_QUERY_FEEDBACK_COUNTERS: {
+        PPEP_PPM_QUERY_FEEDBACK_COUNTERS q = (PPEP_PPM_QUERY_FEEDBACK_COUNTERS)Data;
+        if (q->Count < 1) return TRUE;
+        RtlZeroMemory(&q->Counters[0], sizeof(q->Counters[0]));
+        q->Counters[0].Affinitized = 0;
+        q->Counters[0].Type = PROCESSOR_FEEDBACK_TYPE_RELATIVE;
+        q->Counters[0].Counter = PROCESSOR_FEEDBACK_COUNTER_FREQUENCY;
+        q->Counters[0].DiscountIdle = 0;
+        { PDOM *p = &g_Dom[CpuDom(cpu)]; q->Counters[0].NominalRate = p->N ? p->Mhz[p->N - 1] : 0; }
+        q->Count = 1;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_FEEDBACK_READ: {
+        PPEP_PPM_FEEDBACK_READ q = (PPEP_PPM_FEEDBACK_READ)Data;
+        ULONG64 nom, act;
+        InterlockedIncrement(&g_FbkReads);
+        FbkRead(CpuDom(cpu), &nom, &act);
+        q->NominalCount = nom;
+        q->ActualCount = act;
         return TRUE;
     }
     case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:
@@ -483,6 +526,7 @@ static VOID Dump(HANDLE h, ULONG Pass)
           (p->N && (ULONG)p->Last < p->N) ? p->Mhz[p->Last] : 0, g_PerfSetRange);
         for (ULONG i = 0; i < p->N; i++) if (p->Hist[i]) W(h, "    %4u MHz: %d veces", p->Mhz[i], p->Hist[i]);
     }
+    W(h, "Lecturas del contador de rendimiento (FEEDBACK_READ): %d", g_FbkReads);
     if (g_Tsens) W(h, "Temperatura CPU %ld.%ld C (pico %ld.%ld C), máxima de todos los sensores %ld.%ld C, recortes térmicos %d, topes %u/%u MHz",
         g_TempCpu / 10, g_TempCpu % 10, g_TempPeak / 10, g_TempPeak % 10, g_TempMax / 10, g_TempMax % 10, g_ThermCuts,
         g_Dom[0].N ? g_Dom[0].Mhz[g_Dom[0].Cap] : 0, g_Dom[1].N ? g_Dom[1].Mhz[g_Dom[1].Cap] : 0);
@@ -558,7 +602,10 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     RtlZeroMemory(&g_Kernel, sizeof(g_Kernel));
     g_Kernel.Version = PEP_KERNEL_INFORMATION_V3;
     g_Kernel.Size = sizeof(g_Kernel);
-    if (g_Modo & 128) PerfInit();
+    if (g_Modo & 128) {
+        LARGE_INTEGER fq; (VOID)KeQueryPerformanceCounter(&fq); g_QpcHz = (ULONG64)fq.QuadPart;
+        PerfInit();
+    }
     g_RegStatus = PoFxRegisterPlugin(&info, &g_Kernel);
 
     HANDLE t; OBJECT_ATTRIBUTES oa;
