@@ -87,6 +87,23 @@ jobs:
         shell: pwsh
         run: msbuild drivers/T500Pep/T500Pep.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
 
+      - name: Refirmar T500Pep con certificado antedatado (2020)
+        if: always()
+        shell: pwsh
+        run: |
+          # winload comprueba la fecha "NotBefore" del certificado contra el reloj del firmware
+          # de la tablet, que va por detrás: con el certificado de prueba recién creado por la WDK
+          # daba 0xc0000428.  Se firma con uno válido desde 2020.
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin","C:\toolchain-cache" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $st) { throw "no encuentro signtool.exe" }
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=SM-T500 Test (2020)" -NotBefore (Get-Date "2020-01-01") -NotAfter (Get-Date "2040-01-01") -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256
+          $pw = ConvertTo-SecureString -String "t500" -Force -AsPlainText
+          Export-PfxCertificate -Cert $c -FilePath "$env:RUNNER_TEMP\t500.pfx" -Password $pw | Out-Null
+          Get-ChildItem drivers/T500Pep -Recurse -Filter T500Pep.sys | ForEach-Object {
+            & $st.FullName sign /fd sha256 /f "$env:RUNNER_TEMP\t500.pfx" /p t500 $_.FullName
+            if ($LASTEXITCODE) { throw "signtool fallo" }
+          }
+
       - name: Subir T500Pep
         if: always()
         uses: actions/upload-artifact@v4
