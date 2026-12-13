@@ -68,6 +68,7 @@
     <ClCompile Include="src\battery.c" />
     <ClCompile Include="src\i2cbb.c" />
     <ClCompile Include="src\cpugov.c" />
+    <ClCompile Include="src\brillo.c" />
     <ClCompile Include="src\buttons.c" />
     <ClCompile Include="src\accel.c" />
     <ClCompile Include="src\accel_bus_bb.c" />

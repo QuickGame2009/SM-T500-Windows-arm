@@ -547,6 +547,7 @@ static VOID PmicThread(PVOID Context)
     CwSetup(c);
     CpuFreqReport(TRUE);
     if (!g_CpufOff) CpuGovStart();
+    BrilloStart();
 
     RtcSync(p, TRUE);
     UCHAR btnPrev = 0;
@@ -775,6 +776,7 @@ static VOID PmicThread(PVOID Context)
 out:
     BtnHidDelete(c);
     CpuGovStop();
+    BrilloStop();
     CwUnmap(p);
     if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }
     Unmap(p);

@@ -99,6 +99,8 @@ NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG 
 /* cpugov.c */
 VOID CpuGovStart(VOID);
 VOID CpuGovStop(VOID);
+VOID BrilloStart(VOID);
+VOID BrilloStop(VOID);
 
 /* buttons.c */
 NTSTATUS BtnHidCreate(struct _DEVICE_CONTEXT *Ctx);
