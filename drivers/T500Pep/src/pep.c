@@ -146,7 +146,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         q->IdleStates[0].Interruptible = 1;
         q->IdleStates[0].CacheCoherent = 1;
         q->IdleStates[0].ThreadContextRetained = 1;
-        q->IdleStates[0].CStateType = 1;          /* C1 */
+        q->IdleStates[0].CStateType = 0;          /* 0 = estado propio del PEP: con 1 (C1 ACPI) Windows hace el WFI él solo y no llama a IDLE_EXECUTE */
         q->IdleStates[0].Latency = 1;             /* µs */
         q->IdleStates[0].BreakEvenDuration = 1;
         return TRUE;
