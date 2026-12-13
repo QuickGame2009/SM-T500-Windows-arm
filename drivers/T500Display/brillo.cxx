@@ -79,13 +79,12 @@ static VOID BrInitOnce()
 static VOID IfRef(PVOID) {}
 static VOID IfDeref(PVOID) {}
 
-static NTSTATUS GetPossibleBrightness(PVOID, PULONG NumberOfBytes, PUCHAR Levels)
+static NTSTATUS GetPossibleBrightness(PVOID, ULONG BufferSize, PUCHAR LevelCount, PUCHAR Levels)
 {
-    if (!NumberOfBytes) return STATUS_INVALID_PARAMETER;
-    if (!Levels) { *NumberOfBytes = 101; return STATUS_SUCCESS; }
-    if (*NumberOfBytes < 101) { *NumberOfBytes = 101; return STATUS_BUFFER_TOO_SMALL; }
+    if (!LevelCount || !Levels) return STATUS_INVALID_PARAMETER;
+    if (BufferSize < 101) return STATUS_BUFFER_TOO_SMALL;
     for (UCHAR i = 0; i <= 100; i++) Levels[i] = i;
-    *NumberOfBytes = 101;
+    *LevelCount = 101;
     return STATUS_SUCCESS;
 }
 
@@ -112,13 +111,11 @@ NTSTATUS BddDdiQueryInterface(_In_ CONST PVOID MiniportDeviceContext, _In_ PQUER
 {
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
     if (!QueryInterface || !QueryInterface->InterfaceType || !QueryInterface->Interface) return STATUS_NOT_SUPPORTED;
-    if (IsEqualGUID(*QueryInterface->InterfaceType, GUID_DEVINTERFACE_BRIGHTNESS) &&
+    if (RtlCompareMemory(QueryInterface->InterfaceType, &GUID_DEVINTERFACE_BRIGHTNESS, sizeof(GUID)) == sizeof(GUID) &&
         QueryInterface->Size >= sizeof(DXGK_BRIGHTNESS_INTERFACE))
     {
         DXGK_BRIGHTNESS_INTERFACE* bi = (DXGK_BRIGHTNESS_INTERFACE*)QueryInterface->Interface;
         BrInitOnce();
-        bi->Size = sizeof(DXGK_BRIGHTNESS_INTERFACE);
-        bi->Version = DXGK_BRIGHTNESS_INTERFACE_VERSION_1;
         bi->Context = MiniportDeviceContext;
         bi->InterfaceReference = IfRef;
         bi->InterfaceDereference = IfDeref;
