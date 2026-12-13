@@ -38,6 +38,28 @@ static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
 
+/* ---- Fase 2a: procesadores (Modo bit3 = 8, requiere también bit1 = 2) ----
+ * Se aceptan \_SB.CPU0..7 y se ofrece UN estado de reposo: WFI (lo mismo que hace
+ * Windows hoy sin PEP).  No ahorra nada todavía: sirve para validar el protocolo.
+ * Después (2b) se añadirá el apagado del núcleo con PSCI CPU_SUSPEND. */
+#define NCPU 8
+typedef struct _CPUCTX { ULONG Index; POHANDLE Kernel; volatile LONG Idle; volatile LONG Exec; } CPUCTX;
+static CPUCTX g_Cpu[NCPU];
+static volatile LONG g_CpuAccepted;
+static volatile LONG g_PpmUnhandled[MAXN];
+
+/* "\_SB.CPUn" -> n, o -1 */
+static LONG CpuIndex(PCUNICODE_STRING Id)
+{
+    static const WCHAR pre[] = L"\\_SB.CPU";
+    ULONG n = Id && Id->Buffer ? Id->Length / sizeof(WCHAR) : 0;
+    if (n != 9) return -1;
+    if (RtlCompareMemory(Id->Buffer, pre, 8 * sizeof(WCHAR)) != 8 * sizeof(WCHAR)) return -1;
+    WCHAR c = Id->Buffer[8];
+    if (c < L'0' || c > L'7') return -1;
+    return c - L'0';
+}
+
 static volatile LONG g_SaveLock;
 static VOID SaveDeviceId(PCUNICODE_STRING Id, ULONG Ver)
 {
@@ -75,26 +97,95 @@ static BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
     case PEP_DPM_PREPARE_DEVICE: {
         PPEP_PREPARE_DEVICE r = (PPEP_PREPARE_DEVICE)Data;
         if (KeGetCurrentIrql() <= DISPATCH_LEVEL) SaveDeviceId(r->DeviceId, 1);
-        r->DeviceAccepted = FALSE;
+        r->DeviceAccepted = ((g_Modo & 10) == 10 && CpuIndex(r->DeviceId) >= 0) ? TRUE : FALSE;
         return TRUE;
     }
-    case PEP_DPM_ABANDON_DEVICE:
-        ((PPEP_ABANDON_DEVICE)Data)->DeviceAccepted = FALSE;
+    case PEP_DPM_ABANDON_DEVICE: {
+        PPEP_ABANDON_DEVICE a = (PPEP_ABANDON_DEVICE)Data;
+        a->DeviceAccepted = ((g_Modo & 10) == 10 && CpuIndex(a->DeviceId) >= 0) ? TRUE : FALSE;
         return TRUE;
-    case PEP_DPM_REGISTER_DEVICE:
-        ((PPEP_REGISTER_DEVICE_V2)Data)->DeviceAccepted = PepDeviceNotAccepted;
+    }
+    case PEP_DPM_REGISTER_DEVICE: {
+        PPEP_REGISTER_DEVICE_V2 r = (PPEP_REGISTER_DEVICE_V2)Data;
+        LONG c = ((g_Modo & 10) == 10) ? CpuIndex(r->DeviceId) : -1;
+        if (c >= 0) {
+            g_Cpu[c].Index = (ULONG)c;
+            g_Cpu[c].Kernel = r->KernelHandle;
+            r->DeviceHandle = (PEPHANDLE)&g_Cpu[c];
+            r->DeviceAccepted = PepDeviceAccepted;
+            InterlockedIncrement(&g_CpuAccepted);
+        } else {
+            r->DeviceAccepted = PepDeviceNotAccepted;
+        }
         return TRUE;
+    }
     default:
         return FALSE;   /* el resto solo llega para dispositivos aceptados */
     }
 }
 
-/* Procesadores: solo llegan si se acepta el procesador como dispositivo; en esta fase se cuentan. */
+/* Procesadores (solo si se aceptaron arriba). */
 static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
 {
-    UNREFERENCED_PARAMETER(Handle); UNREFERENCED_PARAMETER(Data);
     if (Notification < MAXN) InterlockedIncrement(&g_PpmCount[Notification]); else InterlockedIncrement(&g_PpmOther);
-    return FALSE;
+    CPUCTX *cpu = (CPUCTX *)Handle;
+    switch (Notification) {
+    case PEP_NOTIFY_PPM_QUERY_CAPABILITIES: {
+        PPEP_PPM_QUERY_CAPABILITIES q = (PPEP_PPM_QUERY_CAPABILITIES)Data;
+        q->FeedbackCounterCount = 0;
+        q->IdleStateCount = 1;
+        q->PerformanceStatesSupported = FALSE;   /* la velocidad la sigue llevando cpugov */
+        q->ParkingSupported = FALSE;
+        q->DiscretePerformanceStateCount = 0;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_QUERY_IDLE_STATES_V2: {
+        PPEP_PPM_QUERY_IDLE_STATES_V2 q = (PPEP_PPM_QUERY_IDLE_STATES_V2)Data;
+        if (q->Count < 1) return TRUE;
+        RtlZeroMemory(&q->IdleStates[0], sizeof(q->IdleStates[0]));
+        q->IdleStates[0].Interruptible = 1;
+        q->IdleStates[0].CacheCoherent = 1;
+        q->IdleStates[0].ThreadContextRetained = 1;
+        q->IdleStates[0].CStateType = 1;          /* C1 */
+        q->IdleStates[0].Latency = 1;             /* µs */
+        q->IdleStates[0].BreakEvenDuration = 1;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_QUERY_PLATFORM_STATES:
+        ((PPEP_PPM_QUERY_PLATFORM_STATES)Data)->PlatformStateCount = 0;
+        return TRUE;
+    case PEP_NOTIFY_PPM_QUERY_COORDINATED_STATES:
+        ((PPEP_PPM_QUERY_COORDINATED_STATES)Data)->Count = 0;
+        return TRUE;
+    case PEP_NOTIFY_PPM_TEST_IDLE_STATE:
+        ((PPEP_PPM_TEST_IDLE_STATE)Data)->VetoReason = 0;
+        return TRUE;
+    case PEP_NOTIFY_PPM_IDLE_PRE_EXECUTE:
+        return TRUE;
+    case PEP_NOTIFY_PPM_IDLE_EXECUTE: {
+        /* Llamado con interrupciones enmascaradas: WFI despierta igualmente al llegar una. */
+        PPEP_PPM_IDLE_EXECUTE_V2 e = (PPEP_PPM_IDLE_EXECUTE_V2)Data;
+        if (cpu) InterlockedIncrement(&cpu->Exec);
+        __dsb(_ARM64_BARRIER_SY);
+        __wfi();
+        e->Status = STATUS_SUCCESS;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_IDLE_COMPLETE:
+        return TRUE;
+    case PEP_NOTIFY_PPM_IS_PROCESSOR_HALTED:
+        ((PPEP_PPM_IS_PROCESSOR_HALTED)Data)->Halted = FALSE;
+        return TRUE;
+    case PEP_NOTIFY_PPM_INITIATE_WAKE:
+        ((PPEP_PPM_INITIATE_WAKE)Data)->NeedInterruptForCompletion = TRUE;
+        return TRUE;
+    case PEP_NOTIFY_PPM_LPI_SUPPORTED:
+        ((PPEP_PPM_LPI_SUPPORTED)Data)->OverrideLpiStates = FALSE;
+        return TRUE;
+    default:
+        if (Notification < MAXN) InterlockedIncrement(&g_PpmUnhandled[Notification]);
+        return FALSE;
+    }
 }
 
 static BOOLEAN PepAcpiNotify(ULONG Notification, PVOID Data)
@@ -132,12 +223,15 @@ static VOID W(HANDLE h, PCSTR Fmt, ...)
 static VOID Dump(HANDLE h, ULONG Pass)
 {
     LARGE_INTEGER now; KeQuerySystemTime(&now);
-    W(h, "=== T500Pep fase 1 (solo observa) — volcado %u, %I64d s desde el arranque del driver ===",
+    W(h, "=== T500Pep fase 2a — volcado %u, %I64d s desde el arranque del driver ===",
       Pass, (now.QuadPart - g_T0.QuadPart) / 10000000);
     W(h, "PoFxRegisterPlugin = %08X  (Modo=%u)", g_RegStatus, g_Modo);
     for (ULONG i = 0; i < MAXN; i++) if (g_DpmCount[i])  W(h, "DPM  notificacion %3u (0x%02X): %d veces", i, i, g_DpmCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_PpmCount[i])  W(h, "PPM  notificacion %3u (0x%02X): %d veces", i, i, g_PpmCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
+    for (ULONG i = 0; i < MAXN; i++) if (g_PpmUnhandled[i]) W(h, "PPM  sin gestionar %u (0x%02X): %d veces", i, i, g_PpmUnhandled[i]);
+    W(h, "Procesadores aceptados: %d", g_CpuAccepted);
+    for (ULONG i = 0; i < NCPU; i++) if (g_Cpu[i].Kernel) W(h, "  CPU%u: reposos WFI ejecutados %d", i, g_Cpu[i].Exec);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
     LONG n = g_DevN; if (n > MAXDEV) n = MAXDEV;
     W(h, "Dispositivos distintos ofrecidos al PEP (PEP_DPM_PREPARE_DEVICE, sin volúmenes): %d", g_DevN);
@@ -164,7 +258,7 @@ static VOID LogThread(PVOID Ctx)
 }
 
 /* Parameters\Modo: bit0 = interfaz de dispositivos (DPM), bit1 = procesadores (PPM),
- * bit2 = ACPI.  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
+ * bit2 = ACPI, bit3 = ACEPTAR los procesadores (fase 2a; usar Modo=11 = 1+2+8).  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
  * Windows paraba con INTERNAL_POWER_ERROR (0xA0). */
 static ULONG ReadEnable(PUNICODE_STRING RegPath)
 {
