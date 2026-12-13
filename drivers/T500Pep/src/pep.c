@@ -38,6 +38,7 @@ static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
 static ULONG g_HotC = 85;
+static PUCHAR g_Tsens;
 
 /* ---- Fase 2a: procesadores (Modo bit3 = 8, requiere también bit1 = 2) ----
  * Se aceptan \_SB.CPU0..7 y se ofrece UN estado de reposo: WFI (lo mismo que hace
@@ -131,7 +132,6 @@ static VOID PerfSetLut(ULONG d, ULONG lut)
  * Sensores 6-9 Gold, 10-12 Silver.  Con la CPU >= CpuHotC (85 °C) el tope de los dos grupos
  * baja un escalón cada 2 s (mínimo el 4.º); por debajo de CpuHotC-10 vuelve a subir.
  * Se publica en Services\T500Pep\Parameters: TempCpu, TempMax, TempCpuPico (décimas de °C). */
-static PUCHAR g_Tsens;
 static WCHAR g_ParamPath[260];
 static volatile LONG g_TempCpu = -1000, g_TempMax = -1000, g_TempPeak = -1000, g_ThermCuts;
 static BOOLEAN ReadTemp(ULONG n, LONG *Dc)
