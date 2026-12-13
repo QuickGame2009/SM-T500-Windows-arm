@@ -55,11 +55,19 @@ jobs:
           export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
           python3 build_uefi.py -d gta4lwifi -r ${{ matrix.release }} -c
 
+      - name: Parchear (mapa de memoria + táctil TSC1) y comprobar ACPI
+        run: |
+          python3 kit/tools/parchear-uefi.py upstream/Mu-gta4lwifi.img upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img --tactil
+          sudo apt-get install -y -q acpica-tools >/dev/null
+          mkdir acpi && python3 kit/tools/volcar-acpi.py upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img acpi
+          cd acpi && iasl -d *.aml >/dev/null && for f in *.dsl; do echo "=== $f"; grep -vE '^\s*$|^ \*|^/\*' "$f"; done
+
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
           name: Mu-gta4lwifi-${{ inputs.dtb }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
+            upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd
           if-no-files-found: error
