@@ -14,10 +14,10 @@ on:
         default: default
         options: [default, boardid]
       lpi:
-        description: 'Estados de reposo _LPI: pc (WFI + apagado de núcleo) o wfi (solo WFI, para probar)'
+        description: 'Estados de reposo _LPI: none (sin _LPI, como la UEFI que funciona), pc (WFI + apagado de núcleo) o wfi (solo WFI)'
         type: choice
-        default: pc
-        options: [pc, wfi]
+        default: none
+        options: [none, pc, wfi]
 
 env:
   CI_BUILD: "true"
@@ -49,6 +49,10 @@ jobs:
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
 
+      - name: Sin _LPI (SSDT original)
+        if: ${{ inputs.lpi == 'none' }}
+        run: cp kit/variants/lpi-none/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
+
       - name: _LPI solo con WFI
         if: ${{ inputs.lpi == 'wfi' }}
         run: cp kit/variants/lpi-wfi/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
@@ -73,9 +77,9 @@ jobs:
 
       - name: Parchear (mapa de memoria + táctil TSC1) y comprobar ACPI
         run: |
-          python3 kit/tools/parchear-uefi.py upstream/Mu-gta4lwifi.img upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img --tactil
+          python3 kit/tools/parchear-uefi.py upstream/Mu-gta4lwifi.img upstream/Mu-gta4lwifi-memdtb-tactil.img --tactil
           sudo apt-get install -y -q acpica-tools >/dev/null
-          mkdir acpi && python3 kit/tools/volcar-acpi.py upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img acpi
+          mkdir acpi && python3 kit/tools/volcar-acpi.py upstream/Mu-gta4lwifi-memdtb-tactil.img acpi
           cd acpi && iasl -d *.aml >/dev/null && for f in *.dsl; do echo "=== $f"; grep -vE '^\s*$|^ \*|^/\*' "$f"; done
 
       - name: Subir resultado
@@ -84,6 +88,6 @@ jobs:
           name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
-            upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img
+            upstream/Mu-gta4lwifi-memdtb-tactil.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd
           if-no-files-found: error
