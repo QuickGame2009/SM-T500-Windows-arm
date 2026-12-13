@@ -13,6 +13,11 @@ on:
         type: choice
         default: default
         options: [default, boardid]
+      lpi:
+        description: 'Estados de reposo _LPI: pc (WFI + apagado de núcleo) o wfi (solo WFI, para probar)'
+        type: choice
+        default: pc
+        options: [pc, wfi]
 
 env:
   CI_BUILD: "true"
@@ -44,6 +49,10 @@ jobs:
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
 
+      - name: _LPI solo con WFI
+        if: ${{ inputs.lpi == 'wfi' }}
+        run: cp kit/variants/lpi-wfi/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
+
       - name: Reloj con dia valido (como la UEFI que lleva la tablet)
         run: |
           f=upstream/Silicon/Silicium/SiliciumNullPkg/Library/RealTimeClockLibNull/RealTimeClockNull.c
@@ -72,7 +81,7 @@ jobs:
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
-          name: Mu-gta4lwifi-${{ inputs.dtb }}-${{ matrix.release }}
+          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
             upstream/Mu-gta4lwifi-memdtb-tactil-lpi.img
