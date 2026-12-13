@@ -399,6 +399,12 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         q->ActualCount = act;
         return TRUE;
     }
+    case 0x2C:   /* PEP_NOTIFY_PPM_QUERY_PERF_EPP_SUPPORT: sin preferencia energía/rendimiento */
+        *(BOOLEAN *)Data = FALSE;
+        return TRUE;
+    case 0x2F:   /* PEP_NOTIFY_PPM_QUERY_AUTONOMOUS_SUPPORT: el hardware no decide solo la velocidad */
+        *(UCHAR *)Data = 0;   /* PROCESSOR_AUTONOMOUS_CAPABILITY_UNSUPPORTED */
+        return TRUE;
     case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:
         return TRUE;
     case PEP_NOTIFY_PPM_LPI_PROCESSOR_STATES: {
