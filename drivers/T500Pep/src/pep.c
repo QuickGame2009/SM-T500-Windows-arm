@@ -47,6 +47,26 @@ typedef struct _CPUCTX { ULONG Index; POHANDLE Kernel; volatile LONG Idle; volat
 static CPUCTX g_Cpu[NCPU];
 static volatile LONG g_CpuAccepted;
 static volatile LONG g_PpmUnhandled[MAXN];
+static volatile LONG g_LpiCountIn = -1, g_LpiCountOut = -1;
+
+/* ---- Fase 2b: estados LPI con entrada FFH = PSCI CPU_SUSPEND (Modo bit5 = 32) ----
+ * Windows ejecuta él mismo la llamada PSCI (y guarda/restaura el contexto si el estado
+ * lo pierde); el PEP solo describe los estados.  Datos de qcom,lpm-levels (DTB Android):
+ *   cpu "wfi": psci-cpu-mode 1; cpu "pc": psci-cpu-mode 3 (is-reset), entrada 290 µs,
+ *   salida 376 µs, residencia mínima 1182 µs.
+ * power_state PSCI (formato original, como msm lpm-levels): bits 3:0 modo de núcleo,
+ * bit 30 = power-down, bits 25:24 = nivel de afinidad.  0xFFFFFFFF = WFI (convención FFH).
+ * Modo bit6 = 64: añadir el apagado del núcleo (core power collapse, 0x40000003). */
+#define FFH_SPACE 0x7F
+static WCHAR g_NameWfi[] = L"WFI";
+static WCHAR g_NamePc[]  = L"Core PC";
+static VOID LpiFfh(PEP_PPM_LPI_REGISTER *r, ULONG64 v)
+{
+    RtlZeroMemory(r, sizeof(*r));
+    r->AddressSpaceID = FFH_SPACE;
+    r->BitWidth = 64;
+    r->Address.QuadPart = (LONGLONG)v;
+}
 
 /* "\_SB.CPUn" -> n, o -1 */
 static LONG CpuIndex(PCUNICODE_STRING Id)
@@ -133,7 +153,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     case PEP_NOTIFY_PPM_QUERY_CAPABILITIES: {
         PPEP_PPM_QUERY_CAPABILITIES q = (PPEP_PPM_QUERY_CAPABILITIES)Data;
         q->FeedbackCounterCount = 0;
-        q->IdleStateCount = 1;
+        q->IdleStateCount = (g_Modo & 32) ? 0 : 1;   /* modo LPI: los estados van por LPI_PROCESSOR_STATES */
         q->PerformanceStatesSupported = FALSE;   /* la velocidad la sigue llevando cpugov */
         q->ParkingSupported = FALSE;
         q->DiscretePerformanceStateCount = 0;
@@ -151,6 +171,37 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         q->IdleStates[0].BreakEvenDuration = 1;
         return TRUE;
     }
+    case PEP_NOTIFY_PPM_LPI_PROCESSOR_STATES: {
+        PPEP_PPM_LPI_PROCESSOR_STATES q = (PPEP_PPM_LPI_PROCESSOR_STATES)Data;
+        ULONG want = (g_Modo & 64) ? 2 : 1;
+        InterlockedExchange(&g_LpiCountIn, (LONG)q->Count);
+        if (q->Count < want) { q->Count = want; InterlockedExchange(&g_LpiCountOut, (LONG)want); return TRUE; }
+        RtlZeroMemory(&q->LpiStates[0], want * sizeof(q->LpiStates[0]));
+        q->LpiStates[0].MinResidency = 1;
+        q->LpiStates[0].WakeupLatency = 1;
+        q->LpiStates[0].Flags.Enabled = 1;
+        LpiFfh(&q->LpiStates[0].EntryMethod, 0xFFFFFFFF);
+        q->LpiStates[0].StateName = g_NameWfi;
+        if (want > 1) {
+            q->LpiStates[1].MinResidency = 1182;
+            q->LpiStates[1].WakeupLatency = 290 + 376;
+            q->LpiStates[1].Flags.Enabled = 1;
+            q->LpiStates[1].ArchContextFlags.Arm.CoreContextLost = 1;
+            LpiFfh(&q->LpiStates[1].EntryMethod, 0x40000003);
+            q->LpiStates[1].StateName = g_NamePc;
+        }
+        q->Count = want;
+        InterlockedExchange(&g_LpiCountOut, (LONG)want);
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_LPI_COORDINATED_STATES:
+        ((PPEP_PPM_LPI_COORDINATED_STATES)Data)->Count = 0;
+        return TRUE;
+    case PEP_NOTIFY_PPM_LPI_PRE_EXECUTE:
+        ((PPEP_PPM_LPI_PRE_EXECUTE)Data)->Status = STATUS_SUCCESS;
+        return TRUE;
+    case PEP_NOTIFY_PPM_LPI_COMPLETE:
+        return TRUE;
     case PEP_NOTIFY_PPM_QUERY_PLATFORM_STATES:
         ((PPEP_PPM_QUERY_PLATFORM_STATES)Data)->PlatformStateCount = 0;
         return TRUE;
@@ -230,7 +281,7 @@ static VOID W(HANDLE h, PCSTR Fmt, ...)
 static VOID Dump(HANDLE h, ULONG Pass)
 {
     LARGE_INTEGER now; KeQuerySystemTime(&now);
-    W(h, "=== T500Pep fase 2a — volcado %u, %I64d s desde el arranque del driver ===",
+    W(h, "=== T500Pep fase 2b — volcado %u, %I64d s desde el arranque del driver ===",
       Pass, (now.QuadPart - g_T0.QuadPart) / 10000000);
     W(h, "PoFxRegisterPlugin = %08X  (Modo=%u)", g_RegStatus, g_Modo);
     for (ULONG i = 0; i < MAXN; i++) if (g_DpmCount[i])  W(h, "DPM  notificacion %3u (0x%02X): %d veces", i, i, g_DpmCount[i]);
@@ -238,6 +289,7 @@ static VOID Dump(HANDLE h, ULONG Pass)
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_PpmUnhandled[i]) W(h, "PPM  sin gestionar %u (0x%02X): %d veces", i, i, g_PpmUnhandled[i]);
     W(h, "Procesadores aceptados: %d", g_CpuAccepted);
+    W(h, "LPI_PROCESSOR_STATES: Count de entrada %d, estados devueltos %d", g_LpiCountIn, g_LpiCountOut);
     for (ULONG i = 0; i < NCPU; i++) if (g_Cpu[i].Kernel) W(h, "  CPU%u: reposos WFI ejecutados %d", i, g_Cpu[i].Exec);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
     LONG n = g_DevN; if (n > MAXDEV) n = MAXDEV;
@@ -265,7 +317,7 @@ static VOID LogThread(PVOID Ctx)
 }
 
 /* Parameters\Modo: bit0 = interfaz de dispositivos (DPM), bit1 = procesadores (PPM),
- * bit2 = ACPI, bit3 = ACEPTAR los procesadores (fase 2a; usar Modo=11 = 1+2+8).  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
+ * bit2 = ACPI, bit3 = ACEPTAR los procesadores (fase 2b; usar Modo=11 = 1+2+8).  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
  * Windows paraba con INTERNAL_POWER_ERROR (0xA0). */
 static ULONG ReadEnable(PUNICODE_STRING RegPath)
 {
