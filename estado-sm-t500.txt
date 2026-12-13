@@ -1,5 +1,5 @@
 ESTADO DEL PORT DE WINDOWS 11 ARM64 AL SAMSUNG GALAXY TAB A7 SM-T500 (gta4lwifi, SM6115)
-Actualizado: 2026-12-12
+Actualizado: 2026-12-13
 
 Leyenda: [OK] resuelto · [--] pendiente · [??] sin verificar / a reprobar · [X] descartado
 
@@ -8,7 +8,10 @@ RESUMEN
 =========================================================================
 Windows 11 Pro 22631.7714 ARM64 (instalacion limpia del 2026-12-10) arranca hasta el escritorio con
 menu Inicio y Configuracion.  Funcionan: tactil, USB (teclado, raton, hub) con deteccion en caliente,
-carga de la bateria, icono de bateria con % real (CW2017), apagado completo.
+carga de la bateria, icono de bateria con % real (CW2017), apagado completo, suspension, los 8
+nucleos con gobernador de frecuencia, botones (volumen y encendido), hora real, temperatura y
+brillo de la pantalla (por registro; control de Windows en prueba).
+Todo el codigo probado esta integrado en main (2026-12-13).
 
 =========================================================================
 RESUELTO
@@ -70,26 +73,57 @@ RESUELTO
 [OK] Tactil al arrastrar con el rendimiento al maximo: perdia el dedo.  Hilo del tactil en prioridad
      de tiempo real + retencion de 2 lecturas antes de soltar un dedo.  Ya va fluido.
      Driver probado: run 49001183105 (99840 bytes, rama feat/pmic-usb-bateria).
+[??] USB-C sin voltaje cuando no hay nada conectado (modo DRP, UsbMode=1, con proteccion de agua
+     del micro-USB desactivada y vuelta a UsbMode 0 si falla): sin confirmar.
+
+--- CPU, botones, hora, temperatura (dentro de HimaxSpiTouch.sys) ---
+[OK] Los 8 nucleos: sin numproc.  La UEFI deja Silver (0-3) a 1305 MHz y Gold (4-7) a 300 MHz y
+     Windows no cambia la frecuencia sin el PEP de Qualcomm.  Gobernador propio (cpugov.c, tipo
+     schedutil, cada 50 ms) sobre qcom,cpufreq-hw (0x0F521000 / 0x0F523000, escalon en +0x920).
+     Parametros CpuGov (1), CpuPerf0/1 (fijo), CpuGovMs (50).  Guarda CpuGovGuard.
+[OK] Temperatura: TSENS (0x04411000).  TempCpu/TempMax (decimas de grado) en Parameters.  Limite
+     termico: a partir de CpuHotC (85 C) baja la frecuencia maxima; vuelve por debajo de 75 C.
+[OK] Botones: Vol+ (GPIO5 del PM6125), Vol- y encendido (PON del PM6125) como teclas HID (VHF).
+[OK] Hora: RTC del PM6125 + desfase guardado (RtcOffset); se aplica al arrancar.
+[OK] Suspension: funciona.
+
+--- Brillo de la pantalla ---
+[OK] El panel HX83102E recibe el brillo por DSI (DCS 0x51, 12 bits, 0x02D-0xFFF, byte alto primero).
+     HimaxSpiTouch (brillo.c) lo manda por el controlador DSI0 (0x05E94000) en modo FIFO, como Linux.
+     Probado: 10-100 % funciona.  Parametros: BrilloStage (0 nada, 1 solo leer registros, 2 enviar),
+     Brillo (0-100, se aplica en 1 s).  Cambiar: reg add HKLM\SYSTEM\CurrentControlSet\Services\
+     HimaxSpiTouch\Parameters /v Brillo /t REG_DWORD /d 60 /f
+[??] Control de brillo de Windows (Configuracion / panel rapido): driver de pantalla propio
+     drivers/T500Display (muestra KMDOD de Microsoft + DXGK_BRIGHTNESS_INTERFACE, salida interna).
+     Se instala desde el Administrador de dispositivos sobre "Adaptador de pantalla basico de
+     Microsoft" (Usar disco -> T500Display.inf).  Con el, poner BrilloStage=1 en HimaxSpiTouch.
+     SIN PROBAR (run 49131029278).  Si no hay imagen: Services\T500Disp Start=4 offline.
+
+--- PEP propio (drivers/T500Pep) ---
+[OK] Driver de arranque (Group "Boot Bus Extender"; "Core Platform Extensions" lo rechaza winload),
+     registrado con PoFxRegisterPlugin.  Con Parameters\Modo=11 acepta los 8 procesadores y hace el
+     reposo WFI (igual que sin PEP; no ahorra todavia).  Firma: el CI refirma con un certificado
+     valido desde 2020 (el reloj del firmware va por detras y winload daba 0xc0000428).
+[X]  Apagado de nucleos (core power collapse): ni por el PEP (Windows no pide LPI_PROCESSOR_STATES)
+     ni por _LPI en la UEFI (rama feat/uefi-lpi: Windows se cuelga tras bootmgfw incluso con solo
+     WFI).  Aparcado.
+[X]  Velocidad decidida por Windows (Modo=139): Windows consulta todo pero nunca pide velocidad;
+     queda a 0,8 GHz.  Se usa el gobernador del tactil.  Detalles: claude/pep-t500.md.
 
 =========================================================================
 PENDIENTE (orden propuesto)
 =========================================================================
-[--] 2. CPU: nucleos 4-7 (gold, Kryo 260 A75) con problema 10 / 0xC0000225.  Workaround: numproc 4
-        en el BCD.  Reprobar sin numproc con el mapa de memoria nuevo; despues, frecuencias.
-[--] 3. keepalive.sys: comprobar si sigue haciendo falta con el mapa nuevo (sc config keepalive
-        start= disabled y reprobar).  El bit 2 (hilo que no duerme) gasta bateria.
-[X] 4. Giro AUTOMATICO de la pantalla: el BMI26x no esta en ningun bus del AP (SE1: amplificadores
-       FS18xx 0x34-0x37; SE2: CW2017 0x63).  Lo lleva el ADSP; su bus (SE5, GPIO14/15) esta protegido:
-       tocar esos pines reinicia la tablet.  Haria falta arrancar el ADSP con su firmware.  Aparcado.
-       El giro manual funciona.  AccelStage queda en 0 por defecto.  Mapa: claude/mapa-hardware-sm-t500.md.
-[--] 5. Sin drivers todavia: WiFi, Bluetooth, audio, GPU (solo BasicDisplay), camaras, sensores.
-[--] 6. Reloj de la tablet mal (fecha 2022-05-07): sin RTC utilizable.  Molesta para leer logs.
-[--] 7. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
-[--] 8. Fusionar las ramas probadas (fix/himax-vhf-lowerfilter, feat/pmic-usb-bateria) en main.
-[--] 9. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c).
-[--] 10. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
-[--] 11. Utilman.exe: restaurar el original si se volvio a cambiar en esta instalacion.
-[??] netprofm y Schedule tardaban en arrancar en la OOBE (instalacion vieja).  Sin reprobar.
+[--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
+[--] 2. Confirmar el USB-C en modo DRP (sin 5 V cuando no hay nada conectado).
+[--] 3. keepalive.sys: comprobar si sigue haciendo falta (sc config keepalive start= disabled).
+[--] 4. Temperatura visible para Windows (zona termica), no solo en el registro.
+[--] 5. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
+[--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
+        con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
+[--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
+[X]  Giro AUTOMATICO: el BMI26x lo lleva el ADSP (bus SE5 protegido).  El giro manual funciona.
+[X]  Sin el ADSP / modem de Qualcomm no son viables: audio, WiFi, GPU acelerada, camaras, sensores.
+[--] Bluetooth: chip por UART (SE3); haria falta driver y firmware de Qualcomm.  Dificil.
 [??] WinRE no configurado (recoveryenabled no).  No critico.
 
 =========================================================================
@@ -106,9 +140,9 @@ DESCARTADO
 =========================================================================
 CPU (SM6115)
 =========================================================================
-4x Kryo 260 Silver (Cortex-A53, cpu0-3) hasta 1,8 GHz + 4x Kryo 260 Gold (Cortex-A75, cpu4-7) hasta
-2,0 GHz.  Sin PEP de Qualcomm, Windows no gestiona la frecuencia: los nucleos van a lo que deje la
-UEFI.  Medir antes de tocar nada.
+4x Kryo 260 Silver (cpu0-3) 300-1804 MHz (8 escalones) + 4x Kryo 260 Gold (cpu4-7) 300-2016 MHz
+(9 escalones).  La MADT marca Silver como eficientes y Gold como rapidos.  Frecuencia: gobernador
+de HimaxSpiTouch.  Reposo: PEP T500Pep (Modo 11).
 
 =========================================================================
 OPERATIVA
@@ -119,9 +153,12 @@ OPERATIVA
 - Driver tactil/PMIC: sobrescribir el .sys en
   <letra>:\Windows\System32\DriverStore\FileRepository\himaxspitouch.inf_arm64_*\ (desde PowerShell
   con Get-ChildItem ... | % { Copy-Item ... }).  Artefactos: GitHub Actions del repo, rama del driver.
-- Logs: C:\Windows\HimaxSpiTouch.log (lineas PMIC/CW/BAT/USB), C:\Windows\usb-rescan.log.
+- Logs: C:\Windows\HimaxSpiTouch.log (lineas PMIC/CW/BAT/USB/GOV/BTN/BRILLO), C:\Windows\T500Pep.log.
+- Pantalla azul con parametros: CrashControl DisplayParameters=1 (activado).
+- Ultimos binarios probados: repo privado SM-T500-respaldo, carpeta drivers-actuales\.
 - Parametros del driver (Services\HimaxSpiTouch\Parameters): Stage, ResetGpio, PmicDiag, PmicAuto,
-  PmicBattery, PmicRescan, PmicXhci, PmicMs, CwBus (9 = sin CW2017).  Guardas que se ponen solas
-  si algo reinicia: PmicGuard, XhciGuard, CwGuard.
+  PmicBattery, PmicRescan, PmicXhci, PmicMs, CwBus (9 = sin CW2017), UsbMode, CpuGov, CpuHotC,
+  BrilloStage, Brillo.  Guardas que se ponen solas si algo reinicia: PmicGuard, XhciGuard, CwGuard,
+  CpuGovGuard, BrilloGuard.
 - Reinstalar: claude/reinstalacion-22631-specialize.md.  ISO 22631.7714 Pro de uupdump.
 - Respaldo privado (kit, logs, backup de particiones): repo QuickGame2009/SM-T500-respaldo.
