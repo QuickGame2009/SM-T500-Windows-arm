@@ -93,11 +93,14 @@ RESUELTO
      Probado: 10-100 % funciona.  Parametros: BrilloStage (0 nada, 1 solo leer registros, 2 enviar),
      Brillo (0-100, se aplica en 1 s).  Cambiar: reg add HKLM\SYSTEM\CurrentControlSet\Services\
      HimaxSpiTouch\Parameters /v Brillo /t REG_DWORD /d 60 /f
-[??] Control de brillo de Windows (Configuracion / panel rapido): driver de pantalla propio
-     drivers/T500Display (muestra KMDOD de Microsoft + DXGK_BRIGHTNESS_INTERFACE, salida interna).
-     Se instala desde el Administrador de dispositivos sobre "Adaptador de pantalla basico de
-     Microsoft" (Usar disco -> T500Display.inf).  Con el, poner BrilloStage=1 en HimaxSpiTouch.
-     SIN PROBAR (run 49131029278).  Si no hay imagen: Services\T500Disp Start=4 offline.
+[X]  Control de brillo de Windows con driver de pantalla propio (drivers/T500Display, muestra KMDOD
+     + DXGK_BRIGHTNESS_INTERFACE): instalado sobre "Adaptador de pantalla basico" (ROOT\BasicDisplay)
+     Windows se quedaba en la rueda de carga.  ntbtlog: el driver no cargaba y dxgkrnl tampoco; el
+     dispositivo quedo ligado al servicio T500Disp y Windows ya no usa BasicDisplay ni en modo seguro.
+     RECUPERACION (2026-12-13): offline, Enum\ROOT\BasicDisplay\0000 Service = BasicDisplay (esa clave
+     solo la escribe SYSTEM: schtasks /create /ru SYSTEM ... /tr "reg add ..." y schtasks /run); arrancar
+     (escritorio en negro) -> Ctrl+Mayus+Esc -> cmd admin -> pnputil /delete-driver oem2.inf /uninstall
+     /force -> reiniciar.  Pendiente averiguar por que no arranca el KMDOD antes de reintentar.
 
 --- PEP propio (drivers/T500Pep) ---
 [OK] Driver de arranque (Group "Boot Bus Extender"; "Core Platform Extensions" lo rechaza winload),
