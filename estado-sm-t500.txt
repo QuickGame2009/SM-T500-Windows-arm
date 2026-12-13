@@ -20,6 +20,12 @@ RESUELTO
 [OK] UEFI Mu-Silicium gta4lwifi con el mapa de memoria corregido (zonas reservadas del DTB: PIL
      ADSP/IPA/GPU, QSEE/TZApps, XBL AOP/sec_apps, ss_plog/ramoops; DXE Heap en 0x63900000).  Era la
      causa de las congelaciones aleatorias.  Variante con xHCI + URS0 activos para el USB.
+[OK] UEFI sin texto de depuracion (2026-12-13): Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img = RELEASE de
+     la MISMA compilacion que la DEBUG buena (run 41670087534, 3-nov, rtc dia1, xhci si) + 
+     tools/parchear-uefi.py --tactil (con la DEBUG da una imagen identica byte a byte a la flasheada).
+     ARRANCA WINDOWS.  OJO: las UEFI compiladas de nuevo el 13-dic (RELEASE, DEBUG silenciosa, con _LPI)
+     se cuelgan todas tras bootmgfw aunque el codigo sea casi igual: el fallo del _LPI puede no ser
+     del _LPI.  Usar compilaciones de noviembre como base mientras no se aclare.
 [OK] Particiones esp (FAT32) + win (NTFS) en lugar de userdata.
 [OK] 0x7B INACCESSIBLE_BOOT_DEVICE: partmgr.sys parcheado (GPT con GUIDs repetidos -> disco OFFLINE).
 [OK] Espera infinita en mountmgr: volmgr.sys parcheado (tipo userdata 1b81e7e6-... reconocido).
