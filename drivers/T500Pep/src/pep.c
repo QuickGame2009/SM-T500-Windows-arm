@@ -37,6 +37,7 @@ static PEP_KERNEL_INFORMATION g_Kernel;
 static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
+static ULONG g_HotC = 85;
 
 /* ---- Fase 2a: procesadores (Modo bit3 = 8, requiere también bit1 = 2) ----
  * Se aceptan \_SB.CPU0..7 y se ofrece UN estado de reposo: WFI (lo mismo que hace
@@ -70,6 +71,8 @@ static volatile LONG g_LpiCountIn = -1, g_LpiCountOut = -1;
 typedef struct _PDOM {
     PUCHAR Base; ULONG N; ULONG Mhz[NLUT];
     volatile LONG Sets; volatile LONG Last; volatile LONG Hist[NLUT];
+    volatile LONG Req;   /* escalón pedido por Windows */
+    volatile LONG Cap;   /* tope térmico */
 } PDOM;
 static PDOM g_Dom[NDOM];
 static PEP_PROCESSOR_PERF_STATE g_PerfStates[NDOM][NLUT];
@@ -96,9 +99,22 @@ static VOID PerfInit(VOID)
             g_PerfStates[d][k].Frequency = mhz;
         }
         g_Dom[d].Last = (LONG)READ_REGISTER_ULONG((volatile ULONG *)(g_Dom[d].Base + 0x920));
+        g_Dom[d].Req = g_Dom[d].Last;
+        g_Dom[d].Cap = (LONG)g_Dom[d].N - 1;
     }
+    PHYSICAL_ADDRESS tp; tp.QuadPart = 0x04411000LL;
+    g_Tsens = (PUCHAR)MmMapIoSpaceEx(tp, 0x200, PAGE_READWRITE | PAGE_NOCACHE);
 }
 static ULONG CpuDom(CPUCTX *c) { return (c && c->Index >= 4) ? 1 : 0; }
+static VOID PerfApply(PDOM *p)
+{
+    LONG lut = p->Req;
+    if (lut > p->Cap) lut = p->Cap;
+    if (lut < 0) lut = 0;
+    if (p->Last == lut) return;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->Base + 0x920), (ULONG)lut);
+    p->Last = lut;
+}
 static VOID PerfSetLut(ULONG d, ULONG lut)
 {
     PDOM *p = &g_Dom[d];
@@ -106,9 +122,63 @@ static VOID PerfSetLut(ULONG d, ULONG lut)
     if (lut >= p->N) lut = p->N - 1;
     InterlockedIncrement(&p->Sets);
     InterlockedIncrement(&p->Hist[lut]);
-    if ((ULONG)p->Last == lut) return;
-    WRITE_REGISTER_ULONG((volatile ULONG *)(p->Base + 0x920), lut);
-    p->Last = (LONG)lut;
+    p->Req = (LONG)lut;
+    PerfApply(p);
+}
+
+/* ---- Temperatura (con la velocidad por PEP; sustituye a la de cpugov) ----
+ * TSENS en 0x04411000, sensor n en +0xA0+4n (bits 11:0 décimas de °C con signo, bit 21 válido).
+ * Sensores 6-9 Gold, 10-12 Silver.  Con la CPU >= CpuHotC (85 °C) el tope de los dos grupos
+ * baja un escalón cada 2 s (mínimo el 4.º); por debajo de CpuHotC-10 vuelve a subir.
+ * Se publica en Services\T500Pep\Parameters: TempCpu, TempMax, TempCpuPico (décimas de °C). */
+static PUCHAR g_Tsens;
+static WCHAR g_ParamPath[260];
+static volatile LONG g_TempCpu = -1000, g_TempMax = -1000, g_TempPeak = -1000, g_ThermCuts;
+static BOOLEAN ReadTemp(ULONG n, LONG *Dc)
+{
+    for (ULONG t = 0; t < 3; t++) {
+        ULONG v = READ_REGISTER_ULONG((volatile ULONG *)(g_Tsens + 0xA0 + 4 * n));
+        if (v & (1u << 21)) { LONG x = (LONG)(v & 0xFFF); if (x & 0x800) x |= ~0xFFF; *Dc = x; return TRUE; }
+    }
+    return FALSE;
+}
+static VOID SetParam(PCWSTR Name, LONG Value)
+{
+    UNICODE_STRING path, name; OBJECT_ATTRIBUTES oa; HANDLE k;
+    RtlInitUnicodeString(&path, g_ParamPath); RtlInitUnicodeString(&name, Name);
+    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwCreateKey(&k, KEY_SET_VALUE, &oa, 0, NULL, 0, NULL))) {
+        (VOID)ZwSetValueKey(k, &name, 0, REG_DWORD, &Value, sizeof(Value));
+        ZwClose(k);
+    }
+}
+static VOID ThermThread(PVOID Ctx)
+{
+    LONG hot = (LONG)(ULONG_PTR)Ctx * 10;
+    ULONG tick = 0;
+    LARGE_INTEGER d; d.QuadPart = -10000000;   /* 1 s */
+    for (;;) {
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+        LONG tmax = -1000, tcpu = -1000, t;
+        for (ULONG n = 0; n < 16; n++) {
+            if (!ReadTemp(n, &t)) continue;
+            if (t > tmax) tmax = t;
+            if (n >= 6 && n <= 12 && t > tcpu) tcpu = t;
+        }
+        g_TempCpu = tcpu; g_TempMax = tmax;
+        if (tcpu > g_TempPeak) g_TempPeak = tcpu;
+        ++tick;
+        for (ULONG i = 0; i < NDOM; i++) {
+            PDOM *p = &g_Dom[i];
+            if (!p->N) continue;
+            if (tcpu >= hot) {
+                if ((tick % 2) == 0 && p->Cap > 3) { p->Cap--; InterlockedIncrement(&g_ThermCuts); PerfApply(p); }
+            } else if (tcpu < hot - 100 && p->Cap < (LONG)p->N - 1) {
+                if ((tick % 2) == 0) { p->Cap++; PerfApply(p); }
+            }
+        }
+        if ((tick % 5) == 0) { SetParam(L"TempCpu", tcpu); SetParam(L"TempMax", tmax); SetParam(L"TempCpuPico", g_TempPeak); }
+    }
 }
 static WCHAR g_NameWfi[] = L"WFI";
 static WCHAR g_NamePc[]  = L"Core PC";
@@ -413,6 +483,9 @@ static VOID Dump(HANDLE h, ULONG Pass)
           (p->N && (ULONG)p->Last < p->N) ? p->Mhz[p->Last] : 0, g_PerfSetRange);
         for (ULONG i = 0; i < p->N; i++) if (p->Hist[i]) W(h, "    %4u MHz: %d veces", p->Mhz[i], p->Hist[i]);
     }
+    if (g_Tsens) W(h, "Temperatura CPU %ld.%ld C (pico %ld.%ld C), máxima de todos los sensores %ld.%ld C, recortes térmicos %d, topes %u/%u MHz",
+        g_TempCpu / 10, g_TempCpu % 10, g_TempPeak / 10, g_TempPeak % 10, g_TempMax / 10, g_TempMax % 10, g_ThermCuts,
+        g_Dom[0].N ? g_Dom[0].Mhz[g_Dom[0].Cap] : 0, g_Dom[1].N ? g_Dom[1].Mhz[g_Dom[1].Cap] : 0);
     W(h, "LPI_PROCESSOR_STATES: Count de entrada %d, estados devueltos %d", g_LpiCountIn, g_LpiCountOut);
     for (ULONG i = 0; i < NCPU; i++) if (g_Cpu[i].Kernel) W(h, "  CPU%u: reposos WFI ejecutados %d", i, g_Cpu[i].Exec);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
@@ -448,13 +521,19 @@ static ULONG ReadEnable(PUNICODE_STRING RegPath)
     ULONG en = 1;
     WCHAR path[260];
     if (!NT_SUCCESS(RtlStringCbPrintfW(path, sizeof(path), L"%wZ\\Parameters", RegPath))) return en;
-    RTL_QUERY_REGISTRY_TABLE q[3];
+    (VOID)RtlStringCbCopyW(g_ParamPath, sizeof(g_ParamPath), path);
+    RTL_QUERY_REGISTRY_TABLE q[4];
     RtlZeroMemory(q, sizeof(q));
     ULONG def = 1;
     q[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     q[1].Name = L"Modo"; q[1].EntryContext = &g_Modo;
     q[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     q[1].DefaultData = &def; q[1].DefaultLength = sizeof(ULONG);
+    static ULONG defHot = 85;
+    q[2].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[2].Name = L"CpuHotC"; q[2].EntryContext = &g_HotC;
+    q[2].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    q[2].DefaultData = &defHot; q[2].DefaultLength = sizeof(ULONG);
     q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     q[0].Name = L"Enable"; q[0].EntryContext = &en;
     q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
@@ -485,5 +564,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     HANDLE t; OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, LogThread, NULL))) ZwClose(t);
+    if ((g_Modo & 128) && g_Tsens &&
+        NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, ThermThread, (PVOID)(ULONG_PTR)g_HotC))) ZwClose(t);
     return STATUS_SUCCESS;   /* el driver se queda cargado (sin DriverUnload) */
 }
