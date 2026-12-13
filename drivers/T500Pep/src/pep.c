@@ -58,6 +58,58 @@ static volatile LONG g_LpiCountIn = -1, g_LpiCountOut = -1;
  * bit 30 = power-down, bits 25:24 = nivel de afinidad.  0xFFFFFFFF = WFI (convención FFH).
  * Modo bit6 = 64: añadir el apagado del núcleo (core power collapse, 0x40000003). */
 #define FFH_SPACE 0x7F
+
+/* ---- Fase 2c: velocidad (Modo bit7 = 128) ----
+ * qcom,cpufreq-hw: dominio 0 (Silver, CPU0-3) 0x0F521000, dominio 1 (Gold, CPU4-7) 0x0F523000.
+ * Tabla LUT en +0x110 + 32*i (bits 31:30 fuente; si != 0, bits 7:0 = multiplicador de 19,2 MHz;
+ * si 0, 300 MHz).  Escalón pedido en +0x920.  Los estados se dan a Windows de MAYOR a menor
+ * (como _PSS): estado Windows k = escalón LUT N-1-k.  Con esto activo, poner CpuGov=0 en
+ * HimaxSpiTouch para que no haya dos gobernadores. */
+#define NDOM 2
+#define NLUT 12
+typedef struct _PDOM {
+    PUCHAR Base; ULONG N; ULONG Mhz[NLUT];
+    volatile LONG Sets; volatile LONG Last; volatile LONG Hist[NLUT];
+} PDOM;
+static PDOM g_Dom[NDOM];
+static PEP_PROCESSOR_PERF_STATE g_PerfStates[NDOM][NLUT];
+static volatile LONG g_PerfSetRange;
+
+static VOID PerfInit(VOID)
+{
+    static const ULONGLONG phys[NDOM] = { 0x0F521000ULL, 0x0F523000ULL };
+    for (ULONG d = 0; d < NDOM; d++) {
+        PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)phys[d];
+        g_Dom[d].Base = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+        if (!g_Dom[d].Base) continue;
+        ULONG last = 0xFFFFFFFF;
+        for (ULONG i = 0; i < NLUT; i++) {
+            ULONG f = READ_REGISTER_ULONG((volatile ULONG *)(g_Dom[d].Base + 0x110 + 32 * i));
+            if (f == last) break;
+            last = f;
+            g_Dom[d].Mhz[i] = (f >> 30) ? (f & 0xFF) * 192 / 10 : 300;
+            g_Dom[d].N = i + 1;
+        }
+        for (ULONG k = 0; k < g_Dom[d].N; k++) {
+            ULONG mhz = g_Dom[d].Mhz[g_Dom[d].N - 1 - k];
+            g_PerfStates[d][k].Performance = mhz;
+            g_PerfStates[d][k].Frequency = mhz;
+        }
+        g_Dom[d].Last = (LONG)READ_REGISTER_ULONG((volatile ULONG *)(g_Dom[d].Base + 0x920));
+    }
+}
+static ULONG CpuDom(CPUCTX *c) { return (c && c->Index >= 4) ? 1 : 0; }
+static VOID PerfSetLut(ULONG d, ULONG lut)
+{
+    PDOM *p = &g_Dom[d];
+    if (!p->Base || !p->N) return;
+    if (lut >= p->N) lut = p->N - 1;
+    InterlockedIncrement(&p->Sets);
+    InterlockedIncrement(&p->Hist[lut]);
+    if ((ULONG)p->Last == lut) return;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(p->Base + 0x920), lut);
+    p->Last = (LONG)lut;
+}
 static WCHAR g_NameWfi[] = L"WFI";
 static WCHAR g_NamePc[]  = L"Core PC";
 static VOID LpiFfh(PEP_PPM_LPI_REGISTER *r, ULONG64 v)
@@ -154,9 +206,13 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         PPEP_PPM_QUERY_CAPABILITIES q = (PPEP_PPM_QUERY_CAPABILITIES)Data;
         q->FeedbackCounterCount = 0;
         q->IdleStateCount = (g_Modo & 32) ? 0 : 1;   /* modo LPI: los estados van por LPI_PROCESSOR_STATES */
-        q->PerformanceStatesSupported = FALSE;   /* la velocidad la sigue llevando cpugov */
+        {
+            ULONG d = CpuDom(cpu);
+            BOOLEAN perf = (g_Modo & 128) && g_Dom[d].Base && g_Dom[d].N;
+            q->PerformanceStatesSupported = perf;    /* sin bit7 la velocidad la lleva cpugov */
+            q->DiscretePerformanceStateCount = perf ? (UCHAR)g_Dom[d].N : 0;
+        }
         q->ParkingSupported = FALSE;
-        q->DiscretePerformanceStateCount = 0;
         return TRUE;
     }
     case PEP_NOTIFY_PPM_QUERY_IDLE_STATES_V2: {
@@ -171,6 +227,67 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         q->IdleStates[0].BreakEvenDuration = 1;
         return TRUE;
     }
+    case PEP_NOTIFY_PPM_QUERY_PERF_CAPABILITIES: {
+        PPEP_PPM_QUERY_PERF_CAPABILITIES q = (PPEP_PPM_QUERY_PERF_CAPABILITIES)Data;
+        PDOM *p = &g_Dom[CpuDom(cpu)];
+        if (!p->N) return FALSE;
+        q->HighestPerformance = p->Mhz[p->N - 1];
+        q->NominalPerformance = p->Mhz[p->N - 1];
+        q->LowestNonlinearPerformance = p->Mhz[0];
+        q->LowestPerformance = p->Mhz[0];
+        q->DomainId = CpuDom(cpu);
+        q->DomainMembers = 4;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_QUERY_DISCRETE_PERF_STATES: {
+        PPEP_PPM_QUERY_DISCRETE_PERF_STATES q = (PPEP_PPM_QUERY_DISCRETE_PERF_STATES)Data;
+        ULONG d = CpuDom(cpu);
+        ULONG n = g_Dom[d].N;
+        if (!n || !q->States) return FALSE;
+        if (q->Count < n) n = q->Count;
+        RtlCopyMemory(q->States, g_PerfStates[d], n * sizeof(PEP_PROCESSOR_PERF_STATE));
+        q->Count = n;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_QUERY_DOMAIN_INFO: {
+        PPEP_PPM_QUERY_DOMAIN_INFO q = (PPEP_PPM_QUERY_DOMAIN_INFO)Data;
+        q->CoordinationType = 0xFD;            /* SW_ANY: cualquier núcleo fija la velocidad del grupo */
+        q->IdleProcessorsDiscounted = TRUE;
+        q->SchedulerDirectedTransitionsSupported = FALSE;
+        q->WorstCaseTransitionLatency = 100;   /* µs */
+        q->WorstCaseTransitionOverhead = 10;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_PERF_CONSTRAINTS: {
+        PPEP_PPM_PERF_CONSTRAINTS q = (PPEP_PPM_PERF_CONSTRAINTS)Data;
+        PDOM *p = &g_Dom[CpuDom(cpu)];
+        q->GuaranteedPerformanceLimit = p->N ? p->Mhz[p->N - 1] : 0;
+        q->LimitReasons = 0;
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_PERF_SET_STATE: {
+        PPEP_PPM_PERF_SET_STATE q = (PPEP_PPM_PERF_SET_STATE)Data;
+        ULONG d = CpuDom(cpu);
+        ULONG n = g_Dom[d].N;
+        if (!n) return FALSE;
+        ULONG k = q->DesiredPerformanceState;
+        if (k >= n) k = n - 1;
+        PerfSetLut(d, n - 1 - k);
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_PERF_SET: {
+        PPEP_PPM_PERF_SET q = (PPEP_PPM_PERF_SET)Data;
+        ULONG d = CpuDom(cpu);
+        PDOM *p = &g_Dom[d];
+        if (!p->N) return FALSE;
+        InterlockedIncrement(&g_PerfSetRange);
+        ULONG lut = p->N - 1;
+        for (ULONG i = 0; i < p->N; i++) if (p->Mhz[i] >= q->DesiredPerformance) { lut = i; break; }
+        PerfSetLut(d, lut);
+        return TRUE;
+    }
+    case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:
+        return TRUE;
     case PEP_NOTIFY_PPM_LPI_PROCESSOR_STATES: {
         PPEP_PPM_LPI_PROCESSOR_STATES q = (PPEP_PPM_LPI_PROCESSOR_STATES)Data;
         ULONG want = (g_Modo & 64) ? 2 : 1;
@@ -281,7 +398,7 @@ static VOID W(HANDLE h, PCSTR Fmt, ...)
 static VOID Dump(HANDLE h, ULONG Pass)
 {
     LARGE_INTEGER now; KeQuerySystemTime(&now);
-    W(h, "=== T500Pep fase 2b — volcado %u, %I64d s desde el arranque del driver ===",
+    W(h, "=== T500Pep fase 2c — volcado %u, %I64d s desde el arranque del driver ===",
       Pass, (now.QuadPart - g_T0.QuadPart) / 10000000);
     W(h, "PoFxRegisterPlugin = %08X  (Modo=%u)", g_RegStatus, g_Modo);
     for (ULONG i = 0; i < MAXN; i++) if (g_DpmCount[i])  W(h, "DPM  notificacion %3u (0x%02X): %d veces", i, i, g_DpmCount[i]);
@@ -289,6 +406,13 @@ static VOID Dump(HANDLE h, ULONG Pass)
     for (ULONG i = 0; i < MAXN; i++) if (g_AcpiCount[i]) W(h, "ACPI notificacion %3u (0x%02X): %d veces", i, i, g_AcpiCount[i]);
     for (ULONG i = 0; i < MAXN; i++) if (g_PpmUnhandled[i]) W(h, "PPM  sin gestionar %u (0x%02X): %d veces", i, i, g_PpmUnhandled[i]);
     W(h, "Procesadores aceptados: %d", g_CpuAccepted);
+    for (ULONG d = 0; d < NDOM; d++) {
+        PDOM *p = &g_Dom[d];
+        W(h, "Velocidad dominio %u: %u escalones %u-%u MHz, cambios pedidos %d, actual %u MHz (PERF_SET por rango: %d)",
+          d, p->N, p->N ? p->Mhz[0] : 0, p->N ? p->Mhz[p->N - 1] : 0, p->Sets,
+          (p->N && (ULONG)p->Last < p->N) ? p->Mhz[p->Last] : 0, g_PerfSetRange);
+        for (ULONG i = 0; i < p->N; i++) if (p->Hist[i]) W(h, "    %4u MHz: %d veces", p->Mhz[i], p->Hist[i]);
+    }
     W(h, "LPI_PROCESSOR_STATES: Count de entrada %d, estados devueltos %d", g_LpiCountIn, g_LpiCountOut);
     for (ULONG i = 0; i < NCPU; i++) if (g_Cpu[i].Kernel) W(h, "  CPU%u: reposos WFI ejecutados %d", i, g_Cpu[i].Exec);
     if (g_DpmOther || g_PpmOther) W(h, "otras: DPM %d, PPM %d", g_DpmOther, g_PpmOther);
@@ -317,7 +441,7 @@ static VOID LogThread(PVOID Ctx)
 }
 
 /* Parameters\Modo: bit0 = interfaz de dispositivos (DPM), bit1 = procesadores (PPM),
- * bit2 = ACPI, bit3 = ACEPTAR los procesadores (fase 2b; usar Modo=11 = 1+2+8).  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
+ * bit2 = ACPI, bit3 = ACEPTAR los procesadores (fase 2c; usar Modo=11 = 1+2+8).  Por defecto 1 (solo DPM): con PPM+ACPI registrados y sin aceptar nada,
  * Windows paraba con INTERNAL_POWER_ERROR (0xA0). */
 static ULONG ReadEnable(PUNICODE_STRING RegPath)
 {
@@ -355,6 +479,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     RtlZeroMemory(&g_Kernel, sizeof(g_Kernel));
     g_Kernel.Version = PEP_KERNEL_INFORMATION_V3;
     g_Kernel.Size = sizeof(g_Kernel);
+    if (g_Modo & 128) PerfInit();
     g_RegStatus = PoFxRegisterPlugin(&info, &g_Kernel);
 
     HANDLE t; OBJECT_ATTRIBUTES oa;
