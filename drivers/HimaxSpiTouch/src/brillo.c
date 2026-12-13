@@ -9,7 +9,8 @@
  *
  * Parámetros (Services\HimaxSpiTouch\Parameters):
  *   BrilloStage  0 = nada, 1 = solo leer y apuntar los registros del DSI (defecto), 2 = mandar el brillo
- *   Brillo       0..100 (%); se aplica cuando cambia (se mira cada segundo)
+ *   Brillo       0..100 (%); se aplica cuando cambia (se mira cada 200 ms)
+ *   (HKLM\\SOFTWARE\\T500Brillo\\Brillo, si existe, manda: lo escribe el regulador de la bandeja)
  *   BrilloLp     1 = mandar en modo de bajo consumo (LP) en vez de alta velocidad
  *   BrilloGuard  guarda: si el arranque anterior se cortó mandando el comando, pasa a BrilloStage=1
  */
@@ -64,6 +65,25 @@ static VOID BrSet(PCWSTR Name, ULONG Value, BOOLEAN Remove)
         (VOID)ZwFlushKey(WdfRegistryWdmGetHandle(key));
         WdfRegistryClose(key);
     }
+}
+
+/* Valor que escribe el regulador de la bandeja (T500Brillo.exe) sin permisos de administrador:
+ * HKLM\SOFTWARE\T500Brillo\Brillo (la clave da escritura a Usuarios; la crea instalar-brillo.cmd).
+ * Si existe, manda sobre Parameters\Brillo. */
+static ULONG UserBrillo(VOID)
+{
+    UNICODE_STRING path = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\T500Brillo");
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"Brillo");
+    OBJECT_ATTRIBUTES oa; HANDLE k; ULONG v = 0xFFFFFFFF;
+    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&k, KEY_QUERY_VALUE, &oa))) return v;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8]; ULONG len = 0;
+    PKEY_VALUE_PARTIAL_INFORMATION pi = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    if (NT_SUCCESS(ZwQueryValueKey(k, &name, KeyValuePartialInformation, pi, sizeof(buf), &len)) &&
+        pi->Type == REG_DWORD && pi->DataLength == 4)
+        v = *(ULONG *)pi->Data;
+    ZwClose(k);
+    return v;
 }
 
 static ULONG R(ULONG o) { return READ_REGISTER_ULONG((volatile ULONG *)(g_Dsi + o)); }
@@ -133,7 +153,8 @@ static VOID BrThread(PVOID Ctx)
     ULONG last = 0xFFFFFFFF, tick = 0;
     BOOLEAN guardOn = FALSE;
     for (;;) {
-        ULONG pct = BrParam(L"Brillo", 0xFFFFFFFF);
+        ULONG pct = UserBrillo();
+        if (pct == 0xFFFFFFFF) pct = BrParam(L"Brillo", 0xFFFFFFFF);
         if (pct != 0xFFFFFFFF && pct != last) {
             if (pct > 100) pct = 100;
             ULONG lvl = BL_MIN + (BL_MAX - BL_MIN) * pct / 100;
@@ -143,8 +164,8 @@ static VOID BrThread(PVOID Ctx)
             if (last == 0xFFFFFFFF) DumpRegs("tras el primer envío");
             last = pct;
         }
-        if (guardOn && ++tick == 10) { BrSet(L"BrilloGuard", 0, TRUE); HxLog("BRILLO: 10 s sin problemas"); }
-        LARGE_INTEGER due; due.QuadPart = -10000000LL;   /* 1 s */
+        if (guardOn && ++tick == 50) { BrSet(L"BrilloGuard", 0, TRUE); HxLog("BRILLO: 10 s sin problemas"); }
+        LARGE_INTEGER due; due.QuadPart = -2000000LL;    /* 200 ms: el regulador responde al momento */
         if (KeWaitForSingleObject(&g_BrStop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS) break;
     }
 out:

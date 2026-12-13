@@ -2,7 +2,7 @@ name: Build HimaxSpiTouch (ARM64)
 
 on:
   push:
-    paths: ["drivers/HimaxSpiTouch/**", "drivers/T500Pep/**", "drivers/T500Display/**", ".github/workflows/build-touch.yml"]
+    paths: ["tools/T500Brillo/**", "drivers/HimaxSpiTouch/**", "drivers/T500Pep/**", "drivers/T500Display/**", ".github/workflows/build-touch.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -120,6 +120,25 @@ jobs:
             drivers/T500Display/**/ARM64/Debug/**/*.cat
             drivers/T500Display/**/ARM64/Debug/**/*.cer
             drivers/T500Display/**/ARM64/Debug/**/*.pdb
+          if-no-files-found: warn
+
+      - name: Compilar el regulador de brillo (T500Brillo.exe)
+        if: always()
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:anycpu /optimize+ /out:tools/T500Brillo/T500Brillo.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll tools/T500Brillo/T500Brillo.cs
+          if ($LASTEXITCODE) { throw "csc falló" }
+          (Get-Item tools/T500Brillo/T500Brillo.exe).Length
+
+      - name: Subir T500Brillo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: T500Brillo
+          path: |
+            tools/T500Brillo/T500Brillo.exe
+            tools/T500Brillo/instalar-brillo.cmd
           if-no-files-found: warn
 
       - name: Subir T500Pep
