@@ -42,6 +42,7 @@
     <ClCompile Include="..\HimaxSpiTouch\src\battery.c" />
     <ClCompile Include="..\HimaxSpiTouch\src\buttons.c" />
     <ClCompile Include="..\HimaxSpiTouch\src\i2cbb.c" />
+    <ClCompile Include="..\HimaxSpiTouch\src\tlmm.c" />
     <ClCompile Include="..\HimaxSpiTouch\src\log.c" />
     <ClCompile Include="..\common\t500comun.c" />
   </ItemGroup>
