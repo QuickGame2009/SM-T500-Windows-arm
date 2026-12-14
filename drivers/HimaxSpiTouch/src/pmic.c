@@ -16,6 +16,7 @@
 #include "pmic.h"
 #include "util.h"
 #include "i2cbb.h"
+#include "../../common/t500typec.h"
 
 #define SPMI_CORE_PHYS    0x01C40000ULL
 #define SPMI_CORE_LEN     0x1100
@@ -468,6 +469,67 @@ static VOID CwSetup(PDEVICE_CONTEXT c)
     else if (ok) HxLog("CW: el CW2017 no está en modo normal (modo=%02X); se usa el contador de carga", mode);
 }
 
+
+/* ---------- Estado del USB-C para T500UsbC (cliente de UcmCx) ----------
+ * Objeto de callback \Callback\T500TypeC: aquí se publica el estado; T500UsbC lo recibe y se lo
+ * pasa a Windows.  T500UsbC puede pedir que se reenvíe (al arrancar después de este driver). */
+static PCALLBACK_OBJECT g_TcObj;
+static PVOID g_TcReg;
+static volatile LONG g_TcPedido;
+
+static VOID TcCallback(PVOID Ctx, PVOID A1, PVOID A2)
+{
+    UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(A2);
+    if (A1 == T500_TYPEC_PEDIR) InterlockedExchange(&g_TcPedido, 1);
+}
+
+static VOID TcOpen(VOID)
+{
+    UNICODE_STRING n = RTL_CONSTANT_STRING(T500_TYPEC_CALLBACK);
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE, NULL, NULL);
+    NTSTATUS s = ExCreateCallback(&g_TcObj, &oa, TRUE, TRUE);
+    if (NT_SUCCESS(s)) g_TcReg = ExRegisterCallback(g_TcObj, TcCallback, NULL);
+    g_TcPedido = 1;
+    HxLog("TYPEC: canal para T500UsbC %s (%08X)", g_TcReg ? "listo" : "NO creado", s);
+}
+
+static VOID TcClose(VOID)
+{
+    if (g_TcReg) { ExUnregisterCallback(g_TcReg); g_TcReg = NULL; }
+    if (g_TcObj) { ObDereferenceObject(g_TcObj); g_TcObj = NULL; }
+}
+
+/* Traduce los registros del Type-C del PMI632 (smb5-reg.h) y publica si cambió. */
+static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
+{
+    if (!g_TcObj) return;
+    T500_TYPEC t = { 0 };
+    UCHAR snk = w[W_SNK], src = w[W_SRC], misc = w[W_MISC];
+    t.Version = T500_TYPEC_VERSION;
+    if (misc & 0x01) {                                  /* CC conectado */
+        if (!(misc & 0x40)) t.Rol = T500_TC_CARGADOR;   /* SNK_SRC_MODE=0: la tablet es sumidero */
+        else if (src & 0x01) t.Rol = T500_TC_AUDIO;     /* AUDIO_ACCESS_RA_RA */
+        else if (src & 0x10) t.Rol = T500_TC_DEPURACION;
+        else if ((src & 0x04) || (src & 0x08)) t.Rol = T500_TC_PERIFERICO;   /* Rd (+Ra) */
+        else if (src & 0x02) t.Rol = T500_TC_CABLE;     /* solo Ra */
+        else t.Rol = T500_TC_PERIFERICO;
+    }
+    if (t.Rol == T500_TC_CARGADOR)
+        t.Corriente = (snk & 0x02) ? T500_TC_I_3000 : (snk & 0x04) ? T500_TC_I_1500 : T500_TC_I_DEFECTO;
+    t.Cargando = p->Charging ? 1 : 0;
+    t.Lleno = (t.Rol == T500_TC_CARGADOR && (w[W_CHG1] & 7) == 5) ? 1 : 0;
+    t.Registros = snk | ((ULONG)src << 8) | ((ULONG)misc << 16);
+    BOOLEAN pedir = InterlockedExchange(&g_TcPedido, 0) != 0;
+    if (!pedir && t.Rol == last->Rol && t.Corriente == last->Corriente &&
+        t.Cargando == last->Cargando && t.Lleno == last->Lleno) return;
+    if (t.Rol != last->Rol || t.Corriente != last->Corriente)
+        HxLog("TYPEC: rol=%u corriente=%u cargando=%u lleno=%u (regs %06X)%s", t.Rol, t.Corriente,
+              t.Cargando, t.Lleno, t.Registros, pedir ? " [pedido]" : "");
+    *last = t;
+    ExNotifyCallback(g_TcObj, T500_TYPEC_ESTADO, &t);
+}
+
 static VOID PmicThread(PVOID Context)
 {
     PDEVICE_CONTEXT c = (PDEVICE_CONTEXT)Context;
@@ -543,6 +605,11 @@ static VOID PmicThread(PVOID Context)
         if (p->RescanEvent) KeClearEvent(p->RescanEvent);
         HxLog("PMIC: evento Global\\HimaxUsbRescan %s", p->RescanEvent ? "creado" : "NO creado");
     }
+
+    BOOLEAN tcOn = ParamGet(L"TypeC", 1) != 0;
+    T500_TYPEC tcLast = { 0 };
+    tcLast.Rol = 0xFFFFFFFF;
+    if (tcOn) TcOpen();
 
     CwSetup(c);
     CpuFreqReport(TRUE);
@@ -754,6 +821,7 @@ static VOID PmicThread(PVOID Context)
             p->Charging = p->Online && cs >= 1 && cs <= 4;
             if (cwPct >= 0 || capMams >= 0) p->BattValid = 1;
         }
+        if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
 
@@ -774,6 +842,7 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    TcClose();
     BtnHidDelete(c);
     CpuGovStop();
     BrilloStop();
