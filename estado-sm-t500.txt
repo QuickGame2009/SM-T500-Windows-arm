@@ -84,8 +84,10 @@ RESUELTO
 [OK] Tactil al arrastrar con el rendimiento al maximo: perdia el dedo.  Hilo del tactil en prioridad
      de tiempo real + retencion de 2 lecturas antes de soltar un dedo.  Ya va fluido.
      Driver probado: run 49001183105 (99840 bytes, rama feat/pmic-usb-bateria).
-[??] USB-C sin voltaje cuando no hay nada conectado (modo DRP, UsbMode=1, con proteccion de agua
-     del micro-USB desactivada y vuelta a UsbMode 0 si falla): sin confirmar.
+[OK] USB-C sin voltaje cuando no hay nada conectado (modo DRP, UsbMode=1 por defecto; desactiva la
+     proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
+     dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
+     carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
 
 --- CPU, botones, hora, temperatura (dentro de HimaxSpiTouch.sys) ---
 [OK] Los 8 nucleos: sin numproc.  La UEFI deja Silver (0-3) a 1305 MHz y Gold (4-7) a 300 MHz y
@@ -128,7 +130,6 @@ RESUELTO
 PENDIENTE (orden propuesto)
 =========================================================================
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
-[--] 2. Confirmar el USB-C en modo DRP (sin 5 V cuando no hay nada conectado).
 [--] 3. keepalive.sys: comprobar si sigue haciendo falta (sc config keepalive start= disabled).
 [--] 4. Temperatura visible para Windows (zona termica), no solo en el registro.
 [--] 5. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
