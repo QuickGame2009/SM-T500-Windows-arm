@@ -16,6 +16,8 @@
  *   Roles  (0x3A) qué se cuenta a Windows, un bit por rol de t500typec.h: 2 periférico, 4 cargador,
  *                 8 audio, 16 depuración, 32 cable.  El cargador (4) va desactivado: en la primera
  *                 prueba, avisar de un cargador u ordenador dejó a UcmCx bloqueado y colgó Windows.
+ *   ModoCargador (2) cómo se avisa del cargador cuando Roles incluye el 4 (pruebas):
+ *                 1 = conexión de un DFP sin estado de carga, 2 = con estado de carga (como al principio)
  * Log: C:\Windows\T500UsbC.log
  */
 #include <ntddk.h>
@@ -41,6 +43,8 @@ typedef struct _DEV_CTX {
     UCM_CHARGING_STATE Carga;
     ULONG Activo;
     ULONG Roles;
+    ULONG ModoCargador;
+    ULONG RolOculto;
 } DEV_CTX, *PDEV_CTX;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEV_CTX, Ctx)
 
@@ -98,10 +102,10 @@ static PCSTR RolTxt(ULONG r)
 {
     switch (r) {
     case T500_TC_NADA: return "nada";
-    case T500_TC_PERIFERICO: return "periférico (la tablet da 5 V)";
+    case T500_TC_PERIFERICO: return "periferico (la tablet da 5 V)";
     case T500_TC_CARGADOR: return "cargador u ordenador (la tablet recibe 5 V)";
     case T500_TC_AUDIO: return "accesorio de audio";
-    case T500_TC_DEPURACION: return "accesorio de depuración";
+    case T500_TC_DEPURACION: return "accesorio de depuracion";
     case T500_TC_CABLE: return "cable activo sin nada";
     default: return "?";
     }
@@ -164,15 +168,17 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
 
     NTSTATUS s;
     if (t.Rol < 32 && !(x->Roles & (1u << t.Rol))) {
-        if (t.Rol != T500_TC_NADA) Log("Conectado %s: no se avisa a Windows (Roles=%X)", RolTxt(t.Rol), x->Roles);
+        if (t.Rol != x->RolOculto) Log("Conectado %s: no se avisa a Windows (Roles=%X)", RolTxt(t.Rol), x->Roles);
+        x->RolOculto = t.Rol;
         t.Rol = T500_TC_NADA;
     }
+    else x->RolOculto = T500_TC_NADA;
     BOOLEAN conectado = t.Rol != T500_TC_NADA;
     UCM_CHARGING_STATE carga = EstadoCarga(&t);
 
     /* Cambia lo conectado: desconectar lo anterior */
     if (x->Conectado && (!conectado || t.Rol != x->Rol)) {
-        Log("Avisando de la desconexión...");
+        Log("Avisando de la desconexion...");
         s = UcmConnectorTypeCDetach(x->Conector);
         Log("Desconectado (%s) -> %08X", RolTxt(x->Rol), s);
         x->Conectado = FALSE;
@@ -181,8 +187,8 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
         UCM_CONNECTOR_TYPEC_ATTACH_PARAMS ap;
         UCM_CONNECTOR_TYPEC_ATTACH_PARAMS_INIT(&ap, Pareja(t.Rol));
         ap.CurrentAdvertisement = Corriente(t.Rol, t.Corriente);
-        if (carga != UcmChargingStateInvalid) ap.ChargingState = carga;
-        Log("Avisando de la conexión: %s...", RolTxt(t.Rol));
+        if (carga != UcmChargingStateInvalid && x->ModoCargador != 1) ap.ChargingState = carga;
+        Log("Avisando de la conexion: %s...", RolTxt(t.Rol));
         s = UcmConnectorTypeCAttach(x->Conector, &ap);
         Log("Conectado: %s, corriente %u, carga %u (regs %06X) -> %08X",
             RolTxt(t.Rol), (ULONG)ap.CurrentAdvertisement, (ULONG)carga, t.Registros, s);
@@ -198,7 +204,7 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
         Log("Corriente del cargador: %u -> %08X", t.Corriente, s);
         x->Corriente = t.Corriente;
     }
-    if (carga != x->Carga && carga != UcmChargingStateInvalid) {
+    if (carga != x->Carga && carga != UcmChargingStateInvalid && x->ModoCargador != 1) {
         s = UcmConnectorChargingStateChanged(x->Conector, carga);
         Log("Carga: %s -> %08X", carga == UcmChargingStateNominalCharging ? "cargando" : "sin cargar", s);
         x->Carga = carga;
@@ -288,6 +294,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Drv, PWDFDEVICE_INIT Init)
     KeInitializeSpinLock(&x->Lock);
     x->Activo = ParamGet(Drv, L"Activo", 1);
     x->Roles = ParamGet(Drv, L"Roles", 0x3A) | 1;
+    x->ModoCargador = ParamGet(Drv, L"ModoCargador", 2);
 
     WDF_WORKITEM_CONFIG wc;
     WDF_WORKITEM_CONFIG_INIT(&wc, EvtTrabajo);
@@ -299,7 +306,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Drv, PWDFDEVICE_INIT Init)
     UCM_MANAGER_CONFIG mc;
     UCM_MANAGER_CONFIG_INIT(&mc);
     s = UcmInitializeDevice(dev, &mc);
-    Log("UcmInitializeDevice -> %08X (Activo=%u, Roles=%X)", s, x->Activo, x->Roles);
+    Log("UcmInitializeDevice -> %08X (Activo=%u, Roles=%X, ModoCargador=%u)", s, x->Activo, x->Roles, x->ModoCargador);
     return s;
 }
 
