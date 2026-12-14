@@ -43,6 +43,8 @@ AddReg        = UsbC_Params
 
 [UsbC_Params]
 HKR,Parameters,"Activo",0x00010003,1
+HKR,Parameters,"Roles",0x00010003,0x3E
+HKR,Parameters,"ModoCargador",0x00010003,1
 
 [UsbC_Inst.NT.Wdf]
 KmdfService = T500UsbC, UsbC_wdfsect

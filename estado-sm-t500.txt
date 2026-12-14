@@ -88,6 +88,15 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Conector USB-C para Windows (14-dic, rama feat/usbc-ucm): driver T500UsbC (cliente de UcmCx,
+     dispositivo raiz ROOT\T500UsbC, clase UCM, sin ACPI).  HimaxSpiTouch publica el estado del Type-C
+     en el callback \Callback\T500TypeC (drivers/common/t500typec.h; TypeC=0 lo apaga); T500UsbC se lo
+     pasa a Windows.  Instalar: instalar-usbc.cmd (T500Instalar.exe crea el dispositivo raiz).
+     Log C:\Windows\T500UsbC.log.  Parametros (Services\T500UsbC\Parameters): Activo (1), Roles (0x3E),
+     ModoCargador (1).  OJO: avisar del ESTADO DE CARGA (ModoCargador=2) cuelga Windows al conectar
+     un cargador (UcmConnectorTypeCAttach no vuelve).  Sin el estado de carga: teclado y cargador
+     conectan/desconectan bien.  Recuperar si se cuelga: Services\T500UsbC Start=4 en el registro offline.
+     El archivo del DriverStore de T500UsbC necesita takeown /a + icacls para sobrescribirlo.
 
 --- CPU, botones, hora, temperatura (dentro de HimaxSpiTouch.sys) ---
 [OK] Los 8 nucleos: sin numproc.  La UEFI deja Silver (0-3) a 1305 MHz y Gold (4-7) a 300 MHz y
