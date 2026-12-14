@@ -98,6 +98,9 @@ NTSTATUS CwRegRead  (struct _DEVICE_CONTEXT *Ctx, UCHAR Reg, UCHAR *Data, ULONG 
 
 /* cpugov.c */
 VOID CpuGovStart(VOID);
+VOID CpuFreqReport(BOOLEAN Full);
+extern BOOLEAN g_CpufOff;
+BOOLEAN T500OtroDuenoPmic(VOID);
 VOID CpuGovStop(VOID);
 VOID BrilloStart(VOID);
 VOID BrilloStop(VOID);

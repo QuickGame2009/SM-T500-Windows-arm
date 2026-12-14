@@ -1,0 +1,59 @@
+; T500Pmic.inf — PMIC del SM-T500: batería, carga, USB-C, botones, hora.  Dispositivo raíz ROOT\T500Pmic.
+; Se instala con instalar-separados.cmd (T500Instalar crea el dispositivo raíz).
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Battery
+ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider    = %Prov%
+CatalogFile = T500Pmic.cat
+DriverVer   = 12/14/2026,0.0.1.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+T500Pmic.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTarm64
+
+[Std.NTarm64]
+%DevDesc% = Pmic_Inst, ROOT\T500Pmic
+
+[Pmic_Inst.NT]
+CopyFiles = Pmic_Files
+
+[Pmic_Files]
+T500Pmic.sys
+
+[Pmic_Inst.NT.HW]
+AddReg = Pmic_HW_AddReg
+
+[Pmic_HW_AddReg]
+; Los botones son un HID virtual: VHF como filtro inferior
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[Pmic_Inst.NT.Services]
+AddService = T500Pmic, 0x00000002, Pmic_Service
+
+[Pmic_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\T500Pmic.sys
+
+[Pmic_Inst.NT.Wdf]
+KmdfService = T500Pmic, Pmic_wdfsect
+
+[Pmic_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov    = "SM-T500 WoA"
+Disk    = "T500Pmic"
+DevDesc = "Bateria y PMIC (SM-T500)"

@@ -6,6 +6,16 @@
  * hasta dónde llegó el driver. Solo escribe a PASSIVE_LEVEL; en otro nivel
  * queda únicamente la salida por DbgPrintEx.
  */
+#if defined(HX_LOG_T500PMIC)
+#define HX_LOG_FILE L"\\SystemRoot\\T500Pmic.log"
+#define HX_LOG_TAG  "T500Pmic"
+#elif defined(HX_LOG_T500PLAT)
+#define HX_LOG_FILE L"\\SystemRoot\\T500Plataforma.log"
+#define HX_LOG_TAG  "T500Plataforma"
+#else
+#define HX_LOG_FILE L"\\SystemRoot\\HimaxSpiTouch.log"
+#define HX_LOG_TAG  "HimaxSpiTouch"
+#endif
 #include <ntifs.h>
 #include <ntstrsafe.h>
 #include "util.h"
@@ -26,7 +36,7 @@ VOID HxLogInit(VOID)
 static VOID EnsureOpen(VOID)
 {
     if (g_LogFile) return;
-    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\SystemRoot\\HimaxSpiTouch.log");
+    UNICODE_STRING name = RTL_CONSTANT_STRING(HX_LOG_FILE);
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
     InitializeObjectAttributes(&oa, &name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -49,7 +59,7 @@ VOID HxLogWrite(const char *Fmt, ...)
         body[sizeof(body) - 1] = 0;
     va_end(ap);
 
-    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "HimaxSpiTouch: %s\n", body);
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, HX_LOG_TAG ": %s\n", body);
 
     if (!g_Init || KeGetCurrentIrql() != PASSIVE_LEVEL) return;
 

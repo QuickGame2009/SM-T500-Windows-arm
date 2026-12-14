@@ -409,10 +409,8 @@ static NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)
         FwFreeFile(c);
         return s;
     }
-    /* Diagnóstico del PMIC: hilo propio, solo lectura, nunca hace fallar al táctil. */
-    (VOID)PmicStart(c);
-    /* El acelerómetro va en su propio hilo y nunca hace fallar al táctil. */
-    (VOID)AccelStart(c);
+    /* Desde 2026-12-14 el PMIC (batería, carga, USB-C, botones, hora) va en T500Pmic, la CPU y el
+     * brillo en T500Plataforma, y el acelerómetro está quitado por ahora: este driver es solo el táctil. */
     return STATUS_SUCCESS;
 }
 
@@ -429,8 +427,6 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
         ObDereferenceObject(c->WorkerThread);
         c->WorkerThread = NULL;
     }
-    AccelStop(c);
-    PmicStop(c);
     if (c->ChipDetected) HimaxSenseOff(c, FALSE);
     /* No se fuerza el reset en bajo: en un TDDI apaga también la pantalla. */
     FwFreeFile(c);
@@ -444,27 +440,6 @@ static VOID EvtDeviceCleanup(WDFOBJECT Device)
     if (c->TxBuffer) { ExFreePoolWithTag(c->TxBuffer, 'xmiH'); c->TxBuffer = NULL; }
 }
 
-/* Batería para Windows (battery.c): la clase de batería se engancha al propio dispositivo del táctil. */
-static NTSTATUS EvtSelfManagedIoInit(WDFDEVICE Device)
-{
-    return BattInit(GetDeviceContext(Device));
-}
-
-static VOID EvtSelfManagedIoCleanup(WDFDEVICE Device)
-{
-    BattUnload(GetDeviceContext(Device));
-}
-
-static NTSTATUS EvtPreprocessDeviceControl(WDFDEVICE Device, PIRP Irp)
-{
-    NTSTATUS s = BattIoctl(GetDeviceContext(Device), Irp);
-    if (s == STATUS_NOT_SUPPORTED) {
-        IoSkipCurrentIrpStackLocation(Irp);
-        s = WdfDeviceWdmDispatchPreprocessedIrp(Device, Irp);
-    }
-    return s;
-}
-
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 {
     UNREFERENCED_PARAMETER(Driver);
@@ -476,14 +451,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     pnp.EvtDeviceReleaseHardware = EvtReleaseHardware;
     pnp.EvtDeviceD0Entry = EvtD0Entry;
     pnp.EvtDeviceD0Exit = EvtD0Exit;
-    pnp.EvtDeviceSelfManagedIoInit = EvtSelfManagedIoInit;
-    pnp.EvtDeviceSelfManagedIoCleanup = EvtSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
-
-    status = WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit, EvtPreprocessDeviceControl,
-                                                         IRP_MJ_DEVICE_CONTROL, NULL, 0);
-    HxLog("EvtDeviceAdd: preproceso IOCTL = %08X", status);
-    if (!NT_SUCCESS(status)) return status;
 
     WDF_OBJECT_ATTRIBUTES attr;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, DEVICE_CONTEXT);

@@ -83,6 +83,68 @@ static VOID GovSet(PCWSTR Name, ULONG Value, BOOLEAN Remove)
     }
 }
 
+
+/* ---- informe del bloque de frecuencia (antes en pmic.c) ---- */
+static ULONG CfRd(PUCHAR b, ULONG o) { return READ_REGISTER_ULONG((volatile ULONG *)(b + o)); }
+static PUCHAR CfMap(ULONGLONG Phys, SIZE_T Len)
+{
+    PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)Phys;
+    return (PUCHAR)MmMapIoSpaceEx(pa, Len, PAGE_READWRITE | PAGE_NOCACHE);
+}
+
+/* ---------- CPU: bloque de frecuencia por hardware (qcom,cpufreq-hw, linux qcom-cpufreq-hw.c) ----------
+ * Dominio 0 = núcleos 0-3 (Silver, A53) en 0x0F521000; dominio 1 = núcleos 4-7 (Gold, A75) en 0x0F523000.
+ * Registros: ENABLE 0x0, tabla de frecuencias 0x110 + 32*i (bits 7:0 lval, 18:16 núcleos, 31:30 fuente;
+ * frecuencia = 19,2 MHz * lval si fuente != 0), tensión 0x114 + 32*i (bits 11:0 mV), PERF_STATE 0x920
+ * (índice de la tabla que pide el sistema), contador de ciclos 0x9C0.
+ * Sin el PEP de Qualcomm, Windows nunca escribe PERF_STATE: la CPU va al índice que dejó la UEFI.
+ * Parámetros CpuPerf0 / CpuPerf1 (DWORD): índice a pedir al arrancar.  Sin valor = no se toca. */
+static PUCHAR g_Cpuf[2];
+
+BOOLEAN g_CpufOff;
+
+VOID CpuFreqReport(BOOLEAN Full)
+{
+    if (g_CpufOff) return;
+    if (Full) {
+        /* Guarda: si leer el bloque reinicia la tablet, en el siguiente arranque no se vuelve a tocar. */
+        if (GovParam(L"CpuGuard", 0) || GovParam(L"CpuReport", 1) == 0) {
+            HxLog("CPU: informe desactivado (CpuGuard puesto o CpuReport=0)");
+            if (GovParam(L"CpuGuard", 0)) { GovSet(L"CpuReport", 0, FALSE); GovSet(L"CpuGuard", 0, TRUE); }
+            g_CpufOff = TRUE;
+            return;
+        }
+        GovSet(L"CpuGuard", 1, FALSE);
+    }
+    static const ULONGLONG phys[2] = { 0x0F521000ULL, 0x0F523000ULL };
+    static const char *name[2] = { "Silver 0-3", "Gold 4-7" };
+    for (ULONG d = 0; d < 2; d++) {
+        if (!g_Cpuf[d]) g_Cpuf[d] = CfMap(phys[d], 0x1000);
+        PUCHAR b = g_Cpuf[d];
+        if (!b) continue;
+        if (Full) {
+            HxLog("CPU: dominio %u (%s): ENABLE=%08X PERF_STATE=%u", d, name[d], CfRd(b, 0), CfRd(b, 0x920));
+            ULONG last = 0;
+            for (ULONG i = 0; i < 12; i++) {
+                ULONG f = CfRd(b, 0x110 + 32 * i), v = CfRd(b, 0x114 + 32 * i);
+                ULONG lval = f & 0xFF, src = f >> 30, cc = (f >> 16) & 7;
+                ULONG mhz = src ? lval * 192 / 10 : 300;
+                HxLog("CPU:   indice %2u: %4u MHz (lval=%u fuente=%u nucleos=%u) %u mV  [%08X %08X]",
+                      i, mhz, lval, src, cc, v & 0xFFF, f, v);
+                if (i && f == last) break;   /* la tabla se repite al final */
+                last = f;
+            }
+        }
+        ULONG c0 = CfRd(b, 0x9C0);
+        HxSleepMs(200);
+        ULONG c1 = CfRd(b, 0x9C0);
+        HxLog("CPU: dominio %u (%s): PERF_STATE=%u, contador %u ciclos en 200 ms = %u MHz",
+              d, name[d], CfRd(b, 0x920), c1 - c0, (c1 - c0) / 200000);
+    }
+    if (Full) GovSet(L"CpuGuard", 0, TRUE);
+}
+
+
 typedef struct {
     PUCHAR Base;
     ULONG  Mhz[NIDX];
