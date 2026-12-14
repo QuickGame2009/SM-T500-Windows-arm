@@ -267,7 +267,8 @@ static VOID LogDecoded(PMIC_STATE *p, const UCHAR *w, const char *Tag)
 enum { ST_OTG = 0, ST_CHARGER = 1, ST_IDLE = 2 };
 
 /* ---------- Reloj: RTC del PM6125 (0x6000) ----------
- * RTC_RW_RDATA0..3 (0x6040..0x6043) = segundos, little-endian; RTC_EN_CTL 0x6046 bit7.
+ * RTC_RW: WDATA0..3 en 0x6040 (escritura), RDATA0..3 en 0x6048..0x604B (lectura) = segundos, little-endian;
+ * RTC_EN_CTL 0x6046 bit7 (rtc-pm8xxx.c, pm8941_regs).  Hasta el 14-dic se leía 0x6040 y daba siempre 0.
  * En Android el RTC no se escribe: el sistema guarda un desfase.  Aquí igual: Parameters\RtcOffset
  * (segundos, con signo) = hora de Windows - RTC.  Se guarda cuando la hora de Windows parece buena
  * (año >= 2025: la pusiste a mano o se sincronizó) y se aplica al arrancar. */
@@ -281,7 +282,7 @@ static BOOLEAN RtcRead(PMIC_STATE *p, ULONG *Secs)
 {
     UCHAR a[4], b[4];
     for (ULONG t = 0; t < 3; t++) {
-        if (!SpmiRead(p, PM0(0x6040), a, 4) || !SpmiRead(p, PM0(0x6040), b, 4)) return FALSE;
+        if (!SpmiRead(p, PM0(0x6048), a, 4) || !SpmiRead(p, PM0(0x6048), b, 4)) return FALSE;
         if (RtlCompareMemory(a, b, 4) == 4 || a[0] + 1 == b[0]) {
             *Secs = b[0] | ((ULONG)b[1] << 8) | ((ULONG)b[2] << 16) | ((ULONG)b[3] << 24);
             return TRUE;
@@ -296,7 +297,7 @@ static VOID RtcSync(PMIC_STATE *p, BOOLEAN Boot)
     if (!RtcRead(p, &rtc)) { if (Boot) HxLog("RTC: no se puede leer"); return; }
     LARGE_INTEGER now; KeQuerySystemTime(&now);
     LONGLONG unixNow = NT_TO_UNIX(now.QuadPart);
-    LONG off = (LONG)ParamGet(L"RtcOffset", NO_OFFSET);
+    LONG off = (LONG)ParamGet(L"RtcOffset2", NO_OFFSET);
     if (Boot) {
         UCHAR en = 0; (VOID)SpmiRead(p, PM0(0x6046), &en, 1);
         if (ParamGet(L"RtcDiag", 1)) {
@@ -307,8 +308,8 @@ static VOID RtcSync(PMIC_STATE *p, BOOLEAN Boot)
             (VOID)SpmiRead(p, PM0(0x6104), al, 2);
             (VOID)SpmiRead(p, PM0(0x6140), al2, 4); (VOID)SpmiRead(p, PM0(0x6144), al2 + 4, 4);
             HxSleepMs(2000);
-            (VOID)SpmiRead(p, PM0(0x6040), rw2, 4);
-            HxLog("RTC diag: RW tipo=%02X sub=%02X | 6040..47=%02X %02X %02X %02X %02X %02X %02X %02X | 2 s despues 6040..43=%02X %02X %02X %02X",
+            (VOID)SpmiRead(p, PM0(0x6048), rw2, 4);
+            HxLog("RTC diag: RW tipo=%02X sub=%02X | 6040..47=%02X %02X %02X %02X %02X %02X %02X %02X | 2 s despues 6048..4B=%02X %02X %02X %02X",
                   id[0], id[1], rw[0], rw[1], rw[2], rw[3], rw[4], rw[5], rw[6], rw[7], rw2[0], rw2[1], rw2[2], rw2[3]);
             HxLog("RTC diag: ALARM tipo=%02X sub=%02X | 6140..47=%02X %02X %02X %02X %02X %02X %02X %02X",
                   al[0], al[1], al2[0], al2[1], al2[2], al2[3], al2[4], al2[5], al2[6], al2[7]);
@@ -329,7 +330,7 @@ static VOID RtcSync(PMIC_STATE *p, BOOLEAN Boot)
     if (unixNow >= UNIX_2025) {
         LONGLONG d = unixNow - (LONGLONG)rtc;
         if (off == NO_OFFSET || d > (LONGLONG)off + 30 || d < (LONGLONG)off - 30) {
-            ParamSet(L"RtcOffset", (ULONG)(LONG)d, FALSE);
+            ParamSet(L"RtcOffset2", (ULONG)(LONG)d, FALSE);
             HxLog("RTC: nuevo desfase guardado: %I64d s", d);
         }
     }
