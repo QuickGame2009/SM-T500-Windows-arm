@@ -13,6 +13,9 @@
  *
  * Registro (HKLM\SYSTEM\CurrentControlSet\Services\T500UsbC\Parameters):
  *   Activo   (1)  0 = no informar a Windows (el dispositivo arranca pero no hace nada)
+ *   Roles  (0x3A) qué se cuenta a Windows, un bit por rol de t500typec.h: 2 periférico, 4 cargador,
+ *                 8 audio, 16 depuración, 32 cable.  El cargador (4) va desactivado: en la primera
+ *                 prueba, avisar de un cargador u ordenador dejó a UcmCx bloqueado y colgó Windows.
  * Log: C:\Windows\T500UsbC.log
  */
 #include <ntddk.h>
@@ -37,6 +40,7 @@ typedef struct _DEV_CTX {
     ULONG Rol, Corriente;
     UCM_CHARGING_STATE Carga;
     ULONG Activo;
+    ULONG Roles;
 } DEV_CTX, *PDEV_CTX;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEV_CTX, Ctx)
 
@@ -159,11 +163,16 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
     if (!hay || !x->ConectorCreado || !x->Activo) return;
 
     NTSTATUS s;
+    if (t.Rol < 32 && !(x->Roles & (1u << t.Rol))) {
+        if (t.Rol != T500_TC_NADA) Log("Conectado %s: no se avisa a Windows (Roles=%X)", RolTxt(t.Rol), x->Roles);
+        t.Rol = T500_TC_NADA;
+    }
     BOOLEAN conectado = t.Rol != T500_TC_NADA;
     UCM_CHARGING_STATE carga = EstadoCarga(&t);
 
     /* Cambia lo conectado: desconectar lo anterior */
     if (x->Conectado && (!conectado || t.Rol != x->Rol)) {
+        Log("Avisando de la desconexión...");
         s = UcmConnectorTypeCDetach(x->Conector);
         Log("Desconectado (%s) -> %08X", RolTxt(x->Rol), s);
         x->Conectado = FALSE;
@@ -173,6 +182,7 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
         UCM_CONNECTOR_TYPEC_ATTACH_PARAMS_INIT(&ap, Pareja(t.Rol));
         ap.CurrentAdvertisement = Corriente(t.Rol, t.Corriente);
         if (carga != UcmChargingStateInvalid) ap.ChargingState = carga;
+        Log("Avisando de la conexión: %s...", RolTxt(t.Rol));
         s = UcmConnectorTypeCAttach(x->Conector, &ap);
         Log("Conectado: %s, corriente %u, carga %u (regs %06X) -> %08X",
             RolTxt(t.Rol), (ULONG)ap.CurrentAdvertisement, (ULONG)carga, t.Registros, s);
@@ -277,6 +287,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Drv, PWDFDEVICE_INIT Init)
     PDEV_CTX x = Ctx(dev);
     KeInitializeSpinLock(&x->Lock);
     x->Activo = ParamGet(Drv, L"Activo", 1);
+    x->Roles = ParamGet(Drv, L"Roles", 0x3A) | 1;
 
     WDF_WORKITEM_CONFIG wc;
     WDF_WORKITEM_CONFIG_INIT(&wc, EvtTrabajo);
@@ -288,7 +299,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Drv, PWDFDEVICE_INIT Init)
     UCM_MANAGER_CONFIG mc;
     UCM_MANAGER_CONFIG_INIT(&mc);
     s = UcmInitializeDevice(dev, &mc);
-    Log("UcmInitializeDevice -> %08X (Activo=%u)", s, x->Activo);
+    Log("UcmInitializeDevice -> %08X (Activo=%u, Roles=%X)", s, x->Activo, x->Roles);
     return s;
 }
 
