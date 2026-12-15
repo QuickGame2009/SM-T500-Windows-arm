@@ -126,8 +126,9 @@ static const UCHAR g_Tile[113] = {
     0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
 };
 
-/* Antes de conectar la interrupción: ningún otro GPIO debe mandar interrupciones a la CPU, porque el
- * resumen es por nivel y nadie las atendería (tormenta).  Se desactivan y se apuntan en el log. */
+/* NO USAR: leer los registros de algunos GPIO (protegidos por TrustZone) reinicia la tablet al momento
+ * (15-dic).  Se deja por si se averigua qué pines se pueden leer.
+ * Idea original: que ningún otro GPIO mande interrupciones a la CPU, porque el resumen es por nivel. */
 VOID TlmmQuitarIrqAjenas(VOID)
 {
     static const ULONGLONG base[3] = { 0x00500000ULL, 0x00900000ULL, 0x00D00000ULL };

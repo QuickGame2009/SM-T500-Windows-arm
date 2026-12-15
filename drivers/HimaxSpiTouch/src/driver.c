@@ -97,7 +97,8 @@ static NTSTATUS CrearInterrupcion(PDEVICE_CONTEXT c, WDFCMRESLIST Raw, WDFCMRESL
         PCM_PARTIAL_RESOURCE_DESCRIPTOR t = WdfCmResourceListGetDescriptor(Translated, i);
         if (t->Type != CmResourceTypeInterrupt) continue;
         PCM_PARTIAL_RESOURCE_DESCRIPTOR r = WdfCmResourceListGetDescriptor(Raw, i);
-        TlmmQuitarIrqAjenas();
+        /* No se revisan los demás GPIO: leer algunos (protegidos por TrustZone) reinicia la tablet al
+         * momento (probado el 15-dic con TlmmQuitarIrqAjenas).  El bootloader los deja sin enviar a la CPU. */
         WDF_INTERRUPT_CONFIG ic;
         WDF_INTERRUPT_CONFIG_INIT(&ic, EvtIsr, EvtDpc);
         ic.InterruptRaw = r;
