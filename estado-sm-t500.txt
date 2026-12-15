@@ -88,6 +88,18 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Drivers separados (15-dic, rama feat/drivers-separados -> main):
+     HimaxSpiTouch = solo tactil (acelerometro quitado por ahora; codigo en el repo).
+     T500Pmic (ROOT\T500Pmic, clase Battery, VHF): bateria, carga, USB-C DRP, estado Type-C, botones, hora.
+     T500Plataforma (ROOT\T500Plataforma, clase System): gobernador de CPU y brillo.
+     Instalar: drivers\instalar-separados.cmd (copia Parameters de HimaxSpiTouch a los nuevos) y luego
+     cambiar HimaxSpiTouch.sys en modo disco.  Los nuevos no arrancan si existe el evento HimaxUsbRescan
+     (= HimaxSpiTouch antiguo cargado).  Logs: C:\Windows\T500Pmic.log, T500Plataforma.log.
+     Archivos nuevos del DriverStore: takeown /a + icacls antes de sobrescribirlos.
+[OK] Hora: el RTC del PM6125 se lee en RDATA 0x6048 (0x6040 es WDATA: daba siempre 0).  Desfase en
+     Parameters\RtcOffset2 (de T500Pmic).  Probado: apagada y encendida, Windows arranca con la hora bien.
+[!!] Tras poner la hora en Windows, la UEFI RELEASE (Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img) se apago
+     al arrancar; la DEBUG de noviembre (Mu-gta4lwifi-memdtb-xhci-tactil.img) arranca bien y es la flasheada.
 [OK] Conector USB-C para Windows (14-dic, rama feat/usbc-ucm): driver T500UsbC (cliente de UcmCx,
      dispositivo raiz ROOT\T500UsbC, clase UCM, sin ACPI).  HimaxSpiTouch publica el estado del Type-C
      en el callback \Callback\T500TypeC (drivers/common/t500typec.h; TypeC=0 lo apaga); T500UsbC se lo
