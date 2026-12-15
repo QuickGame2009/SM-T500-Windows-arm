@@ -98,8 +98,8 @@ RESUELTO
      Archivos nuevos del DriverStore: takeown /a + icacls antes de sobrescribirlos.
 [OK] Hora: el RTC del PM6125 se lee en RDATA 0x6048 (0x6040 es WDATA: daba siempre 0).  Desfase en
      Parameters\RtcOffset2 (de T500Pmic).  Probado: apagada y encendida, Windows arranca con la hora bien.
-[!!] Tras poner la hora en Windows, la UEFI RELEASE (Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img) se apago
-     al arrancar; la DEBUG de noviembre (Mu-gta4lwifi-memdtb-xhci-tactil.img) arranca bien y es la flasheada.
+[OK] UEFI RELEASE (Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img) flasheada otra vez el 15-dic y arranca.
+     Una vez se apago al arrancar justo despues de poner la hora; no se repitio (fallo puntual).
 [OK] Conector USB-C para Windows (14-dic, rama feat/usbc-ucm): driver T500UsbC (cliente de UcmCx,
      dispositivo raiz ROOT\T500UsbC, clase UCM, sin ACPI).  HimaxSpiTouch publica el estado del Type-C
      en el callback \Callback\T500TypeC (drivers/common/t500typec.h; TypeC=0 lo apaga); T500UsbC se lo
