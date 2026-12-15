@@ -157,6 +157,14 @@ PENDIENTE (orden propuesto)
 [--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
+[--] USB-C, lo que falta (15-dic):
+        - Decir a Windows si carga (ModoCargador=2) sin que se cuelgue UcmConnectorTypeCAttach
+          (probar ahora que la bateria es su propio dispositivo, T500Pmic).  Sin eso no sale el aviso
+          de "carga lenta".
+        - Carga rapida USB-PD: el PMI632 necesita el firmware de Qualcomm para negociar; hoy max 5 V / 3 A.
+        - Modo dispositivo ante otro PC: el controlador solo es host con esta UEFI.
+        - Salida de video por USB-C (DisplayPort): haria falta el driver grafico de Qualcomm.
+        - Audio por USB-C: se detecta el accesorio, pero no hay driver de sonido.
 [X]  Giro AUTOMATICO: el BMI26x lo lleva el ADSP (bus SE5 protegido).  El giro manual funciona.
 [X]  Sin el ADSP / modem de Qualcomm no son viables: audio, WiFi, GPU acelerada, camaras, sensores.
 [--] Bluetooth: chip por UART (SE3); haria falta driver y firmware de Qualcomm.  Dificil.
