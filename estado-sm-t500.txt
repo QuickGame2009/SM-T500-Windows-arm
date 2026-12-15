@@ -88,6 +88,11 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Tactil con interrupcion real (15-dic): UEFI Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil-irq.img
+     (tools/tactil-irq.py: en el _CRS de TSC1 cambia la region 0x00D00000 por Interrupt GSIV 259 =
+     GIC SPI 227, resumen del TLMM).  HimaxSpiTouch: ISR/DPC, GPIO80 con destino APSS (INTR_CFG bits 5-7
+     = 3) y espera al flanco (6 ms con dedo puesto, 1 s sin dedo).  Sin recurso o con Irq=0: sondeo.
+     OJO: leer los registros de otros GPIO del TLMM (pines protegidos) REINICIA la tablet al momento.
 [OK] Drivers separados (15-dic, rama feat/drivers-separados -> main):
      HimaxSpiTouch = solo tactil (acelerometro quitado por ahora; codigo en el repo).
      T500Pmic (ROOT\T500Pmic, clase Battery, VHF): bateria, carga, USB-C DRP, estado Type-C, botones, hora.
@@ -153,7 +158,6 @@ PENDIENTE (orden propuesto)
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [--] 3. keepalive.sys: comprobar si sigue haciendo falta (sc config keepalive start= disabled).
 [--] 4. Temperatura visible para Windows (zona termica), no solo en el registro.
-[--] 5. Interrupcion real en el tactil en vez de sondeo cada 6 ms (consumo).
 [--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
