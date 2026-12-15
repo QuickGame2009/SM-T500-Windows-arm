@@ -67,10 +67,54 @@ static PUCHAR MapByPhys(WDFCMRESLIST Translated, ULONGLONG Phys, SIZE_T MinLen, 
 
 static VOID UnmapOne(PUCHAR *p, SIZE_T len);
 
+static ULONG ReadParam(PCWSTR Name, ULONG Default);
+
+/* ---- interrupción real del táctil (resumen del TLMM, GIC SPI 227) ---- */
+static BOOLEAN EvtIsr(WDFINTERRUPT Interrupt, ULONG MessageID)
+{
+    UNREFERENCED_PARAMETER(MessageID);
+    PDEVICE_CONTEXT c = GetDeviceContext(WdfInterruptGetDevice(Interrupt));
+    if (!c->Tlmm) return FALSE;
+    if (TlmmTouchIsrAck(c)) {
+        InterlockedIncrement(&c->IrqCount);
+        WdfInterruptQueueDpcForIsr(Interrupt);
+        return TRUE;
+    }
+    InterlockedIncrement(&c->IrqAjenas);   /* otro GPIO (no debería pasar: se desactivan al preparar) */
+    return FALSE;
+}
+
+static VOID EvtDpc(WDFINTERRUPT Interrupt, WDFOBJECT Device)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    KeSetEvent(&GetDeviceContext((WDFDEVICE)Device)->IrqEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static NTSTATUS CrearInterrupcion(PDEVICE_CONTEXT c, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
+{
+    if (!ReadParam(L"Irq", 1)) { HxLog("IRQ: desactivada (Irq=0): sondeo cada 6 ms"); return STATUS_SUCCESS; }
+    for (ULONG i = 0; i < WdfCmResourceListGetCount(Translated); i++) {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR t = WdfCmResourceListGetDescriptor(Translated, i);
+        if (t->Type != CmResourceTypeInterrupt) continue;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR r = WdfCmResourceListGetDescriptor(Raw, i);
+        TlmmQuitarIrqAjenas();
+        WDF_INTERRUPT_CONFIG ic;
+        WDF_INTERRUPT_CONFIG_INIT(&ic, EvtIsr, EvtDpc);
+        ic.InterruptRaw = r;
+        ic.InterruptTranslated = t;
+        NTSTATUS s = WdfInterruptCreate(c->Device, &ic, WDF_NO_OBJECT_ATTRIBUTES, &c->Interrupt);
+        HxLog("IRQ: recurso de interrupción (vector %u, %s) -> WdfInterruptCreate %08X",
+              r->u.Interrupt.Vector, (r->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? "flanco" : "nivel", s);
+        if (!NT_SUCCESS(s)) c->Interrupt = NULL;   /* sin interrupción: se sigue con sondeo */
+        return STATUS_SUCCESS;
+    }
+    HxLog("IRQ: el _CRS de TSC1 no tiene interrupción (UEFI sin tactil-irq): sondeo cada 6 ms");
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
 {
     PDEVICE_CONTEXT c = GetDeviceContext(Device);
-    UNREFERENCED_PARAMETER(Raw);
 
     HxLog("PrepareHardware: mapeando MMIO");
     LogResources(Translated);
@@ -89,7 +133,7 @@ static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESL
     }
     HxLog("PrepareHardware OK: SE0=%p(%llu) TLMM=%p(%llu) GCC=%p(%llu) WRAP=%p(%llu)",
           c->GeniSe0, (ULONGLONG)c->GeniSe0Len, c->Tlmm, (ULONGLONG)c->TlmmLen, c->Gcc, (ULONGLONG)c->GccLen, c->QupWrap, (ULONGLONG)c->QupWrapLen);
-    return STATUS_SUCCESS;
+    return CrearInterrupcion(c, Raw, Translated);
 }
 
 static VOID UnmapOne(PUCHAR *p, SIZE_T len)
@@ -102,6 +146,7 @@ static NTSTATUS EvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     PDEVICE_CONTEXT c = GetDeviceContext(Device);
     UNREFERENCED_PARAMETER(Translated);
     if (c->Orphaned) { HxLog("ReleaseHardware: mapeos conservados (hilo abandonado)"); return STATUS_SUCCESS; }
+    c->Interrupt = NULL;   /* creada en PrepareHardware: la borra el framework al liberar el hardware */
     UnmapOne(&c->GeniSe0, c->GeniSe0Len);
     UnmapOne(&c->Tlmm, c->TlmmLen);
     UnmapOne(&c->Gcc, c->GccLen);
@@ -275,23 +320,38 @@ static VOID WorkerThread(PVOID Context)
               TlmmReadRaw(c, GPIO_TOUCH_IRQ, 8), TlmmReadRaw(c, GPIO_TOUCH_IRQ, 0xC));
     }
     ULONG iter = 0, edges = 0, lows = 0, reads = 0, readErr = 0, badSum = 0, good = 0;
-    ULONG edReloads = 0, excp = 0;
+    ULONG edReloads = 0, excp = 0, irqWakes = 0;
     ULONG lastIo = 0xFFFFFFFF;
+    ULONGLONG lastSummary = KeQueryInterruptTime();
+    BOOLEAN useIrq = c->Interrupt != NULL;
+    if (useIrq) { TlmmTouchEdgePending(c); TlmmTouchIrqEnable(c, TRUE); }
+    HxLog("bucle: %s", useIrq ? "interrupción real (espera al flanco de GPIO80)" : "sondeo cada 6 ms");
     for (;;) {
         iter++;
-        /* Cada ~6 s, un resumen; en las dos primeras lecturas, el paquete en bruto. */
-        if ((iter % 10000) == 0) {
-            HxLog("sondeo: iter=%u flancos=%u nivel_bajo=%u lecturas=%u err=%u badsum=%u ok=%u ED=%u excp=%u IO=%08X",
-                  iter, edges, lows, reads, readErr, badSum, good, edReloads, excp,
+        /* Cada ~10 s, un resumen; en las dos primeras lecturas, el paquete en bruto. */
+        if (KeQueryInterruptTime() - lastSummary > 10ULL * 10000000) {
+            lastSummary = KeQueryInterruptTime();
+            HxLog("bucle: vueltas=%u irq=%ld(desp.%u ajenas=%ld) flancos=%u nivel_bajo=%u lecturas=%u err=%u badsum=%u ok=%u ED=%u excp=%u IO=%08X",
+                  iter, c->IrqCount, irqWakes, c->IrqAjenas, edges, lows, reads, readErr, badSum, good, edReloads, excp,
                   TlmmReadRaw(c, GPIO_TOUCH_IRQ, 4));
         }
-        LARGE_INTEGER due; due.QuadPart = -(LONGLONG)6 * 10000;   /* ~6 ms */
-        if (KeWaitForSingleObject(&c->StopEvent, Executive, KernelMode, FALSE, &due)
-            == STATUS_SUCCESS)
-            break;   /* StopEvent señalado */
+        BOOLEAN irqWake = FALSE;
+        if (useIrq) {
+            /* Con un dedo puesto, 6 ms para detectar cuándo se levanta; si no, 1 s de seguridad. */
+            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(ReportAnyHeld(c) ? 6 : 1000) * 10000;
+            PVOID objs[2] = { &c->StopEvent, &c->IrqEvent };
+            NTSTATUS w = KeWaitForMultipleObjects(2, objs, WaitAny, Executive, KernelMode, FALSE, &due, NULL);
+            if (w == STATUS_WAIT_0) break;
+            if (w == STATUS_WAIT_1) { irqWake = TRUE; irqWakes++; }   /* evento de autorreinicio */
+        } else {
+            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)6 * 10000;   /* ~6 ms */
+            if (KeWaitForSingleObject(&c->StopEvent, Executive, KernelMode, FALSE, &due)
+                == STATUS_SUCCESS)
+                break;   /* StopEvent señalado */
+        }
 
-        /* Flanco pendiente, o nivel bajo = línea de interrupción activa (activo bajo). */
-        BOOLEAN pending = TlmmTouchEdgePending(c);
+        /* Interrupción, flanco pendiente, o nivel bajo = línea de interrupción activa (activo bajo). */
+        BOOLEAN pending = TlmmTouchEdgePending(c) || irqWake;
         ULONG io = TlmmReadRaw(c, GPIO_TOUCH_IRQ, 4);
         lastIo = io;
         if (pending) edges++;
@@ -427,6 +487,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
         ObDereferenceObject(c->WorkerThread);
         c->WorkerThread = NULL;
     }
+    if (c->Interrupt && c->Tlmm) TlmmTouchIrqEnable(c, FALSE);
     if (c->ChipDetected) HimaxSenseOff(c, FALSE);
     /* No se fuerza el reset en bajo: en un TDDI apaga también la pantalla. */
     FwFreeFile(c);
@@ -468,6 +529,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     c->Device = device;
     KeInitializeMutex(&c->SpiLock, 0);
     KeInitializeEvent(&c->StopEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&c->IrqEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&c->InitEvent, NotificationEvent, FALSE);
     KeInitializeMutex(&c->Pmic.ClassLock, 0);
     KeInitializeMutex(&c->BbLock, 0);

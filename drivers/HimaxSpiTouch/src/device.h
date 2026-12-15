@@ -35,6 +35,10 @@ typedef struct _DEVICE_CONTEXT {
     /* Hilo de trabajo (arranque del táctil + sondeo) */
     PETHREAD    WorkerThread;
     KEVENT      StopEvent;
+    /* Interrupción real (desde 2026-12-15): resumen del TLMM, GIC SPI 227, en el _CRS de TSC1 */
+    WDFINTERRUPT Interrupt;                     /* NULL = no hay recurso de interrupción: sondeo */
+    KEVENT      IrqEvent;                       /* lo señala la DPC cuando GPIO80 tiene flanco */
+    volatile LONG IrqCount, IrqAjenas;
     KEVENT      InitEvent;
     NTSTATUS    InitStatus;
 

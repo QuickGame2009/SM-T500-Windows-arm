@@ -56,6 +56,8 @@ NTSTATUS TlmmConfigure(PDEVICE_CONTEXT Ctx)
     ULONG icfg = TlmmRd(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_CFG(GPIO_TOUCH_IRQ));
     icfg &= ~(TLMM_INTR_ENABLE | TLMM_INTR_DET_MASK);
     icfg |= TLMM_INTR_DET_FALLING | TLMM_INTR_POL_HIGH | TLMM_INTR_RAW_STATUS;
+    icfg &= ~TLMM_INTR_TARGET_MASK;
+    icfg |= Ctx->Interrupt ? TLMM_INTR_TARGET_APSS : TLMM_INTR_TARGET_NONE;
     TlmmWr(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_CFG(GPIO_TOUCH_IRQ), icfg);
     TlmmWr(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_STATUS(GPIO_TOUCH_IRQ), 0);
 
@@ -99,6 +101,56 @@ ULONG TlmmReadInput(PDEVICE_CONTEXT Ctx, ULONG Gpio)
 VOID TlmmWriteOutput(PDEVICE_CONTEXT Ctx, ULONG Gpio, ULONG Value)
 {
     TlmmWr(Ctx, Gpio, TLMM_IO(Gpio), Value ? TLMM_IO_OUT : 0);
+}
+
+/* Con interrupción real: activa (o quita) el envío del flanco de GPIO80 al resumen del TLMM. */
+VOID TlmmTouchIrqEnable(PDEVICE_CONTEXT Ctx, BOOLEAN On)
+{
+    ULONG icfg = TlmmRd(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_CFG(GPIO_TOUCH_IRQ));
+    if (On) icfg |= TLMM_INTR_ENABLE; else icfg &= ~TLMM_INTR_ENABLE;
+    TlmmWr(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_CFG(GPIO_TOUCH_IRQ), icfg);
+}
+
+/* Llamada desde la ISR (DIRQL): solo registros. */
+BOOLEAN TlmmTouchIsrAck(PDEVICE_CONTEXT Ctx)
+{
+    if (TlmmRd(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_STATUS(GPIO_TOUCH_IRQ)) & 1) {
+        TlmmWr(Ctx, GPIO_TOUCH_IRQ, TLMM_INTR_STATUS(GPIO_TOUCH_IRQ), 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Tiles del TLMM del SM6115 (pinctrl-sm6115.c): pin -> 0 oeste (0x500000), 1 sur (0x900000), 2 este (0xD00000). */
+static const UCHAR g_Tile[113] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+};
+
+/* Antes de conectar la interrupción: ningún otro GPIO debe mandar interrupciones a la CPU, porque el
+ * resumen es por nivel y nadie las atendería (tormenta).  Se desactivan y se apuntan en el log. */
+VOID TlmmQuitarIrqAjenas(VOID)
+{
+    static const ULONGLONG base[3] = { 0x00500000ULL, 0x00900000ULL, 0x00D00000ULL };
+    PUCHAR m[3] = { 0 };
+    for (int i = 0; i < 3; i++) {
+        PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)base[i];
+        m[i] = (PUCHAR)MmMapIoSpaceEx(pa, 0x400000, PAGE_READWRITE | PAGE_NOCACHE);
+    }
+    ULONG quitadas = 0;
+    for (ULONG g = 0; g < 113; g++) {
+        PUCHAR t = m[g_Tile[g]];
+        if (!t || g == GPIO_TOUCH_IRQ) continue;
+        volatile ULONG *cfg = (volatile ULONG *)(t + TLMM_INTR_CFG(g));
+        ULONG v = READ_REGISTER_ULONG(cfg);
+        if ((v & TLMM_INTR_ENABLE) && (v & TLMM_INTR_TARGET_MASK) == TLMM_INTR_TARGET_APSS) {
+            WRITE_REGISTER_ULONG(cfg, v & ~TLMM_INTR_ENABLE);
+            WRITE_REGISTER_ULONG((volatile ULONG *)(t + TLMM_INTR_STATUS(g)), 0);
+            HxLog("IRQ: GPIO%u tenía la interrupción hacia la CPU (INTR_CFG=%08X); desactivada", g, v);
+            quitadas++;
+        }
+    }
+    for (int i = 0; i < 3; i++) if (m[i]) MmUnmapIoSpace(m[i], 0x400000);
+    HxLog("IRQ: revisados los GPIO del TLMM, %u interrupciones ajenas desactivadas", quitadas);
 }
 
 BOOLEAN TlmmTouchEdgePending(PDEVICE_CONTEXT Ctx)

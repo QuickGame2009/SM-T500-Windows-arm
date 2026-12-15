@@ -33,6 +33,9 @@
 #define TLMM_INTR_DET_SHIFT     2
 #define TLMM_INTR_DET_MASK      (0x3u << 2)
 #define TLMM_INTR_DET_FALLING   (0x2u << 2)
+#define TLMM_INTR_TARGET_MASK   (0x7u << 5)     /* intr_target_bit = 5 (pinctrl-sm6115.c) */
+#define TLMM_INTR_TARGET_APSS   (0x3u << 5)     /* intr_target_kpss_val = 3 */
+#define TLMM_INTR_TARGET_NONE   (0x7u << 5)     /* lo que dejaba el bootloader */
 #define TLMM_INTR_RAW_STATUS    (1u << 4)
 
 #define GPIO_TOUCH_IRQ   80   /* pmx_ts_int_active en scuba.dts */
@@ -49,3 +52,6 @@ VOID     TlmmWriteOutput(PDEVICE_CONTEXT Ctx, ULONG Gpio, ULONG Value);
 
 /* TRUE si el TLMM ha registrado un flanco de bajada en el GPIO 80 (y lo borra). */
 BOOLEAN  TlmmTouchEdgePending(PDEVICE_CONTEXT Ctx);
+VOID     TlmmTouchIrqEnable(PDEVICE_CONTEXT Ctx, BOOLEAN On);
+BOOLEAN  TlmmTouchIsrAck(PDEVICE_CONTEXT Ctx);
+VOID     TlmmQuitarIrqAjenas(VOID);
