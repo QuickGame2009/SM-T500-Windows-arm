@@ -170,8 +170,8 @@ PENDIENTE (orden propuesto)
 =========================================================================
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
-        y dejaba los Gold siempre al maximo.  Desactivado del todo se bloqueo una vez a los ~2 min;
-        ahora en prueba con Modo=1 (solo el temporizador de 500 ms).
+        y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
+        se bloqueo una vez a los ~2 min, sin repetirse de momento.
 [..] Lentitud extrema con artefactos en pantalla y bloqueo (desde 22631; sobre todo con mucha carga
         de golpe, al abrir varios programas).  Sin errores de disco, memoria ni temperatura en los
         logs.  Sospecha: la RAM (DDR) no sube de velocidad (en Android lo pide el driver de bus de
@@ -181,9 +181,11 @@ PENDIENTE (orden propuesto)
 [--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
-[--] Doble toque NATIVO del Himax (SMART WAKE / SMWP): hoy el doble toque lo detecta el driver con el
-     chip escaneando normal; con el modo nativo el chip solo detecta el gesto y gasta mucho menos en
-     suspension.
+[..] Suspension del tactil (rama feat/suspension, 17-dic, SIN PROBAR): HimaxSpiTouch
+     Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
+     panel dormido (DCS 0x28/0x10), 2 = doble toque nativo (SMWP 0x10007F10 = A55AA55A + panel dormido;
+     gesto = 4 bytes iguales + CC 44).  El panel lo duerme/despierta T500Plataforma por DSI
+     (\Callback\T500Panel; 0x11/0x29 al despertar).
 [OK] Carga rapida (17-dic): con cargador USB-C de 3 A, ICL 3000 mA (efectivo ~1900-2100 mA por AICL)
      y FCC 2500 mA; se restaura al desconectar.  JEITA activo.  Parametros de T500Pmic: CargaRapida,
      FccMa, IclMaxMa, QuickCharge, IclQcMa.  Quick Charge a 9 V preparado pero SIN PROBAR (falta un
