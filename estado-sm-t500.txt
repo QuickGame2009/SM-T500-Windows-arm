@@ -88,6 +88,11 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Temperatura para Windows (17-dic): UEFI Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil-irq-tz.img
+     (tools/zona-termica.py + acpi/zona-termica.asl): ThermalZone \_SB.TZ0 en el DSDT (en el hueco de
+     quitar los _STA de CPU0-7), _TMP = max(TSENS 6 Gold, TSENS 10 Silver); _TZP=50 en el SSDT de
+     Samsung (en lugar de Scope(TSC1){_STA}).  Ver: Get-CimInstance -Namespace root/wmi
+     MSAcpi_ThermalZoneTemperature (como administrador).  Probado: funciona.
 [OK] Tactil con interrupcion real (15-dic): UEFI Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil-irq.img
      (tools/tactil-irq.py: en el _CRS de TSC1 cambia la region 0x00D00000 por Interrupt GSIV 259 =
      GIC SPI 227, resumen del TLMM).  HimaxSpiTouch: ISR/DPC, GPIO80 con destino APSS (INTR_CFG bits 5-7
