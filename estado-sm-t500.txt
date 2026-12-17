@@ -88,6 +88,11 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Doble toque para despertar (17-dic): HimaxSpiTouch se entera de que la pantalla se apaga
+     (PoRegisterPowerSettingCallback GUID_CONSOLE_DISPLAY_STATE); con ella apagada no manda toques a
+     Windows y un doble toque (<300 ms cada uno, <500 ms entre ellos, <150 puntos) pulsa un boton de
+     encendido virtual (2a coleccion HID: System Control / System Power Down, report ID 3).  3 s de
+     espera tras despertar.  DobleToque=0 lo quita.  Probado con Modern Standby: funciona.
 [OK] Temperatura para Windows (17-dic): UEFI Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil-irq-tz.img
      (tools/zona-termica.py + acpi/zona-termica.asl): ThermalZone \_SB.TZ0 en el DSDT (en el hueco de
      quitar los _STA de CPU0-7), _TMP = max(TSENS 6 Gold, TSENS 10 Silver); _TZP=50 en el SSDT de
