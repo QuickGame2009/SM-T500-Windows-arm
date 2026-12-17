@@ -169,19 +169,27 @@ RESUELTO
 PENDIENTE (orden propuesto)
 =========================================================================
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
-[--] 3. keepalive.sys: comprobar si sigue haciendo falta (sc config keepalive start= disabled).
-[--] 4. Temperatura visible para Windows (zona termica), no solo en el registro.
+[..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
+        y dejaba los Gold siempre al maximo.  Desactivado del todo se bloqueo una vez a los ~2 min;
+        ahora en prueba con Modo=1 (solo el temporizador de 500 ms).
+[..] Lentitud extrema con artefactos en pantalla y bloqueo (desde 22631; sobre todo con mucha carga
+        de golpe, al abrir varios programas).  Sin errores de disco, memoria ni temperatura en los
+        logs.  Sospecha: la RAM (DDR) no sube de velocidad (en Android lo pide el driver de bus de
+        Qualcomm) y la pantalla se queda sin ancho de banda.  Vigia en T500Plataforma (rama
+        feat/vigia): cada 10 s carga por nucleo, int/s, % DPC/ISR, MHz y temperatura, y avisa si su
+        hilo tarda en despertar.  Prueba: 8 tareas Start-Job { while ($true) {} }.
 [--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [--] Doble toque NATIVO del Himax (SMART WAKE / SMWP): hoy el doble toque lo detecta el driver con el
      chip escaneando normal; con el modo nativo el chip solo detecta el gesto y gasta mucho menos en
      suspension.
-[--] Carga rapida: 5 V / 3 A (subir ICL y FCC del PMI632 cuando el cargador anuncia 3 A por Rp; en
-     curso, primero diagnostico), Quick Charge 2.0/3.0 a 9 V (cargadores USB-A con QC), USB-PD a 9 V
-     (EP-T2510 y otros USB-C).
+[OK] Carga rapida (17-dic): con cargador USB-C de 3 A, ICL 3000 mA (efectivo ~1900-2100 mA por AICL)
+     y FCC 2500 mA; se restaura al desconectar.  JEITA activo.  Parametros de T500Pmic: CargaRapida,
+     FccMa, IclMaxMa, QuickCharge, IclQcMa.  Quick Charge a 9 V preparado pero SIN PROBAR (falta un
+     cargador QC).  USB-PD: imposible, el PMI632 no tiene PD (comentario en qpnp-smb5.c de Qualcomm).
 [--] USB-C, lo que falta (15-dic):
-        - Carga rapida USB-PD: el PMI632 necesita el firmware de Qualcomm para negociar; hoy max 5 V / 3 A.
+        - Carga rapida USB-PD: el PMI632 no soporta PD; con el EP-T2510 el maximo es 5 V / 3 A (15 W).
         - Modo dispositivo ante otro PC: el controlador solo es host con esta UEFI.
         - Salida de video por USB-C (DisplayPort): haria falta el driver grafico de Qualcomm.
         - Audio por USB-C: se detecta el accesorio, pero no hay driver de sonido.
