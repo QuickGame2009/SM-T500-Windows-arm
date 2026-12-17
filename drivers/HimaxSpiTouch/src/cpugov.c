@@ -14,6 +14,7 @@
  */
 #include <ntddk.h>
 #include <wdf.h>
+#include <ntstrsafe.h>
 #include "device.h"
 #include "pmic.h"
 #include "util.h"
@@ -225,11 +226,45 @@ static VOID GovThread(PVOID Ctx)
         goto out;
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
+    /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
+     * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
+     * si este hilo (prioridad normal) tarda en despertar mucho más de lo pedido. */
+    static SPPI v0[8];
+    ULONGLONG vT0 = KeQueryInterruptTime(), last = vT0, peorRetraso = 0;
+    BOOLEAN vOk = NT_SUCCESS(ZwQuerySystemInformation(SystemProcessorPerformanceInformation, v0, sizeof(v0), &ret));
     for (;;) {
         LARGE_INTEGER due; due.QuadPart = -(LONGLONG)ms * 10000;
         if (KeWaitForSingleObject(&g_GovStop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS) break;
+        {
+            ULONGLONG now = KeQueryInterruptTime(), gap = (now - last) / 10000;
+            last = now;
+            if (gap > peorRetraso) peorRetraso = gap;
+            if (gap > (ULONGLONG)ms * 6) HxLog("VIGIA: el hilo tardó %llu ms en despertar (pedidos %u)", gap, ms);
+        }
         if (!NT_SUCCESS(ZwQuerySystemInformation(SystemProcessorPerformanceInformation, cur, sizeof(cur), &ret)))
             continue;
+        if (vOk && KeQueryInterruptTime() - vT0 >= 10ULL * 10000000) {
+            ULONGLONG dt = KeQueryInterruptTime() - vT0;            /* 100 ns */
+            ULONG nn = ret / sizeof(SPPI); if (nn > 8) nn = 8;
+            CHAR linea[200]; ULONG pos = 0; ULONGLONG ints = 0, dpc = 0, isr = 0;
+            for (ULONG i = 0; i < nn; i++) {
+                LONGLONG idle = cur[i].IdleTime.QuadPart - v0[i].IdleTime.QuadPart;
+                LONGLONG tot = (cur[i].KernelTime.QuadPart - v0[i].KernelTime.QuadPart) + (cur[i].UserTime.QuadPart - v0[i].UserTime.QuadPart);
+                ULONG l = tot > 0 ? (ULONG)(100 - idle * 100 / tot) : 0; if (l > 100) l = 100;
+                ints += cur[i].InterruptCount - v0[i].InterruptCount;
+                dpc += cur[i].DpcTime.QuadPart - v0[i].DpcTime.QuadPart;
+                isr += cur[i].InterruptTime.QuadPart - v0[i].InterruptTime.QuadPart;
+                if (pos < sizeof(linea) - 8) { NTSTATUS e = RtlStringCbPrintfA(linea + pos, sizeof(linea) - pos, "%u ", l); if (NT_SUCCESS(e)) { size_t k; RtlStringCbLengthA(linea + pos, sizeof(linea) - pos, &k); pos += (ULONG)k; } }
+                v0[i] = cur[i];
+            }
+            ULONGLONG tt = dt * (nn ? nn : 1);
+            LONG tc = -1000; (VOID)ReadTemp(6, &tc);
+            HxLog("VIGIA: carga%% %s| int/s %llu | DPC %llu%% ISR %llu%% | %u/%u MHz | %ld C | peor despertar %llu ms",
+                  linea, ints * 10000000 / dt, dpc * 100 / tt, isr * 100 / tt,
+                  dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0],
+                  tc / 10, peorRetraso);
+            vT0 = KeQueryInterruptTime(); peorRetraso = 0;
+        }
         ULONG n = ret / sizeof(SPPI); if (n > ncpu) n = ncpu;
         ULONG load[2] = { 0, 0 };     /* carga máxima (%) de cada grupo */
         for (ULONG i = 0; i < n; i++) {
