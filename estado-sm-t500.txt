@@ -88,6 +88,9 @@ RESUELTO
      proteccion de humedad 0x1572 bit4; vuelve a UsbMode 0 si el periferico se desconecta 2 veces al
      dar 5 V).  Probado 14-dic: nada -> sin tension, teclado -> 5 V (tarda unos segundos), cargador ->
      carga, y vuelta a "nada" al quitarlos.  Sin caidas a UsbMode 0.
+[OK] Aviso de carga lenta (17-dic): T500Pmic publica APSD (0x1308) y "Lento" (SDP o sin tipo, Rp por
+     defecto, tras 3 s); T500UsbC manda SlowCharging/NominalCharging.  ModoCargador=2 (estado de carga)
+     ya no cuelga Windows desde que la bateria esta en T500Pmic.  Probado: avisa en puerto de PC.
 [OK] Doble toque para despertar (17-dic): HimaxSpiTouch se entera de que la pantalla se apaga
      (PoRegisterPowerSettingCallback GUID_CONSOLE_DISPLAY_STATE); con ella apagada no manda toques a
      Windows y un doble toque (<300 ms cada uno, <500 ms entre ellos, <150 puntos) pulsa un boton de
@@ -172,9 +175,6 @@ PENDIENTE (orden propuesto)
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [--] USB-C, lo que falta (15-dic):
-        - Decir a Windows si carga (ModoCargador=2) sin que se cuelgue UcmConnectorTypeCAttach
-          (probar ahora que la bateria es su propio dispositivo, T500Pmic).  Sin eso no sale el aviso
-          de "carga lenta".
         - Carga rapida USB-PD: el PMI632 necesita el firmware de Qualcomm para negociar; hoy max 5 V / 3 A.
         - Modo dispositivo ante otro PC: el controlador solo es host con esta UEFI.
         - Salida de video por USB-C (DisplayPort): haria falta el driver grafico de Qualcomm.
