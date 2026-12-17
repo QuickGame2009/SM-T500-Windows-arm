@@ -96,10 +96,12 @@ static VOID DumpRegs(PCSTR When)
           R(DSI_CMD_DMA_CTRL), R(DSI_TRIG_CTRL), R(DSI_INT_CTRL), R(DSI_TPG_CTRL));
 }
 
-/* DCS long write (0x39): 51 hi lo.  Formato MSM: cabecera {wc_lo, wc_hi, tipo, 0x40|0x80 (con datos, último)}. */
-static BOOLEAN SendBrightness(ULONG Level, BOOLEAN Lp)
+/* DCS long write (0x39) de hasta 3 bytes (comando + 0..2 parámetros).  Formato MSM: cabecera
+ * {wc_lo, wc_hi, tipo, 0x40|0x80 (con datos, último)} + datos rellenos con 0xFF hasta 8 bytes. */
+static BOOLEAN SendDcs(UCHAR Cmd, const UCHAR *P, ULONG N, BOOLEAN Lp)
 {
-    UCHAR b[8] = { 3, 0, 0x39, 0xC0, 0x51, (UCHAR)(Level >> 8), (UCHAR)(Level & 0xFF), 0xFF };
+    UCHAR b[8] = { (UCHAR)(1 + N), 0, 0x39, 0xC0, Cmd, 0xFF, 0xFF, 0xFF };
+    for (ULONG i = 0; i < N && i < 2; i++) b[5 + i] = P[i];
     ULONG w0 = b[0] | (b[1] << 8) | (b[2] << 16) | ((ULONG)b[3] << 24);
     ULONG w1 = b[4] | (b[5] << 8) | (b[6] << 16) | ((ULONG)b[7] << 24);
 
@@ -135,6 +137,42 @@ static BOOLEAN SendBrightness(ULONG Level, BOOLEAN Lp)
     return done;
 }
 
+static BOOLEAN SendBrightness(ULONG Level, BOOLEAN Lp)
+{
+    UCHAR p[2] = { (UCHAR)(Level >> 8), (UCHAR)(Level & 0xFF) };
+    return SendDcs(0x51, p, 2, Lp);
+}
+
+/* ---- dormir / despertar el panel (lo pide HimaxSpiTouch al apagarse la pantalla) ----
+ * Objeto de callback \Callback\T500Panel: Argument1 = 1 dormir (DCS 0x28 + 0x10), 2 despertar (0x11 + 0x29). */
+static PCALLBACK_OBJECT g_PanObj;
+static PVOID g_PanReg;
+static KEVENT g_PanEv;
+static volatile LONG g_PanReq;
+
+static VOID PanelCb(PVOID Ctx, PVOID A1, PVOID A2)
+{
+    UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(A2);
+    ULONG r = (ULONG)(ULONG_PTR)A1;
+    if (r == 1 || r == 2) { InterlockedExchange(&g_PanReq, (LONG)r); KeSetEvent(&g_PanEv, IO_NO_INCREMENT, FALSE); }
+}
+
+static VOID PanelProcesar(ULONG *Last)
+{
+    LONG r = InterlockedExchange(&g_PanReq, 0);
+    if (!r || !g_Dsi) return;
+    if (r == 1) {
+        BOOLEAN a = SendDcs(0x28, NULL, 0, FALSE); HxSleepMs(20);
+        BOOLEAN b = SendDcs(0x10, NULL, 0, FALSE); HxSleepMs(120);
+        HxLog("PANEL: dormido (0x28 %s, 0x10 %s)", a ? "ok" : "SIN DMA_DONE", b ? "ok" : "SIN DMA_DONE");
+    } else {
+        BOOLEAN a = SendDcs(0x11, NULL, 0, FALSE); HxSleepMs(120);
+        BOOLEAN b = SendDcs(0x29, NULL, 0, FALSE); HxSleepMs(20);
+        *Last = 0xFFFFFFFF;                              /* volver a mandar el brillo */
+        HxLog("PANEL: despierto (0x11 %s, 0x29 %s)", a ? "ok" : "SIN DMA_DONE", b ? "ok" : "SIN DMA_DONE");
+    }
+}
+
 static VOID BrThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -148,13 +186,20 @@ static VOID BrThread(PVOID Ctx)
     g_Dsi = (PUCHAR)MmMapIoSpaceEx(pa, 0x400, PAGE_READWRITE | PAGE_NOCACHE);
     if (!g_Dsi) { HxLog("BRILLO: no se pudo mapear el DSI"); goto out; }
     DumpRegs("inicio");
-    if (stage < 2) goto out;
+    {
+        UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Callback\\T500Panel");
+        OBJECT_ATTRIBUTES oa;
+        InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE, NULL, NULL);
+        if (NT_SUCCESS(ExCreateCallback(&g_PanObj, &oa, TRUE, TRUE))) g_PanReg = ExRegisterCallback(g_PanObj, PanelCb, NULL);
+        HxLog("PANEL: canal para dormir/despertar el panel %s", g_PanReg ? "listo" : "NO creado");
+    }
 
     ULONG last = 0xFFFFFFFF, tick = 0;
     BOOLEAN guardOn = FALSE;
     for (;;) {
-        ULONG pct = UserBrillo();
-        if (pct == 0xFFFFFFFF) pct = BrParam(L"Brillo", 0xFFFFFFFF);
+        PanelProcesar(&last);
+        ULONG pct = stage >= 2 ? UserBrillo() : 0xFFFFFFFF;
+        if (pct == 0xFFFFFFFF && stage >= 2) pct = BrParam(L"Brillo", 0xFFFFFFFF);
         if (pct != 0xFFFFFFFF && pct != last) {
             if (pct > 100) pct = 100;
             ULONG lvl = BL_MIN + (BL_MAX - BL_MIN) * pct / 100;
@@ -166,9 +211,12 @@ static VOID BrThread(PVOID Ctx)
         }
         if (guardOn && ++tick == 50) { BrSet(L"BrilloGuard", 0, TRUE); HxLog("BRILLO: 10 s sin problemas"); }
         LARGE_INTEGER due; due.QuadPart = -2000000LL;    /* 200 ms: el regulador responde al momento */
-        if (KeWaitForSingleObject(&g_BrStop, Executive, KernelMode, FALSE, &due) == STATUS_SUCCESS) break;
+        PVOID ev[2] = { &g_BrStop, &g_PanEv };
+        if (KeWaitForMultipleObjects(2, ev, WaitAny, Executive, KernelMode, FALSE, &due, NULL) == STATUS_WAIT_0) break;
     }
 out:
+    if (g_PanReg) { ExUnregisterCallback(g_PanReg); g_PanReg = NULL; }
+    if (g_PanObj) { ObDereferenceObject(g_PanObj); g_PanObj = NULL; }
     if (g_Dsi) { MmUnmapIoSpace(g_Dsi, 0x400); g_Dsi = NULL; }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -178,6 +226,7 @@ VOID BrilloStart(VOID)
     if (g_BrRunning) return;
     if (BrParam(L"BrilloStage", 1) == 0) { HxLog("BRILLO: desactivado"); return; }
     KeInitializeEvent(&g_BrStop, NotificationEvent, FALSE);
+    KeInitializeEvent(&g_PanEv, SynchronizationEvent, FALSE);
     HANDLE h; OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, BrThread, NULL))) return;

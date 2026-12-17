@@ -44,6 +44,9 @@ typedef struct _DEVICE_CONTEXT {
     volatile LONG DisplayOff;                   /* 1 = pantalla apagada */
     BOOLEAN     DtEnabled, DtDown, DtTapOk;
     ULONGLONG   DtDownTime, DtUpTime, DtLastRead, DtWakeTime;
+    ULONG       SuspModo;      /* Parameters\Suspension: 0 táctil normal + doble toque por software,
+                                  1 táctil apagado (sense off) y panel dormido, 2 doble toque nativo (SMWP) */
+    ULONG       SuspAplicado;  /* lo que se ha hecho al apagarse la pantalla (0 = nada) */
     USHORT      DtX, DtY;
     KEVENT      InitEvent;
     NTSTATUS    InitStatus;

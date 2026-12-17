@@ -161,6 +161,56 @@ static VOID DobleToque(PDEVICE_CONTEXT c, const TOUCH_DATA *td, BOOLEAN Lectura)
     }
 }
 
+/* ---- suspensión: táctil apagado o doble toque nativo (17-dic) ----
+ * Se ejecuta en el hilo del táctil (el SPI no admite dos hilos).  El panel lo duerme/despierta
+ * T500Plataforma (\Callback\T500Panel), que es quien tiene el DSI. */
+#define HX_REG_SMWP  0x10007F10        /* fw_addr_smwp_enable: 0xA55AA55A = doble toque nativo */
+
+static VOID PanelPedir(ULONG Que)
+{
+    UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Callback\\T500Panel");
+    OBJECT_ATTRIBUTES oa; PCALLBACK_OBJECT o;
+    InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ExCreateCallback(&o, &oa, TRUE, TRUE))) {
+        ExNotifyCallback(o, (PVOID)(ULONG_PTR)Que, NULL);
+        ObDereferenceObject(o);
+    }
+}
+
+static VOID SuspensionAplicar(PDEVICE_CONTEXT c)
+{
+    BOOLEAN off = c->DisplayOff != 0;
+    if (off && !c->SuspAplicado && c->SuspModo) {
+        if (c->SuspModo == 1) {
+            NTSTATUS s = HimaxSenseOff(c, TRUE);
+            HxLog("suspensión: táctil apagado (sense off %08X)", s);
+        } else {
+            UCHAR rb[4] = { 0 };
+            NTSTATUS s = HimaxRegWrite32(c, HX_REG_SMWP, 0xA55AA55A);
+            (VOID)HimaxRegRead(c, HX_REG_SMWP, rb, 4);
+            HxLog("suspensión: doble toque nativo (SMWP %08X, lectura %02X%02X%02X%02X)", s, rb[3], rb[2], rb[1], rb[0]);
+        }
+        PanelPedir(1);
+        c->SuspAplicado = c->SuspModo;
+    } else if (!off && c->SuspAplicado) {
+        PanelPedir(2);
+        HxSleepMs(300);                                  /* que el panel salga del reposo */
+        if (c->SuspAplicado == 2) (VOID)HimaxRegWrite32(c, HX_REG_SMWP, 0);
+        NTSTATUS s = HimaxSenseOn(c);
+        HxLog("suspensión: táctil encendido otra vez (sense on %08X)", s);
+        c->SuspAplicado = 0;
+    }
+}
+
+/* Paquete de gesto del Himax (himax_wake_event_parse): 4 bytes iguales con el id del gesto
+ * (0x01..0x0F o 0x80) seguidos de la cabecera 0xCC 0x44. */
+static BOOLEAN EsGestoDobleToque(const UCHAR *b)
+{
+    if (b[0] == 0 || !(b[0] <= 0x0F || b[0] == 0x80)) return FALSE;
+    if (b[1] != b[0] || b[2] != b[0] || b[3] != b[0]) return FALSE;
+    return b[4] == 0xCC && b[5] == 0x44;
+}
+
 static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
 {
     PDEVICE_CONTEXT c = GetDeviceContext(Device);
@@ -399,6 +449,13 @@ static VOID WorkerThread(PVOID Context)
                 break;   /* StopEvent señalado */
         }
 
+        if (c->SuspModo && (c->DisplayOff != 0) != (c->SuspAplicado != 0)) {
+            KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
+            SuspensionAplicar(c);
+            KeReleaseMutex(&c->SpiLock, FALSE);
+        }
+        if (c->SuspAplicado == 1) { TlmmTouchEdgePending(c); continue; }   /* táctil apagado */
+
         /* Interrupción, flanco pendiente, o nivel bajo = línea de interrupción activa (activo bajo). */
         BOOLEAN pending = TlmmTouchEdgePending(c) || irqWake;
         ULONG io = TlmmReadRaw(c, GPIO_TOUCH_IRQ, 4);
@@ -424,6 +481,17 @@ static VOID WorkerThread(PVOID Context)
         KeReleaseMutex(&c->SpiLock, FALSE);
         reads++;
         if (!NT_SUCCESS(s)) { readErr++; if (readErr <= 3) HxLog("event stack: error %08X", s); continue; }
+        if (c->SuspAplicado == 2) {
+            if (EsGestoDobleToque(buf)) {
+                ULONGLONG now = KeQueryInterruptTime();
+                HxLog("suspensión: gesto %02X del Himax (doble toque nativo)", buf[0]);
+                if (!c->DtWakeTime || now - c->DtWakeTime > 3000ULL * 10000) { c->DtWakeTime = now; VhfDevicePowerButton(c); }
+                continue;
+            }
+            static ULONG raros;
+            if (++raros <= 5)
+                HxLog("suspensión: paquete %02X %02X %02X %02X %02X %02X %02X %02X", buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]);
+        }
 
         if (reads <= 2) {
             HxLog("stack[0..15]:  %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X",
@@ -609,10 +677,12 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     {
         PDEVICE_CONTEXT dc = GetDeviceContext(device);
         dc->DtEnabled = ReadParam(L"DobleToque", 1) != 0;
-        if (dc->DtEnabled) {
+        dc->SuspModo = ReadParam(L"Suspension", 0);
+        if (dc->SuspModo > 2) dc->SuspModo = 0;
+        if (dc->DtEnabled || dc->SuspModo) {
             NTSTATUS ps = PoRegisterPowerSettingCallback(NULL, &GUID_PANTALLA, PantallaCb, dc, &dc->DisplayCb);
-            HxLog("doble toque para despertar: aviso de pantalla %08X", ps);
-            if (!NT_SUCCESS(ps)) { dc->DisplayCb = NULL; dc->DtEnabled = FALSE; }
+            HxLog("doble toque para despertar: aviso de pantalla %08X (Suspension=%u)", ps, dc->SuspModo);
+            if (!NT_SUCCESS(ps)) { dc->DisplayCb = NULL; dc->DtEnabled = FALSE; dc->SuspModo = 0; }
         }
     }
     return status;
