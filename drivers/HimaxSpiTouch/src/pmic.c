@@ -464,6 +464,27 @@ static VOID TcClose(VOID)
 }
 
 /* Traduce los registros del Type-C del PMI632 (smb5-reg.h) y publica si cambió. */
+
+/* Diagnóstico de la carga (para la carga rápida): configuración de corriente, tensión, JEITA y
+ * temperaturas del PMI632 (smb5-reg.h).  Solo lectura. */
+static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
+{
+    static const USHORT r[] = {
+        0x1061, 0x1070,                 /* FCC (corriente de carga, 50 mA/paso), FV (tensión de flotación) */
+        0x1090, 0x1094, 0x1095,         /* JEITA: activado, umbrales */
+        0x1206,                         /* BATIF: rango de temperatura de la batería */
+        0x1342, 0x1360, 0x1362,         /* USBIN: ICL override, tensiones permitidas, opciones HVDCP */
+        0x1366, 0x1370,                 /* USBIN: opciones de ICL, límite de corriente de entrada (50 mA/paso) */
+        0x1607, 0x1609,                 /* MISC: ICL efectivo (AICL), estado de temperatura del chip */
+    };
+    UCHAR v[sizeof(r) / sizeof(r[0])];
+    for (ULONG i = 0; i < sizeof(r) / sizeof(r[0]); i++)
+        if (!SpmiRead(p, r[i], &v[i], 1)) v[i] = 0xEE;
+    HxLog("CARGA %s: FCC=%02X(%u mA) FV=%02X JEITA=%02X umbr=%02X/%02X BATTEMP=%02X | ICLOVR=%02X ALLOW=%02X OPT1=%02X ICLOPT=%02X ICL=%02X(%u mA) AICL=%02X(%u mA) DIE=%02X",
+          Cuando, v[0], v[0] * 50u, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[10] * 50u,
+          v[11], v[11] * 50u, v[12]);
+}
+
 static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
 {
     if (!g_TcObj) return;
@@ -493,12 +514,19 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     else if (!desde) desde = ahora;
     t.Lento = (t.Rol == T500_TC_CARGADOR && ahora - desde > 3ULL * 10000000 &&
                t.Corriente == T500_TC_I_DEFECTO && (t.Apsd & 0x7E) == 0) ? 1 : 0;
+    {   /* con cargador: diagnóstico a los 5 s y luego cada minuto */
+        static ULONGLONG diag;
+        if (t.Rol != T500_TC_CARGADOR) diag = 0;
+        else if (!diag) diag = ahora + 5ULL * 10000000;
+        else if (ahora >= diag) { CargaDiag(p, "con cargador"); diag = ahora + 60ULL * 10000000; }
+    }
     BOOLEAN pedir = InterlockedExchange(&g_TcPedido, 0) != 0;
     if (!pedir && t.Rol == last->Rol && t.Corriente == last->Corriente &&
         t.Cargando == last->Cargando && t.Lleno == last->Lleno && t.Lento == last->Lento) return;
     if (t.Rol != last->Rol || t.Corriente != last->Corriente)
         HxLog("TYPEC: rol=%u corriente=%u cargando=%u lleno=%u lento=%u apsd=%02X (regs %06X)%s", t.Rol, t.Corriente,
               t.Cargando, t.Lleno, t.Lento, t.Apsd, t.Registros, pedir ? " [pedido]" : "");
+    if (t.Rol != last->Rol && t.Rol == T500_TC_CARGADOR) CargaDiag(p, "al conectar");
     *last = t;
     ExNotifyCallback(g_TcObj, T500_TYPEC_ESTADO, &t);
 }
