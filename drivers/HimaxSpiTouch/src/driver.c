@@ -113,6 +113,54 @@ static NTSTATUS CrearInterrupcion(PDEVICE_CONTEXT c, WDFCMRESLIST Raw, WDFCMRESL
     return STATUS_SUCCESS;
 }
 
+/* ---- doble toque para despertar ----
+ * Con la pantalla apagada (Modern Standby) el táctil sigue funcionando; los toques no se mandan a
+ * Windows y un doble toque pulsa el "botón de encendido" virtual (colección System Control). */
+static const GUID GUID_PANTALLA = { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } }; /* GUID_CONSOLE_DISPLAY_STATE */
+
+static NTSTATUS PantallaCb(LPCGUID Guid, PVOID Value, ULONG Len, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Guid);
+    PDEVICE_CONTEXT c = (PDEVICE_CONTEXT)Context;
+    if (Len >= sizeof(ULONG)) {
+        ULONG v = *(ULONG *)Value;              /* 0 apagada, 1 encendida, 2 atenuada */
+        LONG off = v == 0;
+        if (InterlockedExchange(&c->DisplayOff, off) != off) {
+            c->DtDown = FALSE; c->DtTapOk = FALSE;
+            HxLog("pantalla %s", off ? "apagada: doble toque para encender" : "encendida");
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+/* Llamada con cada lectura válida con la pantalla apagada.  Toque = bajar y subir en < 300 ms;
+ * doble toque = otro toque que empieza < 500 ms después del primero y a < 150 puntos. */
+static VOID DobleToque(PDEVICE_CONTEXT c, const TOUCH_DATA *td, BOOLEAN Lectura)
+{
+    ULONGLONG now = KeQueryInterruptTime();
+    BOOLEAN down = FALSE; USHORT x = 0, y = 0;
+    if (c->DtWakeTime && now - c->DtWakeTime < 3000ULL * 10000) return;
+    if (Lectura) {
+        c->DtLastRead = now;
+        for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++)
+            if (td->Contacts[i].Down) { down = TRUE; x = td->Contacts[i].X; y = td->Contacts[i].Y; break; }
+    }
+    if (down && !c->DtDown) {
+        LONG dx = (LONG)x - c->DtX, dy = (LONG)y - c->DtY;
+        if (c->DtTapOk && now - c->DtUpTime < 500ULL * 10000 && dx * dx + dy * dy < 150 * 150) {
+            c->DtTapOk = FALSE;
+            VhfDevicePowerButton(c);
+            c->DtWakeTime = now;                      /* 3 s sin repetir: que no la vuelva a apagar */
+            c->DtDown = TRUE;
+            return;
+        }
+        c->DtDown = TRUE; c->DtDownTime = now; c->DtX = x; c->DtY = y;
+    } else if (!down && c->DtDown) {
+        c->DtDown = FALSE; c->DtUpTime = now;
+        c->DtTapOk = now - c->DtDownTime < 300ULL * 10000;
+    }
+}
+
 static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
 {
     PDEVICE_CONTEXT c = GetDeviceContext(Device);
@@ -339,7 +387,7 @@ static VOID WorkerThread(PVOID Context)
         BOOLEAN irqWake = FALSE;
         if (useIrq) {
             /* Con un dedo puesto, 6 ms para detectar cuándo se levanta; si no, 1 s de seguridad. */
-            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(ReportAnyHeld(c) ? 6 : 1000) * 10000;
+            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((ReportAnyHeld(c) || c->DtDown) ? 6 : 1000) * 10000;
             PVOID objs[2] = { &c->StopEvent, &c->IrqEvent };
             NTSTATUS w = KeWaitForMultipleObjects(2, objs, WaitAny, Executive, KernelMode, FALSE, &due, NULL);
             if (w == STATUS_WAIT_0) break;
@@ -359,6 +407,9 @@ static VOID WorkerThread(PVOID Context)
         BOOLEAN low = (io & TLMM_IO_IN) == 0;
         if (low) lows++;
         if (!pending && !low) {
+            /* Pantalla apagada: dedo sin lecturas nuevas en 60 ms = levantado. */
+            if (c->DisplayOff && c->DtDown && KeQueryInterruptTime() - c->DtLastRead > 60ULL * 10000)
+                DobleToque(c, NULL, FALSE);
             /* Dedos retenidos y sin lecturas nuevas en 60 ms: levantarlos ya. */
             if (ReportAnyHeld(c) && KeQueryInterruptTime() - c->LastReport > 60ULL * 10000) {
                 RtlZeroMemory(&td, sizeof(td));
@@ -405,6 +456,16 @@ static VOID WorkerThread(PVOID Context)
         good++;
         if (good <= 3)
             HxLog("toque: n=%u x0=%u y0=%u", td.Count, td.Contacts[0].X, td.Contacts[0].Y);
+        if (c->DisplayOff && c->DtEnabled) {
+            if (ReportAnyHeld(c)) {             /* soltar lo que hubiera antes de apagarse */
+                RtlZeroMemory(&td, sizeof(td));
+                ReportBuildHid(c, &td, &rep, TRUE);
+                VhfDeviceSubmit(c, &rep);
+                continue;
+            }
+            DobleToque(c, &td, TRUE);
+            continue;
+        }
         ReportBuildHid(c, &td, &rep, FALSE);
         VhfDeviceSubmit(c, &rep);
     }
@@ -498,6 +559,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
 static VOID EvtDeviceCleanup(WDFOBJECT Device)
 {
     PDEVICE_CONTEXT c = GetDeviceContext((WDFDEVICE)Device);
+    if (c->DisplayCb) { PoUnregisterPowerSettingCallback(c->DisplayCb); c->DisplayCb = NULL; }
     VhfDeviceDelete(c);
     if (c->TxBuffer) { ExFreePoolWithTag(c->TxBuffer, 'xmiH'); c->TxBuffer = NULL; }
 }
@@ -544,6 +606,15 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     HxLog("EvtDeviceAdd: antes de VhfCreate");
     status = VhfDeviceCreate(c);        /* crea el HID virtual (se inicia en D0Entry) */
     HxLog("EvtDeviceAdd: VhfCreate = %08X", status);
+    {
+        PDEVICE_CONTEXT dc = GetDeviceContext(device);
+        dc->DtEnabled = ReadParam(L"DobleToque", 1) != 0;
+        if (dc->DtEnabled) {
+            NTSTATUS ps = PoRegisterPowerSettingCallback(NULL, &GUID_PANTALLA, PantallaCb, dc, &dc->DisplayCb);
+            HxLog("doble toque para despertar: aviso de pantalla %08X", ps);
+            if (!NT_SUCCESS(ps)) { dc->DisplayCb = NULL; dc->DtEnabled = FALSE; }
+        }
+    }
     return status;
 }
 

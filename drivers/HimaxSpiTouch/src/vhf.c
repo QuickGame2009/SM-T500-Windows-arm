@@ -63,6 +63,18 @@ NTSTATUS VhfDeviceSubmit(PDEVICE_CONTEXT Ctx, HID_TOUCH_REPORT *Report)
     return VhfReadReportSubmit(Ctx->VhfHandle, &p);
 }
 
+/* Pulsa y suelta el "botón de encendido" de la colección System Control (doble toque). */
+VOID VhfDevicePowerButton(PDEVICE_CONTEXT Ctx)
+{
+    UCHAR r[2] = { REPORTID_SYSCTL, 1 };
+    HID_XFER_PACKET p;
+    p.reportId = REPORTID_SYSCTL; p.reportBuffer = r; p.reportBufferLen = sizeof(r);
+    NTSTATUS s1 = VhfReadReportSubmit(Ctx->VhfHandle, &p);
+    r[1] = 0;
+    NTSTATUS s2 = VhfReadReportSubmit(Ctx->VhfHandle, &p);
+    HxLog("doble toque: botón de encendido virtual (%08X %08X)", s1, s2);
+}
+
 VOID VhfDeviceDelete(PDEVICE_CONTEXT Ctx)
 {
     if (Ctx->VhfHandle) {

@@ -39,6 +39,12 @@ typedef struct _DEVICE_CONTEXT {
     WDFINTERRUPT Interrupt;                     /* NULL = no hay recurso de interrupción: sondeo */
     KEVENT      IrqEvent;                       /* lo señala la DPC cuando GPIO80 tiene flanco */
     volatile LONG IrqCount, IrqAjenas;
+    /* Doble toque para despertar (desde 2026-12-17) */
+    PVOID       DisplayCb;                      /* PoRegisterPowerSettingCallback (estado de la pantalla) */
+    volatile LONG DisplayOff;                   /* 1 = pantalla apagada */
+    BOOLEAN     DtEnabled, DtDown, DtTapOk;
+    ULONGLONG   DtDownTime, DtUpTime, DtLastRead, DtWakeTime;
+    USHORT      DtX, DtY;
     KEVENT      InitEvent;
     NTSTATUS    InitStatus;
 

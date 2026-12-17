@@ -12,6 +12,7 @@
  */
 #define REPORTID_TOUCH      0x01
 #define REPORTID_MAX_COUNT  0x02
+#define REPORTID_SYSCTL     0x03   /* botón de encendido virtual (doble toque con la pantalla apagada) */
 
 /* Una colección lógica de dedo (Finger): Tip, Confidence, Contact Id, X, Y. */
 #define HX_HID_FINGER_BLOCK \
@@ -83,6 +84,22 @@ static const UCHAR g_TouchReportDescriptor[] = {
     0x95, 0x01,        /*   REPORT_COUNT (1)              */
     0xB1, 0x02,        /*   FEATURE (Data,Var,Abs)        */
 
+    0xC0,              /* END_COLLECTION                  */
+
+    /* Segunda colección: System Control con System Power Down, igual que el botón de encendido de
+     * T500Pmic.  Solo se usa con la pantalla apagada: doble toque = pulsar encendido = despertar. */
+    0x05, 0x01,        /* USAGE_PAGE (Generic Desktop)    */
+    0x09, 0x80,        /* USAGE (System Control)          */
+    0xA1, 0x01,        /* COLLECTION (Application)        */
+    0x85, REPORTID_SYSCTL, /* REPORT_ID (3)               */
+    0x15, 0x00,        /*   LOGICAL_MINIMUM (0)           */
+    0x25, 0x01,        /*   LOGICAL_MAXIMUM (1)           */
+    0x75, 0x01,        /*   REPORT_SIZE (1)               */
+    0x95, 0x01,        /*   REPORT_COUNT (1)              */
+    0x09, 0x81,        /*   USAGE (System Power Down)     */
+    0x81, 0x02,        /*   INPUT (Data,Var,Abs)          */
+    0x95, 0x07,        /*   REPORT_COUNT (7)              */
+    0x81, 0x03,        /*   INPUT (Cnst,Var,Abs) relleno  */
     0xC0               /* END_COLLECTION                  */
 };
 
