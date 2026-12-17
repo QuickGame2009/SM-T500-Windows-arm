@@ -9,7 +9,7 @@
 #define T500_TYPEC_ESTADO    ((PVOID)(ULONG_PTR)1)   /* HimaxSpiTouch -> Argument2 = T500_TYPEC* */
 #define T500_TYPEC_PEDIR     ((PVOID)(ULONG_PTR)2)   /* T500UsbC pide que se reenvíe el estado */
 
-#define T500_TYPEC_VERSION   1
+#define T500_TYPEC_VERSION   2
 
 enum {                       /* Rol: qué hay conectado */
     T500_TC_NADA = 0,
@@ -33,4 +33,6 @@ typedef struct _T500_TYPEC {
     ULONG Cargando;          /* 1 = la batería está cargando */
     ULONG Lleno;             /* 1 = carga terminada */
     ULONG Registros;         /* 0x1506 | 0x1508<<8 | 0x150B<<16, para el log */
+    ULONG Lento;             /* 1 = cargador lento: puerto de PC (APSD SDP) o desconocido con Rp por defecto */
+    ULONG Apsd;              /* 0x1308: tipo de cargador detectado por BC1.2 (SDP, CDP, DCP, QC2, QC3...) */
 } T500_TYPEC;

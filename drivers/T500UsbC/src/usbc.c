@@ -147,12 +147,13 @@ static UCM_TYPEC_CURRENT Corriente(ULONG Rol, ULONG C)
                                                                              : UcmTypeCCurrentDefaultUsb;
 }
 
-/* No se avisa de "carga lenta": muchos cables USB-A a USB-C anuncian la corriente por defecto
- * aunque el cargador dé más, y saldría el aviso sin motivo. */
+/* "Carga lenta" solo con un puerto de ordenador (APSD = SDP) o sin tipo detectado y Rp por defecto:
+ * los cargadores de pared con cable USB-A a USB-C (DCP) anuncian Rp por defecto pero no son lentos. */
 static UCM_CHARGING_STATE EstadoCarga(const T500_TYPEC *t)
 {
     if (t->Rol != T500_TC_CARGADOR) return UcmChargingStateInvalid;
-    return (t->Cargando || t->Lleno) ? UcmChargingStateNominalCharging : UcmChargingStateNotCharging;
+    if (!(t->Cargando || t->Lleno)) return UcmChargingStateNotCharging;
+    return t->Lento ? UcmChargingStateSlowCharging : UcmChargingStateNominalCharging;
 }
 
 VOID EvtTrabajo(WDFWORKITEM Wi)
@@ -191,8 +192,8 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
         if (carga != UcmChargingStateInvalid && x->ModoCargador != 1) ap.ChargingState = carga;
         Log("Avisando de la conexion: %s...", RolTxt(t.Rol));
         s = UcmConnectorTypeCAttach(x->Conector, &ap);
-        Log("Conectado: %s, corriente %u, carga %u (regs %06X) -> %08X",
-            RolTxt(t.Rol), (ULONG)ap.CurrentAdvertisement, (ULONG)carga, t.Registros, s);
+        Log("Conectado: %s, corriente %u, carga %u, lento %u, apsd %02X (regs %06X) -> %08X",
+            RolTxt(t.Rol), (ULONG)ap.CurrentAdvertisement, (ULONG)carga, t.Lento, t.Apsd, t.Registros, s);
         if (NT_SUCCESS(s)) {
             x->Conectado = TRUE; x->Rol = t.Rol; x->Corriente = t.Corriente; x->Carga = carga;
         }
@@ -207,7 +208,7 @@ VOID EvtTrabajo(WDFWORKITEM Wi)
     }
     if (carga != x->Carga && carga != UcmChargingStateInvalid && x->ModoCargador != 1) {
         s = UcmConnectorChargingStateChanged(x->Conector, carga);
-        Log("Carga: %s -> %08X", carga == UcmChargingStateNominalCharging ? "cargando" : "sin cargar", s);
+        Log("Carga: %s -> %08X", carga == UcmChargingStateNominalCharging ? "cargando" : carga == UcmChargingStateSlowCharging ? "carga lenta" : "sin cargar", s);
         x->Carga = carga;
     }
 }

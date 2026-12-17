@@ -483,12 +483,17 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     t.Cargando = p->Charging ? 1 : 0;
     t.Lleno = (t.Rol == T500_TC_CARGADOR && (w[W_CHG1] & 7) == 5) ? 1 : 0;
     t.Registros = snk | ((ULONG)src << 8) | ((ULONG)misc << 16);
+    t.Apsd = w[W_APSD];
+    /* Lento: puerto de ordenador (SDP, 500 mA) o sin tipo detectado, y el cable anuncia solo la
+     * corriente por defecto.  Un cargador de pared con cable USB-A (DCP) no cuenta como lento. */
+    t.Lento = (t.Rol == T500_TC_CARGADOR && t.Corriente == T500_TC_I_DEFECTO &&
+               (t.Apsd & 0x7E) == 0) ? 1 : 0;
     BOOLEAN pedir = InterlockedExchange(&g_TcPedido, 0) != 0;
     if (!pedir && t.Rol == last->Rol && t.Corriente == last->Corriente &&
-        t.Cargando == last->Cargando && t.Lleno == last->Lleno) return;
+        t.Cargando == last->Cargando && t.Lleno == last->Lleno && t.Lento == last->Lento) return;
     if (t.Rol != last->Rol || t.Corriente != last->Corriente)
-        HxLog("TYPEC: rol=%u corriente=%u cargando=%u lleno=%u (regs %06X)%s", t.Rol, t.Corriente,
-              t.Cargando, t.Lleno, t.Registros, pedir ? " [pedido]" : "");
+        HxLog("TYPEC: rol=%u corriente=%u cargando=%u lleno=%u lento=%u apsd=%02X (regs %06X)%s", t.Rol, t.Corriente,
+              t.Cargando, t.Lleno, t.Lento, t.Apsd, t.Registros, pedir ? " [pedido]" : "");
     *last = t;
     ExNotifyCallback(g_TcObj, T500_TYPEC_ESTADO, &t);
 }
