@@ -181,7 +181,7 @@ PENDIENTE (orden propuesto)
 [--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
         con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
-[..] Suspension del tactil (rama feat/suspension, 17-dic, SIN PROBAR): HimaxSpiTouch
+[OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch
      Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
      panel dormido (DCS 0x28/0x10), 2 = doble toque nativo (SMWP 0x10007F10 = A55AA55A + panel dormido;
      gesto = 4 bytes iguales + CC 44).  El panel lo duerme/despierta T500Plataforma por DSI

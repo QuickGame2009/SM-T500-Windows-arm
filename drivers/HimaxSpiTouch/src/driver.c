@@ -677,7 +677,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     {
         PDEVICE_CONTEXT dc = GetDeviceContext(device);
         dc->DtEnabled = ReadParam(L"DobleToque", 1) != 0;
-        dc->SuspModo = ReadParam(L"Suspension", 0);
+        dc->SuspModo = ReadParam(L"Suspension", 2);
         if (dc->SuspModo > 2) dc->SuspModo = 0;
         if (dc->DtEnabled || dc->SuspModo) {
             NTSTATUS ps = PoRegisterPowerSettingCallback(NULL, &GUID_PANTALLA, PantallaCb, dc, &dc->DisplayCb);
