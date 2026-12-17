@@ -486,8 +486,13 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     t.Apsd = w[W_APSD];
     /* Lento: puerto de ordenador (SDP, 500 mA) o sin tipo detectado, y el cable anuncia solo la
      * corriente por defecto.  Un cargador de pared con cable USB-A (DCP) no cuenta como lento. */
-    t.Lento = (t.Rol == T500_TC_CARGADOR && t.Corriente == T500_TC_I_DEFECTO &&
-               (t.Apsd & 0x7E) == 0) ? 1 : 0;
+    /* Se esperan 3 s desde la conexión: la detección BC1.2 (APSD) tarda en dar el tipo de cargador. */
+    static ULONGLONG desde;
+    ULONGLONG ahora = KeQueryInterruptTime();
+    if (t.Rol != T500_TC_CARGADOR) desde = 0;
+    else if (!desde) desde = ahora;
+    t.Lento = (t.Rol == T500_TC_CARGADOR && ahora - desde > 3ULL * 10000000 &&
+               t.Corriente == T500_TC_I_DEFECTO && (t.Apsd & 0x7E) == 0) ? 1 : 0;
     BOOLEAN pedir = InterlockedExchange(&g_TcPedido, 0) != 0;
     if (!pedir && t.Rol == last->Rol && t.Corriente == last->Corriente &&
         t.Cargando == last->Cargando && t.Lleno == last->Lleno && t.Lento == last->Lento) return;
