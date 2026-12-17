@@ -111,6 +111,8 @@ static VOID Unmap(PMIC_STATE *p)
 {
     if (p->DcdcRw) { MmUnmapIoSpace(p->DcdcRw, PAGE_SIZE);     p->DcdcRw = NULL; }
     if (p->TypecRw){ MmUnmapIoSpace(p->TypecRw, PAGE_SIZE);    p->TypecRw = NULL; }
+    if (p->ChgrRw) { MmUnmapIoSpace(p->ChgrRw, PAGE_SIZE);     p->ChgrRw = NULL; }
+    if (p->UsbinRw){ MmUnmapIoSpace(p->UsbinRw, PAGE_SIZE);    p->UsbinRw = NULL; }
     if (p->Xhci)   { MmUnmapIoSpace(p->Xhci, XHCI_LEN);        p->Xhci = NULL; }
     if (p->Core)   { MmUnmapIoSpace(p->Core, SPMI_CORE_LEN);  p->Core = NULL; }
     if (p->Cnfg)   { MmUnmapIoSpace(p->Cnfg, SPMI_CNFG_LEN);  p->Cnfg = NULL; }
@@ -197,6 +199,36 @@ static BOOLEAN SpmiWriteTypec(PMIC_STATE *p, UCHAR Reg, UCHAR Val)
     return (st & 1) && !(st & 0xE) && rb == Val;
 }
 #define SpmiWriteTypecMode(p, v) SpmiWriteTypec((p), 0x44, (v))
+
+/* Escribe un registro de la carga.  Lista blanca: 0x1061 (FCC), 0x1342 (ICL override),
+ * 0x1343 (petición HVDCP/QC), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
+static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
+{
+    PUCHAR ch = NULL;
+    switch (Addr) {
+    case 0x1061: ch = p->ChgrRw; break;
+    case 0x1342: case 0x1343: case 0x1362: case 0x1366: case 0x1370: ch = p->UsbinRw; break;
+    default: return FALSE;
+    }
+    if (!ch) return FALSE;
+    WRITE_REGISTER_ULONG((volatile ULONG *)(ch + RW_WDATA0), Val);
+    WRITE_REGISTER_ULONG((volatile ULONG *)(ch + RW_CMD), (OP_EXT_WRITEL << 27) | ((ULONG)(Addr & 0xFF) << 4));
+    ULONG st = 0;
+    for (ULONG t = 0; t < 1000; t++) { st = Rd32(ch, RW_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
+    UCHAR rb = 0xEE;
+    (VOID)SpmiRead(p, Addr, &rb, 1);
+    HxLog("CARGA: escribir 0x%04X=%02X -> estado %08X, lectura %02X", Addr, Val, st, rb);
+    return (st & 1) && !(st & 0xE);
+}
+
+static PUCHAR MapCanal(PMIC_STATE *p, USHORT Addr)
+{
+    LONG i = PeriphIndex(Addr);
+    if (i < 0) return NULL;
+    USHORT apid = p->Apid[i];
+    if (apid == 0xFFFF || (Rd32(p->Cnfg, ARB_OWNER(apid)) & 7) != 0) return NULL;
+    return MapPhys(SPMI_CHNLS_PHYS + 0x10000ULL * apid, PAGE_SIZE);
+}
 
 /* % por tensión en circuito abierto (aprox. celda de 4,4 V; 3,71 V ~ 5 % según el CW2017). */
 static LONG OcvToPct(LONG mv)
@@ -475,14 +507,79 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
         0x1206,                         /* BATIF: rango de temperatura de la batería */
         0x1342, 0x1360, 0x1362,         /* USBIN: ICL override, tensiones permitidas, opciones HVDCP */
         0x1366, 0x1370,                 /* USBIN: opciones de ICL, límite de corriente de entrada (50 mA/paso) */
-        0x1607, 0x1609,                 /* MISC: ICL efectivo (AICL), estado de temperatura del chip */
+        0x1107, 0x110A,                 /* DCDC: ICL efectivo (50 mA/paso), estado del AICL */
+        0x1309,                         /* QC: tensión negociada (bit0 5 V, bit1 9 V, bit2 12 V) */
     };
     UCHAR v[sizeof(r) / sizeof(r[0])];
     for (ULONG i = 0; i < sizeof(r) / sizeof(r[0]); i++)
         if (!SpmiRead(p, r[i], &v[i], 1)) v[i] = 0xEE;
-    HxLog("CARGA %s: FCC=%02X(%u mA) FV=%02X JEITA=%02X umbr=%02X/%02X BATTEMP=%02X | ICLOVR=%02X ALLOW=%02X OPT1=%02X ICLOPT=%02X ICL=%02X(%u mA) AICL=%02X(%u mA) DIE=%02X",
+    HxLog("CARGA %s: FCC=%02X(%u mA) FV=%02X JEITA=%02X umbr=%02X/%02X BATTEMP=%02X | ICLOVR=%02X ALLOW=%02X OPT1=%02X ICLOPT=%02X ICL=%02X(%u mA) | efectivo=%02X(%u mA) AICL=%02X QC=%02X",
           Cuando, v[0], v[0] * 50u, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[10] * 50u,
-          v[11], v[11] * 50u, v[12]);
+          v[11], v[11] * 50u, v[12], v[13]);
+}
+
+/* ---------- Carga rápida ----------
+ * Con un cargador USB-C que anuncia 3 A (o 1,5 A) por el Rp se sube el límite de entrada (ICL) a eso;
+ * con un cargador Quick Charge 2.0/3.0 (APSD QC2/QC3, tras la autenticación HVDCP) se pide 9 V y el
+ * ICL baja a IclQcMa (15 W).  La corriente de carga de la batería (FCC) sube a FccMa mientras haya
+ * cargador.  El AICL del PMIC baja la corriente solo si el cargador no aguanta, y JEITA y la regulación
+ * térmica del chip siguen activas.  Al desconectar se restauran los valores que había.
+ * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (3000), QuickCharge (1), IclQcMa (1650). */
+static ULONG g_CrOn, g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc;
+
+static VOID CargaInit(PMIC_STATE *p)
+{
+    g_CrOn = ParamGet(L"CargaRapida", 1);
+    g_CrFcc = ParamGet(L"FccMa", 2500);   if (g_CrFcc < 500) g_CrFcc = 500;   if (g_CrFcc > 3000) g_CrFcc = 3000;
+    g_CrIcl = ParamGet(L"IclMaxMa", 3000); if (g_CrIcl < 500) g_CrIcl = 500;  if (g_CrIcl > 3000) g_CrIcl = 3000;
+    g_CrQc = ParamGet(L"QuickCharge", 1);
+    g_CrIclQc = ParamGet(L"IclQcMa", 1650); if (g_CrIclQc > 2000) g_CrIclQc = 2000;
+    if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
+    p->ChgrRw = MapCanal(p, 0x1061);
+    p->UsbinRw = MapCanal(p, 0x1370);
+    HxLog("CARGA: carga rápida FCC=%u mA ICL=%u mA QC=%u (ICL a 9 V %u mA); canales %p %p",
+          g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc, p->ChgrRw, p->UsbinRw);
+    if (!p->ChgrRw || !p->UsbinRw) { g_CrOn = 0; HxLog("CARGA: sin canales de escritura; no se cambia nada"); return; }
+    UCHAR o = 0;
+    if (g_CrQc && SpmiRead(p, 0x1362, &o, 1) && !(o & 0x40))
+        (VOID)SpmiWriteCarga(p, 0x1362, (UCHAR)(o | 0x40 | 0x04));   /* HVDCP_AUTH_ALG_EN + HVDCP_EN */
+}
+
+static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
+{
+    static BOOLEAN activo; static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto;
+    if (!g_CrOn) return;
+    if (t->Rol != T500_TC_CARGADOR) {
+        if (activo) {
+            (VOID)SpmiWriteCarga(p, 0x1342, 0x00);
+            (VOID)SpmiWriteCarga(p, 0x1370, icl0);
+            (VOID)SpmiWriteCarga(p, 0x1366, opt0);
+            (VOID)SpmiWriteCarga(p, 0x1061, fcc0);
+            HxLog("CARGA: cargador quitado; restaurados FCC=%02X ICL=%02X opciones=%02X", fcc0, icl0, opt0);
+        }
+        activo = FALSE; modo = 0; iclPuesto = 0;
+        return;
+    }
+    ULONG quiero = 0, icl = 0;
+    if (g_CrQc && (t->Apsd & 0x60)) { quiero = 2; icl = g_CrIclQc; }
+    else if (t->Corriente == T500_TC_I_3000) { quiero = 1; icl = g_CrIcl; }
+    else if (t->Corriente == T500_TC_I_1500) { quiero = 1; icl = g_CrIcl < 1500 ? g_CrIcl : 1500; }
+    if (!quiero || (quiero == modo && icl == iclPuesto)) return;
+    if (!activo) {
+        if (!SpmiRead(p, 0x1061, &fcc0, 1) || !SpmiRead(p, 0x1370, &icl0, 1) || !SpmiRead(p, 0x1366, &opt0, 1)) return;
+        activo = TRUE;
+        (VOID)SpmiWriteCarga(p, 0x1061, (UCHAR)(g_CrFcc / 50));
+    }
+    if (quiero == 2 && modo != 2) {
+        HxLog("CARGA: cargador Quick Charge (APSD %02X): se piden 9 V", t->Apsd);
+        (VOID)SpmiWriteCarga(p, 0x1343, 0x10);          /* FORCE_9V */
+    }
+    (VOID)SpmiWriteCarga(p, 0x1370, (UCHAR)(icl / 50));
+    (VOID)SpmiWriteCarga(p, 0x1366, (UCHAR)((opt0 & ~0x03) | 0x01));   /* modo HC */
+    (VOID)SpmiWriteCarga(p, 0x1342, 0x01);                             /* ICL override */
+    HxLog("CARGA: %s, límite de entrada %u mA, carga de la batería %u mA",
+          quiero == 2 ? "Quick Charge a 9 V" : "USB-C a 5 V", icl, g_CrFcc);
+    modo = quiero; iclPuesto = icl;
 }
 
 static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
@@ -514,6 +611,7 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     else if (!desde) desde = ahora;
     t.Lento = (t.Rol == T500_TC_CARGADOR && ahora - desde > 3ULL * 10000000 &&
                t.Corriente == T500_TC_I_DEFECTO && (t.Apsd & 0x7E) == 0) ? 1 : 0;
+    CargaAjustar(p, &t);
     {   /* con cargador: diagnóstico a los 5 s y luego cada minuto */
         static ULONGLONG diag;
         if (t.Rol != T500_TC_CARGADOR) diag = 0;
@@ -611,6 +709,7 @@ static VOID PmicThread(PVOID Context)
     T500_TYPEC tcLast = { 0 };
     tcLast.Rol = 0xFFFFFFFF;
     if (tcOn) TcOpen();
+    CargaInit(p);
 
     CwSetup(c);
 

@@ -58,6 +58,7 @@ typedef struct _PMIC_STATE {
     PUCHAR   Obsrvr;   /* 0x03E00000, 0x10000 (EE 0) */
     PUCHAR   DcdcRw;   /* canal de escritura del APID del DCDC (0x01E00000 + 0x10000*apid) */
     PUCHAR   TypecRw;  /* canal de escritura del APID del Type-C (solo 0x1544, modo DRP) */
+    PUCHAR      ChgrRw, UsbinRw;   /* canales de escritura del cargador (0x10xx) y USBIN (0x13xx) */
     USHORT   Apid[16]; /* APID por periférico de la tabla PmicPeriphs; 0xFFFF = no hay */
 
     /* Batería para Windows (battery.c). La escribe el hilo y la leen las llamadas de battc. */
