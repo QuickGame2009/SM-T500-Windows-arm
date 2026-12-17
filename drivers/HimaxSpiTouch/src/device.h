@@ -45,8 +45,11 @@ typedef struct _DEVICE_CONTEXT {
     BOOLEAN     DtEnabled, DtDown, DtTapOk;
     ULONGLONG   DtDownTime, DtUpTime, DtLastRead, DtWakeTime;
     ULONG       SuspModo;      /* Parameters\Suspension: 0 táctil normal + doble toque por software,
-                                  1 táctil apagado (sense off) y panel dormido, 2 doble toque nativo (SMWP) */
+                                  1 táctil apagado (sense off) y panel dormido, 2 doble toque nativo (SMWP),
+                                  3 = 1 con el ahorro de batería activado y 2 sin él (por defecto) */
     ULONG       SuspAplicado;  /* lo que se ha hecho al apagarse la pantalla (0 = nada) */
+    PVOID       AhorroCb;      /* aviso del ahorro de batería (GUID_POWER_SAVING_STATUS) */
+    volatile LONG Ahorro;      /* 1 = ahorro de batería activado */
     USHORT      DtX, DtY;
     KEVENT      InitEvent;
     NTSTATUS    InitStatus;

@@ -118,6 +118,20 @@ static NTSTATUS CrearInterrupcion(PDEVICE_CONTEXT c, WDFCMRESLIST Raw, WDFCMRESL
  * Windows y un doble toque pulsa el "botón de encendido" virtual (colección System Control). */
 static const GUID GUID_PANTALLA = { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } }; /* GUID_CONSOLE_DISPLAY_STATE */
 
+static const GUID GUID_AHORRO = { 0xe00958c0, 0xc213, 0x4ace, { 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5 } }; /* GUID_POWER_SAVING_STATUS */
+
+static NTSTATUS AhorroCb(LPCGUID Guid, PVOID Value, ULONG Len, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Guid);
+    PDEVICE_CONTEXT c = (PDEVICE_CONTEXT)Context;
+    if (Len >= sizeof(ULONG)) {
+        LONG on = *(ULONG *)Value != 0;
+        if (InterlockedExchange(&c->Ahorro, on) != on)
+            HxLog("ahorro de batería %s", on ? "activado: en suspensión el táctil se apaga (modo 1)" : "desactivado: en suspensión, doble toque (modo 2)");
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS PantallaCb(LPCGUID Guid, PVOID Value, ULONG Len, PVOID Context)
 {
     UNREFERENCED_PARAMETER(Guid);
@@ -180,8 +194,9 @@ static VOID PanelPedir(ULONG Que)
 static VOID SuspensionAplicar(PDEVICE_CONTEXT c)
 {
     BOOLEAN off = c->DisplayOff != 0;
-    if (off && !c->SuspAplicado && c->SuspModo) {
-        if (c->SuspModo == 1) {
+    ULONG modo = c->SuspModo == 3 ? (c->Ahorro ? 1 : 2) : c->SuspModo;   /* 3 = según el ahorro de batería */
+    if (off && !c->SuspAplicado && modo) {
+        if (modo == 1) {
             NTSTATUS s = HimaxSenseOff(c, TRUE);
             HxLog("suspensión: táctil apagado (sense off %08X)", s);
         } else {
@@ -191,7 +206,7 @@ static VOID SuspensionAplicar(PDEVICE_CONTEXT c)
             HxLog("suspensión: doble toque nativo (SMWP %08X, lectura %02X%02X%02X%02X)", s, rb[3], rb[2], rb[1], rb[0]);
         }
         PanelPedir(1);
-        c->SuspAplicado = c->SuspModo;
+        c->SuspAplicado = modo;
     } else if (!off && c->SuspAplicado) {
         PanelPedir(2);
         HxSleepMs(300);                                  /* que el panel salga del reposo */
@@ -628,6 +643,7 @@ static VOID EvtDeviceCleanup(WDFOBJECT Device)
 {
     PDEVICE_CONTEXT c = GetDeviceContext((WDFDEVICE)Device);
     if (c->DisplayCb) { PoUnregisterPowerSettingCallback(c->DisplayCb); c->DisplayCb = NULL; }
+    if (c->AhorroCb) { PoUnregisterPowerSettingCallback(c->AhorroCb); c->AhorroCb = NULL; }
     VhfDeviceDelete(c);
     if (c->TxBuffer) { ExFreePoolWithTag(c->TxBuffer, 'xmiH'); c->TxBuffer = NULL; }
 }
@@ -677,8 +693,13 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     {
         PDEVICE_CONTEXT dc = GetDeviceContext(device);
         dc->DtEnabled = ReadParam(L"DobleToque", 1) != 0;
-        dc->SuspModo = ReadParam(L"Suspension", 2);
-        if (dc->SuspModo > 2) dc->SuspModo = 0;
+        dc->SuspModo = ReadParam(L"Suspension", 3);
+        if (dc->SuspModo > 3) dc->SuspModo = 0;
+        if (dc->SuspModo == 3) {
+            NTSTATUS as = PoRegisterPowerSettingCallback(NULL, &GUID_AHORRO, AhorroCb, dc, &dc->AhorroCb);
+            HxLog("suspensión automática (ahorro de batería -> modo 1, si no -> modo 2): aviso %08X", as);
+            if (!NT_SUCCESS(as)) { dc->AhorroCb = NULL; dc->SuspModo = 2; }
+        }
         if (dc->DtEnabled || dc->SuspModo) {
             NTSTATUS ps = PoRegisterPowerSettingCallback(NULL, &GUID_PANTALLA, PantallaCb, dc, &dc->DisplayCb);
             HxLog("doble toque para despertar: aviso de pantalla %08X (Suspension=%u)", ps, dc->SuspModo);
