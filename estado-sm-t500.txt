@@ -184,7 +184,7 @@ PENDIENTE (orden propuesto)
 [OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch
      Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
      panel dormido (DCS 0x28/0x10), 2 = doble toque nativo (SMWP 0x10007F10 = A55AA55A + panel dormido;
-     gesto = 4 bytes iguales + CC 44).  Modo 3 (rama feat/susp-auto, SIN PROBAR, por defecto): 1 con el
+     gesto = 4 bytes iguales + CC 44).  Modo 3 (PROBADO, por defecto): 1 con el
      ahorro de bateria activado y 2 sin el (GUID_POWER_SAVING_STATUS).  El panel lo duerme/despierta T500Plataforma por DSI
      (\Callback\T500Panel; 0x11/0x29 al despertar).
 [OK] Carga rapida (17-dic): con cargador USB-C de 3 A, ICL 3000 mA (efectivo ~1900-2100 mA por AICL)
