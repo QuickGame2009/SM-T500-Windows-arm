@@ -13,6 +13,16 @@ on:
         type: choice
         default: default
         options: [default, boardid]
+      lpi:
+        description: 'Estados de reposo _LPI: none (sin _LPI, como la UEFI que funciona), pc (WFI + apagado de núcleo) o wfi (solo WFI)'
+        type: choice
+        default: none
+        options: [none, pc, wfi]
+      log:
+        description: 'Texto de depuracion en pantalla: normal o silencioso (solo errores)'
+        type: choice
+        default: normal
+        options: [normal, silencioso]
 
 env:
   CI_BUILD: "true"
@@ -44,6 +54,29 @@ jobs:
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
 
+      - name: Sin texto de depuracion (solo errores)
+        if: ${{ inputs.log == 'silencioso' }}
+        run: |
+          f=upstream/Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc
+          grep -q "PcdDebugPrintErrorLevel|0x8007EE0F" "$f"
+          sed -i 's/PcdDebugPrintErrorLevel|0x8007EE0F/PcdDebugPrintErrorLevel|0x80000000/' "$f"
+          grep -n "PcdDebugPrintErrorLevel" "$f"
+
+      - name: Sin _LPI (SSDT original)
+        if: ${{ inputs.lpi == 'none' }}
+        run: cp kit/variants/lpi-none/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
+
+      - name: _LPI solo con WFI
+        if: ${{ inputs.lpi == 'wfi' }}
+        run: cp kit/variants/lpi-wfi/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
+
+      - name: Reloj con dia valido (como la UEFI que lleva la tablet)
+        run: |
+          f=upstream/Silicon/Silicium/SiliciumNullPkg/Library/RealTimeClockLibNull/RealTimeClockNull.c
+          grep -q "Time->Day = (ElapsedSeconds / SecondsPerDay);" "$f"
+          sed -i 's|Time->Day = (ElapsedSeconds / SecondsPerDay);|Time->Day = (ElapsedSeconds / SecondsPerDay) + 1;|' "$f"
+          grep -n "Time->Day" "$f"
+
       - name: Elegir DTB
         if: ${{ inputs.dtb == 'boardid' }}
         run: cp upstream/Resources/DTBs/gta4lwifi-boardid.dtb upstream/Resources/DTBs/gta4lwifi.dtb
@@ -55,11 +88,19 @@ jobs:
           export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
           python3 build_uefi.py -d gta4lwifi -r ${{ matrix.release }} -c
 
+      - name: Parchear (mapa de memoria + táctil TSC1) y comprobar ACPI
+        run: |
+          python3 kit/tools/parchear-uefi.py upstream/Mu-gta4lwifi.img upstream/Mu-gta4lwifi-memdtb-tactil.img --tactil
+          sudo apt-get install -y -q acpica-tools >/dev/null
+          mkdir acpi && python3 kit/tools/volcar-acpi.py upstream/Mu-gta4lwifi-memdtb-tactil.img acpi
+          cd acpi && iasl -d *.aml >/dev/null && for f in *.dsl; do echo "=== $f"; grep -vE '^\s*$|^ \*|^/\*' "$f"; done
+
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
-          name: Mu-gta4lwifi-${{ inputs.dtb }}-${{ matrix.release }}
+          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
+            upstream/Mu-gta4lwifi-memdtb-tactil.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd
           if-no-files-found: error
