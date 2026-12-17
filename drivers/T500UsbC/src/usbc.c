@@ -15,10 +15,10 @@
  *   Activo   (1)  0 = no informar a Windows (el dispositivo arranca pero no hace nada)
  *   Roles  (0x3E) qué se cuenta a Windows, un bit por rol de t500typec.h: 2 periférico, 4 cargador,
  *                 8 audio, 16 depuración, 32 cable.
- *   ModoCargador (1) 1 = el cargador se avisa SIN estado de carga; 2 = con estado de carga.
- *                 Probado 2026-12-14: con el estado de carga (2) UcmConnectorTypeCAttach no vuelve y
- *                 Windows se cuelga (seguramente espera a un driver de cargador/batería que no hay);
- *                 sin él (1) conecta y desconecta bien.  La carga ya la muestra la batería de HimaxSpiTouch.
+ *   ModoCargador (2) 1 = el cargador se avisa SIN estado de carga; 2 = con estado de carga.
+ *                 14-dic: con la batería dentro de HimaxSpiTouch, el estado de carga colgaba Windows
+ *                 (UcmConnectorTypeCAttach no volvía).  17-dic: con la batería en su propio dispositivo
+ *                 (T500Pmic) funciona, así que vuelve a ser 2.
  * Log: C:\Windows\T500UsbC.log
  */
 #include <ntddk.h>
@@ -296,7 +296,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Drv, PWDFDEVICE_INIT Init)
     KeInitializeSpinLock(&x->Lock);
     x->Activo = ParamGet(Drv, L"Activo", 1);
     x->Roles = ParamGet(Drv, L"Roles", 0x3E) | 1;
-    x->ModoCargador = ParamGet(Drv, L"ModoCargador", 1);
+    x->ModoCargador = ParamGet(Drv, L"ModoCargador", 2);
 
     WDF_WORKITEM_CONFIG wc;
     WDF_WORKITEM_CONFIG_INIT(&wc, EvtTrabajo);
