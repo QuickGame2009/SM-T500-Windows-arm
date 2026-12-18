@@ -713,7 +713,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG config;
     WDF_DRIVER_CONFIG_INIT(&config, EvtDeviceAdd);
-    HxLogInit();
+    HxLogInit(RegistryPath);
     HxLog("DriverEntry (build con registro a fichero)");
     NTSTATUS st = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES,
                                   &config, WDF_NO_HANDLE);

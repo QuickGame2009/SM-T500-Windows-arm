@@ -26,12 +26,27 @@ static HANDLE    g_LogFile;
 static KMUTEX    g_LogLock;
 static LONG      g_Seq;
 static BOOLEAN   g_Init;
+static BOOLEAN   g_LogOn;     /* Parameters\Log: 0 (por defecto) = solo DbgPrint, sin escribir en el disco */
 
-VOID HxLogInit(VOID)
+VOID HxLogInit(PCUNICODE_STRING RegistryPath)
 {
     KeInitializeMutex(&g_LogLock, 0);
     g_Init = TRUE;
+    ULONG on = 0, def = 0;
+    WCHAR path[260];
+    if (RegistryPath && NT_SUCCESS(RtlStringCbPrintfW(path, sizeof(path), L"%wZ\\Parameters", RegistryPath))) {
+        RTL_QUERY_REGISTRY_TABLE q[2];
+        RtlZeroMemory(q, sizeof(q));
+        q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+        q[0].Name = L"Log"; q[0].EntryContext = &on;
+        q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+        q[0].DefaultData = &def; q[0].DefaultLength = sizeof(ULONG);
+        (VOID)RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, path, q, NULL, NULL);
+    }
+    g_LogOn = on ? TRUE : FALSE;
 }
+
+BOOLEAN HxLogOn(VOID) { return g_LogOn; }
 
 static VOID EnsureOpen(VOID)
 {
@@ -61,7 +76,7 @@ VOID HxLogWrite(const char *Fmt, ...)
 
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, HX_LOG_TAG ": %s\n", body);
 
-    if (!g_Init || KeGetCurrentIrql() != PASSIVE_LEVEL) return;
+    if (!g_Init || !g_LogOn || KeGetCurrentIrql() != PASSIVE_LEVEL) return;
 
     {
         /* Espera corta (100 ms): hay varios hilos (táctil, PMIC, acelerómetro). */
