@@ -78,3 +78,8 @@
   # ACPI Tables
   #
   gta4lwifi/AcpiTables.inf
+
+  #
+  # Carga con la tablet apagada
+  #
+  gta4lwifiPkg/Drivers/CargaApagadaDxe/CargaApagadaDxe.inf
