@@ -42,11 +42,12 @@
 
 /* Periféricos que se usan: SID 0 PON (0x08), SID 2 CHGR (0x10), USBIN (0x13), QG (0x48). */
 typedef struct { UINT8 Sid; UINT8 Periph; UINT16 Apid; } PERIF;
-STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF } };
+STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF }, { 2, 0x11, 0xFFFF } };
 #define P_PON   0
 #define P_CHGR  1
 #define P_USBIN 2
 #define P_QG    3
+#define P_DCDC  4
 
 STATIC BOOLEAN mHecho;
 
@@ -205,18 +206,20 @@ STATIC BOOLEAN CwLeer (UINT8 Reg, UINT8 *Buf, UINTN Len)
   return Ok;
 }
 
-/* % y mV del CW2017 (como CwSample de T500Pmic).  FALSE si no contesta o no está en modo normal. */
-STATIC BOOLEAN CwMedir (UINTN *Pct, UINTN *mV)
+/* % (en 1/256), mV y temperatura (décimas de °C) del CW2017, como CwSample de T500Pmic.
+ * FALSE si no contesta o no está en modo normal. */
+STATIC BOOLEAN CwMedir (UINTN *Pct256, UINTN *mV, INTN *TempDc)
 {
   UINT8 b[7] = { 0 };
   if (!CwLeer (0x02, b, 7)) {     /* 0x02 VCELL (2), 0x04 SOC (2), 0x06 TEMP, 0x07, 0x08 MODO */
     return FALSE;
   }
-  *mV  = (((UINTN)b[0] << 8) | b[1]) * 5 / 16;
-  *Pct = b[2] + (b[3] >= 128 ? 1 : 0);
-  if (*Pct > 100) {
-    *Pct = 100;
+  *mV     = (((UINTN)b[0] << 8) | b[1]) * 5 / 16;
+  *Pct256 = ((UINTN)b[2] << 8) | b[3];
+  if (*Pct256 > 100 * 256) {
+    *Pct256 = 100 * 256;
   }
+  *TempDc = (INTN)b[4] * 10 / 2 - 400;
   return b[6] == 0x00 && b[2] <= 100 && *mV > 2500 && *mV < 4600;
 }
 
@@ -238,15 +241,83 @@ PorTension (UINTN mV)
   return 100;
 }
 
+/* ---------- Medidas de la carga (cada 5 s, también con la pantalla en negro) ---------- */
+#define CAPACIDAD_MAH  7040
+typedef struct {
+  BOOLEAN  Ok, DelMedidor;
+  UINTN    Pct256, mV;
+  INTN     TempDc, mA;        /* mA > 0 = entra en la batería */
+  UINTN    IclmA;             /* límite de corriente de entrada del cargador */
+  UINT8    Estado, Apsd;
+  UINTN    T0, Pct0;          /* primera muestra para la velocidad de carga (décimas de s, %/256) */
+  UINTN    T;                 /* décimas de segundo desde que salió la pantalla */
+} MEDIDA;
+STATIC MEDIDA mM;
+
+STATIC
+VOID
+Medir (UINTN Tick)
+{
+  UINT8 V[4] = { 0 };
+  mM.T = Tick;
+  mM.DelMedidor = CwMedir (&mM.Pct256, &mM.mV, &mM.TempDc);
+  if (SpmiLeer (P_QG, 0xC0, V, 4)) {      /* QG: tensión (194,637 uV) y corriente (152,588 uA, > 0 = descarga) */
+    INT16 Ir = (INT16)(V[2] | (V[3] << 8));
+    mM.mA = -(INTN)(((INT64)Ir * 152588LL) / 1000000LL);
+    if (!mM.DelMedidor) {
+      mM.mV     = (UINTN)(((UINT64)(V[0] | (V[1] << 8)) * 194637ULL) / 1000000ULL);
+      mM.Pct256 = PorTension (mM.mV) * 256;
+      mM.TempDc = -9999;
+    }
+  }
+  mM.Ok     = mM.mV > 2500 && mM.mV < 4600;
+  mM.Estado = Leer1 (P_CHGR, 0x06, 0xFF) & 7;          /* BATTERY_CHARGER_STATUS_1 */
+  mM.Apsd   = Leer1 (P_USBIN, 0x08, 0);                /* APSD_RESULT_STATUS */
+  mM.IclmA  = (UINTN)Leer1 (P_DCDC, 0x07, 0) * 50;     /* ICL_STATUS, 50 mA por paso */
+  if (mM.Ok && mM.DelMedidor && mM.T0 == 0) {
+    mM.T0 = Tick; mM.Pct0 = mM.Pct256;
+  }
+}
+
+STATIC CONST CHAR16 *
+NombreEstado (UINT8 e)
+{
+  STATIC CONST CHAR16 *N[] = { L"inhibida", L"goteo", L"precarga", L"carga rapida", L"carga final (taper)",
+                               L"completa", L"en pausa", L"desactivada" };
+  return N[e & 7];
+}
+
+STATIC CONST CHAR16 *
+NombreCargador (UINT8 a)
+{
+  if (a & 0x40) return L"Quick Charge 3";
+  if (a & 0x20) return L"Quick Charge 2";
+  if (a & 0x10) return L"flotante";
+  if (a & 0x08) return L"cargador (DCP)";
+  if (a & 0x04) return L"puerto de carga (CDP)";
+  if (a & 0x02) return L"OCP";
+  if (a & 0x01) return L"puerto USB de PC (SDP)";
+  return L"desconocido";
+}
+
+STATIC
+VOID
+Linea (UINTN Fila, CONST CHAR16 *Fmt, ...)
+{
+  CHAR16   Buf[100];
+  VA_LIST  Ap;
+  VA_START (Ap, Fmt);
+  UnicodeVSPrint (Buf, sizeof (Buf), Fmt, Ap);
+  VA_END (Ap);
+  gST->ConOut->SetCursorPosition (gST->ConOut, 2, Fila);
+  gST->ConOut->OutputString (gST->ConOut, Buf);
+}
+
 STATIC
 VOID
 Pantalla (BOOLEAN Visible)
 {
   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Con = gST->ConOut;
-  CHAR16                           Linea[96];
-  UINT8                            V[2] = { 0, 0 };
-  UINTN                            mV   = 0;
-  UINT8                            Est  = Leer1 (P_CHGR, 0x06, 0xFF) & 7;   /* BATTERY_CHARGER_STATUS_1 */
 
   if (Con == NULL) {
     return;
@@ -257,27 +328,49 @@ Pantalla (BOOLEAN Visible)
   if (!Visible) {
     return;
   }
-  UINTN    Pct = 0;
-  BOOLEAN  DelMedidor = CwMedir (&Pct, &mV);    /* el mismo % que en Windows */
-  if (!DelMedidor && SpmiLeer (P_QG, 0xC0, V, 2)) {     /* si no, tensión del QG (194,637 uV por unidad) */
-    mV  = (UINTN)(((UINT64)(V[0] | (V[1] << 8)) * 194637ULL) / 1000000ULL);
-    Pct = PorTension (mV);
-  }
-  Con->SetCursorPosition (Con, 2, 2);
-  Con->OutputString (Con, L"Cargando la bateria");
+  Linea (2, L"Cargando la bateria");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
-  Con->SetCursorPosition (Con, 2, 4);
-  if (mV > 2500 && mV < 4600) {
-    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: %s%d %%   (%d mV)%s", DelMedidor ? L"" : L"~", (INT32)Pct,
-                   (INT32)mV, Est == 5 ? L"  -  carga completa" : L"");
+  if (!mM.Ok) {
+    Linea (4, L"Bateria: sin lectura");
   } else {
-    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: sin lectura");
+    UINTN Pct10 = mM.Pct256 * 10 / 256;
+    Linea (4, L"Bateria:      %s%d,%d %%", mM.DelMedidor ? L"" : L"~", (INT32)(Pct10 / 10), (INT32)(Pct10 % 10));
+    Linea (5, L"Tension:      %d mV", (INT32)mM.mV);
+    Linea (6, L"Corriente:    %d mA %s", (INT32)mM.mA, mM.mA >= 0 ? L"(entrando)" : L"(saliendo)");
+    if (mM.mA > 0) {
+      Linea (7, L"Potencia:     %d mW", (INT32)(mM.mV * (UINTN)mM.mA / 1000));
+    }
+    if (mM.TempDc > -9999) {
+      INTN t = mM.TempDc < 0 ? -mM.TempDc : mM.TempDc;
+      Linea (8, L"Temperatura:  %s%d,%d C", mM.TempDc < 0 ? L"-" : L"", (INT32)(t / 10), (INT32)(t % 10));
+    }
+    Linea (9,  L"Estado:       %s", NombreEstado (mM.Estado));
+    Linea (10, L"Cargador:     %s, limite de entrada %d mA", NombreCargador (mM.Apsd), (INT32)mM.IclmA);
+
+    /* Velocidad de carga: con el % del medidor, a partir de 1 minuto de medidas. */
+    UINTN Dt = mM.T - mM.T0;                                /* décimas de segundo */
+    if (mM.DelMedidor && mM.T0 != 0 && Dt >= 600 && mM.Pct256 > mM.Pct0) {
+      UINTN Dp        = mM.Pct256 - mM.Pct0;                     /* subida en 1/256 de % */
+      UINTN Milesimas = Dp * 10000 / (256 * Dt);                 /* milésimas de % por segundo */
+      UINTN CentMin   = Dp * 60000 / (256 * Dt);                 /* centésimas de % por minuto */
+      Linea (12, L"Velocidad:    +%d,%03d %%/s   (+%d,%02d %%/min)", (INT32)(Milesimas / 1000), (INT32)(Milesimas % 1000),
+             (INT32)(CentMin / 100), (INT32)(CentMin % 100));
+      if (mM.Pct256 < 100 * 256) {
+        UINTN Seg = (100 * 256 - mM.Pct256) * Dt / (10 * Dp);   /* lo que falta al ritmo medido */
+        Linea (13, L"Tiempo hasta el 100 %%:  %d h %02d min (segun la velocidad medida)", (INT32)(Seg / 3600), (INT32)((Seg / 60) % 60));
+      }
+    } else if (mM.mA > 50 && mM.Pct256 < 100 * 256) {
+      UINTN Min = (100 * 256 - mM.Pct256) * CAPACIDAD_MAH * 60 / 256 / 100 / (UINTN)mM.mA;
+      Linea (12, L"Velocidad:    midiendo... (hace falta 1 minuto)");
+      Linea (13, L"Tiempo hasta el 100 %%:  ~%d h %02d min (segun la corriente)", (INT32)(Min / 60), (INT32)(Min % 60));
+    }
+    if (mM.Estado == 5) {
+      Linea (13, L"Carga completa.                                                ");
+    }
   }
-  Con->OutputString (Con, Linea);
-  Con->SetCursorPosition (Con, 2, 7);
-  Con->OutputString (Con, L"Manten pulsado el boton de encendido para arrancar Windows.");
-  Con->SetCursorPosition (Con, 2, 8);
-  Con->OutputString (Con, L"Si desenchufas el cargador, la tablet se apaga.");
+  Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
+  Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
+  Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
 }
 
 STATIC
@@ -303,6 +396,7 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
   }
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
+  Medir (1);
   Pantalla (TRUE);
 
   UINTN  Visible = 200;   /* décimas de segundo que queda encendida la pantalla */
@@ -323,6 +417,7 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
       }
     } else {
       if (Pulsado > 0) {          /* pulsación corta: encender la pantalla otra vez */
+        Medir (Tick);
         Pantalla (TRUE);
         Visible = 200;
       }
@@ -334,11 +429,14 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
       gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
     }
 
+    if ((Tick % 50) == 0) {
+      Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
+    }
     if (Visible > 0) {
       if (--Visible == 0) {
         Pantalla (FALSE);         /* pantalla en negro para gastar menos */
       } else if ((Tick % 50) == 0) {
-        Pantalla (TRUE);          /* actualizar la tensión cada 5 s */
+        Pantalla (TRUE);          /* actualizar cada 5 s */
       }
     }
   }
