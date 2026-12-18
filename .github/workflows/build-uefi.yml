@@ -91,6 +91,18 @@ jobs:
         if: ${{ inputs.lpi == 'wfi' }}
         run: cp kit/variants/lpi-wfi/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
 
+      - name: Temporizador del núcleo no "siempre encendido" (con apagado de núcleos)
+        # En el apagado del núcleo (pc) el temporizador de la CPU se para (qcom,use-broadcast-timer en el
+        # DTB de Android): Windows tiene que despertar los núcleos con el temporizador de memoria del GTDT
+        # (QTimer 0x0F121000, GSIV 40), que sí sigue encendido.
+        if: ${{ inputs.lpi == 'pc' }}
+        run: |
+          f=upstream/Silicium-ACPI/Silicon/Qualcomm/Kamorta/GTDT.aslc
+          for k in SecurePL1TimerFlags NonSecurePL1TimerFlags VirtualTimerFlags NonSecurePL2TimerFlags; do
+            sed -i "/\.$k /s/ | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY//" "$f"
+          done
+          grep -n "TimerFlags\|ALWAYS_ON" "$f"
+
       - name: Cambios del SM-T500 en el ACPI (TSC1 con interrupcion, zona termica TZ0)
         # todas las variantes de _LPI
         run: |
