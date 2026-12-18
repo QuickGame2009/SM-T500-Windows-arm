@@ -13,8 +13,8 @@
   Razon de encendido: PON del PM6125 (SID 0), PON_REASON1 en 0x08C0 (PON gen2):
     0x80 tecla de encendido, 0x40 cable (CBLPWR), 0x01 reinicio por hardware.
   Medido en la tablet (18-dic): boton 0x80, reinicio 0x01, cargador con la tablet apagada 0x40,
-  reinicio con el cargador puesto 0x41.  Pantalla de carga solo si es exactamente cable sin reinicio
-  ni tecla: (razon & 0xC1) == 0x40.
+  reinicio con el cargador puesto 0x41.  Pantalla de carga si está el cable y no la tecla:
+  (razon & 0xC0) == 0x40 (también al reiniciar con el cargador puesto, pedido el 18-dic).
 
   Lectura del PMIC por el arbitro SPMI v5 (observador del EE 0), como el driver T500Pmic de Windows.
 **/
@@ -298,7 +298,7 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
   }
   UINT8 Razon = Leer1 (P_PON, 0xC0, 0);
   DEBUG ((DEBUG_WARN, "CargaApagada: PON_REASON1 = 0x%02x\n", Razon));
-  if ((Razon & 0xC1) != 0x40) {
+  if ((Razon & 0xC0) != 0x40) {
     return;   /* botón, reinicio u otra cosa: arranque normal */
   }
 
