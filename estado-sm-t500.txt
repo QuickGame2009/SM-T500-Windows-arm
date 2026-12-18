@@ -172,7 +172,8 @@ RESUELTO
      de energia" (acepta las velocidades) pero tras la configuracion nunca envia FEEDBACK_READ, PERF_SET,
      PERF_SET_STATE ni PERF_CHECK_COMPLETE.  Sin contador (PerfFbk=0) ni siquiera pregunta las velocidades.
      Probado PerfFbk 1/2 y PerfDisc 0/1.  Sin documentacion ni nadie que lo haya resuelto (otros ports usan
-     gobernador propio).  Pendiente solo: ParkingSupported=TRUE (aparcamiento de nucleos) en el PEP.
+     gobernador propio).  ParkingSupported=TRUE (PerfPark=1) probado: Windows tampoco envia PARK_*.
+     DESCARTADO del todo: el motor de rendimiento de Windows no arranca con un PEP propio.
      Se mejora el gobernador propio: CpuPerfil=1 (rapido) y ajustes en vivo.
 
 =========================================================================
