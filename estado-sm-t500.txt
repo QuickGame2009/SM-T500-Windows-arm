@@ -173,6 +173,9 @@ RESUELTO
 =========================================================================
 PENDIENTE (orden propuesto)
 =========================================================================
+[--] 0. Logs de los drivers apagados por defecto (Parameters\Log=1 para depurar): HimaxSpiTouch,
+     T500Pmic, T500Plataforma (vigia), T500UsbC, T500Pep y temperaturas al registro.  Meterlo en las
+     proximas versiones que se compilen (pedido 18-dic), no antes.
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
         y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
