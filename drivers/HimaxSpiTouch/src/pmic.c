@@ -667,6 +667,23 @@ static VOID PmicThread(PVOID Context)
     HxLog("PMIC: primera lectura %s: CHGR tipo=%02X subtipo=%02X", ok ? "OK" : "FALLIDA", id[0], id[1]);
     if (!ok || id[0] != 0x02) goto out;
 
+    {   /* Por qué se encendió la tablet (para la carga con la tablet apagada): registros de razón del PON
+         * del PM6125.  Según la versión del PON están en 0x08 (gen1: PON_REASON1, WARM, POFF, ...) o en 0xC0
+         * (gen2: PON_REASON1 0xC0, ...).  Se vuelcan los dos bloques y se publican en Parameters\PonRazon. */
+        UCHAR a[4] = { 0 }, b[4] = { 0 }, c4[4] = { 0 }, d4[4] = { 0 }, rev[4] = { 0 };
+        BOOLEAN r0 = SpmiRead(p, PM0(0x0800), rev, 4);
+        BOOLEAN r1 = SpmiRead(p, PM0(0x0808), a, 4);
+        BOOLEAN r2 = SpmiRead(p, PM0(0x080C), b, 4);
+        BOOLEAN r3 = SpmiRead(p, PM0(0x08C0), c4, 4);
+        BOOLEAN r4 = SpmiRead(p, PM0(0x08C4), d4, 4);
+        HxLog("PON: rev %02X %02X %02X %02X (%d) | 0x08: %02X %02X %02X %02X %02X %02X %02X %02X (%d%d) | 0xC0: %02X %02X %02X %02X %02X %02X %02X %02X (%d%d)",
+              rev[0], rev[1], rev[2], rev[3], r0, a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], r1, r2,
+              c4[0], c4[1], c4[2], c4[3], d4[0], d4[1], d4[2], d4[3], r3, r4);
+        ParamSet(L"PonRazon08", (ULONG)a[0] | ((ULONG)a[1] << 8) | ((ULONG)a[2] << 16) | ((ULONG)a[3] << 24), FALSE);
+        ParamSet(L"PonRazonC0", (ULONG)c4[0] | ((ULONG)c4[1] << 8) | ((ULONG)c4[2] << 16) | ((ULONG)c4[3] << 24), FALSE);
+        ParamSet(L"PonRev", (ULONG)rev[0] | ((ULONG)rev[1] << 8) | ((ULONG)rev[2] << 16) | ((ULONG)rev[3] << 24), FALSE);
+    }
+
     BOOLEAN autoOtg = ParamGet(L"PmicAuto", 1) != 0;
     if (autoOtg) {
         /* Canal de escritura del DCDC: solo el APID cuyo dueño es el EE 0. */
