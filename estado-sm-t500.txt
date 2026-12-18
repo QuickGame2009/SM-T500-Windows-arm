@@ -182,8 +182,6 @@ PENDIENTE (orden propuesto)
 [OK] Carga con la tablet apagada (18-dic, rama feat/carga-apagada, UEFI CargaApagadaDxe): PON_REASON1
      (PM6125 0x08C0) 0x80 boton, 0x40 cable, 0x01 reinicio; pantalla de carga si (razon & 0xC0) == 0x40
      (tambien reinicio con cargador).  % del CW2017.  Boton 1 s = Windows; sin cable 2 s = apagar.
-     Proxima compilacion: RamRapidaDxe enseña el informe 8 s en pantalla si no puede escribir T500Ram.txt
-     (18-dic no aparecio el archivo, aunque la copia paso de 1,22 a 3,63 GB/s).
      Proxima compilacion: reinicio con cable de PC (APSD SDP) arranca Windows (adb reboot desde TWRP).
      Version con datos de carga (run 50362018896): tension en mV; ademas: % con decimal,
      corriente, potencia, temperatura, estado, tipo de cargador y limite de entrada, velocidad (%/s y
@@ -194,6 +192,10 @@ PENDIENTE (orden propuesto)
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
         y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
         se bloqueo una vez a los ~2 min, sin repetirse de momento.
+[X]  RAM lenta como causa (18-dic): la DDR ya esta a 1555 MHz (la maxima de la tabla de DDRInfoDxe,
+     protocolo DDRGetInfo rev 0x40000) antes de arrancar Windows.  Copia de memoria con los Gold:
+     3,2-3,6 GB/s con y sin RamRapidaDxe; la medida de 1,2 GB/s fue con Windows ocupado tras arrancar.
+     RamRapidaDxe se queda en el repo pero fuera de la UEFI.
 [..] Lentitud extrema con artefactos en pantalla y bloqueo (desde 22631; sobre todo con mucha carga
         de golpe, al abrir varios programas).  Sin errores de disco, memoria ni temperatura en los
         logs.  Sospecha: la RAM (DDR) no sube de velocidad (en Android lo pide el driver de bus de

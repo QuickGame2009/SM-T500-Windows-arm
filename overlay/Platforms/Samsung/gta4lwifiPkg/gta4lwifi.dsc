@@ -83,4 +83,3 @@
   # Carga con la tablet apagada
   #
   gta4lwifiPkg/Drivers/CargaApagadaDxe/CargaApagadaDxe.inf
-  gta4lwifiPkg/Drivers/RamRapidaDxe/RamRapidaDxe.inf
