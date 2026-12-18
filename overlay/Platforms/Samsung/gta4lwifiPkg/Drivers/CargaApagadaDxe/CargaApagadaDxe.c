@@ -116,6 +116,110 @@ Leer1 (UINTN P, UINT8 Reg, UINT8 Defecto)
   return SpmiLeer (P, Reg, &v, 1) ? v : Defecto;
 }
 
+
+/* ---------- Medidor de batería CW2017 (I2C 0x63) por I2C por software en GPIO6 (SDA) / GPIO7 (SCL) ----------
+ * Igual que T500Pmic (i2cbb.c): drenador abierto, bajo = OE=1 con salida 0, alto = OE=0 (pull-ups de la placa).
+ * Al terminar se dejan los dos pines como estaban. */
+#define TLMM_BASE     0x00500000UL
+#define TLMM_CTL(n)   (TLMM_BASE + 0x1000UL * (n))
+#define TLMM_IO(n)    (TLMM_BASE + 0x1000UL * (n) + 4)
+#define CTL_OE        (1u << 9)
+#define CTL_LIBRES    (~((0xFu << 2) | CTL_OE | 0x3u | (0x7u << 6)))   /* sin función, OE, pull ni fuerza */
+#define SDA 6
+#define SCL 7
+STATIC UINT32 mCtl[2], mCtlOrig[2];
+
+STATIC VOID Bajo (UINTN Pin) { MmioWrite32 (TLMM_CTL (Pin), mCtl[Pin - SDA] | CTL_OE); }
+STATIC VOID Suelto (UINTN Pin) { MmioWrite32 (TLMM_CTL (Pin), mCtl[Pin - SDA]); }
+STATIC UINT32 Nivel (UINTN Pin) { return MmioRead32 (TLMM_IO (Pin)) & 1; }
+STATIC VOID Espera (VOID) { gBS->Stall (5); }
+
+STATIC BOOLEAN SclAlto (VOID)
+{
+  Suelto (SCL);
+  for (UINTN t = 0; t < 1000; t++) {
+    if (Nivel (SCL)) {
+      return TRUE;
+    }
+    gBS->Stall (1);
+  }
+  return FALSE;
+}
+STATIC BOOLEAN Inicio (VOID) { Suelto (SDA); if (!SclAlto ()) return FALSE; Espera (); Bajo (SDA); Espera (); Bajo (SCL); Espera (); return TRUE; }
+STATIC VOID Fin (VOID) { Bajo (SDA); Espera (); SclAlto (); Espera (); Suelto (SDA); Espera (); }
+STATIC BOOLEAN Escribir (UINT8 v)
+{
+  for (INTN i = 7; i >= 0; i--) {
+    if (v & (1 << i)) Suelto (SDA); else Bajo (SDA);
+    Espera (); if (!SclAlto ()) return FALSE; Espera (); Bajo (SCL);
+  }
+  Suelto (SDA); Espera ();
+  if (!SclAlto ()) return FALSE;
+  BOOLEAN Ack = Nivel (SDA) == 0;
+  Espera (); Bajo (SCL); Espera ();
+  return Ack;
+}
+STATIC UINT8 Leer (BOOLEAN Ack)
+{
+  UINT8 v = 0;
+  Suelto (SDA);
+  for (INTN i = 7; i >= 0; i--) {
+    Espera (); SclAlto ();
+    if (Nivel (SDA)) v |= (UINT8)(1 << i);
+    Espera (); Bajo (SCL);
+  }
+  if (Ack) Bajo (SDA); else Suelto (SDA);
+  Espera (); SclAlto (); Espera (); Bajo (SCL); Suelto (SDA); Espera ();
+  return v;
+}
+
+/* Lee Len registros del CW2017 desde Reg.  Configura y devuelve los pines como estaban. */
+STATIC BOOLEAN CwLeer (UINT8 Reg, UINT8 *Buf, UINTN Len)
+{
+  BOOLEAN Ok = FALSE;
+  for (UINTN i = 0; i < 2; i++) {
+    mCtlOrig[i] = MmioRead32 (TLMM_CTL (SDA + i));
+    if (((mCtlOrig[i] & (0xFu << 2)) == 0) && (mCtlOrig[i] & CTL_OE)) {
+      return FALSE;     /* el pin es una salida GPIO de otra cosa: no se toca */
+    }
+    mCtl[i] = mCtlOrig[i] & CTL_LIBRES;
+  }
+  for (UINTN i = 0; i < 2; i++) {
+    MmioWrite32 (TLMM_IO (SDA + i), 0);
+    MmioWrite32 (TLMM_CTL (SDA + i), mCtl[i]);
+  }
+  for (UINTN k = 0; k < 9 && !Nivel (SDA); k++) {   /* recuperar el bus */
+    Bajo (SCL); Espera (); SclAlto (); Espera ();
+  }
+  Fin ();
+  if (Inicio () && Escribir (0x63 << 1) && Escribir (Reg) && Inicio () && Escribir ((0x63 << 1) | 1)) {
+    for (UINTN i = 0; i < Len; i++) {
+      Buf[i] = Leer (i + 1 < Len);
+    }
+    Ok = TRUE;
+  }
+  Fin ();
+  for (UINTN i = 0; i < 2; i++) {
+    MmioWrite32 (TLMM_CTL (SDA + i), mCtlOrig[i]);
+  }
+  return Ok;
+}
+
+/* % y mV del CW2017 (como CwSample de T500Pmic).  FALSE si no contesta o no está en modo normal. */
+STATIC BOOLEAN CwMedir (UINTN *Pct, UINTN *mV)
+{
+  UINT8 b[7] = { 0 };
+  if (!CwLeer (0x02, b, 7)) {     /* 0x02 VCELL (2), 0x04 SOC (2), 0x06 TEMP, 0x07, 0x08 MODO */
+    return FALSE;
+  }
+  *mV  = (((UINTN)b[0] << 8) | b[1]) * 5 / 16;
+  *Pct = b[2] + (b[3] >= 128 ? 1 : 0);
+  if (*Pct > 100) {
+    *Pct = 100;
+  }
+  return b[6] == 0x00 && b[2] <= 100 && *mV > 2500 && *mV < 4600;
+}
+
 /* % aproximado por tensión (la misma tabla que T500Pmic; cargando marca algo de más). */
 STATIC
 UINTN
@@ -153,16 +257,19 @@ Pantalla (BOOLEAN Visible)
   if (!Visible) {
     return;
   }
-  if (SpmiLeer (P_QG, 0xC0, V, 2)) {     /* QG: tensión de la batería, 194,637 uV por unidad */
-    mV = (UINTN)(((UINT64)(V[0] | (V[1] << 8)) * 194637ULL) / 1000000ULL);
+  UINTN    Pct = 0;
+  BOOLEAN  DelMedidor = CwMedir (&Pct, &mV);    /* el mismo % que en Windows */
+  if (!DelMedidor && SpmiLeer (P_QG, 0xC0, V, 2)) {     /* si no, tensión del QG (194,637 uV por unidad) */
+    mV  = (UINTN)(((UINT64)(V[0] | (V[1] << 8)) * 194637ULL) / 1000000ULL);
+    Pct = PorTension (mV);
   }
   Con->SetCursorPosition (Con, 2, 2);
   Con->OutputString (Con, L"Cargando la bateria");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
   Con->SetCursorPosition (Con, 2, 4);
   if (mV > 2500 && mV < 4600) {
-    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: %d %%  (%d mV)%s", (INT32)PorTension (mV), (INT32)mV,
-                   Est == 5 ? L"  -  carga completa" : L"");
+    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: %s%d %%   (%d,%02d V)%s", DelMedidor ? L"" : L"~", (INT32)Pct,
+                   (INT32)(mV / 1000), (INT32)((mV % 1000) / 10), Est == 5 ? L"  -  carga completa" : L"");
   } else {
     UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: sin lectura");
   }
