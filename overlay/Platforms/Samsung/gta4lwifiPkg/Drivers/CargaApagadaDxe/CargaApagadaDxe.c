@@ -394,6 +394,9 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
   if ((Razon & 0xC0) != 0x40) {
     return;   /* botón, reinicio u otra cosa: arranque normal */
   }
+  if ((Razon & 0x01) && (Leer1 (P_USBIN, 0x08, 0) & 0x01)) {
+    return;   /* reinicio con el cable de un PC (APSD = SDP), p. ej. adb reboot desde TWRP: arranque normal */
+  }
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   Medir (1);
