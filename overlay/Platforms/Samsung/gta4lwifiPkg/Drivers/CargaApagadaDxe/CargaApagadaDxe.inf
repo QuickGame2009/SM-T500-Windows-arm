@@ -1,0 +1,34 @@
+## @file
+#  Carga con la tablet apagada (SM-T500): si la tablet se ha encendido solo porque se enchufo el
+#  cargador, se muestra una pantalla de carga en lugar de arrancar Windows.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = CargaApagadaDxe
+  FILE_GUID                      = 13C81DA7-9914-408F-B966-508DC279947D
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = CargaApagadaEntry
+
+[Sources]
+  CargaApagadaDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiLib
+  IoLib
+  DebugLib
+  PrintLib
+  BaseMemoryLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE
