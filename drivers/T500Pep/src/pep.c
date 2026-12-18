@@ -38,6 +38,11 @@ static NTSTATUS g_RegStatus = STATUS_PENDING;
 static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
 static ULONG g_HotC = 85;
+/* Parameters\Log (0 = sin log, por defecto), PerfFbk (contador de rendimiento: 0 ninguno, 1 relativo por grupo
+ * (el de antes), 2 acumulado por núcleo), PerfDisc (1 = escalones discretos, 0 = rango continuo con PERF_SET). */
+static ULONG g_Log = 0, g_PerfFbk = 0, g_PerfDisc = 1;
+/* último valor pedido por Windows en cada notificación de velocidad (para el log) */
+static volatile LONG g_LastSetState = -1, g_LastSetPerf = -1, g_LastMinPerf = -1, g_LastMaxPerf = -1, g_Constraints, g_PerfCheck;
 static PUCHAR g_Tsens;
 
 /* ---- Fase 2a: procesadores (Modo bit3 = 8, requiere también bit1 = 2) ----
@@ -199,7 +204,7 @@ static VOID ThermThread(PVOID Ctx)
                 if ((tick % 2) == 0) { p->Cap++; PerfApply(p); }
             }
         }
-        if ((tick % 5) == 0) { SetParam(L"TempCpu", tcpu); SetParam(L"TempMax", tmax); SetParam(L"TempCpuPico", g_TempPeak); }
+        if (g_Log && (tick % 5) == 0) { SetParam(L"TempCpu", tcpu); SetParam(L"TempMax", tmax); SetParam(L"TempCpuPico", g_TempPeak); }
     }
 }
 static WCHAR g_NameWfi[] = L"WFI";
@@ -296,13 +301,13 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     switch (Notification) {
     case PEP_NOTIFY_PPM_QUERY_CAPABILITIES: {
         PPEP_PPM_QUERY_CAPABILITIES q = (PPEP_PPM_QUERY_CAPABILITIES)Data;
-        q->FeedbackCounterCount = ((g_Modo & 128) && g_Dom[CpuDom(cpu)].N) ? 1 : 0;
+        q->FeedbackCounterCount = ((g_Modo & 128) && g_PerfFbk && g_Dom[CpuDom(cpu)].N) ? 1 : 0;
         q->IdleStateCount = (g_Modo & 32) ? 0 : 1;   /* modo LPI: los estados van por LPI_PROCESSOR_STATES */
         {
             ULONG d = CpuDom(cpu);
             BOOLEAN perf = (g_Modo & 128) && g_Dom[d].Base && g_Dom[d].N;
             q->PerformanceStatesSupported = perf;    /* sin bit7 la velocidad la lleva cpugov */
-            q->DiscretePerformanceStateCount = perf ? (UCHAR)g_Dom[d].N : 0;
+            q->DiscretePerformanceStateCount = (perf && g_PerfDisc) ? (UCHAR)g_Dom[d].N : 0;
         }
         q->ParkingSupported = FALSE;
         return TRUE;
@@ -355,6 +360,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         PDOM *p = &g_Dom[CpuDom(cpu)];
         q->GuaranteedPerformanceLimit = p->N ? p->Mhz[p->N - 1] : 0;
         q->LimitReasons = 0;
+        InterlockedIncrement(&g_Constraints);
         return TRUE;
     }
     case PEP_NOTIFY_PPM_PERF_SET_STATE: {
@@ -363,6 +369,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         ULONG n = g_Dom[d].N;
         if (!n) return FALSE;
         ULONG k = q->DesiredPerformanceState;
+        InterlockedExchange(&g_LastSetState, (LONG)k);
         if (k >= n) k = n - 1;
         PerfSetLut(d, n - 1 - k);
         return TRUE;
@@ -373,6 +380,9 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         PDOM *p = &g_Dom[d];
         if (!p->N) return FALSE;
         InterlockedIncrement(&g_PerfSetRange);
+        InterlockedExchange(&g_LastSetPerf, (LONG)q->DesiredPerformance);
+        InterlockedExchange(&g_LastMinPerf, (LONG)q->MinimumPerformance);
+        InterlockedExchange(&g_LastMaxPerf, (LONG)q->MaximumPerformance);
         ULONG lut = p->N - 1;
         for (ULONG i = 0; i < p->N; i++) if (p->Mhz[i] >= q->DesiredPerformance) { lut = i; break; }
         PerfSetLut(d, lut);
@@ -382,8 +392,8 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         PPEP_PPM_QUERY_FEEDBACK_COUNTERS q = (PPEP_PPM_QUERY_FEEDBACK_COUNTERS)Data;
         if (q->Count < 1) return TRUE;
         RtlZeroMemory(&q->Counters[0], sizeof(q->Counters[0]));
-        q->Counters[0].Affinitized = 0;
-        q->Counters[0].Type = PROCESSOR_FEEDBACK_TYPE_RELATIVE;
+        q->Counters[0].Affinitized = (g_PerfFbk == 2) ? 1 : 0;
+        q->Counters[0].Type = (g_PerfFbk == 2) ? PROCESSOR_FEEDBACK_TYPE_CUMULATIVE : PROCESSOR_FEEDBACK_TYPE_RELATIVE;
         q->Counters[0].Counter = PROCESSOR_FEEDBACK_COUNTER_FREQUENCY;
         q->Counters[0].DiscountIdle = 0;
         { PDOM *p = &g_Dom[CpuDom(cpu)]; q->Counters[0].NominalRate = p->N ? p->Mhz[p->N - 1] : 0; }
@@ -406,6 +416,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         *(UCHAR *)Data = 0;   /* PROCESSOR_AUTONOMOUS_CAPABILITY_UNSUPPORTED */
         return TRUE;
     case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:
+        InterlockedIncrement(&g_PerfCheck);
         return TRUE;
     case PEP_NOTIFY_PPM_LPI_PROCESSOR_STATES: {
         PPEP_PPM_LPI_PROCESSOR_STATES q = (PPEP_PPM_LPI_PROCESSOR_STATES)Data;
@@ -532,7 +543,9 @@ static VOID Dump(HANDLE h, ULONG Pass)
           (p->N && (ULONG)p->Last < p->N) ? p->Mhz[p->Last] : 0, g_PerfSetRange);
         for (ULONG i = 0; i < p->N; i++) if (p->Hist[i]) W(h, "    %4u MHz: %d veces", p->Mhz[i], p->Hist[i]);
     }
-    W(h, "Lecturas del contador de rendimiento (FEEDBACK_READ): %d", g_FbkReads);
+    W(h, "Lecturas del contador de rendimiento (FEEDBACK_READ): %d  (PerfFbk=%u PerfDisc=%u)", g_FbkReads, g_PerfFbk, g_PerfDisc);
+    W(h, "PERF_CONSTRAINTS: %d  PERF_CHECK_COMPLETE: %d  último PERF_SET_STATE: %d  último PERF_SET: deseado %d (min %d, max %d)",
+      g_Constraints, g_PerfCheck, g_LastSetState, g_LastSetPerf, g_LastMinPerf, g_LastMaxPerf);
     if (g_Tsens) W(h, "Temperatura CPU %ld.%ld C (pico %ld.%ld C), máxima de todos los sensores %ld.%ld C, recortes térmicos %d, topes %u/%u MHz",
         g_TempCpu / 10, g_TempCpu % 10, g_TempPeak / 10, g_TempPeak % 10, g_TempMax / 10, g_TempMax % 10, g_ThermCuts,
         g_Dom[0].N ? g_Dom[0].Mhz[g_Dom[0].Cap] : 0, g_Dom[1].N ? g_Dom[1].Mhz[g_Dom[1].Cap] : 0);
@@ -572,7 +585,7 @@ static ULONG ReadEnable(PUNICODE_STRING RegPath)
     WCHAR path[260];
     if (!NT_SUCCESS(RtlStringCbPrintfW(path, sizeof(path), L"%wZ\\Parameters", RegPath))) return en;
     (VOID)RtlStringCbCopyW(g_ParamPath, sizeof(g_ParamPath), path);
-    RTL_QUERY_REGISTRY_TABLE q[4];
+    RTL_QUERY_REGISTRY_TABLE q[7];
     RtlZeroMemory(q, sizeof(q));
     ULONG def = 1;
     q[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
@@ -584,6 +597,16 @@ static ULONG ReadEnable(PUNICODE_STRING RegPath)
     q[2].Name = L"CpuHotC"; q[2].EntryContext = &g_HotC;
     q[2].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     q[2].DefaultData = &defHot; q[2].DefaultLength = sizeof(ULONG);
+    static ULONG def0 = 0, def1 = 1;
+    PCWSTR nm[3] = { L"Log", L"PerfFbk", L"PerfDisc" };
+    PULONG vv[3] = { &g_Log, &g_PerfFbk, &g_PerfDisc };
+    PULONG dd[3] = { &def0, &def0, &def1 };
+    for (ULONG i = 0; i < 3; i++) {
+        q[3 + i].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+        q[3 + i].Name = (PWSTR)nm[i]; q[3 + i].EntryContext = vv[i];
+        q[3 + i].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+        q[3 + i].DefaultData = dd[i]; q[3 + i].DefaultLength = sizeof(ULONG);
+    }
     q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     q[0].Name = L"Enable"; q[0].EntryContext = &en;
     q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
@@ -616,7 +639,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 
     HANDLE t; OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, LogThread, NULL))) ZwClose(t);
+    if (g_Log && NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, LogThread, NULL))) ZwClose(t);
     if ((g_Modo & 128) && g_Tsens &&
         NT_SUCCESS(PsCreateSystemThread(&t, THREAD_ALL_ACCESS, &oa, NULL, NULL, ThermThread, (PVOID)(ULONG_PTR)g_HotC))) ZwClose(t);
     return STATUS_SUCCESS;   /* el driver se queda cargado (sin DriverUnload) */
