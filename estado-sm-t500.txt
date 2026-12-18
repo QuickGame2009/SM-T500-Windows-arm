@@ -182,6 +182,7 @@ PENDIENTE (orden propuesto)
 [OK] Carga con la tablet apagada (18-dic, rama feat/carga-apagada, UEFI CargaApagadaDxe): PON_REASON1
      (PM6125 0x08C0) 0x80 boton, 0x40 cable, 0x01 reinicio; pantalla de carga si (razon & 0xC0) == 0x40
      (tambien reinicio con cargador).  % del CW2017.  Boton 1 s = Windows; sin cable 2 s = apagar.
+     Proxima compilacion: reinicio con cable de PC (APSD SDP) arranca Windows (adb reboot desde TWRP).
      Version con datos de carga (run 50362018896): tension en mV; ademas: % con decimal,
      corriente, potencia, temperatura, estado, tipo de cargador y limite de entrada, velocidad (%/s y
      %/min, tras 1 min) y tiempo hasta el 100 % (por velocidad medida o, antes, por la corriente).
