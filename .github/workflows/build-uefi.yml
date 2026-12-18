@@ -18,6 +18,11 @@ on:
         type: choice
         default: none
         options: [none, pc, wfi, pcao]
+      cpc:
+        description: 'Velocidad de los nucleos gestionada por Windows (ACPI CPPC, acpi/cpc.asl): no o si'
+        type: choice
+        default: 'no'
+        options: ['no', 'si']
       log:
         description: 'Texto de depuracion en pantalla: normal o silencioso (solo errores)'
         type: choice
@@ -109,6 +114,13 @@ jobs:
           sudo apt-get install -y -q acpica-tools >/dev/null
           python3 kit/tools/acpi-t500.py upstream/Silicium-ACPI/Silicon/Qualcomm/Kamorta/DSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
 
+      - name: Tabla CPC (velocidad por Windows si cpc=si; vacia si no)
+        run: |
+          d=upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi
+          if [ "${{ inputs.cpc }}" = "si" ]; then src=kit/acpi/cpc.asl; else src=kit/acpi/cpc-vacio.asl; fi
+          iasl -p "$d/CPC" "$src" | tail -2
+          ls -l "$d/CPC.aml"
+
       - name: Reloj con dia valido (como la UEFI que lleva la tablet)
         run: |
           f=upstream/Silicon/Silicium/SiliciumNullPkg/Library/RealTimeClockLibNull/RealTimeClockNull.c
@@ -147,7 +159,7 @@ jobs:
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
-          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-${{ matrix.release }}
+          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-cpc${{ inputs.cpc }}-log${{ inputs.log }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd

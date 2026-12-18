@@ -14,6 +14,7 @@
 
 [Binaries]
   ASL|SSDT.aml
+  ASL|CPC.aml
   ASL|Common/SSDT.aml
   ASL|Kamorta/DSDT.aml
 
