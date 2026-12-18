@@ -71,7 +71,7 @@ jobs:
         run: cp kit/variants/lpi-wfi/SSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
 
       - name: Cambios del SM-T500 en el ACPI (TSC1 con interrupcion, zona termica TZ0)
-        if: ${{ inputs.lpi == 'none' }}
+        # todas las variantes de _LPI
         run: |
           sudo apt-get install -y -q acpica-tools >/dev/null
           python3 kit/tools/acpi-t500.py upstream/Silicium-ACPI/Silicon/Qualcomm/Kamorta/DSDT.aml upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi/SSDT.aml
