@@ -25,7 +25,9 @@ RESUELTO
      tools/parchear-uefi.py --tactil (con la DEBUG da una imagen identica byte a byte a la flasheada).
      ARRANCA WINDOWS.  OJO: las UEFI compiladas de nuevo el 13-dic (RELEASE, DEBUG silenciosa, con _LPI)
      se cuelgan todas tras bootmgfw aunque el codigo sea casi igual: el fallo del _LPI puede no ser
-     del _LPI.  Usar compilaciones de noviembre como base mientras no se aclare.
+     del _LPI.  CAUSA (17-dic): el FILE_GUID de AcpiTables.inf no era gEfiAcpiTableStorageGuid
+     (7E374E25-...) -> UEFI sin ACPI.  Corregido en feat/uefi-fuente; la compilacion desde fuente
+     (run 50133660117) es identica a la que funciona salvo la fecha.  Pendiente de probar en la tablet.  Usar compilaciones de noviembre como base mientras no se aclare.
      Prueba 13-dic (noche): la DEBUG con _LPI con la fecha/SMBIOS de noviembre copiada (identica a la
      buena salvo el SSDT) TAMBIEN se cuelga, con CorePC desactivado, con PEP Modo 1 y con Modo 59.
      Sin ntbtlog ni log del PEP: se cuelga muy pronto (antes del sistema de archivos).  Conclusion: el
@@ -159,9 +161,12 @@ RESUELTO
      registrado con PoFxRegisterPlugin.  Con Parameters\Modo=11 acepta los 8 procesadores y hace el
      reposo WFI (igual que sin PEP; no ahorra todavia).  Firma: el CI refirma con un certificado
      valido desde 2020 (el reloj del firmware va por detras y winload daba 0xc0000428).
-[X]  Apagado de nucleos (core power collapse): ni por el PEP (Windows no pide LPI_PROCESSOR_STATES)
-     ni por _LPI en la UEFI (rama feat/uefi-lpi: Windows se cuelga tras bootmgfw incluso con solo
-     WFI).  Aparcado.
+[X]  Apagado de nucleos (core power collapse), 18-dic con la UEFI desde fuente (feat/uefi-fuente):
+     _LPI solo WFI arranca bien.  Con WFI + CorePC Windows solo acepta 1 estado (evento 55 de
+     Kernel-Processor-Power: "LPI (estados 1)") porque el temporizador del nucleo se para en el apagado
+     (qcom,use-broadcast-timer) y quitamos ALWAYS_ON del GTDT; Windows no usa el QTimer del GT block
+     para despertar.  Con ALWAYS_ON (variante pcao) usa CorePC y se cuelga en la rueda.  Haria falta un
+     temporizador de despertar (extension del HAL tipo Qualcomm).  Aparcado.  PEP Modo 43/59/1 probados.
 [X]  Velocidad decidida por Windows (Modo=139): Windows consulta todo pero nunca pide velocidad;
      queda a 0,8 GHz.  Se usa el gobernador del tactil.  Detalles: claude/pep-t500.md.
 
