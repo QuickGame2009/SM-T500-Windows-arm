@@ -105,7 +105,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
 {
     WDF_DRIVER_CONFIG cfg;
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
-    HxLogInit();
+    HxLogInit(Reg);
     NTSTATUS s = WdfDriverCreate(Drv, Reg, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
     HxLog("T500Pmic: DriverEntry = %08X", s);
     return s;

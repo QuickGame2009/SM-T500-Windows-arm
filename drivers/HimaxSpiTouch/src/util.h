@@ -2,7 +2,8 @@
 #include <ntddk.h>
 
 /* Registro: DbgPrintEx + fichero C:\Windows\HimaxSpiTouch.log (volcado en cada línea). */
-VOID HxLogInit(VOID);
+VOID HxLogInit(PCUNICODE_STRING RegistryPath);   /* lee Parameters\Log (0 por defecto: sin log en disco) */
+BOOLEAN HxLogOn(VOID);
 VOID HxLogWrite(const char *Fmt, ...);
 VOID HxLogClose(VOID);
 #define HxLog(fmt, ...) HxLogWrite(fmt, __VA_ARGS__)

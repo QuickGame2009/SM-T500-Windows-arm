@@ -11,6 +11,12 @@
  *
  * Parámetros: CpuGov (1 = activo, por defecto; 0 = no tocar), CpuPerf0 / CpuPerf1 (índice fijo
  * para ese grupo en lugar del gobernador), CpuGovMs (periodo, por defecto 50).
+ * Ajuste (se releen cada 2 s, sin reiniciar):
+ *   CpuPerfil  0 = normal (margen 125 %, al máximo con 90 % de carga, baja tras 3 muestras),
+ *              1 = rápido (margen 160 %, al máximo con 75 %, baja tras 8 muestras = 400 ms,
+ *                  Silver nunca por debajo del 3.er escalón).
+ *   CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
+ *   CpuMin0 / CpuMin1 (escalón mínimo de cada grupo): si existen, mandan sobre el perfil.
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -226,6 +232,7 @@ static VOID GovThread(PVOID Ctx)
         goto out;
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
+    ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, ajTick = 0;
     /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
      * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
      * si este hilo (prioridad normal) tarda en despertar mucho más de lo pedido. */
@@ -265,6 +272,17 @@ static VOID GovThread(PVOID Ctx)
                   tc / 10, peorRetraso);
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
+        if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
+            ULONG perfil = GovParam(L"CpuPerfil", 0);
+            margen = GovParam(L"CpuMargen", perfil ? 160 : 125);
+            satur = GovParam(L"CpuSatur", perfil ? 75 : 90);
+            bajada = GovParam(L"CpuBajada", perfil ? 8 : 3);
+            minIdx[0] = GovParam(L"CpuMin0", perfil ? 2 : 0);
+            minIdx[1] = GovParam(L"CpuMin1", 0);
+            if (margen < 100) margen = 100;
+            if (satur < 30) satur = 30;
+            if (bajada < 1) bajada = 1;
+        }
         ULONG n = ret / sizeof(SPPI); if (n > ncpu) n = ncpu;
         ULONG load[2] = { 0, 0 };     /* carga máxima (%) de cada grupo */
         for (ULONG i = 0; i < n; i++) {
@@ -300,7 +318,7 @@ static VOID GovThread(PVOID Ctx)
             }
             for (ULONG d = 0; d < 2; d++) if (dom[d].Fixed == 0xFFFFFFFF && dom[d].Cur > dom[d].Cap && dom[d].Cur < dom[d].N) SetIdx(&dom[d], dom[d].Cap);
             /* Para consultarlo desde Windows: reg query ...\HimaxSpiTouch\Parameters /v TempCpu */
-            if ((thermTick % (10 * (1000 / ms + 1))) == 0) {
+            if (HxLogOn() && (thermTick % (10 * (1000 / ms + 1))) == 0) {
                 GovSet(L"TempCpu", (ULONG)tcpu, FALSE);
                 GovSet(L"TempMax", (ULONG)tmax, FALSE);
             }
@@ -311,13 +329,14 @@ static VOID GovThread(PVOID Ctx)
             if (x->Fixed != 0xFFFFFFFF || !x->N) continue;
             /* objetivo: frecuencia actual * carga * 1,25 */
             ULONG curMhz = x->Mhz[x->Cur < x->N ? x->Cur : x->N - 1];
-            ULONG target = curMhz * load[d] * 125 / 10000;
+            ULONG target = curMhz * load[d] * margen / 10000;
             ULONG want = x->N - 1;
             for (ULONG i = 0; i < x->N; i++) if (x->Mhz[i] >= target) { want = i; break; }
-            if (load[d] >= 90) want = x->N - 1;                       /* saturado: al máximo */
+            if (load[d] >= satur) want = x->N - 1;                    /* saturado: al máximo */
+            if (want < minIdx[d] && minIdx[d] < x->N) want = minIdx[d];   /* escalón mínimo */
             if (want > x->Cap) want = x->Cap;                          /* tope térmico */
             if (want > x->Cur || x->Cur >= x->N) { SetIdx(x, want); x->Low = 0; changes[d]++; }
-            else if (want < x->Cur) { if (++x->Low >= 3) { SetIdx(x, want); x->Low = 0; changes[d]++; } }
+            else if (want < x->Cur) { if (++x->Low >= bajada) { SetIdx(x, want); x->Low = 0; changes[d]++; } }
             else x->Low = 0;
             upSum[d] += x->Cur;
         }
