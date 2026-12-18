@@ -182,12 +182,11 @@ PENDIENTE (orden propuesto)
 [OK] Carga con la tablet apagada (18-dic, rama feat/carga-apagada, UEFI CargaApagadaDxe): PON_REASON1
      (PM6125 0x08C0) 0x80 boton, 0x40 cable, 0x01 reinicio; pantalla de carga si (razon & 0xC0) == 0x40
      (tambien reinicio con cargador).  % del CW2017.  Boton 1 s = Windows; sin cable 2 s = apagar.
-     Proxima compilacion (ya en el codigo, sin compilar): tension en mV; mas datos: % con decimal,
+     Version con datos de carga (run 50362018896): tension en mV; ademas: % con decimal,
      corriente, potencia, temperatura, estado, tipo de cargador y limite de entrada, velocidad (%/s y
      %/min, tras 1 min) y tiempo hasta el 100 % (por velocidad medida o, antes, por la corriente).
-[--] 0. Logs de los drivers apagados por defecto (Parameters\Log=1 para depurar): HimaxSpiTouch,
-     T500Pmic, T500Plataforma (vigia), T500UsbC, T500Pep y temperaturas al registro.  Meterlo en las
-     proximas versiones que se compilen (pedido 18-dic), no antes.
+[OK] 0. Logs apagados por defecto (18-dic): HimaxSpiTouch, T500Pmic, T500Plataforma (incluido el vigia)
+     y T500Pep; Parameters\Log=1 para depurar.  Falta T500UsbC (cuando se recompile).
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
         y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
@@ -198,8 +197,7 @@ PENDIENTE (orden propuesto)
         Qualcomm) y la pantalla se queda sin ancho de banda.  Vigia en T500Plataforma (rama
         feat/vigia): cada 10 s carga por nucleo, int/s, % DPC/ISR, MHz y temperatura, y avisa si su
         hilo tarda en despertar.  Prueba: 8 tareas Start-Job { while ($true) {} }.
-[--] 6. Llevar el mapa de memoria corregido al codigo de la UEFI (MemoryMapLib.c); hoy se parchea
-        con tools/parchear-uefi.py (rama feat/uefi-lpi lo hace en el CI).
+[OK] 6. Mapa de memoria, TSC1, IRQ y zona termica en el codigo de la UEFI (18-dic, feat/uefi-fuente).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch
      Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
