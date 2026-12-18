@@ -43,13 +43,34 @@ jobs:
         with:
           path: kit
 
+      # Cache de Mu-Silicium ya preparado (submodulos y dependencias externas de stuart): ahorra
+      # unos 4 minutos.  Se guarda sin Build/ y, al restaurarlo, se deshacen nuestros cambios con git.
+      - name: Restaurar Mu-Silicium de la cache
+        id: cache-mu
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            upstream
+            !upstream/Build
+          key: mu-silicium-${{ env.UPSTREAM_REF }}-v1
+
       - name: Descargar Mu-Silicium (commit fijado)
+        if: steps.cache-mu.outputs.cache-hit != 'true'
         run: |
           git clone "$UPSTREAM_REPO" upstream
           cd upstream
           git checkout "$UPSTREAM_REF"
           # Silicium-ACPI debe estar descargado antes de copiar nuestros ficheros encima.
           git submodule update --init Silicium-ACPI
+
+      - name: Dejar Mu-Silicium como en el commit fijado (desde la cache)
+        if: steps.cache-mu.outputs.cache-hit == 'true'
+        working-directory: upstream
+        run: |
+          git reset -q --hard "$UPSTREAM_REF"
+          git submodule foreach -q --recursive 'git reset -q --hard'
+          rm -rf Build
+          git status --short | head -20
 
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
@@ -90,7 +111,9 @@ jobs:
       - name: Compilar
         working-directory: upstream
         run: |
-          bash ./setup_env.sh -p apt
+          # Sin CI_BUILD el script no hace "apt full-upgrade" (2-3 minutos actualizando el sistema, firefox incluido)
+          sudo apt-get update -q >/dev/null
+          CI_BUILD= bash ./setup_env.sh -p apt
           export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
           python3 build_uefi.py -d gta4lwifi -r ${{ matrix.release }} -c
 
@@ -99,6 +122,15 @@ jobs:
           sudo apt-get install -y -q acpica-tools >/dev/null
           mkdir acpi && python3 kit/tools/volcar-acpi.py upstream/Mu-gta4lwifi.img acpi
           cd acpi && iasl -d *.aml >/dev/null && for f in *.dsl; do echo "=== $f"; grep -vE '^\s*$|^ \*|^/\*' "$f"; done
+
+      - name: Guardar Mu-Silicium en la cache
+        if: steps.cache-mu.outputs.cache-hit != 'true' && matrix.release == 'RELEASE'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            upstream
+            !upstream/Build
+          key: mu-silicium-${{ env.UPSTREAM_REF }}-v1
 
       - name: Subir resultado
         uses: actions/upload-artifact@v4
