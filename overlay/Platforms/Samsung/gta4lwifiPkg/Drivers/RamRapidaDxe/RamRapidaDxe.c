@@ -101,21 +101,34 @@ Existe (EFI_FILE_PROTOCOL *Raiz, CHAR16 *Nombre)
   return TRUE;
 }
 
+/* Escribe el informe en \T500Ram.txt; si no se puede, lo enseña 8 s en la pantalla. */
 STATIC VOID
 Guardar (EFI_FILE_PROTOCOL *Raiz)
 {
   EFI_FILE_PROTOCOL  *F;
+  EFI_STATUS         S = EFI_NOT_FOUND, Sw = EFI_NOT_STARTED, Sc = EFI_NOT_STARTED;
   if (Raiz == NULL) {
-    return;
+    goto Pantalla;
   }
   if (!EFI_ERROR (Raiz->Open (Raiz, &F, L"\\T500Ram.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) {
     F->Delete (F);    /* para no dejar restos de un texto anterior más largo */
   }
-  if (!EFI_ERROR (Raiz->Open (Raiz, &F, L"\\T500Ram.txt",
-                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+  S = Raiz->Open (Raiz, &F, L"\\T500Ram.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
+  if (!EFI_ERROR (S)) {
     UINTN Sz = mLen;
-    F->Write (F, &Sz, mTexto);
-    F->Close (F);
+    Sw = F->Write (F, &Sz, mTexto);
+    Sc = F->Close (F);
+    if (!EFI_ERROR (Sw) && !EFI_ERROR (Sc)) {
+      return;
+    }
+  }
+Pantalla:
+  Ap ("No se pudo guardar \\T500Ram.txt: ESP %a, abrir %r, escribir %r, cerrar %r\r\n",
+      Raiz ? "encontrada" : "NO encontrada", S, Sw, Sc);
+  if (gST->ConOut != NULL) {
+    gST->ConOut->ClearScreen (gST->ConOut);
+    Print (L"%a", mTexto);
+    gBS->Stall (8 * 1000 * 1000);
   }
 }
 
