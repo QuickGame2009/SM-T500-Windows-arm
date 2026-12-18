@@ -268,8 +268,8 @@ Pantalla (BOOLEAN Visible)
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_WHITE, EFI_BLACK));
   Con->SetCursorPosition (Con, 2, 4);
   if (mV > 2500 && mV < 4600) {
-    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: %s%d %%   (%d,%02d V)%s", DelMedidor ? L"" : L"~", (INT32)Pct,
-                   (INT32)(mV / 1000), (INT32)((mV % 1000) / 10), Est == 5 ? L"  -  carga completa" : L"");
+    UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: %s%d %%   (%d mV)%s", DelMedidor ? L"" : L"~", (INT32)Pct,
+                   (INT32)mV, Est == 5 ? L"  -  carga completa" : L"");
   } else {
     UnicodeSPrint (Linea, sizeof (Linea), L"Bateria: sin lectura");
   }
