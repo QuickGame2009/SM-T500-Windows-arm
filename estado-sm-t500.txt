@@ -25,7 +25,9 @@ RESUELTO
      tools/parchear-uefi.py --tactil (con la DEBUG da una imagen identica byte a byte a la flasheada).
      ARRANCA WINDOWS.  OJO: las UEFI compiladas de nuevo el 13-dic (RELEASE, DEBUG silenciosa, con _LPI)
      se cuelgan todas tras bootmgfw aunque el codigo sea casi igual: el fallo del _LPI puede no ser
-     del _LPI.  Usar compilaciones de noviembre como base mientras no se aclare.
+     del _LPI.  CAUSA (17-dic): el FILE_GUID de AcpiTables.inf no era gEfiAcpiTableStorageGuid
+     (7E374E25-...) -> UEFI sin ACPI.  Corregido en feat/uefi-fuente; la compilacion desde fuente
+     (run 50133660117) es identica a la que funciona salvo la fecha.  Pendiente de probar en la tablet.  Usar compilaciones de noviembre como base mientras no se aclare.
      Prueba 13-dic (noche): la DEBUG con _LPI con la fecha/SMBIOS de noviembre copiada (identica a la
      buena salvo el SSDT) TAMBIEN se cuelga, con CorePC desactivado, con PEP Modo 1 y con Modo 59.
      Sin ntbtlog ni log del PEP: se cuelga muy pronto (antes del sistema de archivos).  Conclusion: el
