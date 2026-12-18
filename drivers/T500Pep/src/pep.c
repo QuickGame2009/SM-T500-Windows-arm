@@ -39,7 +39,7 @@ static LARGE_INTEGER g_T0;
 static ULONG g_Modo = 1;
 static ULONG g_HotC = 85;
 /* Parameters\Log (0 = sin log, por defecto), PerfFbk (contador de rendimiento: 0 ninguno, 1 relativo por grupo
- * (el de antes), 2 acumulado por núcleo), PerfDisc (1 = escalones discretos, 0 = rango continuo con PERF_SET). */
+ * (el de antes), 2 relativo leído en cada núcleo, 3 instantáneo: MHz actuales), PerfDisc (1 = escalones discretos, 0 = rango continuo con PERF_SET). */
 static ULONG g_Log = 0, g_PerfFbk = 0, g_PerfDisc = 1;
 /* último valor pedido por Windows en cada notificación de velocidad (para el log) */
 static volatile LONG g_LastSetState = -1, g_LastSetPerf = -1, g_LastMinPerf = -1, g_LastMaxPerf = -1, g_Constraints, g_PerfCheck;
@@ -393,7 +393,7 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         if (q->Count < 1) return TRUE;
         RtlZeroMemory(&q->Counters[0], sizeof(q->Counters[0]));
         q->Counters[0].Affinitized = (g_PerfFbk == 2) ? 1 : 0;
-        q->Counters[0].Type = (g_PerfFbk == 2) ? PROCESSOR_FEEDBACK_TYPE_CUMULATIVE : PROCESSOR_FEEDBACK_TYPE_RELATIVE;
+        q->Counters[0].Type = (g_PerfFbk == 3) ? PROCESSOR_FEEDBACK_TYPE_INSTANTANEOUS : PROCESSOR_FEEDBACK_TYPE_RELATIVE;
         q->Counters[0].Counter = PROCESSOR_FEEDBACK_COUNTER_FREQUENCY;
         q->Counters[0].DiscountIdle = 0;
         { PDOM *p = &g_Dom[CpuDom(cpu)]; q->Counters[0].NominalRate = p->N ? p->Mhz[p->N - 1] : 0; }
@@ -404,6 +404,11 @@ static BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         PPEP_PPM_FEEDBACK_READ q = (PPEP_PPM_FEEDBACK_READ)Data;
         ULONG64 nom, act;
         InterlockedIncrement(&g_FbkReads);
+        if (g_PerfFbk == 3) {   /* instantáneo: MHz actuales del grupo */
+            PDOM *p = &g_Dom[CpuDom(cpu)];
+            q->InstantaneousValue = (p->N && (ULONG)p->Last < p->N) ? p->Mhz[p->Last] : 0;
+            return TRUE;
+        }
         FbkRead(CpuDom(cpu), &nom, &act);
         q->NominalCount = nom;
         q->ActualCount = act;
