@@ -14,10 +14,10 @@ on:
         default: default
         options: [default, boardid]
       lpi:
-        description: 'Estados de reposo _LPI: none (sin _LPI, como la UEFI que funciona), pc (WFI + apagado de núcleo) o wfi (solo WFI)'
+        description: 'Estados de reposo _LPI: none (sin _LPI, como la UEFI que funciona), pc (WFI + apagado de núcleo) o wfi (solo WFI); pcao = pc dejando los temporizadores como siempre encendidos (diagnostico)'
         type: choice
         default: none
-        options: [none, pc, wfi]
+        options: [none, pc, wfi, pcao]
       log:
         description: 'Texto de depuracion en pantalla: normal o silencioso (solo errores)'
         type: choice
