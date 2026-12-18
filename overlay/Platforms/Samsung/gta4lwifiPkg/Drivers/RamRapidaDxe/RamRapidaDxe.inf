@@ -1,0 +1,37 @@
+## @file
+#  Velocidad de la RAM (SM-T500): antes de arrancar Windows pide la frecuencia maxima de la DDR con el
+#  protocolo DDRGetInfo de Qualcomm (DDRInfoDxe) y deja el resultado en \T500Ram.txt de la ESP.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = RamRapidaDxe
+  FILE_GUID                      = BCC82A63-7CD1-4860-8A34-E3A079BC48E3
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = RamRapidaEntry
+
+[Sources]
+  RamRapidaDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+  DebugLib
+  PrintLib
+  BaseMemoryLib
+  MemoryAllocationLib
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gEfiFileInfoGuid
+
+[Depex]
+  TRUE

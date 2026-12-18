@@ -89,3 +89,4 @@
   INF Binaries/gta4l/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf
 
   INF gta4lwifiPkg/Drivers/CargaApagadaDxe/CargaApagadaDxe.inf
+  INF gta4lwifiPkg/Drivers/RamRapidaDxe/RamRapidaDxe.inf
