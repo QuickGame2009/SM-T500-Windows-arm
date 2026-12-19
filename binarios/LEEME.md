@@ -1,5 +1,7 @@
 # UEFI images and drivers for the Galaxy Tab A7 Wi-Fi (SM-T500, gta4lwifi)
 
+Full install guide (Spanish, with an English quick start): [../docs/TUTORIAL.md](../docs/TUTORIAL.md).
+
 | File | What it is |
 |---|---|
 | `Mu-gta4lwifi-SM-T500-2026-12-19.img` | **Current UEFI**, built from source (main, GitHub Actions run 50390198188). Memory map of the SM-T500, touchscreen node TSC1 with its interrupt (GSIV 259), CPU thermal zone TZ0, and the off-mode charging screen (if the tablet is powered on by plugging the charger: battery %, mV, mA, charge speed and time left; hold power 1 s to boot Windows, unplug to power off). |

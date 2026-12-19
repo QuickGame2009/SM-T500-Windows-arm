@@ -1,0 +1,178 @@
+# Instalar Windows 11 ARM64 en el Galaxy Tab A7 Wi-Fi (SM-T500) desde cero
+
+Guía completa, desde una tablet con Android de fábrica hasta el escritorio de Windows.
+Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 Pro **22631.7714** ARM64.
+
+> **Antes de empezar**
+> - Se **borra Android** y todos los datos de la tablet. Para volver a Android hay que flashear el firmware oficial con Odin.
+> - Desbloquear el bootloader activa Knox para siempre y puede anular la garantía.
+> - Es un proyecto experimental: lo haces bajo tu responsabilidad.
+> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado.
+> - **Qué no funciona:** Wi-Fi, Bluetooth, sonido, cámaras, GPU (sin aceleración), giro automático. Para tener internet hace falta un adaptador USB de red compatible con Windows ARM64.
+
+## Qué necesitas
+
+- La tablet **SM-T500** (la versión Wi-Fi; no sirve para la SM-T505 LTE sin adaptar).
+- Un PC con **Windows 10 u 11** (64 bits), con unos 15 GB libres.
+- Un cable USB-C que transmita datos.
+- Recomendable: hub USB-C con teclado (o teclado USB-C) para la configuración inicial.
+- Descargas:
+  - Este repositorio: botón **Code → Download ZIP**. Descomprímelo en una ruta **sin espacios**, por ejemplo `C:\sm-t500`.
+  - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb). Descomprímelas dentro de la carpeta del kit, de modo que quede `C:\sm-t500\platform-tools\adb.exe`.
+  - **Odin** para Windows y los **drivers USB de Samsung**.
+  - Un **TWRP para el SM-T500 (gta4lwifi)** en formato `.tar` para Odin.
+  - La ISO de Windows (paso 3).
+
+En esta guía la carpeta del kit es `C:\sm-t500`. Todos los comandos se escriben en una consola **de administrador** (CMD o PowerShell) abierta en esa carpeta: `cd C:\sm-t500`.
+
+## 1. Desbloquear el bootloader e instalar TWRP
+
+Es el procedimiento habitual de Samsung. Si tu TWRP trae instrucciones propias, síguelas.
+
+1. En Android: *Ajustes → Información de la tablet → Información de software*, pulsa 7 veces en *Número de compilación*. En *Opciones de desarrollador*, activa **Desbloqueo OEM**.
+2. Apaga la tablet. Mantén **Volumen + y Volumen −** y conecta el cable al PC. En la pantalla azul, **mantén Volumen +** para desbloquear (borra la tablet).
+3. Al reiniciar, completa el asistente de Android, conéctate a internet y comprueba que *Desbloqueo OEM* sigue activo.
+4. Vuelve al modo Download (paso 2, pulsación corta de Volumen +). En Odin, pon el `.tar` de TWRP en **AP**, desmarca *Auto Reboot* y pulsa *Start*.
+5. Cuando termine, sal del modo Download y entra directamente en TWRP: mantén **Volumen + y Encendido** hasta que aparezca. (Si arranca Android antes, puede sustituir TWRP y habrá que repetirlo.)
+
+**Para entrar en TWRP más adelante:** apaga la tablet y mantén **Volumen + y Encendido**.
+
+## 2. Comprobar la tablet y hacer copia de seguridad (obligatorio)
+
+Con la tablet en TWRP y conectada al PC:
+
+```
+1-info.cmd
+2-backup.cmd
+```
+
+- `1-info.cmd` crea la carpeta `info\`. En `info\arranque-resumen.txt` mira `ro.boot.bootloader`: el número tras la `S` o la `U` es la versión del bootloader (la probada es la 8, `T500XXS8…`).
+- `2-backup.cmd` crea la carpeta `backup\` con todas las particiones pequeñas (boot, recovery, vbmeta, **efs**, **persist**, modem…) y una copia de la tabla de particiones.
+- **Copia `backup\` a otro disco o a la nube.** `efs` y `persist` son únicas de tu tablet: no se pueden recuperar de ningún sitio. **No las compartas ni las subas a un sitio público.**
+
+## 3. Descargar Windows 11 22631.7714 ARM64
+
+El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No uses 24H2 ni posteriores.
+
+1. En [uupdump.net](https://uupdump.net/) busca `22631.7714` y elige la de **arm64**.
+2. Elige tu idioma y la edición **Windows Pro**. Método: *Descargar y convertir a ISO*.
+3. Descomprime el paquete en una ruta sin espacios y ejecuta `uup_download_windows.cmd`. Al final tendrás un fichero `.ISO`.
+
+## 4. Copiar el firmware del táctil
+
+El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio). Con la tablet en TWRP:
+
+```
+platform-tools\adb shell mount /vendor
+platform-tools\adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin
+```
+
+Si `mount` falla, en TWRP ve a *Montar*, marca **Vendor** y repite el `adb pull`. Debe quedar `Himax_firmware_lide_hsd.bin` en la carpeta del kit.
+(La partición vendor no se borra en esta guía, así que también se puede hacer más tarde.)
+
+## 5. Preparar la imagen de Windows (en el PC)
+
+```
+windows\preparar-imagen.cmd C:\ruta\de\la\ISO.iso Himax_firmware_lide_hsd.bin
+```
+
+Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le añade:
+
+- `partmgr.sys` y `volmgr.sys` parcheados (sin esto Windows no encuentra su propio disco: error 0x7B o rueda infinita);
+- el arreglo de la instalación (quita las tareas `Sysprep_Online_Specialize_Bcd`);
+- el driver del táctil y su firmware, el PEP (`T500Pep`), y en `C:\T500` el resto de drivers, que se instalan solos al iniciar sesión por primera vez;
+- `unattend.xml`: salta el asistente y crea el usuario **tablet** con contraseña **Cambiar123** e inicio de sesión automático. Cámbiala después (o edita `windows\unattend.xml` antes de este paso).
+
+El registro queda en `imagen\preparar-imagen.log`.
+
+## 6. Flashear la UEFI
+
+La UEFI sustituye a la partición `boot` de Android. Con la tablet en TWRP:
+
+```
+platform-tools\adb push binarios\Mu-gta4lwifi-SM-T500-2026-12-19.img /tmp/uefi.img
+platform-tools\adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
+```
+
+(Usa la imagen `.img` más reciente de `binarios\`.) A partir de aquí Android ya no arranca; TWRP sigue funcionando.
+Para deshacerlo: lo mismo con `backup\boot.img`.
+
+## 7. Poner la tablet en modo disco y formatear
+
+1. En TWRP ve a **Montar** y **desmarca todas** las particiones.
+2. En el PC: `3-massstorage.cmd` (escribe `SI`). La conexión adb se corta: es normal. El PC verá un disco de unos 60 GB con muchas particiones.
+   **Si Windows ofrece inicializar o formatear algún disco, cancela siempre.**
+3. La primera vez, formatea y pon letras:
+   ```
+   5-montar.cmd -Formatear
+   ```
+   Escribe `BORRAR`. Formatea la partición 76 (`cache`, 200 MB) como ESP en FAT32 y la 80 (`userdata`, unos 52 GB) como Windows en NTFS. Al final muestra las letras, por ejemplo `ESP = J:  Windows = K:`.
+
+   Las siguientes veces que entres en modo disco basta con `5-montar.cmd` (sin `-Formatear`).
+
+## 8. Instalar Windows
+
+Con las letras del paso anterior (Windows primero, ESP después):
+
+```
+windows\apply-windows.cmd imagen\install.wim K J
+```
+
+Comprueba que las letras son las de la tablet y pulsa una tecla. Aplica la imagen, crea el arranque en la ESP y activa `testsigning` (necesario para los drivers de prueba).
+
+Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido para apagar y vuelve a encender).
+
+## 9. Primer arranque
+
+1. Aparece el logo de Samsung, la UEFI y la rueda de Windows. **El primer arranque tarda unos 15 minutos** (fase *specialize*); no la apagues.
+2. Al final puede aparecer el mensaje **"Windows no puede actualizar la configuración de arranque"**. Es esperado: Windows no reconoce la ESP de la tablet como partición de sistema. Haz esto:
+   - Mantén Encendido para apagar y entra en TWRP (Volumen + y Encendido).
+   - Modo disco: `3-massstorage.cmd` y `5-montar.cmd`.
+   - `windows\arreglar-setup.cmd K` (la letra de Windows).
+   - Reinicia la tablet.
+3. Windows crea el usuario y llega al escritorio. En el primer inicio de sesión se instalan solos los drivers de batería, CPU y USB-C (`C:\T500\primer-inicio.cmd`, registro en `C:\T500\primer-inicio.log`). **Reinicia una vez** cuando llegues al escritorio.
+
+## 10. Después de instalar
+
+- **Cambia la contraseña** del usuario `tablet`.
+- **No actualices Windows.** `primer-inicio.cmd` desactiva las actualizaciones automáticas, porque una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar.
+- Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
+- Ajustes útiles (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
+  - `T500Plataforma\Parameters\CpuPerfil`: 1 = rápido (por defecto), 0 = ahorro.
+  - `Log` = 1 en cualquiera de los drivers activa su registro en `C:\Windows\<driver>.log`.
+- La pantalla se puede girar a mano en *Configuración → Pantalla → Orientación*.
+
+## Problemas frecuentes
+
+| Síntoma | Qué hacer |
+|---|---|
+| Pantalla negra tras flashear la UEFI | Entra en TWRP y vuelve a flashear `backup\boot.img`. Prueba otra imagen de `binarios\`. |
+| Pantalla azul `INACCESSIBLE_BOOT_DEVICE` (0x7B) o rueda que no termina | `partmgr.sys`/`volmgr.sys` sin parchear. En modo disco: `powershell -ExecutionPolicy Bypass -File windows\parchear-sistema.ps1 -Windows K:\Windows` |
+| Se queda en la rueda tras instalar drivers | En modo disco desactiva el último driver: `reg load HKLM\T K:\Windows\System32\config\SYSTEM`, `reg add HKLM\T\ControlSet001\Services\T500Pep /v Start /t REG_DWORD /d 4 /f` (o `T500UsbC`), `reg unload HKLM\T` |
+| El táctil no responde | Falta `C:\Windows\System32\drivers\Himax_firmware_lide_hsd.bin` (paso 4). |
+| Menú Inicio o Configuración no abren | La fase *specialize* no terminó: la imagen no se preparó con `preparar-imagen.cmd`. Vuelve a instalar. |
+| El PC no ve el disco en modo disco | En el Administrador de dispositivos desinstala "Android ADB Interface", desconecta y conecta el cable. Si sigue sin verse: reinicia a TWRP y `adb shell cat /cache/ms.log`. |
+| Volver a Android | Odin con el firmware oficial del SM-T500 (BL, AP, CP, CSC). |
+
+## Cómo funciona (resumen técnico)
+
+- **UEFI:** Mu-Silicium (port gta4lwifi) compilada desde este repositorio (`.github/workflows/build-uefi.yml` + `overlay/`), con el mapa de memoria corregido según el DTB de Samsung, ACPI del táctil y la pantalla de carga con la tablet apagada.
+- **Disco:** no se puede cambiar la tabla de particiones del eMMC, así que Windows usa `userdata` (80) y la ESP usa `cache` (76). Windows necesita dos parches: `partmgr.sys` (la GPT tiene GUID repetidos y el disco quedaría offline) y `volmgr.sys` (reconocer el tipo de partición de Samsung). `windows\parchear-sistema.ps1` los aplica sobre los ficheros de tu propia imagen y los firma con un certificado de prueba generado en tu PC.
+- **Drivers propios** (código en `drivers\`): HimaxSpiTouch (táctil SPI), T500Pmic (batería, carga, Type-C, botones, RTC), T500Plataforma (frecuencia de CPU y brillo), T500UsbC (conector USB-C para Windows) y T500Pep (PEP).
+- Estado detallado: `estado-sm-t500.txt`.
+
+---
+
+## English quick start
+
+Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android. Run everything from an **elevated** prompt in the kit folder.
+
+1. Unlock the bootloader, flash TWRP with Odin (AP), boot into TWRP (Vol+ & Power).
+2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
+3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
+4. `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin` (touch firmware).
+5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, unattend: user `tablet` / `Cambiar123`).
+6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
+7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
+8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
+9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers install at first logon (`C:\T500\primer-inicio.cmd`). Do not install Windows updates.
