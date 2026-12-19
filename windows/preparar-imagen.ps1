@@ -164,7 +164,7 @@ try {
     Remove-Item $mnt, $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host ''
     Write-Host "LISTO: $wim" -ForegroundColor Green
-    Write-Host 'Siguiente paso: tablet en modo disco, 5-montar.cmd y  windows\apply-windows.cmd imagen\install.wim <letra_win> <letra_esp>'
+    Write-Host 'Siguiente paso: tablet en modo disco (3-massstorage.cmd como administrador) y  windows\apply-windows.cmd imagen\install.wim <letra_win> <letra_esp>'
 } catch {
     Write-Host ''
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red

@@ -22,7 +22,7 @@ Detalle completo: [estado-sm-t500.txt](estado-sm-t500.txt).
 ```
 docs/TUTORIAL.md        Guía de instalación paso a paso
 binarios/               UEFI lista para flashear y paquete de drivers (ver binarios/LEEME.md)
-1-info.cmd ... 5-montar.cmd   Scripts del PC: información, copia de seguridad, modo disco, letras/formato
+1-info.cmd ... 3-massstorage.cmd   Scripts del PC: información, copia de seguridad, modo disco con letras/formato
 windows/                preparar-imagen (crea la imagen a partir de tu ISO), apply-windows, parchear-sistema,
                         arreglar-setup, primer-inicio, unattend.xml
 drivers/                Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep)

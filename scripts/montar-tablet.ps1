@@ -7,7 +7,7 @@
 # (Es lo mismo que hacia 17-patch-partmgr en cada sesion; la tabla principal del eMMC no conserva los cambios al
 # reiniciar, y TWRP sigue funcionando igual.)
 #
-# Uso (PowerShell como administrador, o 5-montar.cmd):
+# Lo llama 3-massstorage.cmd (como administrador).  Tambien a mano, PowerShell como administrador:
 #   .\montar-tablet.ps1               pone letras
 #   .\montar-tablet.ps1 -Formatear    formatea ESP (FAT32) y Windows (NTFS) y pone letras
 #   .\montar-tablet.ps1 -Cerrar       al terminar: devuelve a la 76 el tipo ESP (c12a7328-...), el de una particion de
