@@ -71,6 +71,14 @@ try {
         elseif (Test-Path "$W\Windows\System32\drivers\$f") { Copy-Item "$W\Windows\System32\drivers\$f" $drvRE -Force; Write-Host "  $f copiado de la tablet" -ForegroundColor Yellow }
         else { Write-Host "  AVISO: falta $f" -ForegroundColor Yellow }
     }
+    # El dispositivo HID que crea VHF (HID_DEVICE_SYSTEM_VHF) necesita el INF de Windows que lo instala (hidvhf.inf);
+    # WinRE no lo trae y se queda sin driver (codigo 1).  Se busca en el DriverStore de la tablet y se anade.
+    $vhfInf = Get-ChildItem "$W\Windows\System32\DriverStore\FileRepository" -Recurse -Filter *.inf -ErrorAction SilentlyContinue |
+        Where-Object { Select-String -Path $_.FullName -Pattern 'HID_DEVICE_SYSTEM_VHF' -SimpleMatch -Quiet } | Select-Object -First 1
+    if ($vhfInf) {
+        Write-Host "  Driver del HID virtual: $($vhfInf.Directory.Name)"
+        Add-WindowsDriver -Path $mnt -Driver $vhfInf.FullName | ForEach-Object { Write-Host "    anadido como $($_.Driver)" }
+    } else { Write-Host '  AVISO: no encuentro en la tablet el INF de HID_DEVICE_SYSTEM_VHF' -ForegroundColor Yellow }
     & reg.exe load HKLM\T500RE (Join-Path $mnt 'Windows\System32\config\SYSTEM') | Out-Null
     try {
         foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'))) {
