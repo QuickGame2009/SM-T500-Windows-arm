@@ -229,7 +229,9 @@ PENDIENTE (orden propuesto)
      si la ranura funciona (el usuario cree que esta estropeada).
 [..] UEFI, proxima compilacion (19-dic, en main sin compilar): sin la SSDT comun (SSDE, codigo 28) y
      CargaApagadaDxe pone la CPU a velocidad media al arrancar Windows (escalon central de cada grupo) para que la
-     instalacion y el arranque no vayan a 1305/300 MHz hasta que carga T500Plataforma.
+     instalacion y el arranque no vayan a 1305/300 MHz hasta que carga T500Plataforma.  Pantalla de carga: al
+     ponerse en negro (20 s) el panel se duerme por DSI (DCS 0x28+0x10, sin retroiluminacion); se despierta
+     (0x11+0x29) con una pulsacion y antes de arrancar Windows.
 [X]  Velocidad por Windows con PCC: descartado (19-dic); el gobernador propio es igual o mejor.
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch

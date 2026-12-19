@@ -373,6 +373,89 @@ Pantalla (BOOLEAN Visible)
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
 }
 
+/*
+  Panel dormido mientras la pantalla de carga esta en negro (19-dic).  Antes solo se borraba la pantalla y la
+  retroiluminacion seguia encendida.  El panel HX83102E controla su luz: se le manda por DSI (DSI0 0x05E94000,
+  modo FIFO de comandos, igual que brillo.c de T500Plataforma) DCS 0x28 (display off) + 0x10 (sleep in) para
+  dormirlo y 0x11 (sleep out) + 0x29 (display on) para despertarlo.
+*/
+#define DSI0                 0x05E94000UL
+#define DSI_CTRL             0x0004
+#define DSI_CMD_DMA_CTRL     0x003C
+#define DSI_DMA_CMD_OFFSET   0x0048
+#define DSI_DMA_CMD_LENGTH   0x004C
+#define DSI_TRIG_CTRL        0x0084
+#define DSI_DMA_SW_TRIGGER   0x0090
+#define DSI_INT_CTRL         0x0110
+#define DSI_TPG_CTRL         0x015C
+#define DSI_TPG_DMA_INIT     0x017C
+#define DSI_TPG_FIFO_RESET   0x01EC
+
+STATIC BOOLEAN  mPanelDormido = FALSE;
+
+STATIC
+BOOLEAN
+EnviarDcs (UINT8 Cmd)
+{
+  UINT32 W0 = 1u | (0x39u << 16) | (0xC0u << 24);          /* DCS long write, 1 byte, ultimo */
+  UINT32 W1 = Cmd | 0xFFFFFF00u;
+  UINT32 Ctrl = MmioRead32 (DSI0 + DSI_CTRL);
+  UINT32 Trig = MmioRead32 (DSI0 + DSI_TRIG_CTRL);
+  UINT32 Dma  = MmioRead32 (DSI0 + DSI_CMD_DMA_CTRL);
+  if ((Ctrl & 1) == 0) {
+    return FALSE;                                          /* DSI apagado */
+  }
+  MmioWrite32 (DSI0 + DSI_TRIG_CTRL, (Trig & ~0x7u) | 0x4);
+  MmioWrite32 (DSI0 + DSI_CTRL, Ctrl | (1u << 2));
+  MmioWrite32 (DSI0 + DSI_TPG_CTRL, (1u << 1) | (1u << 2) | (0x3u << 16));
+  MmioWrite32 (DSI0 + DSI_TPG_DMA_INIT, W0);
+  MmioWrite32 (DSI0 + DSI_TPG_DMA_INIT, W1);
+  MmioWrite32 (DSI0 + DSI_CMD_DMA_CTRL, (Dma & ~((1u << 31) | (1u << 30) | (1u << 26))) | (1u << 30) | (1u << 28));
+  MmioWrite32 (DSI0 + DSI_DMA_CMD_OFFSET, 0);
+  MmioWrite32 (DSI0 + DSI_DMA_CMD_LENGTH, 8);
+  MmioWrite32 (DSI0 + DSI_INT_CTRL, MmioRead32 (DSI0 + DSI_INT_CTRL) | 1u);
+  MmioWrite32 (DSI0 + DSI_DMA_SW_TRIGGER, 1);
+  BOOLEAN Hecho = FALSE;
+  for (UINTN i = 0; i < 200 && !Hecho; i++) {
+    if (MmioRead32 (DSI0 + DSI_INT_CTRL) & 1u) {
+      Hecho = TRUE;
+    } else {
+      gBS->Stall (100);
+    }
+  }
+  MmioWrite32 (DSI0 + DSI_INT_CTRL, MmioRead32 (DSI0 + DSI_INT_CTRL) | 1u);
+  MmioWrite32 (DSI0 + DSI_TPG_CTRL, 0);
+  MmioWrite32 (DSI0 + DSI_TPG_FIFO_RESET, 1);
+  gBS->Stall (1);
+  MmioWrite32 (DSI0 + DSI_TPG_FIFO_RESET, 0);
+  MmioWrite32 (DSI0 + DSI_CMD_DMA_CTRL, Dma);
+  MmioWrite32 (DSI0 + DSI_CTRL, Ctrl);
+  MmioWrite32 (DSI0 + DSI_TRIG_CTRL, Trig);
+  return Hecho;
+}
+
+STATIC
+VOID
+PanelEncendido (BOOLEAN Encender)
+{
+  if (Encender == !mPanelDormido) {
+    return;
+  }
+  if (Encender) {
+    EnviarDcs (0x11);
+    gBS->Stall (120 * 1000);
+    EnviarDcs (0x29);
+    gBS->Stall (20 * 1000);
+    mPanelDormido = FALSE;
+  } else {
+    EnviarDcs (0x28);
+    gBS->Stall (20 * 1000);
+    EnviarDcs (0x10);
+    gBS->Stall (120 * 1000);
+    mPanelDormido = TRUE;
+  }
+}
+
 STATIC
 VOID
 EFIAPI
@@ -414,12 +497,14 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 
     if (Tecla) {
       if (++Pulsado >= 10) {      /* 1 s mantenido: arrancar */
+        PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
         gST->ConOut->ClearScreen (gST->ConOut);
         return;
       }
     } else {
       if (Pulsado > 0) {          /* pulsación corta: encender la pantalla otra vez */
+        PanelEncendido (TRUE);
         Medir (Tick);
         Pantalla (TRUE);
         Visible = 200;
@@ -438,6 +523,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     if (Visible > 0) {
       if (--Visible == 0) {
         Pantalla (FALSE);         /* pantalla en negro para gastar menos */
+        PanelEncendido (FALSE);   /* y el panel dormido: sin retroiluminacion */
       } else if ((Tick % 50) == 0) {
         Pantalla (TRUE);          /* actualizar cada 5 s */
       }
