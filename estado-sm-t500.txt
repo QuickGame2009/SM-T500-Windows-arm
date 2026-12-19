@@ -199,6 +199,7 @@ PENDIENTE (orden propuesto)
      %/min, tras 1 min) y tiempo hasta el 100 % (por velocidad medida o, antes, por la corriente).
 [OK] 0. Logs apagados por defecto (18-dic): HimaxSpiTouch, T500Pmic, T500Plataforma (incluido el vigia)
      y T500Pep; Parameters\Log=1 para depurar.  T500UsbC tambien (19-dic).
+[OK] Teclado tactil en la pantalla de inicio de sesion (19-dic): EnableDesktopModeAutoInvoke=1 en HKCU y HKU\.DEFAULT.
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
         y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
@@ -221,7 +222,7 @@ PENDIENTE (orden propuesto)
      _CPC del 18-dic), utilman.exe (accesibilidad de la pantalla de inicio) falla en Windows.UI.Xaml,
      cuelgues de explorer/ShellExperienceHost el 18-dic (la lentitud).  Falta en la tablet: Appx y pnputil /problem.
 [..] UEFI, proxima compilacion (19-dic, en main sin compilar): sin la SSDT comun (SSDE, codigo 28) y
-     CargaApagadaDxe sube la CPU al arrancar Windows (Silver al maximo, Gold al escalon <= 1500 MHz) para que la
+     CargaApagadaDxe pone la CPU a velocidad media al arrancar Windows (escalon central de cada grupo) para que la
      instalacion y el arranque no vayan a 1305/300 MHz hasta que carga T500Plataforma.
 [X]  Velocidad por Windows con PCC: descartado (19-dic); el gobernador propio es igual o mejor.
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
