@@ -60,12 +60,20 @@ El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No u
 
 ## 4. Copiar el firmware del táctil
 
-El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio). Con la tablet en TWRP:
+El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio), y **depende de la pantalla que lleve tu tablet**: el SM-T500 se fabricó con varios paneles. Con la tablet en TWRP, mira cuál es el tuyo:
+
+```
+platform-tools\adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"
+```
+
+Sale algo como `qcom,mdss_dsi_hx83102e_lide_hsd_video`. Lo que va entre `hx83102e_` y `_video` (aquí `lide_hsd`) es tu panel. Copia su firmware **siempre con el nombre `Himax_firmware_lide_hsd.bin`**, que es el que busca el driver (cambia `lide_hsd` en la segunda línea por el tuyo, por ejemplo `hlt_auo`):
 
 ```
 platform-tools\adb shell mount /vendor
-platform-tools\adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin
+platform-tools\adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin Himax_firmware_lide_hsd.bin
 ```
+
+Paneles probados: `lide_hsd` y `hlt_auo`. Si tu panel no empieza por `hx83102e` (por ejemplo `nt36523_…` o `ft8201ab_…`), el chip táctil es Novatek o FocalTech y este driver no sirve: usa teclado y ratón USB.
 
 Si `mount` falla, en TWRP ve a *Montar*, marca **Vendor** y repite el `adb pull`. Debe quedar `Himax_firmware_lide_hsd.bin` en la carpeta del kit.
 (La partición vendor no se borra en esta guía, así que también se puede hacer más tarde.)
@@ -170,7 +178,7 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 1. Unlock the bootloader, flash TWRP with Odin (AP), boot into TWRP (Vol+ & Power).
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
-4. `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin` (touch firmware).
+4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
 5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, unattend: user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
