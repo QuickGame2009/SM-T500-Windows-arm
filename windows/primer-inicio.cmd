@@ -10,7 +10,7 @@ exit /b 0
 :todo
 echo %date% %time%
 echo --- Certificados de prueba de los drivers
-for %%f in (*.cer) do (
+for /r "%~dp0" %%f in (*.cer) do (
   certutil -f -addstore Root "%%f"
   certutil -f -addstore TrustedPublisher "%%f"
 )
