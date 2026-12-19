@@ -7,6 +7,10 @@ set L=X:\Windows\t500-inicio.log
 echo %date% %time% > %L%
 for /d %%d in (X:\Windows\System32\DriverStore\FileRepository\hidvhf.inf_*) do drvload "%%d\hidvhf.inf" >> %L% 2>&1
 pnputil /scan-devices >> %L% 2>&1
+rem Deteccion en caliente del USB: sin suspension selectiva (como en primer-inicio.cmd)
+powercfg /setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >> %L% 2>&1
+powercfg /setdcvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >> %L% 2>&1
+powercfg /setactive scheme_current >> %L% 2>&1
 ping -n 30 127.0.0.1 >nul
 set T=
 for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\T500\activar-winre.cmd set T=%%d:
