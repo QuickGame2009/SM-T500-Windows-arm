@@ -10,7 +10,10 @@
 # Uso (PowerShell como administrador, o 5-montar.cmd):
 #   .\montar-tablet.ps1               pone letras
 #   .\montar-tablet.ps1 -Formatear    formatea ESP (FAT32) y Windows (NTFS) y pone letras
-param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear)
+#   .\montar-tablet.ps1 -Cerrar       al terminar: devuelve a la 76 el tipo ESP (c12a7328-...), el de una particion de
+#                                     sistema UEFI.  El PC le quita la letra.  No hace falta para arrancar (el BCD usa
+#                                     Control\Syspart), es para dejar la tabla como estaba con diskpart "set id".
+param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear, [switch]$Cerrar)
 $ErrorActionPreference = 'Stop'
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Ejecuta como administrador.' }
@@ -91,6 +94,16 @@ public static class GptTool {
 }
 '@
 
+if ($Cerrar) {
+    Get-Partition -DiskNumber $d -PartitionNumber $Esp -EA 0 | ? DriveLetter | % { Remove-PartitionAccessPath -DiskNumber $d -PartitionNumber $Esp -AccessPath ($_.DriveLetter + ':\') -EA 0 }
+    Set-Disk -Number $d -IsOffline $true -ErrorAction SilentlyContinue
+    $r = [GptTool]::SetTypes($raw, $ss, @($Esp), ([Guid]'c12a7328-f81f-11d2-ba4b-00a0c93ec93b').ToByteArray())
+    Write-Host $r
+    Set-Disk -Number $d -IsOffline $false
+    Update-Disk -Number $d
+    Write-Host "Particion $Esp con tipo ESP.  Ya puedes reiniciar la tablet." -ForegroundColor Green
+    exit 0
+}
 Set-Disk -Number $d -IsOffline $true -ErrorAction SilentlyContinue
 Write-Host ('Antes:   ' + [GptTool]::Summary($raw, $ss))
 $t = [Guid]'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'

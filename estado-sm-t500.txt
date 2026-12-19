@@ -259,7 +259,8 @@ PENDIENTE (orden propuesto)
      se valida con IOCTL_STORAGE_GET_DEVICE_NUMBER); si no existe, recorre \Device\HarddiskVolume* y no da con la
      nuestra.  Cambiar el tipo GPT de la 76 a ESP con diskpart NO sirvio.  Solucion (probada):
        reg add HKLM\SYSTEM\CurrentControlSet\Control\Syspart /v SystemPartition /t REG_SZ /d \Device\HarddiskVolume76 /f
-     Lo ponen 5-montar.cmd (si falta) y preparar-imagen.  Falta comprobar en una instalacion limpia si con esto
+     Lo ponen 5-montar.cmd (si falta) y preparar-imagen.  Tipo GPT de la 76: 5-montar la pone como datos basicos
+     para darle letra; "5-montar.cmd -Cerrar" la devuelve a ESP (c12a7328-...) al terminar (opcional).  Falta comprobar en una instalacion limpia si con esto
      specialize termina sin quitar Sysprep_Online_Specialize_Bcd ni arreglar-setup.  Siguiente: WinRE.
 [--] WinRE (para mas adelante, 19-dic): ahora desactivado (recoveryenabled no).  Hace falta:
      1) arreglar el BCD/ESP para que Windows reconozca la ESP (particion 76) como particion de sistema
