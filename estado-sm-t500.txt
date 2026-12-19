@@ -266,7 +266,10 @@ PENDIENTE (orden propuesto)
      Lo ponen 5-montar.cmd (si falta) y preparar-imagen.  Tipo GPT de la 76: 5-montar la pone como datos basicos
      para darle letra; "5-montar.cmd -Cerrar" la devuelve a ESP (c12a7328-...) al terminar (opcional).  Falta comprobar en una instalacion limpia si con esto
      specialize termina sin quitar Sysprep_Online_Specialize_Bcd ni arreglar-setup.  Siguiente: WinRE.
-[--] WinRE (para mas adelante, 19-dic): ahora desactivado (recoveryenabled no).  Hace falta:
+[..] WinRE con drivers (19-dic, SIN PROBAR): windows\preparar-winre.cmd K (desde el PC, modo disco: parchea
+     partmgr/volmgr y anade el tactil y su firmware a Winre.wim -> K:\Recovery\WindowsRE) y en la tablet
+     activar-winre.cmd (reagentc + testsigning/nointegritychecks en la entrada de WinRE).  Entrar: shutdown /r /o /t 0.
+[--] WinRE (notas previas, 19-dic): estaba desactivado (recoveryenabled no).  Hacia falta:
      1) arreglar el BCD/ESP para que Windows reconozca la ESP (particion 76) como particion de sistema
         (es lo que hace fallar Sysprep_Online_Specialize_Bcd y ModifyBootEntries);
      2) un sitio para winre.wim: no se pueden crear particiones (la GPT principal del eMMC no se puede

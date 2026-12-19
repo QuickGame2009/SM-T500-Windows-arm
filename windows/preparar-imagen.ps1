@@ -124,6 +124,7 @@ try {
     foreach ($d in 'T500Pmic', 'T500Plataforma', 'T500UsbC') { Copy-Item (Join-Path $Drivers $d) $t500 -Recurse -Force }
     Copy-Item (Join-Path $Drivers 'T500Instalar.exe') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
+    Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Get-ChildItem $Drivers -Recurse -Filter *.cer | Copy-Item -Destination $t500 -Force
 
     Paso 'Registro (PEP, USB)'
