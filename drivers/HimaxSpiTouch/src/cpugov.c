@@ -14,9 +14,11 @@
  * Ajuste (se releen cada 2 s, sin reiniciar):
  *   CpuPerfil  0 = normal (margen 125 %, al máximo con 90 % de carga, baja tras 3 muestras),
  *              1 = rápido (margen 160 %, al máximo con 75 %, baja tras 8 muestras = 400 ms,
- *                  Silver nunca por debajo del 3.er escalón).
+ *                  Silver nunca por debajo del 3.er escalón, Gold del 2.º; subida brusca de 30 puntos
+ *                  -> al máximo; Silver saturados -> Gold al menos a media tabla).
  *   CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
- *   CpuMin0 / CpuMin1 (escalón mínimo de cada grupo): si existen, mandan sobre el perfil.
+ *   CpuMin0 / CpuMin1 (escalón mínimo de cada grupo), CpuSalto (puntos de subida que llevan al máximo,
+ *   0 = no), CpuArrastre (1 = Gold acompaña a Silver saturados): si existen, mandan sobre el perfil.
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -233,6 +235,10 @@ static VOID GovThread(PVOID Ctx)
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
     ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, ajTick = 0;
+    /* 19-dic: reaccion mas rapida al abrir programas.  salto = subida brusca de la carga (puntos) que lleva el
+     * dominio directamente al maximo; arrastre = si los Silver estan saturados, los Gold suben al menos a la
+     * mitad de su tabla (el trabajo suele pasar a ellos enseguida).  0 = desactivado. */
+    ULONG salto = 0, arrastre = 0, prevLoad[2] = { 0, 0 };
     /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
      * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
      * si este hilo (prioridad normal) tarda en despertar mucho más de lo pedido. */
@@ -278,7 +284,9 @@ static VOID GovThread(PVOID Ctx)
             satur = GovParam(L"CpuSatur", perfil ? 75 : 90);
             bajada = GovParam(L"CpuBajada", perfil ? 8 : 3);
             minIdx[0] = GovParam(L"CpuMin0", perfil ? 2 : 0);
-            minIdx[1] = GovParam(L"CpuMin1", 0);
+            minIdx[1] = GovParam(L"CpuMin1", perfil ? 1 : 0);
+            salto = GovParam(L"CpuSalto", perfil ? 30 : 0);
+            arrastre = GovParam(L"CpuArrastre", perfil ? 1 : 0);
             if (margen < 100) margen = 100;
             if (satur < 30) satur = 30;
             if (bajada < 1) bajada = 1;
@@ -333,6 +341,8 @@ static VOID GovThread(PVOID Ctx)
             ULONG want = x->N - 1;
             for (ULONG i = 0; i < x->N; i++) if (x->Mhz[i] >= target) { want = i; break; }
             if (load[d] >= satur) want = x->N - 1;                    /* saturado: al máximo */
+            if (salto && load[d] >= prevLoad[d] + salto) want = x->N - 1;   /* subida brusca: al máximo */
+            if (d == 1 && arrastre && load[0] >= satur && want < x->N / 2) want = x->N / 2;   /* Silver saturados */
             if (want < minIdx[d] && minIdx[d] < x->N) want = minIdx[d];   /* escalón mínimo */
             if (want > x->Cap) want = x->Cap;                          /* tope térmico */
             if (want > x->Cur || x->Cur >= x->N) { SetIdx(x, want); x->Low = 0; changes[d]++; }
@@ -340,6 +350,7 @@ static VOID GovThread(PVOID Ctx)
             else x->Low = 0;
             upSum[d] += x->Cur;
         }
+        prevLoad[0] = load[0]; prevLoad[1] = load[1];
         if (++tick == 30000 / ms) { GovSet(L"CpuGovGuard", 0, TRUE); HxLog("GOV: 30 s sin problemas"); }
         if ((tick % (60000 / ms)) == 0) {   /* resumen cada minuto */
             ULONG t = 60000 / ms;
