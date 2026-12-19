@@ -174,7 +174,14 @@ RESUELTO
      Probado PerfFbk 1/2 y PerfDisc 0/1.  Sin documentacion ni nadie que lo haya resuelto (otros ports usan
      gobernador propio).  ParkingSupported=TRUE (PerfPark=1) probado: Windows tampoco envia PARK_*.
      Aparcado: el motor de rendimiento de Windows no arranco con el PEP propio.
-     Pista nueva (19-dic): con la tabla _CPC, Kernel-Processor-Power 54 dice "los controles de energia del
+     CAUSA ENCONTRADA (19-dic, ingenieria inversa de fxppm.sys 22631, el driver de procesador de ARM64):
+     el validador del _CPC (funcion en +0x23E58, comprueba campo a campo con la tabla de +0xA650) solo
+     admite registros SystemIO (1), PCC (0x0A), FFH (0x7F, con AccessSize 0x40 y direccion != 0) o
+     enteros donde se permiten; un registro SystemMemory (0) con direccion da error (traza 0x3A).  Nuestra
+     tabla usaba SystemMemory -> "Error en la validacion del objeto ACPI _CPC" (powercfg /energy).
+     Opciones: PCC (tabla PCCT + buzon en memoria; nuestro driver haria de "plataforma") o FFH (falta ver
+     que hace fxppm con un registro FFH de rendimiento en ARM64).  UEFI de prueba: rama feat/cpc2.
+     Pista previa (19-dic): con la tabla _CPC, Kernel-Processor-Power 54 dice "los controles de energia del
      procesador de colaboracion se deshabilitaron debido a un problema de firmware": Windows SI lee el _CPC
      pero lo rechaza al validarlo.  Revisar que exige Windows ARM64 (revision del paquete _CPC, tipo de
      registros: FFixedHW / memoria / PCC, _PSD, rangos de rendimiento) y corregir la tabla.
