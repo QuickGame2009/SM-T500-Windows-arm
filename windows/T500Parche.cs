@@ -19,6 +19,8 @@ public static class T500Parche
     static readonly Parche[] Parches = {
         new Parche { Nombre = "partmgr.sys", Version = "22631.7714", Sha = "D4098BBE5914763238A8548F3E72407840BEFA19F54DA5BF4AE21D0AAA930179",
                      Offset = 0x19308, Antes = new byte[] { 0x7F,0x23,0x03,0xD5, 0xF3,0x53,0xBB,0xA9, 0xF5,0x5B,0x01,0xA9, 0xF7,0x63,0x02,0xA9 }, Despues = RetCero },
+        new Parche { Nombre = "partmgr.sys", Version = "22621.7709 (WinRE de 22631.7714)", Sha = "26CC4AF5C1F3194A7B2D70AB3DAF3DF0B3AE4041A7749F7FF11A7CA2E4DD7D11",
+                     Offset = 0x19308, Antes = new byte[] { 0x7F,0x23,0x03,0xD5, 0xF3,0x53,0xBB,0xA9, 0xF5,0x5B,0x01,0xA9, 0xF7,0x63,0x02,0xA9 }, Despues = RetCero },
         new Parche { Nombre = "partmgr.sys", Version = "22621.1", Sha = "6B9F427CA3ED805E00EA9596D7DF337D440C6E455175E3121D15C8F119AB8D37",
                      Offset = 0x17C28, Antes = new byte[] { 0x7F,0x23,0x03,0xD5, 0xF3,0x53,0xBB,0xA9, 0xF5,0x5B,0x01,0xA9, 0xF7,0x63,0x02,0xA9 }, Despues = RetCero },
         new Parche { Nombre = "volmgr.sys", Version = "22631.7714", Sha = "EF6F1126EEAEC98C91943BCB78E4E36B981CEF264B8688E5A4040D8CB4712AB5",
