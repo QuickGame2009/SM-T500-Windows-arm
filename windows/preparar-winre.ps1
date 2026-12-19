@@ -94,6 +94,8 @@ try {
         & takeown.exe /f $x.FullName /r /d s 2>$null | Out-Null; & takeown.exe /f $x.FullName /r /d y 2>$null | Out-Null
         & icacls.exe $x.FullName /grant '*S-1-5-32-544:F' /t /c /q | Out-Null
         Remove-Item $x.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $x.FullName) { & cmd.exe /c "rd /s /q `"$($x.FullName)`" 2>nul & del /f /q `"$($x.FullName)`" 2>nul" }
+        if (Test-Path $x.FullName) { throw "No se pudo borrar $($x.FullName) de WinRE" }
         Write-Host "  borrado de WinRE: $($x.Name)" -ForegroundColor Yellow
     }
     $ErrorActionPreference = $eap
@@ -109,6 +111,21 @@ try {
                 Write-Host "  Servicio $($sv[0]) creado en WinRE" -ForegroundColor Yellow
             } else { Write-Host "  Servicio $($sv[0]) ya estaba" }
         }
+        # Orientacion y resolucion de la pantalla como en Windows (Configuracion > Pantalla): se copia
+        # GraphicsDrivers\Configuration y \Connectivity del Windows de la tablet.
+        $eap2 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        & reg.exe load HKLM\T500W "$W\Windows\System32\config\SYSTEM" | Out-Null
+        try {
+            $cs = '{0:D3}' -f (Get-ItemProperty 'Registry::HKEY_LOCAL_MACHINE\T500W\Select').Current
+            foreach ($sub in 'Configuration', 'Connectivity') {
+                $o = "HKLM\T500W\ControlSet$cs\Control\GraphicsDrivers\$sub"
+                & reg.exe query $o 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    & reg.exe copy $o "HKLM\T500RE\ControlSet001\Control\GraphicsDrivers\$sub" /s /f | Out-Null
+                    Write-Host "  pantalla: $sub copiado de Windows (orientacion como en la tablet)"
+                }
+            }
+        } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500W | Out-Null; $ErrorActionPreference = $eap2 }
         # Como en Windows: USB en modo host (Synopsys URS) y log del tactil para diagnosticar
         & reg.exe add 'HKLM\T500RE\ControlSet001\Control\USB' /v OsDefaultRoleSwitchMode /t REG_DWORD /d 1 /f | Out-Null
         & reg.exe add 'HKLM\T500RE\ControlSet001\Services\HimaxSpiTouch\Parameters' /v Log /t REG_DWORD /d 1 /f | Out-Null
