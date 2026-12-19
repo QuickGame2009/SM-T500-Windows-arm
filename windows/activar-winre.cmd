@@ -13,7 +13,17 @@ if not exist C:\Recovery\WindowsRE\Winre.wim (
 reagentc /disable >nul 2>&1
 reagentc /setreimage /path C:\Recovery\WindowsRE /target C:\Windows || (pause & exit /b 1)
 reagentc /enable || (pause & exit /b 1)
-powershell -NoProfile -Command "$g=([regex]'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}').Matches((reagentc /info) -join ' ') | ? Value -ne '00000000-0000-0000-0000-000000000000' | select -First 1; if(-not $g){'No encuentro la entrada de WinRE en el BCD'; exit 1}; $e='{'+$g.Value+'}'; 'Entrada de WinRE: '+$e; bcdedit /set $e testsigning on; bcdedit /set $e nointegritychecks on"
+echo.
+echo === BCD: testsigning y nointegritychecks en todas las entradas de Windows (tambien WinRE) ===
+for /f "tokens=2" %%i in ('bcdedit /enum osloader /v ^| findstr /i /b "identificador identifier"') do (
+  echo Entrada %%i
+  bcdedit /set %%i testsigning on
+  bcdedit /set %%i nointegritychecks on
+)
+echo.
+echo === Comprobacion (deben salir Yes / Si) ===
+bcdedit /enum osloader | findstr /i /b "descripci description testsigning nointegritychecks"
+echo.
 reagentc /info
 echo.
 echo Para probarlo:  shutdown /r /o /t 0
