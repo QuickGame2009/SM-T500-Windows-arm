@@ -1,18 +1,10 @@
 ﻿# Expone la memoria interna de la tablet al PC como un disco USB (desde TWRP).
 # Úsalo solo en la fase de instalación, después de particionar y formatear.
-# Uso:  .\3-massstorage.cmd             (como administrador: espera al disco y pone las letras)
+# Uso:  .\3-massstorage.cmd             (como administrador: espera al disco y pone las letras, como 5-montar.cmd)
 #       .\3-massstorage.cmd -Formatear  (la primera vez: ademas formatea ESP y Windows)
 #       .\3-massstorage.cmd -SoloDisco  (solo expone el disco, sin poner letras)
-#       .\3-massstorage.cmd -Montar     (la tablet ya esta en modo disco: solo pone las letras, p. ej. tras reconectar)
-#       .\3-massstorage.cmd -Cerrar     (al terminar, opcional: devuelve a la particion 76 el tipo ESP)
-param([switch]$Formatear, [switch]$SoloDisco, [switch]$Montar, [switch]$Cerrar)
+param([switch]$Formatear, [switch]$SoloDisco)
 . (Join-Path $PSScriptRoot 'common.ps1')
-
-if ($Montar -or $Cerrar) {
-    $m = @{}; if ($Formatear) { $m.Formatear = $true }; if ($Cerrar) { $m.Cerrar = $true }
-    & (Join-Path $PSScriptRoot 'montar-tablet.ps1') @m
-    return
-}
 
 Assert-Device
 
@@ -56,10 +48,10 @@ if (-not $SoloDisco -and $admin) {
         return
     }
     Write-Host 'No aparece el disco.  Si Windows muestra "Android ADB Interface": Administrador de dispositivos >'
-    Write-Host 'desinstalarlo, desconectar y conectar el cable, y luego 3-massstorage.cmd -Montar.'
+    Write-Host 'desinstalarlo, desconectar y conectar el cable, y luego 5-montar.cmd.'
     Write-Host 'Si sigue sin verse: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log'
     return
 }
 if (-not $admin) { Write-Host 'Para que ponga las letras solo, ejecuta 3-massstorage.cmd como administrador.' }
-Write-Host 'Cuando aparezca el disco de unos 60 GB, ejecuta 3-massstorage.cmd -Montar como administrador para poner las letras.'
+Write-Host 'Cuando aparezca el disco de unos 60 GB, ejecuta 5-montar.cmd como administrador para poner las letras.'
 Write-Host 'Si no aparece: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log  y envíame el resultado.'

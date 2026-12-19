@@ -2,7 +2,7 @@
 rem ============================================================================
 rem Aplica Windows 11 ARM64 en las particiones "win" y "esp" de la tablet.
 rem Requisitos: la tablet en modo disco (TWRP + 3-massstorage.cmd), las letras puestas
-rem con 3-massstorage.cmd como administrador (la primera vez con -Formatear).
+rem con 5-montar.cmd (la primera vez con -Formatear) y CMD como administrador.
 rem La imagen debe ser la de preparar-imagen.cmd (ya parcheada, con drivers y unattend).
 rem
 rem Uso:    apply-windows.cmd <install.wim> <letra_win> <letra_esp> [indice] [continuar]

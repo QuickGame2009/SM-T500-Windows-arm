@@ -1,7 +1,7 @@
 # preparar-winre.ps1 - prepara el Entorno de recuperacion (WinRE) de la tablet para que sirva de algo:
 #   - partmgr.sys y volmgr.sys parcheados (sin ellos WinRE arranca pero no ve el disco C:)
 #   - driver del tactil (HimaxSpiTouch) y su firmware (el de la propia tablet)
-# Se hace desde el PC con la tablet en modo disco (3-massstorage.cmd como administrador).  Despues, en la tablet,
+# Se hace desde el PC con la tablet en modo disco (3-massstorage.cmd + 5-montar.cmd).  Despues, en la tablet,
 # windows\activar-winre.cmd lo activa.
 #
 # Uso (PowerShell como administrador, o preparar-winre.cmd):

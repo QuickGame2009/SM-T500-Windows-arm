@@ -108,12 +108,16 @@ Para deshacerlo: lo mismo con `backup\boot.img`.
 ## 7. Poner la tablet en modo disco y formatear
 
 1. En TWRP ve a **Montar** y **desmarca todas** las particiones.
-2. En el PC, en una consola **de administrador**: `3-massstorage.cmd` (escribe `SI`). La conexión adb se corta: es normal. El PC verá un disco de unos 60 GB con muchas particiones.
+2. En el PC: `3-massstorage.cmd` (escribe `SI`). La conexión adb se corta: es normal. El PC verá un disco de unos 60 GB con muchas particiones.
    **Si Windows ofrece inicializar o formatear algún disco, cancela siempre.**
-3. La primera vez, en el paso 2 usa `3-massstorage.cmd -Formatear` (consola de administrador): cuando el PC ve el disco, formatea y pone letras.
+3. La primera vez, formatea y pon letras:
+   ```
+   5-montar.cmd -Formatear
+   ```
+   (Si ejecutas `3-massstorage.cmd` como administrador, espera al disco y hace esto solo: `3-massstorage.cmd -Formatear` la primera vez, `3-massstorage.cmd` las demás.)
    Escribe `BORRAR`. Formatea la partición 76 (`cache`, 200 MB) como ESP en FAT32 y la 80 (`userdata`, unos 52 GB) como Windows en NTFS. Al final muestra las letras, por ejemplo `ESP = J:  Windows = K:`.
 
-   Las siguientes veces basta con `3-massstorage.cmd` como administrador (sin `-Formatear`): pone las letras solo. Si reconectas el cable o el disco tarda en aparecer, `3-massstorage.cmd -Montar`.
+   Las siguientes veces que entres en modo disco basta con `5-montar.cmd` (sin `-Formatear`).
 
 ## 8. Instalar Windows
 
@@ -132,7 +136,7 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 1. Aparece el logo de Samsung, la UEFI y la rueda de Windows. **El primer arranque tarda unos 15 minutos** (fase *specialize*); no la apagues.
 2. Al final puede aparecer el mensaje **"Windows no puede actualizar la configuración de arranque"**. Es esperado: Windows no reconoce la ESP de la tablet como partición de sistema. Haz esto:
    - Mantén Encendido para apagar y entra en TWRP (Volumen + y Encendido).
-   - Modo disco: `3-massstorage.cmd` como administrador.
+   - Modo disco: `3-massstorage.cmd` y `5-montar.cmd`.
    - `windows\arreglar-setup.cmd K` (la letra de Windows).
    - Reinicia la tablet.
 3. Windows crea el usuario y llega al escritorio. En el primer inicio de sesión se instalan solos los drivers de batería, CPU y USB-C (`C:\T500\primer-inicio.cmd`, registro en `C:\T500\primer-inicio.log`). **Reinicia una vez** cuando llegues al escritorio.
@@ -178,6 +182,6 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
 5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, unattend: user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
-7. TWRP → Mount → untick everything; `3-massstorage.cmd -Formatear` from an elevated prompt (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
+7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
-9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode (`3-massstorage.cmd`), `windows\arreglar-setup.cmd <win>`, reboot. Drivers install at first logon (`C:\T500\primer-inicio.cmd`). Do not install Windows updates.
+9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers install at first logon (`C:\T500\primer-inicio.cmd`). Do not install Windows updates.
