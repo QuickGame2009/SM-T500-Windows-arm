@@ -233,6 +233,8 @@ PENDIENTE (orden propuesto)
      ponerse en negro (20 s) el panel se duerme por DSI (DCS 0x28+0x10, sin retroiluminacion); se despierta
      (0x11+0x29) con una pulsacion y antes de arrancar Windows.
 [X]  Velocidad por Windows con PCC: descartado (19-dic); el gobernador propio es igual o mejor.
+[OK] Internet por anclaje USB del movil (19-dic): funciona con los drivers de Windows; YouTube fluido hasta 720p
+     (decodificacion por software, sin GPU).
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch
      Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
