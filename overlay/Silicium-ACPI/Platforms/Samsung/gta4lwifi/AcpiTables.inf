@@ -14,7 +14,8 @@
 
 [Binaries]
   ASL|SSDT.aml
-  ASL|Common/SSDT.aml
+  # Common/SSDT.aml (dispositivo SSDE de DuoWoA, para el driver ssde.sys) quitado: aqui no se usa y salia
+  # en el Administrador de dispositivos con el codigo 28.
   ASL|Kamorta/DSDT.aml
 
 [Packages]
