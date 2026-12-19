@@ -73,8 +73,15 @@ try {
     }
     # El dispositivo HID que crea VHF (HID_DEVICE_SYSTEM_VHF) necesita el INF de Windows que lo instala (hidvhf.inf);
     # WinRE no lo trae y se queda sin driver (codigo 1).  Se busca en el DriverStore de la tablet y se anade.
-    $vhfInf = Get-ChildItem "$W\Windows\System32\DriverStore\FileRepository" -Recurse -Filter *.inf -ErrorAction SilentlyContinue |
-        Where-Object { Select-String -Path $_.FullName -Pattern 'HID_DEVICE_SYSTEM_VHF' -SimpleMatch -Quiet } | Select-Object -First 1
+    $vhfInf = $null
+    $infW = Get-ChildItem "$W\Windows\INF" -File -Filter *.inf -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -eq '.inf' -and (Select-String -Path $_.FullName -Pattern 'HID_DEVICE_SYSTEM_VHF' -SimpleMatch -Quiet -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if ($infW) {
+        Write-Host "  INF del HID virtual en la tablet: $($infW.Name)"
+        $vhfInf = Get-ChildItem "$W\Windows\System32\DriverStore\FileRepository" -Directory -Filter "$($infW.Name)_*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName $infW.Name } | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($vhfInf) { $vhfInf = Get-Item $vhfInf } else { $vhfInf = $infW }
+    }
     if ($vhfInf) {
         Write-Host "  Driver del HID virtual: $($vhfInf.Directory.Name)"
         Add-WindowsDriver -Path $mnt -Driver $vhfInf.FullName | ForEach-Object { Write-Host "    anadido como $($_.Driver)" }
