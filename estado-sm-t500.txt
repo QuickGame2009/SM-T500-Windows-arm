@@ -191,7 +191,7 @@ PENDIENTE (orden propuesto)
      corriente, potencia, temperatura, estado, tipo de cargador y limite de entrada, velocidad (%/s y
      %/min, tras 1 min) y tiempo hasta el 100 % (por velocidad medida o, antes, por la corriente).
 [OK] 0. Logs apagados por defecto (18-dic): HimaxSpiTouch, T500Pmic, T500Plataforma (incluido el vigia)
-     y T500Pep; Parameters\Log=1 para depurar.  Falta T500UsbC (cuando se recompile).
+     y T500Pep; Parameters\Log=1 para depurar.  T500UsbC tambien (19-dic).
 [--] 1. Probar el driver de pantalla T500Display (control de brillo de Windows).
 [..] 3. keepalive.sys (17-dic): el hilo que no duerme (Modo bit 2) gastaba ~2 nucleos ("System" 28 %)
         y dejaba los Gold siempre al maximo.  Desactivado del todo (Start=4, decision del usuario);
@@ -224,7 +224,7 @@ PENDIENTE (orden propuesto)
      y FCC 2500 mA; se restaura al desconectar.  JEITA activo.  Parametros de T500Pmic: CargaRapida,
      FccMa, IclMaxMa, QuickCharge, IclQcMa.  Quick Charge a 9 V preparado pero SIN PROBAR (falta un
      cargador QC).  USB-PD: imposible, el PMI632 no tiene PD (comentario en qpnp-smb5.c de Qualcomm).
-[--] T500UsbC: log apagado por defecto (rama feat/usbc-log-apagado, run 50495565208), probando.
+[OK] T500UsbC: log apagado por defecto (run 50495565208), instalado 19-dic.
 [--] USB-C, lo que falta (15-dic):
         - Carga rapida USB-PD: el PMI632 no soporta PD; con el EP-T2510 el maximo es 5 V / 3 A (15 W).
         - Modo dispositivo ante otro PC: el controlador solo es host con esta UEFI.
