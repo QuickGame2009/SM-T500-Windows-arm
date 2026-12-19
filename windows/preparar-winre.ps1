@@ -1,4 +1,4 @@
-# preparar-winre.ps1 - prepara el Entorno de recuperacion (WinRE) de la tablet para que sirva de algo:
+﻿# preparar-winre.ps1 - prepara el Entorno de recuperacion (WinRE) de la tablet para que sirva de algo:
 #   - partmgr.sys y volmgr.sys parcheados (sin ellos WinRE arranca pero no ve el disco C:)
 #   - driver del tactil (HimaxSpiTouch) y su firmware (el de la propia tablet)
 # Se hace desde el PC con la tablet en modo disco (3-massstorage.cmd + 5-montar.cmd).  Despues, en la tablet,
@@ -64,6 +64,26 @@ try {
     Paso 'Tactil'
     Add-WindowsDriver -Path $mnt -Driver (Join-Path $Drivers 'HimaxSpiTouch') -Recurse -ForceUnsigned | ForEach-Object { Write-Host "  $($_.OriginalFileName)" }
     if ($fw) { Copy-Item $fw (Join-Path $mnt 'Windows\System32\drivers\Himax_firmware_lide_hsd.bin') -Force; Write-Host 'Firmware copiado' }
+    # El tactil es un HID virtual (VHF): necesita vhf.sys y su servicio, que WinRE (WinPE) puede no traer.
+    $drvRE = Join-Path $mnt 'Windows\System32\drivers'
+    foreach ($f in 'vhf.sys', 'hidclass.sys', 'hidparse.sys', 'mshidkmdf.sys') {
+        if (Test-Path (Join-Path $drvRE $f)) { Write-Host "  $f ya estaba en WinRE" }
+        elseif (Test-Path "$W\Windows\System32\drivers\$f") { Copy-Item "$W\Windows\System32\drivers\$f" $drvRE -Force; Write-Host "  $f copiado de la tablet" -ForegroundColor Yellow }
+        else { Write-Host "  AVISO: falta $f" -ForegroundColor Yellow }
+    }
+    & reg.exe load HKLM\T500RE (Join-Path $mnt 'Windows\System32\config\SYSTEM') | Out-Null
+    try {
+        foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'), @('hidclass', 'hidclass.sys'))) {
+            $k = "HKLM\T500RE\ControlSet001\Services\$($sv[0])"
+            if (-not (Get-ItemProperty "Registry::$($k -replace '^HKLM','HKEY_LOCAL_MACHINE')" -Name ImagePath -ErrorAction SilentlyContinue)) {
+                & reg.exe add $k /v Type /t REG_DWORD /d 1 /f | Out-Null
+                & reg.exe add $k /v Start /t REG_DWORD /d 3 /f | Out-Null
+                & reg.exe add $k /v ErrorControl /t REG_DWORD /d 1 /f | Out-Null
+                & reg.exe add $k /v ImagePath /t REG_EXPAND_SZ /d "System32\drivers\$($sv[1])" /f | Out-Null
+                Write-Host "  Servicio $($sv[0]) creado en WinRE" -ForegroundColor Yellow
+            } else { Write-Host "  Servicio $($sv[0]) ya estaba" }
+        }
+    } finally { [gc]::Collect(); & reg.exe unload HKLM\T500RE | Out-Null }
 
     Paso 'Guardando'
     Dismount-WindowsImage -Path $mnt -Save | Out-Null
