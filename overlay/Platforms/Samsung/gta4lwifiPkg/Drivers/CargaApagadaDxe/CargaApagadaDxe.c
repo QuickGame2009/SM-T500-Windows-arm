@@ -376,7 +376,7 @@ Pantalla (BOOLEAN Visible)
 STATIC
 VOID
 EFIAPI
-AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
+AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 {
   (VOID)Context;
   if (mHecho) {
@@ -443,6 +443,58 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
       }
     }
   }
+}
+
+/*
+  Velocidad de los nucleos al arrancar Windows (19-dic).  El cargador de arranque deja los Silver a 1305 MHz
+  y los Gold a 300 MHz, y Windows no la cambia hasta que carga T500Plataforma (en una instalacion nueva, hasta
+  el primer inicio de sesion: la fase specialize tarda ~15 min a esa velocidad).  Aqui se sube con el mismo
+  registro que usa el gobernador (qcom,cpufreq-hw, PERF_STATE 0x920 = indice de la tabla de 0x110 + 32*i):
+  Silver al maximo y Gold al escalon mas alto que no pase de CPU_GOLD_MHZ (sin limite termico hasta que
+  arranca el gobernador, por eso no al maximo).
+*/
+#define CPUF_SILVER   0x0F521000UL
+#define CPUF_GOLD     0x0F523000UL
+#define CPU_GOLD_MHZ  1500
+
+STATIC
+UINT32
+CpuEscalon (UINTN Base, UINT32 MaxMhz)
+{
+  UINT32 Mejor = 0, Ultimo = 0xFFFFFFFF;
+  for (UINT32 i = 0; i < 16; i++) {
+    UINT32 F = MmioRead32 (Base + 0x110 + 32 * i);
+    if (F == Ultimo) {
+      break;
+    }
+    Ultimo = F;
+    UINT32 Mhz = (F >> 30) ? (F & 0xFF) * 192 / 10 : 300;
+    if (Mhz <= MaxMhz) {
+      Mejor = i;
+    }
+  }
+  return Mejor;
+}
+
+STATIC
+VOID
+SubirCpu (VOID)
+{
+  UINT32 S = CpuEscalon (CPUF_SILVER, 0xFFFFFFFF);
+  UINT32 G = CpuEscalon (CPUF_GOLD, CPU_GOLD_MHZ);
+  DEBUG ((DEBUG_WARN, "CargaApagada: CPU Silver %u -> %u, Gold %u -> %u\n",
+          MmioRead32 (CPUF_SILVER + 0x920), S, MmioRead32 (CPUF_GOLD + 0x920), G));
+  MmioWrite32 (CPUF_SILVER + 0x920, S);
+  MmioWrite32 (CPUF_GOLD + 0x920, G);
+}
+
+STATIC
+VOID
+EFIAPI
+AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
+{
+  AlArrancarCarga (Event, Context);   /* pantalla de carga si toca; si vuelve, se arranca Windows */
+  SubirCpu ();
 }
 
 EFI_STATUS
