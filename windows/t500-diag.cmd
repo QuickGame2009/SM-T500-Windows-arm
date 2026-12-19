@@ -5,7 +5,7 @@ rem    WinRE lo deja "pendiente de configuracion" (0xC0000494); drvload lo insta
 rem 2) Espera y copia los logs y la lista de dispositivos a <Windows>\T500\winre-diag.
 set L=X:\Windows\t500-inicio.log
 echo %date% %time% > %L%
-drvload X:\Windows\INF\hidvhf.inf >> %L% 2>&1
+for /d %%d in (X:\Windows\System32\DriverStore\FileRepository\hidvhf.inf_*) do drvload "%%d\hidvhf.inf" >> %L% 2>&1
 pnputil /scan-devices >> %L% 2>&1
 rem Deteccion en caliente del USB: sin suspension selectiva (como en primer-inicio.cmd)
 powercfg /setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 >> %L% 2>&1
