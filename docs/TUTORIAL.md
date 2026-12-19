@@ -87,7 +87,7 @@ windows\preparar-imagen.cmd C:\ruta\de\la\ISO.iso Himax_firmware_lide_hsd.bin
 Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le añade:
 
 - `partmgr.sys` y `volmgr.sys` parcheados (sin esto Windows no encuentra su propio disco: error 0x7B o rueda infinita);
-- el arreglo de la instalación (quita las tareas `Sysprep_Online_Specialize_Bcd`);
+- el arreglo de la instalación (quita las tareas `Sysprep_Online_Specialize_Bcd`) y la indicación de cuál es la partición de sistema (`Control\Syspart`), sin la que Windows no puede abrir su configuración de arranque;
 - el driver del táctil y su firmware, el PEP (`T500Pep`), y en `C:\T500` el resto de drivers, que se instalan solos al iniciar sesión por primera vez;
 - `unattend.xml`: salta el asistente y crea el usuario **tablet** con contraseña **Cambiar123** e inicio de sesión automático. Cámbiala después (o edita `windows\unattend.xml` antes de este paso).
 

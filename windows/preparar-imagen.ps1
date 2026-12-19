@@ -8,7 +8,9 @@
 #   4. Anade el driver del tactil (HimaxSpiTouch) y, si se lo das, su firmware.
 #   5. Instala el PEP (T500Pep, Modo 11) y deja en C:\T500 el resto de drivers con primer-inicio.cmd,
 #      que los instala solo al iniciar sesion por primera vez.
-#   6. Copia unattend.xml (usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500) y el arreglo del USB.
+#   6. Control\Syspart\SystemPartition = \Device\HarddiskVolume76 (si no, Windows no encuentra la ESP y el BCD
+#      no se abre: bcdedit, specialize y WinRE fallan con 0xC0000452).
+#   7. Copia unattend.xml (usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500) y el arreglo del USB.
 #
 # Uso (PowerShell como administrador, o con preparar-imagen.cmd):
 #   .\preparar-imagen.ps1 -Origen D:\Descargas\22631.7714...ARM64...ISO -Firmware C:\sm-t500\Himax_firmware_lide_hsd.bin
@@ -140,6 +142,8 @@ try {
             Write-Host 'T500Pep instalado (Modo 11)'
         }
         & reg.exe add "$S\Services\T500Plataforma\Parameters" /v CpuPerfil /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add "$S\Control\Syspart" /v SystemPartition /t REG_SZ /d '\Device\HarddiskVolume76' /f | Out-Null
+        Write-Host 'BCD: Control\Syspart\SystemPartition = \Device\HarddiskVolume76'
     } finally {
         [gc]::Collect(); Start-Sleep 1
         & reg.exe unload HKLM\T500IMG | Out-Null

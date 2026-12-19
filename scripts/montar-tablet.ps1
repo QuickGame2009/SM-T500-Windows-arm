@@ -120,6 +120,23 @@ foreach ($p in $pe, $pw) {
 }
 $le = (Get-Partition -DiskNumber $d -PartitionNumber $Esp).DriveLetter
 $lw = (Get-Partition -DiskNumber $d -PartitionNumber $Win).DriveLetter
+# Particion de sistema para el BCD (19-dic): sin HKLM\SYSTEM\...\Control\Syspart\SystemPartition el nucleo no
+# encuentra la ESP (particion 76) y bcdedit, specialize y WinRE fallan con 0xC0000452.  Se pone si falta.
+$hive = "${lw}:\Windows\System32\config\SYSTEM"
+if ($lw -and (Test-Path $hive)) {
+    & reg.exe load HKLM\T500M $hive | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $k = 'HKLM\T500M\ControlSet001\Control\Syspart'
+        $v = (& reg.exe query $k /v SystemPartition 2>$null) -join ' '
+        if ($v -notmatch 'HarddiskVolume76') {
+            & reg.exe add $k /v SystemPartition /t REG_SZ /d '\Device\HarddiskVolume76' /f | Out-Null
+            Write-Host 'BCD: puesto Control\Syspart\SystemPartition = \Device\HarddiskVolume76'
+        } else { Write-Host 'BCD: Control\Syspart ya estaba puesto' }
+        [gc]::Collect(); Start-Sleep 1
+        & reg.exe unload HKLM\T500M | Out-Null
+    } else { Write-Host 'No se pudo abrir el registro de Windows (comprueba Control\Syspart a mano)' -ForegroundColor Yellow }
+}
+
 Write-Host ''
 Write-Host "ESP = ${le}:    Windows = ${lw}:" -ForegroundColor Green
 Write-Host "Para instalar:  windows\apply-windows.cmd imagen\install.wim $lw $le"

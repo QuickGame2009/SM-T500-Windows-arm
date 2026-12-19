@@ -251,16 +251,16 @@ PENDIENTE (orden propuesto)
 [X]  Giro AUTOMATICO: el BMI26x lo lleva el ADSP (bus SE5 protegido).  El giro manual funciona.
 [X]  Sin el ADSP / modem de Qualcomm no son viables: audio, WiFi, GPU acelerada, camaras, sensores.
 [--] Bluetooth: chip por UART (SE3); haria falta driver y firmware de Qualcomm.  Dificil.
-[..] BCD en Windows (19-dic, EN PRUEBA): bcdedit da "No se puede encontrar el dispositivo de sistema solicitado"
+[OK] BCD en Windows (19-dic, RESUELTO con Control\Syspart: bcdedit /enum ya funciona): bcdedit da "No se puede encontrar el dispositivo de sistema solicitado"
      (0xC0000452) y HKLM\BCD00000000 no se carga al arrancar, aunque SystemPartition = \Device\HarddiskVolume76,
      FirmwareBootDevice = multi(0)disk(0)rdisk(0)partition(76) y Get-Partition marca la 76 IsSystem.  Ingenieria
      inversa de ntoskrnl (22621, funcion en +0x751750, llamada desde +0x751670): la biblioteca BCD del nucleo
      busca primero HKLM\SYSTEM\CurrentControlSet\Control\Syspart, valor SystemPartition (ruta de dispositivo,
      se valida con IOCTL_STORAGE_GET_DEVICE_NUMBER); si no existe, recorre \Device\HarddiskVolume* y no da con la
-     nuestra.  Cambiar el tipo GPT de la 76 a ESP con diskpart NO sirvio.  Prueba pendiente:
+     nuestra.  Cambiar el tipo GPT de la 76 a ESP con diskpart NO sirvio.  Solucion (probada):
        reg add HKLM\SYSTEM\CurrentControlSet\Control\Syspart /v SystemPartition /t REG_SZ /d \Device\HarddiskVolume76 /f
-     Si funciona: anadirlo a preparar-imagen (specialize terminaria sin quitar Sysprep_Online_Specialize_Bcd ni
-     arreglar-setup) y despues activar WinRE.
+     Lo ponen 5-montar.cmd (si falta) y preparar-imagen.  Falta comprobar en una instalacion limpia si con esto
+     specialize termina sin quitar Sysprep_Online_Specialize_Bcd ni arreglar-setup.  Siguiente: WinRE.
 [--] WinRE (para mas adelante, 19-dic): ahora desactivado (recoveryenabled no).  Hace falta:
      1) arreglar el BCD/ESP para que Windows reconozca la ESP (particion 76) como particion de sistema
         (es lo que hace fallar Sysprep_Online_Specialize_Bcd y ModifyBootEntries);
