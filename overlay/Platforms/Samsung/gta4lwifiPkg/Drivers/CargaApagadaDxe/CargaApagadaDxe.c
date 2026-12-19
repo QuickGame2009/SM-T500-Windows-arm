@@ -477,8 +477,19 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   if ((Razon & 0xC0) != 0x40) {
     return;   /* botón, reinicio u otra cosa: arranque normal */
   }
-  if ((Razon & 0x01) && (Leer1 (P_USBIN, 0x08, 0) & 0x01)) {
-    return;   /* reinicio con el cable de un PC (APSD = SDP), p. ej. adb reboot desde TWRP: arranque normal */
+  if (Razon & 0x01) {
+    /* Reinicio con cable.  Si es el de un PC (APSD = SDP), p. ej. al salir de TWRP: arranque normal.  La deteccion
+       del tipo de cable puede no haber terminado aun, asi que se espera hasta 1,5 s (19-dic: al salir del recovery
+       a veces entraba en la pantalla de carga y, al quitar el cable, la tablet se apagaba). */
+    for (UINTN i = 0; i < 15; i++) {
+      if (Leer1 (P_USBIN, 0x08, 0) & 0x01) {
+        return;
+      }
+      if ((Leer1 (P_USBIN, 0x10, 0x10) & 0x10) == 0) {
+        return;   /* ya no hay cable: arranque normal */
+      }
+      gBS->Stall (100 * 1000);
+    }
   }
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
@@ -513,8 +524,14 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
 
     SinCable = Cable ? 0 : SinCable + 1;
-    if (SinCable >= 20) {         /* 2 s sin cable: apagar */
-      gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+    if (SinCable >= 20) {         /* 2 s sin cable */
+      if (Razon & 0x01) {         /* venia de un reinicio (se queria arrancar): seguir con Windows en vez de apagar */
+        PanelEncendido (TRUE);
+        gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
+        gST->ConOut->ClearScreen (gST->ConOut);
+        return;
+      }
+      gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);   /* encendida solo por el cargador: apagar */
     }
 
     if ((Tick % 50) == 0) {
