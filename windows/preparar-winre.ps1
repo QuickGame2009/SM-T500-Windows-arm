@@ -73,7 +73,7 @@ try {
     }
     & reg.exe load HKLM\T500RE (Join-Path $mnt 'Windows\System32\config\SYSTEM') | Out-Null
     try {
-        foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'), @('hidclass', 'hidclass.sys'))) {
+        foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'))) {
             $k = "HKLM\T500RE\ControlSet001\Services\$($sv[0])"
             if (-not (Get-ItemProperty "Registry::$($k -replace '^HKLM','HKEY_LOCAL_MACHINE')" -Name ImagePath -ErrorAction SilentlyContinue)) {
                 & reg.exe add $k /v Type /t REG_DWORD /d 1 /f | Out-Null
@@ -83,7 +83,24 @@ try {
                 Write-Host "  Servicio $($sv[0]) creado en WinRE" -ForegroundColor Yellow
             } else { Write-Host "  Servicio $($sv[0]) ya estaba" }
         }
+        # Como en Windows: USB en modo host (Synopsys URS) y log del tactil para diagnosticar
+        & reg.exe add 'HKLM\T500RE\ControlSet001\Control\USB' /v OsDefaultRoleSwitchMode /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add 'HKLM\T500RE\ControlSet001\Services\HimaxSpiTouch\Parameters' /v Log /t REG_DWORD /d 1 /f | Out-Null
+        Write-Host '  USB en modo host (OsDefaultRoleSwitchMode=1) y log del tactil activado'
     } finally { [gc]::Collect(); & reg.exe unload HKLM\T500RE | Out-Null }
+
+    Paso 'Diagnostico (copia logs de WinRE a C:\T500\winre-diag)'
+    $ini = Join-Path $mnt 'Windows\System32\winpeshl.ini'
+    Copy-Item (Join-Path $PSScriptRoot 't500-diag.cmd') (Join-Path $mnt 'Windows\System32\t500-diag.cmd') -Force
+    if (Test-Path $ini) {
+        $t = Get-Content $ini -Raw
+        Write-Host "winpeshl.ini original:`n$t"
+        if ($t -notmatch 't500-diag') {
+            $t = $t -replace '(?i)\[LaunchApps\]\s*', "[LaunchApps]`r`n%SYSTEMROOT%\System32\cmd.exe, /c start `"`" /b %SYSTEMROOT%\System32\t500-diag.cmd`r`n"
+            Set-Content $ini $t -Encoding Ascii
+        }
+        Write-Host 'Diagnostico anadido a winpeshl.ini'
+    } else { Write-Host 'AVISO: WinRE no tiene winpeshl.ini; sin diagnostico automatico' -ForegroundColor Yellow }
 
     Paso 'Guardando'
     Dismount-WindowsImage -Path $mnt -Save | Out-Null
