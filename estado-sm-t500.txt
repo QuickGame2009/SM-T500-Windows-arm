@@ -190,6 +190,19 @@ RESUELTO
 =========================================================================
 PENDIENTE (orden propuesto)
 =========================================================================
+[--] Instalacion desde cero probada de principio a fin (19-dic, acordado): revisar cada paso, reinstalar
+     siguiendo solo la guia y, si algo falla, corregir los scripts y empezar otra vez hasta que salga entera.
+     preparar-imagen: por defecto asistente (OOBE) normal SIN unattend.xml, con BypassNRO ("No tengo
+     Internet"; quitarlo cuando haya WiFi) y SetupComplete.cmd; opcion -Automatica con el unattend de ahora.
+[--] Drivers nativos sin primer-inicio/T500Instalar (19-dic, acordado): la UEFI (proxima compilacion)
+     declara en el ACPI los dispositivos de T500Pmic, T500Plataforma y T500UsbC; sus INF pasan de ROOT\
+     a ACPI\ y preparar-imagen los mete en la imagen (Windows los instala solo).  Energia y
+     actualizaciones en el registro de la imagen.  Certificado instalado por preparar-imagen.
+     testsigning sigue haciendo falta (Windows solo carga drivers de nucleo con firma de Microsoft, y
+     partmgr/volmgr parcheados ya no la tienen).
+[--] WinRE con tactil (19-dic): USB y teclado OK (tambien en caliente).  Tactil: HimaxSpiTouch arranca
+     bien, pero el HID virtual no se instala (hidvhf.inf incluye MsHidKmdf.inf, que WinRE no trae).
+     Probando windows\winre\T500VhfRE.inf.  Diagnostico automatico en C:\T500\winre-diag.
 [OK] Carga con la tablet apagada (18-dic, rama feat/carga-apagada, UEFI CargaApagadaDxe): PON_REASON1
      (PM6125 0x08C0) 0x80 boton, 0x40 cable, 0x01 reinicio; pantalla de carga si (razon & 0xC0) == 0x40
      (tambien reinicio con cargador).  % del CW2017.  Boton 1 s = Windows; sin cable 2 s = apagar.
