@@ -71,15 +71,22 @@ try {
         elseif (Test-Path "$W\Windows\System32\drivers\$f") { Copy-Item "$W\Windows\System32\drivers\$f" $drvRE -Force; Write-Host "  $f copiado de la tablet" -ForegroundColor Yellow }
         else { Write-Host "  AVISO: falta $f" -ForegroundColor Yellow }
     }
-    # El dispositivo HID que crea VHF (HID_DEVICE_SYSTEM_VHF) lo instala hidvhf.inf, que WinRE ya trae, pero ese INF
-    # incluye MsHidKmdf.inf, que WinRE NO trae: la instalacion falla (e0000219, sin servicio) y el tactil no aparece.
-    # Se copia MsHidKmdf.inf de la tablet a Windows\INF de WinRE.
-    foreach ($f in 'mshidkmdf.inf', 'mshidkmdf.PNF') {
-        $o = "$W\Windows\INF\$f"; $d = Join-Path $mnt "Windows\INF\$f"
-        if (Test-Path $d) { Write-Host "  $f ya estaba en WinRE" }
-        elseif (Test-Path $o) { Copy-Item $o $d -Force; Write-Host "  $f copiado de la tablet" -ForegroundColor Yellow }
-        elseif ($f -like '*.inf') { Write-Host "  AVISO: no encuentro $o" -ForegroundColor Yellow }
-    }
+    # El dispositivo HID que crea VHF (HID_DEVICE_SYSTEM_VHF) lo instala hidvhf.inf, pero ese INF incluye
+    # MsHidKmdf.inf, que WinRE no trae (y una copia a mano no vale: solo admite INF del sistema), asi que falla
+    # (e0000219) y el tactil no aparece.  Se anade T500VhfRE.inf (lo mismo sin Include) y se quita hidvhf.inf
+    # de DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF para que Windows elija el nuestro.
+    Add-WindowsDriver -Path $mnt -Driver (Join-Path $PSScriptRoot 'winre\T500VhfRE.inf') -ForceUnsigned | ForEach-Object { Write-Host "  T500VhfRE.inf anadido como $($_.Driver)" }
+    & reg.exe load HKLM\T500RED (Join-Path $mnt 'Windows\System32\config\DRIVERS') | Out-Null
+    try {
+        $k = 'Registry::HKEY_LOCAL_MACHINE\T500RED\DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF'
+        if (Test-Path $k) {
+            $p = Get-ItemProperty $k
+            foreach ($n in $p.PSObject.Properties.Name | Where-Object { $_ -notlike 'PS*' }) {
+                if ($n -like 'hidvhf.inf') { Remove-ItemProperty $k -Name $n; Write-Host "  quitado $n de DeviceIds" -ForegroundColor Yellow }
+                else { Write-Host "  DeviceIds: $n" }
+            }
+        } else { Write-Host '  AVISO: no esta DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF' -ForegroundColor Yellow }
+    } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500RED | Out-Null }
     & reg.exe load HKLM\T500RE (Join-Path $mnt 'Windows\System32\config\SYSTEM') | Out-Null
     try {
         foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'))) {

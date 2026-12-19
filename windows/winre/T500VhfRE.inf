@@ -1,0 +1,43 @@
+; T500VhfRE.inf - SOLO para WinRE.  Instala el dispositivo HID que crea VHF (HID_DEVICE_SYSTEM_VHF) con
+; mshidkmdf, como hace hidvhf.inf de Windows.  El de Windows incluye MsHidKmdf.inf y WinRE no lo trae, asi
+; que la instalacion falla y el tactil no aparece.  Este hace lo mismo sin Include/Needs.
+; preparar-winre lo anade a Winre.wim y quita hidvhf.inf de la lista de DriverDatabase\DeviceIds.
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %Prov%
+PnpLockdown = 1
+DriverVer   = 12/19/2026,1.0.0.0
+
+[ControlFlags]
+PreConfigureDriver = *
+
+[Manufacturer]
+%Prov% = Std,NTarm64
+
+[Std.NTarm64]
+%Dev% = VhfDev,HID_DEVICE_SYSTEM_VHF
+
+[VhfDev.NT]
+
+[VhfDev.NT.HW]
+AddReg = VhfDev.HW.AddReg
+
+[VhfDev.HW.AddReg]
+HKR,,DeviceResetNotificationEnabled,0x10001,0x1
+
+[VhfDev.NT.Services]
+AddService = mshidkmdf,0x00000002,MsHidKmdf_Svc
+
+[MsHidKmdf_Svc]
+DisplayName   = %Svc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\mshidkmdf.sys
+
+[Strings]
+Prov = "SM-T500 WoA"
+Dev  = "Dispositivo HID virtual (VHF) para WinRE"
+Svc  = "Pass-through HID to KMDF Filter Driver"
