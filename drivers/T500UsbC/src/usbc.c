@@ -19,7 +19,7 @@
  *                 14-dic: con la batería dentro de HimaxSpiTouch, el estado de carga colgaba Windows
  *                 (UcmConnectorTypeCAttach no volvía).  17-dic: con la batería en su propio dispositivo
  *                 (T500Pmic) funciona, así que vuelve a ser 2.
- * Log: C:\Windows\T500UsbC.log
+ *   Log    (0)   1 = escribir C:\Windows\T500UsbC.log (apagado por defecto, como los demas drivers)
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -59,10 +59,11 @@ EVT_UCM_CONNECTOR_SET_DATA_ROLE EvtSetDataRole;
 
 /* ---------------- log ---------------- */
 static ULONG g_Lineas;
+static BOOLEAN g_LogOn;   /* Parameters\Log != 0 */
 
 static VOID Log(PCSTR Fmt, ...)
 {
-    if (KeGetCurrentIrql() != PASSIVE_LEVEL || g_Lineas > 3000) return;
+    if (!g_LogOn || KeGetCurrentIrql() != PASSIVE_LEVEL || g_Lineas > 3000) return;
     CHAR buf[320];
     LARGE_INTEGER st, lt; TIME_FIELDS tf;
     KeQuerySystemTime(&st); ExSystemTimeToLocalTime(&st, &lt); RtlTimeToTimeFields(&lt, &tf);
@@ -317,6 +318,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
     WDF_DRIVER_CONFIG c;
     WDF_DRIVER_CONFIG_INIT(&c, EvtDeviceAdd);
     NTSTATUS s = WdfDriverCreate(Drv, Reg, WDF_NO_OBJECT_ATTRIBUTES, &c, WDF_NO_HANDLE);
+    if (NT_SUCCESS(s)) g_LogOn = ParamGet(WdfGetDriver(), L"Log", 0) != 0;
     Log("T500UsbC cargado (%08X)", s);
     return s;
 }
