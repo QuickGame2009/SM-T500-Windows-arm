@@ -88,6 +88,14 @@ try {
             & reg.exe delete $c /v hidvhf.inf /f 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) { Write-Host '     quitado hidvhf.inf' -ForegroundColor Yellow }
         }
+        # El paquete de hidvhf tambien figura en DriverPackages y DriverInfFiles: se quita para que Windows ni lo
+        # considere (si no, lo elige, falla porque ya no esta y solo despues pasa al nuestro).
+        $pk = & reg.exe query 'HKLM\T500RED\DriverDatabase\DriverPackages' /f 'hidvhf.inf_' /k 2>$null | Where-Object { $_ -like 'HKEY*' }
+        foreach ($c in @($pk) + @('HKLM\T500RED\DriverDatabase\DriverInfFiles\hidvhf.inf')) {
+            if (-not $c) { continue }
+            & reg.exe delete $c /f 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { Write-Host "  quitado del registro de drivers: $($c -replace '^.*DriverDatabase\\','')" -ForegroundColor Yellow }
+        }
     } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500RED | Out-Null }
     # Y el paquete de hidvhf de WinRE, para que no se pueda elegir aunque siga en alguna lista
     foreach ($x in @(Get-ChildItem (Join-Path $mnt 'Windows\System32\DriverStore\FileRepository') -Directory -Filter 'hidvhf.inf_*') + @(Get-ChildItem (Join-Path $mnt 'Windows\INF') -File -Filter 'hidvhf.*')) {
@@ -128,27 +136,24 @@ try {
         } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500W | Out-Null; $ErrorActionPreference = $eap2 }
         # Como en Windows: USB en modo host (Synopsys URS) y log del tactil para diagnosticar
         & reg.exe add 'HKLM\T500RE\ControlSet001\Control\USB' /v OsDefaultRoleSwitchMode /t REG_DWORD /d 1 /f | Out-Null
-        & reg.exe add 'HKLM\T500RE\ControlSet001\Services\HimaxSpiTouch\Parameters' /v Log /t REG_DWORD /d 1 /f | Out-Null
-        Write-Host '  USB en modo host (OsDefaultRoleSwitchMode=1) y log del tactil activado'
+        & reg.exe add 'HKLM\T500RE\ControlSet001\Services\HimaxSpiTouch\Parameters' /v Log /t REG_DWORD /d 0 /f | Out-Null
+        Write-Host '  USB en modo host (OsDefaultRoleSwitchMode=1)'
     } finally { [gc]::Collect(); & reg.exe unload HKLM\T500RE | Out-Null }
 
-    Paso 'Diagnostico (copia logs de WinRE a C:\T500\winre-diag)'
+    Paso 'Inicio de WinRE (tactil y USB en caliente)'
+    # t500-inicio.cmd se ejecuta al arrancar WinRE: instala el HID virtual del tactil y quita la suspension
+    # selectiva del USB.  Si existe C:\T500\winre-diag, copia ahi los logs (para diagnosticar).
     $ini = Join-Path $mnt 'Windows\System32\winpeshl.ini'
-    Copy-Item (Join-Path $PSScriptRoot 't500-diag.cmd') (Join-Path $mnt 'Windows\System32\t500-diag.cmd') -Force
-    if (Test-Path $ini) {
-        $t = Get-Content $ini -Raw
-        Write-Host "winpeshl.ini original:`n$t"
-        # WinRE trae [LaunchApp] AppPath=...recenv.exe (una sola aplicacion).  Se cambia por [LaunchApps]:
-        # primero el diagnostico en segundo plano y despues recenv.exe, como siempre.
-        $m = [regex]::Match($t, '(?im)^\s*AppPath\s*=\s*(.+?)\s*$')
-        $re = if ($m.Success) { $m.Groups[1].Value } else { 'X:\sources\recovery\recenv.exe' }
-        if ($re -match 't500') { $re = 'X:\sources\recovery\recenv.exe' }
-        $t = "[LaunchApps]`r`nX:\Windows\System32\cmd.exe, /c start `"`" /b X:\Windows\System32\t500-diag.cmd`r`n$re`r`n"
-        Set-Content $ini $t -Encoding Ascii
-        Write-Host "winpeshl.ini nuevo:`n$(Get-Content $ini -Raw)"
-        if ((Get-Content $ini -Raw) -notmatch 't500-diag') { throw 'No se pudo modificar winpeshl.ini' }
-        Write-Host 'Diagnostico anadido a winpeshl.ini'
-    } else { Write-Host 'AVISO: WinRE no tiene winpeshl.ini; sin diagnostico automatico' -ForegroundColor Yellow }
+    Copy-Item (Join-Path $PSScriptRoot 'winre\t500-inicio.cmd') (Join-Path $mnt 'Windows\System32\t500-inicio.cmd') -Force
+    if (-not (Test-Path $ini)) { throw 'WinRE no tiene winpeshl.ini' }
+    $t = Get-Content $ini -Raw
+    $m = [regex]::Match($t, '(?im)^\s*AppPath\s*=\s*(.+?)\s*$')
+    $re = if ($m.Success) { $m.Groups[1].Value } else { 'X:\sources\recovery\recenv.exe' }
+    if ($re -match 't500') { $re = 'X:\sources\recovery\recenv.exe' }
+    $t = "[LaunchApps]`r`nX:\Windows\System32\cmd.exe, /c start `"`" /b X:\Windows\System32\t500-inicio.cmd`r`n$re`r`n"
+    Set-Content $ini $t -Encoding Ascii
+    if ((Get-Content $ini -Raw) -notmatch 't500-inicio') { throw 'No se pudo modificar winpeshl.ini' }
+    Write-Host 'winpeshl.ini: t500-inicio.cmd y despues recenv.exe'
 
     Paso 'Guardando'
     Dismount-WindowsImage -Path $mnt -Save | Out-Null
