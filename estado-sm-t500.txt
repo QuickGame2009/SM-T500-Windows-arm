@@ -167,13 +167,17 @@ RESUELTO
      (qcom,use-broadcast-timer) y quitamos ALWAYS_ON del GTDT; Windows no usa el QTimer del GT block
      para despertar.  Con ALWAYS_ON (variante pcao) usa CorePC y se cuelga en la rueda.  Haria falta un
      temporizador de despertar (extension del HAL tipo Qualcomm).  Aparcado.  PEP Modo 43/59/1 probados.
-[X]  Velocidad decidida por Windows, 18-dic: (a) ACPI _CPC/_PSD (tabla CPC, rama feat/cpc): evento 55
+[--] Velocidad decidida por Windows (19-dic: vuelve a PENDIENTE, a peticion del usuario), 18-dic: (a) ACPI _CPC/_PSD (tabla CPC, rama feat/cpc): evento 55
      "rendimiento: Ninguno", Windows ARM no lo usa.  (b) PEP Modo=139: evento 55 = "Complemento de motor
      de energia" (acepta las velocidades) pero tras la configuracion nunca envia FEEDBACK_READ, PERF_SET,
      PERF_SET_STATE ni PERF_CHECK_COMPLETE.  Sin contador (PerfFbk=0) ni siquiera pregunta las velocidades.
      Probado PerfFbk 1/2 y PerfDisc 0/1.  Sin documentacion ni nadie que lo haya resuelto (otros ports usan
      gobernador propio).  ParkingSupported=TRUE (PerfPark=1) probado: Windows tampoco envia PARK_*.
-     DESCARTADO del todo: el motor de rendimiento de Windows no arranca con un PEP propio.
+     Aparcado: el motor de rendimiento de Windows no arranco con el PEP propio.
+     Pista nueva (19-dic): con la tabla _CPC, Kernel-Processor-Power 54 dice "los controles de energia del
+     procesador de colaboracion se deshabilitaron debido a un problema de firmware": Windows SI lee el _CPC
+     pero lo rechaza al validarlo.  Revisar que exige Windows ARM64 (revision del paquete _CPC, tipo de
+     registros: FFixedHW / memoria / PCC, _PSD, rangos de rendimiento) y corregir la tabla.
      Se mejora el gobernador propio: CpuPerfil=1 (rapido) y ajustes en vivo.
 
 =========================================================================
