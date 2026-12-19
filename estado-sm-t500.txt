@@ -214,6 +214,7 @@ PENDIENTE (orden propuesto)
      y FCC 2500 mA; se restaura al desconectar.  JEITA activo.  Parametros de T500Pmic: CargaRapida,
      FccMa, IclMaxMa, QuickCharge, IclQcMa.  Quick Charge a 9 V preparado pero SIN PROBAR (falta un
      cargador QC).  USB-PD: imposible, el PMI632 no tiene PD (comentario en qpnp-smb5.c de Qualcomm).
+[--] T500UsbC: log apagado por defecto (rama feat/usbc-log-apagado, run 50495565208), probando.
 [--] USB-C, lo que falta (15-dic):
         - Carga rapida USB-PD: el PMI632 no soporta PD; con el EP-T2510 el maximo es 5 V / 3 A (15 W).
         - Modo dispositivo ante otro PC: el controlador solo es host con esta UEFI.
@@ -222,7 +223,12 @@ PENDIENTE (orden propuesto)
 [X]  Giro AUTOMATICO: el BMI26x lo lleva el ADSP (bus SE5 protegido).  El giro manual funciona.
 [X]  Sin el ADSP / modem de Qualcomm no son viables: audio, WiFi, GPU acelerada, camaras, sensores.
 [--] Bluetooth: chip por UART (SE3); haria falta driver y firmware de Qualcomm.  Dificil.
-[??] WinRE no configurado (recoveryenabled no).  No critico.
+[--] WinRE (para mas adelante, 19-dic): ahora desactivado (recoveryenabled no).  Hace falta:
+     1) arreglar el BCD/ESP para que Windows reconozca la ESP (particion 76) como particion de sistema
+        (es lo que hace fallar Sysprep_Online_Specialize_Bcd y ModifyBootEntries);
+     2) un sitio para winre.wim: no se pueden crear particiones (la GPT principal del eMMC no se puede
+        cambiar), asi que lo mas viable es dejarlo en la propia particion de Windows
+        (reagentc /setreimage /path C:\Recovery\WindowsRE) o probar otra particion de Samsung que sobre.
 [--] Hibernacion e inicio rapido: quitados (powercfg /h off, 17-dic).  OJO si se reactivan: tras un
      apagado con inicio rapido, borrar K:\hiberfil.sys antes de tocar nada en modo disco.
 
