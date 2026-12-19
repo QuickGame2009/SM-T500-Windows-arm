@@ -114,6 +114,7 @@ Para deshacerlo: lo mismo con `backup\boot.img`.
    ```
    5-montar.cmd -Formatear
    ```
+   (Si ejecutas `3-massstorage.cmd` como administrador, espera al disco y hace esto solo: `3-massstorage.cmd -Formatear` la primera vez, `3-massstorage.cmd` las demás.)
    Escribe `BORRAR`. Formatea la partición 76 (`cache`, 200 MB) como ESP en FAT32 y la 80 (`userdata`, unos 52 GB) como Windows en NTFS. Al final muestra las letras, por ejemplo `ESP = J:  Windows = K:`.
 
    Las siguientes veces que entres en modo disco basta con `5-montar.cmd` (sin `-Formatear`).

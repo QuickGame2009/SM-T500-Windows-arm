@@ -1,6 +1,9 @@
 ﻿# Expone la memoria interna de la tablet al PC como un disco USB (desde TWRP).
 # Úsalo solo en la fase de instalación, después de particionar y formatear.
-# Uso:  .\3-massstorage.cmd
+# Uso:  .\3-massstorage.cmd             (como administrador: espera al disco y pone las letras, como 5-montar.cmd)
+#       .\3-massstorage.cmd -Formatear  (la primera vez: ademas formatea ESP y Windows)
+#       .\3-massstorage.cmd -SoloDisco  (solo expone el disco, sin poner letras)
+param([switch]$Formatear, [switch]$SoloDisco)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Assert-Device
@@ -30,18 +33,25 @@ if ($run.Out.Trim() -ne '') { Write-Host $run.Out.Trim() }
 if ($run.Err.Trim() -ne '') { Write-Host $run.Err.Trim() }
 
 Write-Host ''
-Write-Host 'Espera unos segundos y abre "Administración de discos" (diskmgmt.msc).'
-Write-Host 'Debe aparecer un disco nuevo de unos 60 GB con muchas particiones.'
+$admin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $SoloDisco -and $admin) {
+    Write-Host 'Esperando a que el PC vea el disco de la tablet (hasta 60 s)...'
+    $disk = $null
+    for ($i = 0; $i -lt 30 -and -not $disk; $i++) {
+        Start-Sleep 2
+        $disk = Get-Disk -ErrorAction SilentlyContinue | Where-Object FriendlyName -like '*Linux File-Stor*' | Select-Object -First 1
+    }
+    if ($disk) {
+        Start-Sleep 3
+        $m = @{}; if ($Formatear) { $m.Formatear = $true }
+        & (Join-Path $PSScriptRoot 'montar-tablet.ps1') @m
+        return
+    }
+    Write-Host 'No aparece el disco.  Si Windows muestra "Android ADB Interface": Administrador de dispositivos >'
+    Write-Host 'desinstalarlo, desconectar y conectar el cable, y luego 5-montar.cmd.'
+    Write-Host 'Si sigue sin verse: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log'
+    return
+}
+if (-not $admin) { Write-Host 'Para que ponga las letras solo, ejecuta 3-massstorage.cmd como administrador.' }
+Write-Host 'Cuando aparezca el disco de unos 60 GB, ejecuta 5-montar.cmd como administrador para poner las letras.'
 Write-Host 'Si no aparece: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log  y envíame el resultado.'
-Write-Host ''
-Write-Host 'Siguiente paso, en una consola de administrador:'
-Write-Host '  diskpart'
-Write-Host '  lis dis                  (busca el disco de ~60 GB)'
-Write-Host '  sel dis N'
-Write-Host '  lis par                  (busca "win" (NTFS grande) y "esp" (FAT32 de 512 MB))'
-Write-Host '  sel par X'
-Write-Host '  assign letter=R          (para win)'
-Write-Host '  sel par Y'
-Write-Host '  assign letter=S          (para esp)'
-Write-Host '  exit'
-Write-Host 'Luego:  windows\apply-windows.cmd C:\ruta\install.wim R S 1'
