@@ -203,6 +203,12 @@ PENDIENTE (orden propuesto)
         feat/vigia): cada 10 s carga por nucleo, int/s, % DPC/ISR, MHz y temperatura, y avisa si su
         hilo tarda en despertar.  Prueba: 8 tareas Start-Job { while ($true) {} }.
 [OK] 6. Mapa de memoria, TSC1, IRQ y zona termica en el codigo de la UEFI (18-dic, feat/uefi-fuente).
+[OK] Revision del sistema (19-dic, desde la torre): DISM /ScanHealth offline solo marca partmgr.sys y
+     volmgr.sys (los parches; al ser enlaces duros, tambien cambio la copia de WinSxS).  NO usar
+     dism /RestoreHealth ni sfc /scannow: pondrian los originales -> 0x7B.  Eventos: MapsBroker 7023
+     (92, inofensivo), NlaSvc/netprofm sin red, Kernel-Processor-Power 54 = CPPC deshabilitado (prueba
+     _CPC del 18-dic), utilman.exe (accesibilidad de la pantalla de inicio) falla en Windows.UI.Xaml,
+     cuelgues de explorer/ShellExperienceHost el 18-dic (la lentitud).  Falta en la tablet: Appx y pnputil /problem.
 [--] 7. ACPI\SSDE problema 28 (sin driver).  Sin impacto conocido.
 [OK] Suspension del tactil (17-dic, PROBADO: modos 1 y 2 despiertan bien; por defecto 2): HimaxSpiTouch
      Parameters\Suspension 0 = como antes (doble toque por software), 1 = tactil apagado (sense off) y
