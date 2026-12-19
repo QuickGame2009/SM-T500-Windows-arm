@@ -95,10 +95,15 @@ try {
     if (Test-Path $ini) {
         $t = Get-Content $ini -Raw
         Write-Host "winpeshl.ini original:`n$t"
-        if ($t -notmatch 't500-diag') {
-            $t = $t -replace '(?i)\[LaunchApps\]\s*', "[LaunchApps]`r`n%SYSTEMROOT%\System32\cmd.exe, /c start `"`" /b %SYSTEMROOT%\System32\t500-diag.cmd`r`n"
-            Set-Content $ini $t -Encoding Ascii
-        }
+        # WinRE trae [LaunchApp] AppPath=...recenv.exe (una sola aplicacion).  Se cambia por [LaunchApps]:
+        # primero el diagnostico en segundo plano y despues recenv.exe, como siempre.
+        $m = [regex]::Match($t, '(?im)^\s*AppPath\s*=\s*(.+?)\s*$')
+        $re = if ($m.Success) { $m.Groups[1].Value } else { 'X:\sources\recovery\recenv.exe' }
+        if ($re -match 't500') { $re = 'X:\sources\recovery\recenv.exe' }
+        $t = "[LaunchApps]`r`nX:\Windows\System32\cmd.exe, /c start `"`" /b X:\Windows\System32\t500-diag.cmd`r`n$re`r`n"
+        Set-Content $ini $t -Encoding Ascii
+        Write-Host "winpeshl.ini nuevo:`n$(Get-Content $ini -Raw)"
+        if ((Get-Content $ini -Raw) -notmatch 't500-diag') { throw 'No se pudo modificar winpeshl.ini' }
         Write-Host 'Diagnostico anadido a winpeshl.ini'
     } else { Write-Host 'AVISO: WinRE no tiene winpeshl.ini; sin diagnostico automatico' -ForegroundColor Yellow }
 
