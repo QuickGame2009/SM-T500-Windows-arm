@@ -76,17 +76,27 @@ try {
     # (e0000219) y el tactil no aparece.  Se anade T500VhfRE.inf (lo mismo sin Include) y se quita hidvhf.inf
     # de DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF para que Windows elija el nuestro.
     Add-WindowsDriver -Path $mnt -Driver (Join-Path $PSScriptRoot 'winre\T500VhfRE.inf') -ForceUnsigned | ForEach-Object { Write-Host "  T500VhfRE.inf anadido como $($_.Driver)" }
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'   # reg/takeown escriben en stderr si no hay nada que quitar
     & reg.exe load HKLM\T500RED (Join-Path $mnt 'Windows\System32\config\DRIVERS') | Out-Null
     try {
-        $k = 'Registry::HKEY_LOCAL_MACHINE\T500RED\DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF'
-        if (Test-Path $k) {
-            $p = Get-ItemProperty $k
-            foreach ($n in $p.PSObject.Properties.Name | Where-Object { $_ -notlike 'PS*' }) {
-                if ($n -like 'hidvhf.inf') { Remove-ItemProperty $k -Name $n; Write-Host "  quitado $n de DeviceIds" -ForegroundColor Yellow }
-                else { Write-Host "  DeviceIds: $n" }
-            }
-        } else { Write-Host '  AVISO: no esta DriverDatabase\DeviceIds\HID_DEVICE_SYSTEM_VHF' -ForegroundColor Yellow }
+        # Todas las claves de DeviceIds con el hwid del HID virtual (reg.exe: el proveedor de PowerShell no las veia)
+        $claves = & reg.exe query 'HKLM\T500RED\DriverDatabase\DeviceIds' /f 'HID_DEVICE_SYSTEM_VHF' /k 2>$null | Where-Object { $_ -like 'HKEY*' }
+        if (-not $claves) { Write-Host '  AVISO: no encuentro HID_DEVICE_SYSTEM_VHF en DriverDatabase\DeviceIds' -ForegroundColor Yellow }
+        foreach ($c in $claves) {
+            Write-Host "  $c"
+            & reg.exe query $c | Where-Object { $_ -match 'REG_' } | ForEach-Object { Write-Host "     $_" }
+            & reg.exe delete $c /v hidvhf.inf /f 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { Write-Host '     quitado hidvhf.inf' -ForegroundColor Yellow }
+        }
     } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500RED | Out-Null }
+    # Y el paquete de hidvhf de WinRE, para que no se pueda elegir aunque siga en alguna lista
+    foreach ($x in @(Get-ChildItem (Join-Path $mnt 'Windows\System32\DriverStore\FileRepository') -Directory -Filter 'hidvhf.inf_*') + @(Get-ChildItem (Join-Path $mnt 'Windows\INF') -File -Filter 'hidvhf.*')) {
+        & takeown.exe /f $x.FullName /r /d s 2>$null | Out-Null; & takeown.exe /f $x.FullName /r /d y 2>$null | Out-Null
+        & icacls.exe $x.FullName /grant '*S-1-5-32-544:F' /t /c /q | Out-Null
+        Remove-Item $x.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "  borrado de WinRE: $($x.Name)" -ForegroundColor Yellow
+    }
+    $ErrorActionPreference = $eap
     & reg.exe load HKLM\T500RE (Join-Path $mnt 'Windows\System32\config\SYSTEM') | Out-Null
     try {
         foreach ($sv in @(@('vhf', 'vhf.sys'), @('mshidkmdf', 'mshidkmdf.sys'))) {
