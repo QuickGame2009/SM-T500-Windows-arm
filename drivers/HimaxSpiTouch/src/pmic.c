@@ -948,21 +948,23 @@ static VOID PmicThread(PVOID Context)
                 if (aguaFase == 2) { HxLog("PMIC: desenchufado; se quita el aviso de humedad"); ParamSet(L"HumedadAviso", 0, FALSE); }
                 aguaFase = 0;
             }
-            aguaN = agua ? aguaN + 1 : 0;
-            if (!agua && aguaFase == 1) aguaFase = 0;                        /* el reintento funcionó */
+            /* 20-dic (prueba): el bit de agua puede estar encendido mientras SIGUE cargando a 2 A; el problema es
+             * solo cuando además el PMIC corta la carga.  Se actúa únicamente con agua + entrada + carga parada. */
+            BOOLEAN parada = (cur[W_USBRT] & 0x10) && ((cur[W_CHG1] & 7) == 0 || (cur[W_CHG1] & 7) == 7);
+            aguaN = (agua && parada) ? aguaN + 1 : 0;
             if (aguaN >= 3000 / ms + 1) {
                 aguaN = 0;
                 if (aguaFase == 0) {
                     aguaFase = 1;
                     UCHAR wp = 0, modo = cur[W_MODE];
-                    HxLog("PMIC: aviso de humedad en el USB-C (150B=%02X, carga %u); se reintenta una vez", cur[W_MISC], cur[W_CHG1] & 7);
+                    HxLog("PMIC: aviso de humedad en el USB-C y la carga parada (150B=%02X, carga %u); se reintenta una vez", cur[W_MISC], cur[W_CHG1] & 7);
                     if (SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10)) (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
                     (VOID)SpmiWriteTypecMode(p, 0x01);                             /* TYPEC_DISABLE_CMD */
                     HxSleepMs(500);
                     (VOID)SpmiWriteTypecMode(p, (modo == 0xEE || (modo & 0x01)) ? 0x00 : modo);
                 } else if (aguaFase == 1) {
                     aguaFase = 2;
-                    HxLog("PMIC: sigue el aviso de humedad tras reconectar: NO se fuerza la carga (secar el conector)");
+                    HxLog("PMIC: sigue el aviso de humedad y sin cargar tras reconectar: NO se fuerza la carga (secar el conector)");
                     ParamSet(L"HumedadAviso", 1, FALSE);
                 }
             }
