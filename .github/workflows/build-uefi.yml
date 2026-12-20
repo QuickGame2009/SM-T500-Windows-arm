@@ -173,7 +173,7 @@ jobs:
       - name: Imagen en la rama paquetes-uefi
         if: success()
         run: |
-          rama="paquetes-uefi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}"
+          rama="paquetes-uefi-${GITHUB_REF_NAME//\//-}-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}"
           cd kit
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git checkout -q --orphan "$rama"
