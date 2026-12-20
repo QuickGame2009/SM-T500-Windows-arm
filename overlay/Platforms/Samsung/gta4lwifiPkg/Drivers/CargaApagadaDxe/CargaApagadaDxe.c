@@ -40,14 +40,18 @@
 #define OBS_RDATA0     0x18
 #define OP_EXT_READL   1u
 
-/* Periféricos que se usan: SID 0 PON (0x08), SID 2 CHGR (0x10), USBIN (0x13), QG (0x48). */
+/* Periféricos que se usan: SID 0 PON (0x08), SID 2 CHGR (0x10), USBIN (0x13), QG (0x48), DCDC (0x11) y,
+   opcional, TYPEC (0x15) para la carga rápida. */
 typedef struct { UINT8 Sid; UINT8 Periph; UINT16 Apid; } PERIF;
-STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF }, { 2, 0x11, 0xFFFF } };
+STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF }, { 2, 0x11, 0xFFFF },
+                          { 2, 0x15, 0xFFFF } };
+#define N_OBLIG 5   /* los 5 primeros son imprescindibles */
 #define P_PON   0
 #define P_CHGR  1
 #define P_USBIN 2
 #define P_QG    3
 #define P_DCDC  4
+#define P_TYPEC 5
 
 STATIC BOOLEAN mHecho;
 
@@ -75,7 +79,7 @@ BuscarApids (VOID)
       }
     }
   }
-  for (UINTN i = 0; i < ARRAY_SIZE (mPerif); i++) {
+  for (UINTN i = 0; i < N_OBLIG; i++) {
     if (mPerif[i].Apid == 0xFFFF) {
       return FALSE;
     }
@@ -117,6 +121,84 @@ Leer1 (UINTN P, UINT8 Reg, UINT8 Defecto)
   return SpmiLeer (P, Reg, &v, 1) ? v : Defecto;
 }
 
+
+/* ---------- Escritura en el PMIC y carga rápida (20-dic) ----------
+   Canal de escritura del APID (0x01E00000 + 0x10000 * apid), solo si es del EE 0 (como T500Pmic). */
+#define SPMI_CHNLS  0x01E00000UL
+#define RW_CMD      0x00
+#define RW_STATUS   0x08
+#define RW_WDATA0   0x10
+
+STATIC
+BOOLEAN
+SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val)
+{
+  if (mPerif[P].Apid == 0xFFFF || (MmioRead32 (SPMI_CNFG + ARB_OWNER (mPerif[P].Apid)) & 7) != 0) {
+    return FALSE;
+  }
+  UINTN   Ch = SPMI_CHNLS + 0x10000 * (UINTN)mPerif[P].Apid;
+  UINT32  St = 0;
+  MmioWrite32 (Ch + RW_WDATA0, Val);
+  MmioWrite32 (Ch + RW_CMD, (0u << 27) | ((UINT32)Reg << 4));   /* OP_EXT_WRITEL, 1 byte */
+  for (UINTN t = 0; t < 1000; t++) {
+    St = MmioRead32 (Ch + RW_STATUS);
+    if (St & 1) {
+      break;
+    }
+    gBS->Stall (1);
+  }
+  return (St & 1) && !(St & 0xE);
+}
+
+/* Lo mismo que hace T500Pmic en Windows: con un cargador USB-C que anuncia 3 A (o 1,5 A) por el Rp se sube el
+   límite de entrada (ICL, USBIN 0x70) a eso y la carga de la batería (FCC, CHGR 0x61) a 2,5 A.  El AICL del PMIC
+   baja la corriente si el cargador no aguanta; JEITA y la regulación térmica del chip siguen activas.
+   Antes de arrancar Windows se dejan los valores que había (T500Pmic hace lo suyo). */
+STATIC BOOLEAN  mCrActivo;
+STATIC UINT8    mCrFcc0, mCrIcl0, mCrOpt0, mCrOvr0;
+STATIC UINT32   mCrIclMa;
+
+STATIC
+VOID
+CargaRapida (VOID)
+{
+  if (mCrActivo || mPerif[P_TYPEC].Apid == 0xFFFF) {
+    return;
+  }
+  UINT8   Snk = Leer1 (P_TYPEC, 0x06, 0);       /* TYPE_C_SNK_STATUS: bit1 Rp 3 A, bit2 Rp 1,5 A */
+  UINT32  Icl = (Snk & 0x02) ? 3000 : (Snk & 0x04) ? 1500 : 0;
+  if (Icl == 0) {
+    return;                                       /* cargador sin anuncio de corriente: se deja como está */
+  }
+  if (!SpmiLeer (P_CHGR, 0x61, &mCrFcc0, 1) || !SpmiLeer (P_USBIN, 0x70, &mCrIcl0, 1) ||
+      !SpmiLeer (P_USBIN, 0x66, &mCrOpt0, 1) || !SpmiLeer (P_USBIN, 0x42, &mCrOvr0, 1)) {
+    return;
+  }
+  if (!SpmiEscribir (P_CHGR, 0x61, 2500 / 50)) {
+    DEBUG ((DEBUG_WARN, "CargaApagada: sin permiso de escritura en el PMIC; carga normal\n"));
+    return;
+  }
+  mCrActivo = TRUE;
+  mCrIclMa  = Icl;
+  (VOID)SpmiEscribir (P_USBIN, 0x70, (UINT8)(Icl / 50));
+  (VOID)SpmiEscribir (P_USBIN, 0x66, (UINT8)((mCrOpt0 & ~0x03) | 0x01));   /* modo HC */
+  (VOID)SpmiEscribir (P_USBIN, 0x42, 0x01);                                  /* ICL override */
+  DEBUG ((DEBUG_WARN, "CargaApagada: carga rapida ICL %u mA, FCC 2500 mA (antes FCC %02x ICL %02x)\n", Icl, mCrFcc0, mCrIcl0));
+}
+
+STATIC
+VOID
+CargaRapidaFin (VOID)
+{
+  if (!mCrActivo) {
+    return;
+  }
+  (VOID)SpmiEscribir (P_USBIN, 0x42, mCrOvr0);
+  (VOID)SpmiEscribir (P_USBIN, 0x70, mCrIcl0);
+  (VOID)SpmiEscribir (P_USBIN, 0x66, mCrOpt0);
+  (VOID)SpmiEscribir (P_CHGR, 0x61, mCrFcc0);
+  mCrActivo = FALSE;
+}
 
 /* ---------- Medidor de batería CW2017 (I2C 0x63) por I2C por software en GPIO6 (SDA) / GPIO7 (SCL) ----------
  * Igual que T500Pmic (i2cbb.c): drenador abierto, bajo = OE=1 con salida 0, alto = OE=0 (pull-ups de la placa).
@@ -493,6 +575,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   }
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
+  CargaRapida ();
   Medir (1);
   Pantalla (TRUE);
 
@@ -508,6 +591,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 
     if (Tecla) {
       if (++Pulsado >= 10) {      /* 1 s mantenido: arrancar */
+        CargaRapidaFin ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
         gST->ConOut->ClearScreen (gST->ConOut);
@@ -526,6 +610,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     SinCable = Cable ? 0 : SinCable + 1;
     if (SinCable >= 20) {         /* 2 s sin cable */
       if (Razon & 0x01) {         /* venia de un reinicio (se queria arrancar): seguir con Windows en vez de apagar */
+        CargaRapidaFin ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
         gST->ConOut->ClearScreen (gST->ConOut);
@@ -535,6 +620,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
 
     if ((Tick % 50) == 0) {
+      CargaRapida ();             /* por si el anuncio de corriente del cargador aun no estaba al entrar */
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
     }
     if (Visible > 0) {
