@@ -679,7 +679,7 @@ EFIAPI
 AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
 {
   AlArrancarCarga (Event, Context);   /* pantalla de carga si toca; si vuelve, se arranca Windows */
-  SubirCpu ();
+  /* SubirCpu ();  prueba 20-dic: sin subir la CPU antes de Windows (la RAM iba a 0,9 GB/s) */
 }
 
 EFI_STATUS
