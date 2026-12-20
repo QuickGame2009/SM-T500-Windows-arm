@@ -5,17 +5,23 @@
 #   1. Exporta la edicion elegida (por defecto Pro) a imagen\install.wim.
 #   2. Parchea partmgr.sys y volmgr.sys (parchear-sistema.ps1).
 #   3. Quita las 3 tareas Sysprep_Online_Specialize_Bcd de Specialize.xml (si no, la instalacion no termina).
-#   4. Anade el driver del tactil (HimaxSpiTouch) y, si se lo das, su firmware.
-#   5. Instala el PEP (T500Pep, Modo 11) y deja en C:\T500 el resto de drivers con primer-inicio.cmd,
-#      que los instala solo al iniciar sesion por primera vez.
+#   4. Anade los drivers del tactil (HimaxSpiTouch, con su firmware si se lo das), bateria/carga (T500Pmic),
+#      CPU/brillo (T500Plataforma) y USB-C (T500UsbC): con la UEFI del 20-dic en adelante Windows los instala
+#      solo durante la instalacion (dispositivos ACPI\SMTA0001-3).  Copia de todo en C:\T500.
+#   5. Instala el PEP (T500Pep, Modo 11).
 #   6. Control\Syspart\SystemPartition = \Device\HarddiskVolume76 (si no, Windows no encuentra la ESP y el BCD
 #      no se abre: bcdedit, specialize y WinRE fallan con 0xC0000452).
-#   7. Copia unattend.xml (usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500) y el arreglo del USB.
+#   7. Asistente inicial normal con "No tengo Internet" (BypassNRO) y sin actualizaciones automaticas (una
+#      actualizacion sustituiria partmgr.sys/volmgr.sys y Windows no arrancaria).
+#   8. SetupComplete.cmd: al terminar la instalacion, antes del asistente, ejecuta C:\T500\primer-inicio.cmd
+#      (certificados, drivers con UEFI antiguas, energia) y activar-winre.cmd.
+#   9. WinRE con tactil, USB y disco (preparar-winre.ps1 -Imagen).
 #
 # Uso (PowerShell como administrador, o con preparar-imagen.cmd):
 #   .\preparar-imagen.ps1 -Origen D:\Descargas\22631.7714...ARM64...ISO -Firmware C:\sm-t500\Himax_firmware_lide_hsd.bin
 # Opciones: -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
-#           -SinPep (no instala T500Pep) | -SinUnattend (asistente normal de Windows)
+#           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
+#           -Automatica: sin asistente (unattend.xml: usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500)
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
     [string]$Firmware = '',
@@ -23,7 +29,8 @@ param(
     [string]$Salida = '',
     [string]$Drivers = '',
     [switch]$SinPep,
-    [switch]$SinUnattend
+    [switch]$SinWinRE,
+    [switch]$Automatica
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
@@ -112,19 +119,26 @@ try {
     }
     Write-Host "Quitadas $n entradas Sysprep_Online_Specialize_Bcd"
 
-    # ---------- 4. Tactil ----------
-    Paso 'Driver del tactil'
-    Add-WindowsDriver -Path $mnt -Driver (Join-Path $Drivers 'HimaxSpiTouch') -Recurse -ForceUnsigned | ForEach-Object { Write-Host "  $($_.OriginalFileName)" }
+    # ---------- 4. Drivers ----------
+    Paso 'Drivers (tactil, bateria/carga, CPU/brillo, USB-C)'
+    foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC') {
+        Add-WindowsDriver -Path $mnt -Driver (Join-Path $Drivers $d) -Recurse -ForceUnsigned | ForEach-Object { Write-Host "  $d -> $($_.Driver)" }
+    }
     if ($Firmware) { Copy-Item $Firmware (Join-Path $W 'System32\drivers\Himax_firmware_lide_hsd.bin') -Force; Write-Host 'Firmware del tactil copiado' }
 
     # ---------- 5. Resto de drivers y primer inicio ----------
-    Paso 'C:\T500 (drivers que se instalan al iniciar sesion)'
+    Paso 'C:\T500 (copia de los drivers y scripts)'
     $t500 = Join-Path $mnt 'T500'
     New-Item -ItemType Directory -Force $t500 | Out-Null
     foreach ($d in 'T500Pmic', 'T500Plataforma', 'T500UsbC') { Copy-Item (Join-Path $Drivers $d) $t500 -Recurse -Force }
     Copy-Item (Join-Path $Drivers 'T500Instalar.exe') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
+    Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
+    $sc = Join-Path $W 'Setup\Scripts'
+    New-Item -ItemType Directory -Force $sc | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'SetupComplete.cmd') (Join-Path $sc 'SetupComplete.cmd') -Force
+    Write-Host "SetupComplete.cmd: primer-inicio.cmd y activar-winre.cmd al terminar la instalacion"
     Get-ChildItem $Drivers -Recurse -Filter *.cer | Copy-Item -Destination $t500 -Force
 
     Paso 'Registro (PEP, USB)'
@@ -142,7 +156,8 @@ try {
             & reg.exe add "$S\Services\T500Pep\Parameters" /v Modo /t REG_DWORD /d 11 /f | Out-Null
             Write-Host 'T500Pep instalado (Modo 11)'
         }
-        & reg.exe add "$S\Services\T500Plataforma\Parameters" /v CpuPerfil /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add "$S\Services\T500Plataforma\Parameters" /v CpuModo /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add "$S\Control\Power" /v HibernateEnabledDefault /t REG_DWORD /d 0 /f | Out-Null
         & reg.exe add "$S\Control\Syspart" /v SystemPartition /t REG_SZ /d '\Device\HarddiskVolume76' /f | Out-Null
         Write-Host 'BCD: Control\Syspart\SystemPartition = \Device\HarddiskVolume76'
     } finally {
@@ -150,12 +165,31 @@ try {
         & reg.exe unload HKLM\T500IMG | Out-Null
     }
 
-    # ---------- 6. Respuesta desatendida ----------
-    if (-not $SinUnattend) {
-        Paso 'unattend.xml'
+    Paso 'Registro (asistente sin Internet, actualizaciones)'
+    & reg.exe load HKLM\T500SW (Join-Path $W 'System32\config\SOFTWARE') | Out-Null
+    try {
+        & reg.exe add 'HKLM\T500SW\Microsoft\Windows\CurrentVersion\OOBE' /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add 'HKLM\T500SW\Policies\Microsoft\Windows\WindowsUpdate\AU' /v NoAutoUpdate /t REG_DWORD /d 1 /f | Out-Null
+        Write-Host 'BypassNRO = 1 ("No tengo Internet" en el asistente); NoAutoUpdate = 1'
+    } finally {
+        [gc]::Collect(); Start-Sleep 1
+        & reg.exe unload HKLM\T500SW | Out-Null
+    }
+
+    # ---------- 6. Asistente o respuesta desatendida ----------
+    if ($Automatica) {
+        Paso 'unattend.xml (sin asistente)'
         New-Item -ItemType Directory -Force (Join-Path $W 'Panther') | Out-Null
         Copy-Item (Join-Path $PSScriptRoot 'unattend.xml') (Join-Path $W 'Panther\unattend.xml') -Force
         Write-Host 'Usuario: tablet   Contrasena: Cambiar123   (cambiala despues)'
+    } else { Write-Host 'Asistente inicial normal (en la tablet se eligen idioma, teclado, usuario y contrasena)' }
+
+    # ---------- 7. WinRE ----------
+    if (-not $SinWinRE) {
+        Paso 'WinRE (tactil, USB y disco)'
+        $global:LASTEXITCODE = 0
+        & (Join-Path $PSScriptRoot 'preparar-winre.ps1') -Imagen $mnt -Drivers $Drivers -Salida (Join-Path $Salida 'winre')
+        if ($LASTEXITCODE -eq 1) { throw 'No se pudo preparar WinRE (ver imagen\winre\preparar-winre.log; o usa -SinWinRE)' }
     }
 
     Paso 'Guardando la imagen'

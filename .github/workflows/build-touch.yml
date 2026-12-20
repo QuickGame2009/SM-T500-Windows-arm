@@ -9,6 +9,9 @@ on:
 env:
   TOOLCHAIN_KEY: toolchain-vs2022-arm64-wdk22621-v2
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-2022
@@ -217,3 +220,38 @@ jobs:
             drivers/HimaxSpiTouch/**/ARM64/Debug/**/*.cat
             drivers/HimaxSpiTouch/**/ARM64/Debug/**/*.cer
           if-no-files-found: warn
+
+      # Paquete de drivers como el de binarios\SM-T500-drivers-*.zip, en la rama "paquetes-drivers" (para poder
+      # bajarlo con git: los artefactos se descargan de un servidor que no siempre esta permitido).
+      - name: Paquete de drivers en la rama paquetes-drivers
+        if: success() && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $p = "$env:RUNNER_TEMP\paq"; $d = "$p\drivers"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          function Copia($origen, $destino) {
+            New-Item -ItemType Directory -Force "$d\$destino" | Out-Null
+            Get-ChildItem $origen -Recurse -File | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' -and $_.FullName -match '\\ARM64\\Debug\\' } |
+              ForEach-Object { Copy-Item $_.FullName "$d\$destino\" -Force }
+          }
+          Copia drivers/HimaxSpiTouch HimaxSpiTouch
+          Copia drivers/T500Pmic T500Pmic
+          Copia drivers/T500Plataforma T500Plataforma
+          Copia drivers/T500UsbC T500UsbC
+          New-Item -ItemType Directory -Force "$d\T500Pep" | Out-Null
+          Get-ChildItem drivers/T500Pep -Recurse -File -Include T500Pep.sys, *.cer | Where-Object FullName -match '\\ARM64\\Debug\\' | ForEach-Object { Copy-Item $_.FullName "$d\T500Pep\" -Force }
+          Copy-Item tools/T500Instalar/T500Instalar.exe $d
+          Copy-Item drivers/instalar-separados.cmd $d
+          Copy-Item drivers/T500UsbC/instalar-usbc.cmd "$d\T500UsbC\"
+          "Drivers del SM-T500 compilados por GitHub Actions desde el commit $env:GITHUB_SHA ($env:GITHUB_REF_NAME)." | Set-Content "$p\LEEME.txt"
+          Get-ChildItem $p -Recurse -File | ForEach-Object { "{0}  {1}" -f $_.FullName.Substring($p.Length), $_.Length }
+          $zip = "$env:RUNNER_TEMP\SM-T500-drivers.zip"
+          Compress-Archive -Path "$p\*" -DestinationPath $zip -Force
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          $rama = "paquetes-drivers-$env:GITHUB_REF_NAME" -replace '[^A-Za-z0-9._-]', '-'
+          git checkout --orphan $rama
+          git rm -rq --cached .
+          Copy-Item $zip SM-T500-drivers.zip
+          git add -f SM-T500-drivers.zip
+          git commit -qm "Drivers de $env:GITHUB_SHA"
+          git push -f origin "HEAD:refs/heads/$rama"

@@ -5,7 +5,7 @@
   automático y pone idioma/zona horaria de España.
   CAMBIA la contraseña (aparece dos veces) antes de usarlo si te importa.
   Usuario: tablet   Contraseña: Cambiar123   Equipo: TABLET-T500
-  Al primer inicio de sesion ejecuta C:\T500\primer-inicio.cmd (lo pone ahi preparar-imagen).
+  Los drivers y ajustes los hace SetupComplete.cmd (C:\T500\primer-inicio.cmd), que pone preparar-imagen.
   El nombre de equipo fijo y <Domain> en AutoLogon evitan "El dominio especificado no existe".
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -64,13 +64,6 @@
           <PlainText>true</PlainText>
         </Password>
       </AutoLogon>
-      <FirstLogonCommands>
-        <SynchronousCommand wcm:action="add">
-          <Order>1</Order>
-          <CommandLine>cmd /c C:\T500\primer-inicio.cmd</CommandLine>
-          <Description>Drivers del SM-T500 (bateria, CPU, USB-C)</Description>
-        </SynchronousCommand>
-      </FirstLogonCommands>
     </component>
   </settings>
 </unattend>

@@ -29,6 +29,9 @@ on:
         default: 'no'
         options: ['no', 'si']
 
+permissions:
+  contents: write
+
 env:
   CI_BUILD: "true"
   UPSTREAM_REPO: https://github.com/Project-Silicium/Mu-Silicium.git
@@ -160,8 +163,22 @@ jobs:
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
-          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-${{ matrix.release }}
+          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd
           if-no-files-found: error
+
+      # La imagen tambien en una rama (paquetes-uefi-...), para poder bajarla con git.
+      - name: Imagen en la rama paquetes-uefi
+        if: success()
+        run: |
+          rama="paquetes-uefi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}"
+          cd kit
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout -q --orphan "$rama"
+          git rm -rq --cached .
+          cp ../upstream/Mu-gta4lwifi.img Mu-gta4lwifi.img
+          git add -f Mu-gta4lwifi.img
+          git commit -qm "UEFI de ${GITHUB_SHA} (${{ matrix.release }})"
+          git push -qf origin "HEAD:refs/heads/$rama"

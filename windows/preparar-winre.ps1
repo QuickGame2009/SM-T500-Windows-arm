@@ -7,15 +7,20 @@
 # Uso (PowerShell como administrador, o preparar-winre.cmd):
 #   .\preparar-winre.ps1 -Windows K:
 # Opciones: -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip) | -Salida carpeta de trabajo
+#           -Imagen carpeta: en vez de la tablet, la imagen montada por preparar-imagen (usa y deja su
+#           Windows\System32\Recovery\Winre.wim; Windows la pone en su sitio al instalarse).
 param(
-    [Parameter(Mandatory = $true)][string]$Windows,
+    [string]$Windows = '',
+    [string]$Imagen = '',
     [string]$Drivers = '',
     [string]$Salida = ''
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
 if (-not $Salida) { $Salida = Join-Path $kit 'winre' }
-$W = $Windows.TrimEnd('\', ':') + ':'
+if ($Imagen) { $W = $Imagen.TrimEnd('\') }
+elseif ($Windows) { $W = $Windows.TrimEnd('\', ':') + ':' }
+else { throw 'Indica -Windows <letra de la tablet> o -Imagen <carpeta de la imagen montada>' }
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Ejecuta como administrador.' }
 if (-not (Test-Path "$W\Windows\System32\config\SYSTEM")) { throw "En $W no esta Windows (pon la letra de la tablet en modo disco)" }
@@ -26,12 +31,13 @@ $montada = $false
 function Paso($t) { Write-Host ''; Write-Host "== $t" -ForegroundColor Cyan }
 try {
     Paso 'Imagen de WinRE de la tablet'
-    $dst = "$W\Recovery\WindowsRE\Winre.wim"
+    $dst = if ($Imagen) { "$W\Windows\System32\Recovery\Winre.wim" } else { "$W\Recovery\WindowsRE\Winre.wim" }
     $src = @($dst, "$W\Windows\System32\Recovery\Winre.wim") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $src) { throw "No encuentro Winre.wim ni en $W\Recovery\WindowsRE ni en $W\Windows\System32\Recovery" }
     Write-Host "Origen: $src"
     $orig = Join-Path $Salida 'Winre-original.wim'
-    if (-not (Test-Path $orig)) { Copy-Item $src $orig -Force; Write-Host "Copia de seguridad: $orig" }
+    if ($Imagen) { Copy-Item $src $orig -Force }   # el de la imagen recien exportada es siempre el original
+    elseif (-not (Test-Path $orig)) { Copy-Item $src $orig -Force; Write-Host "Copia de seguridad: $orig" }
     Copy-Item $orig $wim -Force
     attrib -r -h -s $wim
     $info = Get-WindowsImage -ImagePath $wim -Index 1
@@ -161,15 +167,15 @@ try {
     Export-WindowsImage -SourceImagePath $wim -SourceIndex 1 -DestinationImagePath "$wim.nuevo" -CompressionType max | Out-Null
     Move-Item "$wim.nuevo" $wim -Force
 
-    Paso 'Copiando a la tablet'
-    New-Item -ItemType Directory -Force "$W\Recovery\WindowsRE" | Out-Null
+    Paso $(if ($Imagen) { 'Copiando a la imagen' } else { 'Copiando a la tablet' })
+    New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
     if (Test-Path $dst) { attrib -r -h -s $dst }
     Copy-Item $wim $dst -Force
     attrib +h +s $dst
     Remove-Item $mnt, $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host ''
     Write-Host "LISTO: $dst" -ForegroundColor Green
-    Write-Host 'Ahora, en la tablet (CMD de administrador): C:\T500\activar-winre.cmd  (o windows\activar-winre.cmd del kit)'
+    if (-not $Imagen) { Write-Host 'Ahora, en la tablet (CMD de administrador): C:\T500\activar-winre.cmd  (o windows\activar-winre.cmd del kit)' }
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
     if ($montada) { Dismount-WindowsImage -Path $mnt -Discard -ErrorAction SilentlyContinue | Out-Null }

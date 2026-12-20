@@ -4,15 +4,18 @@ rem imagen de C:\Recovery\WindowsRE (preparada desde el PC con preparar-winre.cm
 rem pone testsigning/nointegritychecks en el BCD, que hacen falta para nuestros drivers y los parches.
 rem Requiere Control\Syspart (lo pone 5-montar.cmd): sin el, reagentc no puede abrir el BCD.
 rem Para entrar en WinRE:  shutdown /r /o /t 0   (o Configuracion > Sistema > Recuperacion > Inicio avanzado)
-net session >nul 2>&1 || (echo Hay que ejecutarlo como administrador & pause & exit /b 1)
+rem Con /auto (SetupComplete.cmd) no se para a esperar una tecla.
+set P=pause
+if /i "%~1"=="/auto" set P=rem
+net session >nul 2>&1 || (echo Hay que ejecutarlo como administrador & %P% & exit /b 1)
 if not exist C:\Recovery\WindowsRE\Winre.wim (
-  if not exist C:\Windows\System32\Recovery\Winre.wim (echo No hay Winre.wim & pause & exit /b 1)
+  if not exist C:\Windows\System32\Recovery\Winre.wim (echo No hay Winre.wim & %P% & exit /b 1)
   mkdir C:\Recovery\WindowsRE 2>nul
   xcopy /h /y C:\Windows\System32\Recovery\Winre.wim C:\Recovery\WindowsRE\
 )
 reagentc /disable >nul 2>&1
-reagentc /setreimage /path C:\Recovery\WindowsRE /target C:\Windows || (pause & exit /b 1)
-reagentc /enable || (pause & exit /b 1)
+reagentc /setreimage /path C:\Recovery\WindowsRE /target C:\Windows || (%P% & exit /b 1)
+reagentc /enable || (%P% & exit /b 1)
 echo.
 echo === BCD: testsigning y nointegritychecks en todas las entradas de Windows (tambien WinRE) ===
 for /f "tokens=2" %%i in ('bcdedit /enum osloader /v ^| findstr /i /b "identificador identifier"') do (
@@ -27,4 +30,4 @@ echo.
 reagentc /info
 echo.
 echo Para probarlo:  shutdown /r /o /t 0
-pause
+%P%
