@@ -201,7 +201,9 @@ PENDIENTE (orden propuesto)
      1 reintento y Windows ya no avisa en falso.
 [--] UEFI 2026-12-20 (binarios\Mu-gta4lwifi-SM-T500-2026-12-20.img, SIN PROBAR): tabla T500DEV con SMTA0001
      (T500Pmic), SMTA0002 (T500Plataforma), SMTA0003 (T500UsbC); INF con ACPI\SMTA000x y ROOT\ (UEFI antiguas).
-     + CPU media al arrancar, panel dormido y carga rapida en la pantalla de carga, reinicio con cable.
+     + panel dormido y carga rapida en la pantalla de carga, reinicio con cable.  PROBADA (20-dic): los 3
+     dispositivos y sus drivers solos.  SubirCpu (CPU media antes de Windows) QUITADO: dejaba la memoria a
+     1,1-1,5 GB/s (todo lento); sin el, 4,1 GB/s.  RamRapidaDxe: la DDR ya esta a 1555 MHz (no hace falta).
      Variante -microsd-experimental: SDC2 (QCOM24BF, 0x04784000, GSIV 382) sin GPIO de deteccion ni
      alimentacion de la tarjeta: puede no ver la tarjeta.  Instalacion existente: windows\pasar-a-acpi.cmd.
 [--] preparar-imagen nuevo (SIN PROBAR): asistente normal + BypassNRO + NoAutoUpdate, -Automatica (unattend),
