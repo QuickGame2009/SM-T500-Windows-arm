@@ -941,10 +941,11 @@ static VOID PmicThread(PVOID Context)
          * desenchufar: Type-C apagado 0,5 s).  Si tras eso sigue, NO se fuerza: queda sin cargar, Windows
          * recibe "no está cargando" (T500UsbC) y se apunta HumedadAviso=1 hasta desenchufar. */
         if (rdOk && p->TypecRw) {
-            static ULONG aguaN, aguaFase;      /* 0 = nada, 1 = ya reintentado, 2 = avisado */
+            static ULONG aguaN, aguaFase, desconN;      /* fase: 0 = nada, 1 = ya reintentado, 2 = avisado */
             BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
-            if (!conectado && aguaFase) {
+            desconN = conectado ? 0 : desconN + 1;
+            if (desconN >= 3000 / ms + 1 && aguaFase) {   /* desenchufado de verdad (3 s), no el reintento */
                 if (aguaFase == 2) { HxLog("PMIC: desenchufado; se quita el aviso de humedad"); ParamSet(L"HumedadAviso", 0, FALSE); }
                 aguaFase = 0;
             }
