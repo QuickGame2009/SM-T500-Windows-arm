@@ -156,7 +156,7 @@ try {
             & reg.exe add "$S\Services\T500Pep\Parameters" /v Modo /t REG_DWORD /d 11 /f | Out-Null
             Write-Host 'T500Pep instalado (Modo 11)'
         }
-        & reg.exe add "$S\Services\T500Plataforma\Parameters" /v CpuModo /t REG_DWORD /d 1 /f | Out-Null
+        & reg.exe add "$S\Services\T500Plataforma\Parameters" /v CpuModo /t REG_DWORD /d 3 /f | Out-Null   # maximo durante la instalacion; SetupComplete lo deja en 1
         & reg.exe add "$S\Control\Power" /v HibernateEnabledDefault /t REG_DWORD /d 0 /f | Out-Null
         & reg.exe add "$S\Control\Syspart" /v SystemPartition /t REG_SZ /d '\Device\HarddiskVolume76' /f | Out-Null
         Write-Host 'BCD: Control\Syspart\SystemPartition = \Device\HarddiskVolume76'
