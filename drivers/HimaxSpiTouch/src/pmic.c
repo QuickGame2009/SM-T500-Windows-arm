@@ -526,6 +526,7 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
  * térmica del chip siguen activas.  Al desconectar se restauran los valores que había.
  * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (3000), QuickCharge (1), IclQcMa (1650). */
 static ULONG g_CrOn, g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc;
+static ULONG g_SinCargaAviso;   /* 1 = cargador puesto y sin cargar tras 3 reconexiones (2 = con aviso de humedad) */
 
 static VOID CargaInit(PMIC_STATE *p)
 {
@@ -598,13 +599,14 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     }
     if (t.Rol == T500_TC_CARGADOR)
         t.Corriente = (snk & 0x02) ? T500_TC_I_3000 : (snk & 0x04) ? T500_TC_I_1500 : T500_TC_I_DEFECTO;
-    /* 20-dic: Windows avisaba "no está cargando" por cortes de un momento (cambio a 9 V del Quick Charge,
-     * reintento por humedad, rebotes del estado del PMIC).  Solo se publica "no carga" tras 10 s seguidos. */
+    /* 20-dic: mientras se reintenta (o por cortes de un momento, p. ej. el paso a 9 V del Quick Charge) no se
+     * le dice a Windows que no carga; solo cuando se ha rendido (g_SinCargaAviso) o, sin el reintento, tras 10 s. */
     {
         static ULONGLONG ultimaCarga;
         ULONGLONG ya = KeQueryInterruptTime();
         if (p->Charging) ultimaCarga = ya;
-        t.Cargando = (p->Charging || (ultimaCarga && ya - ultimaCarga < 10ULL * 10000000)) ? 1 : 0;
+        BOOLEAN reciente = ultimaCarga && ya - ultimaCarga < 10ULL * 10000000;
+        t.Cargando = (p->Charging || (p->TypecRw ? !g_SinCargaAviso : reciente)) ? 1 : 0;
     }
     t.Lleno = (t.Rol == T500_TC_CARGADOR && (w[W_CHG1] & 7) == 5) ? 1 : 0;
     t.Registros = snk | ((ULONG)src << 8) | ((ULONG)misc << 16);
@@ -942,38 +944,44 @@ static VOID PmicThread(PVOID Context)
             p->Charging = p->Online && cs >= 1 && cs <= 4;
             if (cwPct >= 0 || capMams >= 0) p->BattValid = 1;
         }
-        /* --- aviso de humedad (20-dic): con el cargador puesto, 0x150B bit7 (detección de agua del Type-C) se
-         * encendió y el PMIC dejó de cargar (estado 7) hasta desenchufar; al reconectar desapareció.  Si dura
-         * 3 s con algo conectado: UN reintento (se vuelve a quitar la protección 0x1572 bit4 y se simula
-         * desenchufar: Type-C apagado 0,5 s).  Si tras eso sigue, NO se fuerza: queda sin cargar, Windows
-         * recibe "no está cargando" (T500UsbC) y se apunta HumedadAviso=1 hasta desenchufar. */
+        /* --- cargador puesto pero sin cargar (20-dic) ---
+         * A veces el PMIC deja de cargar con el cargador puesto (sobre todo con el aviso de humedad del Type-C,
+         * 0x150B bit7) y vuelve al desenchufar y enchufar.  Si la carga está parada (estado 0 o 7) con entrada:
+         * reconectar (quitar otra vez la protección 0x1572 bit4 y Type-C apagado 0,5 s) a los 2 s, luego a los
+         * 5 s y a los 10 s.  Si sigue igual, NO se fuerza más: se avisa a Windows ("no carga", T500UsbC) y se
+         * apunta SinCargaAviso=1 (2 si había aviso de humedad) hasta desenchufar. */
         if (rdOk && p->TypecRw) {
-            static ULONG aguaN, aguaFase, desconN;      /* fase: 0 = nada, 1 = ya reintentado, 2 = avisado */
-            BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
+            static const ULONG espera[3] = { 2000, 5000, 10000 };
+            static ULONG paradaN, intento, desconN;
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
+            BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
+            ULONG cs = cur[W_CHG1] & 7;
+            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7);
             desconN = conectado ? 0 : desconN + 1;
-            if (desconN >= 3000 / ms + 1 && aguaFase) {   /* desenchufado de verdad (3 s), no el reintento */
-                if (aguaFase == 2) { HxLog("PMIC: desenchufado; se quita el aviso de humedad"); ParamSet(L"HumedadAviso", 0, FALSE); }
-                aguaFase = 0;
+            if (desconN >= 3000 / ms + 1 && (intento || g_SinCargaAviso)) {      /* desenchufado de verdad */
+                if (g_SinCargaAviso) { HxLog("PMIC: desenchufado; se quita el aviso de no carga"); ParamSet(L"SinCargaAviso", 0, FALSE); }
+                intento = 0; g_SinCargaAviso = 0; paradaN = 0;
             }
-            /* 20-dic (prueba): el bit de agua puede estar encendido mientras SIGUE cargando a 2 A; el problema es
-             * solo cuando además el PMIC corta la carga.  Se actúa únicamente con agua + entrada + carga parada. */
-            BOOLEAN parada = (cur[W_USBRT] & 0x10) && ((cur[W_CHG1] & 7) == 0 || (cur[W_CHG1] & 7) == 7);
-            aguaN = (agua && parada) ? aguaN + 1 : 0;
-            if (aguaN >= 3000 / ms + 1) {
-                aguaN = 0;
-                if (aguaFase == 0) {
-                    aguaFase = 1;
+            if (!parada) {
+                if (intento && !g_SinCargaAviso) HxLog("PMIC: vuelve a cargar tras %u reintento(s)", intento);
+                if (!g_SinCargaAviso) intento = 0;
+                paradaN = 0;
+            } else if (!g_SinCargaAviso && ++paradaN * ms >= espera[intento < 3 ? intento : 2]) {
+                paradaN = 0;
+                if (intento < 3) {
+                    intento++;
                     UCHAR wp = 0, modo = cur[W_MODE];
-                    HxLog("PMIC: aviso de humedad en el USB-C y la carga parada (150B=%02X, carga %u); se reintenta una vez", cur[W_MISC], cur[W_CHG1] & 7);
+                    HxLog("PMIC: cargador puesto pero sin cargar (estado %u, 150B=%02X%s); reconexión %u/3",
+                          cs, cur[W_MISC], agua ? ", aviso de humedad" : "", intento);
                     if (SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10)) (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
                     (VOID)SpmiWriteTypecMode(p, 0x01);                             /* TYPEC_DISABLE_CMD */
                     HxSleepMs(500);
                     (VOID)SpmiWriteTypecMode(p, (modo == 0xEE || (modo & 0x01)) ? 0x00 : modo);
-                } else if (aguaFase == 1) {
-                    aguaFase = 2;
-                    HxLog("PMIC: sigue el aviso de humedad y sin cargar tras reconectar: NO se fuerza la carga (secar el conector)");
-                    ParamSet(L"HumedadAviso", 1, FALSE);
+                } else {
+                    g_SinCargaAviso = agua ? 2 : 1;
+                    HxLog("PMIC: sigue sin cargar tras 3 reconexiones%s: NO se fuerza; aviso a Windows",
+                          agua ? " (aviso de humedad: secar o limpiar el conector)" : "");
+                    ParamSet(L"SinCargaAviso", g_SinCargaAviso, FALSE);
                 }
             }
         }
