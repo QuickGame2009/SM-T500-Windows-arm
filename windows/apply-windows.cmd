@@ -3,7 +3,7 @@ rem ============================================================================
 rem Aplica Windows 11 ARM64 en las particiones "win" y "esp" de la tablet.
 rem Requisitos: la tablet en modo disco (TWRP + 3-massstorage.cmd), las letras puestas
 rem con 5-montar.cmd (la primera vez con -Formatear) y CMD como administrador.
-rem La imagen debe ser la de preparar-imagen.cmd (ya parcheada, con drivers y unattend).
+rem La imagen debe ser la de preparar-imagen.cmd (ya parcheada, con drivers).
 rem
 rem Uso:    apply-windows.cmd <install.wim> <letra_win> <letra_esp> [indice] [continuar]
 rem          ("continuar" salta DISM si la imagen ya esta aplicada)
@@ -61,15 +61,7 @@ reg add HKLM\OFFLINE\ControlSet001\Control\USB /v OsDefaultRoleSwitchMode /t REG
 reg unload HKLM\OFFLINE
 
 echo.
-echo [5/5] Respuesta desatendida (salta el asistente inicial)...
-if exist "%WINL%\Windows\Panther\unattend.xml" (
-  echo Ya viene en la imagen.
-) else if exist "%~dp0unattend.xml" (
-  if not exist "%WINL%\Windows\Panther" mkdir "%WINL%\Windows\Panther"
-  copy /y "%~dp0unattend.xml" "%WINL%\Windows\Panther\unattend.xml"
-) else (
-  echo No hay unattend.xml junto al script; se omite.
-)
+echo [5/5] Asistente inicial: lo decide la imagen (preparar-imagen, con o sin -Automatica).
 
 echo.
 echo Comprobando el parche de partmgr/volmgr...

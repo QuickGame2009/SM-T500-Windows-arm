@@ -24,7 +24,7 @@ docs/TUTORIAL.md        Guía de instalación paso a paso
 binarios/               UEFI lista para flashear y paquete de drivers (ver binarios/LEEME.md)
 1-info.cmd ... 5-montar.cmd   Scripts del PC: información, copia de seguridad, modo disco, letras/formato
 windows/                preparar-imagen (crea la imagen a partir de tu ISO), apply-windows, parchear-sistema,
-                        arreglar-setup, primer-inicio, unattend.xml
+                        arreglar-setup, primer-inicio, automatica.ini
 drivers/                Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep)
 overlay/, tools/        Port gta4lwifi para Mu-Silicium y herramientas de la UEFI (ACPI, mapa de memoria)
 .github/workflows/      Compilación de la UEFI y de los drivers en GitHub Actions

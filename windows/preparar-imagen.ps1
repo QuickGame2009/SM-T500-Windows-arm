@@ -21,8 +21,8 @@
 #   .\preparar-imagen.ps1 -Origen D:\Descargas\22631.7714...ARM64...ISO -Firmware C:\sm-t500\Himax_firmware_lide_hsd.bin
 # Opciones: -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
 #           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
-#           -Vertical: no deja la pantalla en horizontal desde el primer inicio (windows\pantalla-horizontal.reg)
-#           -Automatica: sin asistente (unattend.xml: usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500)
+#           -Automatica: sin asistente; las respuestas (usuario, contrasena, idioma, zona horaria...) se toman de
+#                        windows\automatica.ini
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
     [string]$Firmware = '',
@@ -31,8 +31,7 @@ param(
     [string]$Drivers = '',
     [switch]$SinPep,
     [switch]$SinWinRE,
-    [switch]$Automatica,
-    [switch]$Vertical
+    [switch]$Automatica
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
@@ -140,7 +139,6 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
-    Copy-Item (Join-Path $PSScriptRoot 'guardar-orientacion.cmd') $t500 -Force
     $sc = Join-Path $W 'Setup\Scripts'
     Escribible (Split-Path $sc)
     Escribible $sc
@@ -170,8 +168,7 @@ try {
         # Pantalla en horizontal desde el primer inicio (asistente y WinRE incluidos): la configuracion de pantalla
         # de una tablet ya instalada (windows\guardar-orientacion.cmd), que es la misma en todas las SM-T500.
         $hz = Join-Path $PSScriptRoot 'pantalla-horizontal.reg'
-        if ($Vertical) { Write-Host 'Pantalla: vertical (-Vertical)' }
-        elseif (Test-Path $hz) {
+        if (Test-Path $hz) {
             $txt = [IO.File]::ReadAllText($hz) -replace '(?i)HKEY_LOCAL_MACHINE\\SYSTEM\\(CurrentControlSet|ControlSet00\d)\\', 'HKEY_LOCAL_MACHINE\T500IMG\ControlSet001\'
             $tmpReg = Join-Path $Salida 'pantalla-horizontal.tmp.reg'
             [IO.File]::WriteAllText($tmpReg, $txt, [Text.Encoding]::Unicode)
@@ -197,10 +194,61 @@ try {
 
     # ---------- 6. Asistente o respuesta desatendida ----------
     if ($Automatica) {
-        Paso 'unattend.xml (sin asistente)'
+        Paso 'unattend.xml (sin asistente, opciones de windows\automatica.ini)'
+        $ini = @{}
+        foreach ($l in Get-Content (Join-Path $PSScriptRoot 'automatica.ini')) {
+            if ($l -match '^\s*([A-Za-z]+)\s*=(.*)$') { $ini[$Matches[1]] = $Matches[2].Trim() }
+        }
+        foreach ($k in 'Usuario', 'NombreEquipo', 'Idioma', 'Region', 'Teclado', 'ZonaHoraria') { if (-not $ini[$k]) { throw "Falta $k en windows\automatica.ini" } }
+        if ($ini.NombreEquipo -notmatch '^[A-Za-z0-9-]{1,15}$') { throw 'NombreEquipo: maximo 15 letras, numeros o guiones' }
+        function X($s) { [Security.SecurityElement]::Escape("$s") }
+        $pw = X $ini.Contrasena; $us = X $ini.Usuario; $eq = X $ini.NombreEquipo
+        $auto = if ($ini.InicioAutomatico -match '^(s|si|y|yes|1)$') {
+            "      <AutoLogon><Enabled>true</Enabled><Username>$us</Username><Domain>$eq</Domain><LogonCount>999</LogonCount><Password><Value>$pw</Value><PlainText>true</PlainText></Password></AutoLogon>"
+        } else { '' }
+        $diag = if ($ini.Diagnostico -match '^(s|si|y|yes|1)$') { 1 } else { 3 }
+        $cmp = 'processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"'
+        $xml = @"
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generado por preparar-imagen.ps1 -Automatica a partir de windows\automatica.ini -->
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Shell-Setup" $cmp>
+      <ComputerName>$eq</ComputerName>
+    </component>
+  </settings>
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" $cmp>
+      <InputLocale>$(X $ini.Teclado)</InputLocale>
+      <SystemLocale>$(X $ini.Region)</SystemLocale>
+      <UILanguage>$(X $ini.Idioma)</UILanguage>
+      <UserLocale>$(X $ini.Region)</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" $cmp>
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage>
+        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <NetworkLocation>Home</NetworkLocation>
+        <ProtectYourPC>$diag</ProtectYourPC>
+        <SkipMachineOOBE>true</SkipMachineOOBE>
+        <SkipUserOOBE>true</SkipUserOOBE>
+      </OOBE>
+      <TimeZone>$(X $ini.ZonaHoraria)</TimeZone>
+      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add">
+        <Name>$us</Name><Group>Administrators</Group>
+        <Password><Value>$pw</Value><PlainText>true</PlainText></Password>
+      </LocalAccount></LocalAccounts></UserAccounts>
+$auto
+    </component>
+  </settings>
+</unattend>
+"@
+        [xml]$xml | Out-Null   # comprueba que es XML valido
         Escribible (Join-Path $W 'Panther')
-        Copy-Item (Join-Path $PSScriptRoot 'unattend.xml') (Join-Path $W 'Panther\unattend.xml') -Force
-        Write-Host 'Usuario: tablet   Contrasena: Cambiar123   (cambiala despues)'
+        [IO.File]::WriteAllText((Join-Path $W 'Panther\unattend.xml'), $xml, (New-Object Text.UTF8Encoding($false)))
+        Write-Host ("Usuario: {0}   Equipo: {1}   Idioma: {2}   Zona horaria: {3}   Inicio automatico: {4}" -f $ini.Usuario, $ini.NombreEquipo, $ini.Idioma, $ini.ZonaHoraria, [bool]$auto)
     } else { Write-Host 'Asistente inicial normal (en la tablet se eligen idioma, teclado, usuario y contrasena)' }
 
     # ---------- 7. WinRE ----------

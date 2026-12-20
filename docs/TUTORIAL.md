@@ -97,7 +97,7 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
 - el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB), y las actualizaciones automáticas desactivadas.
 
-Si prefieres saltarte el asistente, usa PowerShell como administrador con `-Automatica`: crea el usuario **tablet** con contraseña **Cambiar123** e inicio de sesión automático (edita `windows\unattend.xml` antes si quieres otros):
+Si prefieres saltarte el asistente, abre antes **`windows\automatica.ini`** con el Bloc de notas y pon tus respuestas (usuario, contraseña, inicio de sesión automático, nombre del equipo, idioma, teclado, zona horaria). Por defecto: usuario **tablet**, contraseña **Cambiar123**, español de España. Después usa PowerShell como administrador con `-Automatica`:
 
 ```
 powershell -ExecutionPolicy Bypass -File windows\preparar-imagen.ps1 -Origen C:\ruta\de\la\ISO.iso -Firmware Himax_firmware_lide_hsd.bin -Automatica
@@ -194,7 +194,7 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
 4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
-5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE: user `tablet` / `Cambiar123`).
+5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
