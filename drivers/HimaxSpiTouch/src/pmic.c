@@ -935,6 +935,28 @@ static VOID PmicThread(PVOID Context)
             p->Charging = p->Online && cs >= 1 && cs <= 4;
             if (cwPct >= 0 || capMams >= 0) p->BattValid = 1;
         }
+        /* --- falsa "humedad" (20-dic): con el cargador puesto, 0x150B bit7 (detección de agua del Type-C) se
+         * encendió sola y el PMIC dejó de cargar (estado 7) hasta desenchufar.  Si dura 3 s con un cargador
+         * conectado: se vuelve a quitar la protección (0x1572 bit4) y se simula desenchufar (Type-C apagado
+         * 0,5 s y vuelta al modo de antes).  Como mucho 3 veces por conexión, por si fuera agua de verdad. */
+        if (rdOk && p->TypecRw) {
+            static ULONG aguaN, aguaIntentos;
+            BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
+            BOOLEAN entrada = (cur[W_USBRT] & 0x10) != 0;
+            if (!entrada && !(cur[W_MISC] & 0x01)) aguaIntentos = 0;          /* desenchufado: contador a 0 */
+            aguaN = agua ? aguaN + 1 : 0;
+            if (aguaN >= 3000 / ms + 1 && aguaIntentos < 3 && ParamGet(L"HumedadReintentar", 1)) {
+                aguaN = 0; aguaIntentos++;
+                UCHAR wp = 0, modo = cur[W_MODE];
+                HxLog("PMIC: aviso de humedad en el USB-C (150B=%02X) con carga %u; se reintenta (%u/3)",
+                      cur[W_MISC], cur[W_CHG1] & 7, aguaIntentos);
+                if (SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10)) (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
+                (VOID)SpmiWriteTypecMode(p, 0x01);                             /* TYPEC_DISABLE_CMD */
+                HxSleepMs(500);
+                (VOID)SpmiWriteTypecMode(p, (modo == 0xEE || (modo & 0x01)) ? 0x00 : modo);
+                ParamSet(L"HumedadReintentos", aguaIntentos, FALSE);
+            }
+        }
         if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
