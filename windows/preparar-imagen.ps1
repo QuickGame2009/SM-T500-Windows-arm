@@ -4,7 +4,7 @@
 # Lo que hace (todo dentro de una copia de la imagen; la ISO no se toca):
 #   1. Exporta la edicion elegida (por defecto Pro) a imagen\install.wim.
 #   2. Parchea partmgr.sys y volmgr.sys (parchear-sistema.ps1).
-#   3. Quita las 3 tareas Sysprep_Online_Specialize_Bcd de Specialize.xml (si no, la instalacion no termina).
+#   3. (Solo con -QuitarSpecializeBcd) quita las 3 tareas Sysprep_Online_Specialize_Bcd de Specialize.xml.
 #   4. Anade los drivers del tactil (HimaxSpiTouch, con su firmware si se lo das), bateria/carga (T500Pmic),
 #      CPU/brillo (T500Plataforma) y USB-C (T500UsbC): con la UEFI del 20-dic en adelante Windows los instala
 #      solo durante la instalacion (dispositivos ACPI\SMTA0001-3).  Copia de todo en C:\T500.
@@ -31,7 +31,8 @@ param(
     [string]$Drivers = '',
     [switch]$SinPep,
     [switch]$SinWinRE,
-    [switch]$Automatica
+    [switch]$Automatica,
+    [switch]$QuitarSpecializeBcd
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
@@ -110,17 +111,22 @@ try {
     if ($LASTEXITCODE -eq 1) { throw 'No se pudo parchear' }
 
     # ---------- 3. Specialize.xml ----------
-    Paso 'Specialize.xml'
-    $sx = Join-Path $W 'System32\Sysprep\ActionFiles\Specialize.xml'
-    Permiso $sx
-    $t = [IO.File]::ReadAllText($sx)
-    $re = '\r?\n<sysprepModule methodName="Sysprep_Online_Specialize_Bcd"[^>]*></sysprepModule>'
-    $n = [regex]::Matches($t, $re).Count
-    if ($n -gt 0) {
-        Copy-Item $sx (Join-Path $Salida 'Specialize.xml.orig') -Force   # copia del original fuera de la imagen
-        [IO.File]::WriteAllText($sx, [regex]::Replace($t, $re, ''), (New-Object Text.UTF8Encoding($false)))
+    # Antes se quitaban las 3 tareas Sysprep_Online_Specialize_Bcd porque fallaban sin encontrar la ESP.  Con
+    # Control\Syspart (paso 6) ya funcionan (probado el 20-dic: primer inicio en menos de 10 min), asi que solo se
+    # quitan con -QuitarSpecializeBcd, por si alguna vez vuelve a fallar.
+    if ($QuitarSpecializeBcd) {
+        Paso 'Specialize.xml'
+        $sx = Join-Path $W 'System32\Sysprep\ActionFiles\Specialize.xml'
+        Permiso $sx
+        $t = [IO.File]::ReadAllText($sx)
+        $re = '\r?\n<sysprepModule methodName="Sysprep_Online_Specialize_Bcd"[^>]*></sysprepModule>'
+        $n = [regex]::Matches($t, $re).Count
+        if ($n -gt 0) {
+            Copy-Item $sx (Join-Path $Salida 'Specialize.xml.orig') -Force
+            [IO.File]::WriteAllText($sx, [regex]::Replace($t, $re, ''), (New-Object Text.UTF8Encoding($false)))
+        }
+        Write-Host "Quitadas $n entradas Sysprep_Online_Specialize_Bcd"
     }
-    Write-Host "Quitadas $n entradas Sysprep_Online_Specialize_Bcd"
 
     # ---------- 4. Drivers ----------
     Paso 'Drivers (tactil, bateria/carga, CPU/brillo, USB-C)'

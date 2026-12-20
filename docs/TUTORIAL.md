@@ -91,7 +91,7 @@ windows\preparar-imagen.cmd C:\ruta\de\la\ISO.iso Himax_firmware_lide_hsd.bin
 Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le añade:
 
 - `partmgr.sys` y `volmgr.sys` parcheados (sin esto Windows no encuentra su propio disco: error 0x7B o rueda infinita);
-- el arreglo de la instalación (quita las tareas `Sysprep_Online_Specialize_Bcd`) y la indicación de cuál es la partición de sistema (`Control\Syspart`), sin la que Windows no puede abrir su configuración de arranque;
+- la indicación de cuál es la partición de sistema (`Control\Syspart`), sin la que Windows no puede abrir su configuración de arranque y la instalación no termina;
 - los drivers del táctil (con su firmware), batería/carga, CPU/brillo y USB-C, y el PEP (`T500Pep`). Con la UEFI del 20-12-2026 o posterior Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
 - `SetupComplete.cmd`, que Windows ejecuta al terminar la instalación, antes del asistente: certificados de los drivers, ajustes de energía (sin hibernación ni suspensión del USB) y activación del entorno de recuperación (WinRE);
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
@@ -144,14 +144,14 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 
 ## 9. Primer arranque
 
-1. Aparece el logo de Samsung, la UEFI y la rueda de Windows. **El primer arranque tarda unos 15 minutos** (fase *specialize*); no la apagues.
-2. Al final puede aparecer el mensaje **"Windows no puede actualizar la configuración de arranque"**. Es esperado: Windows no reconoce la ESP de la tablet como partición de sistema. Haz esto:
+1. Aparece el logo de Samsung, la UEFI y la rueda de Windows. **El primer arranque tarda unos 10 minutos**; no la apagues.
+2. Si al final aparece **"Windows no puede actualizar la configuración de arranque"** (no debería: pasaba con versiones anteriores del kit), vuelve a preparar la imagen añadiendo `-QuitarSpecializeBcd` y reinstala, o haz esto:
    - Mantén Encendido para apagar y entra en TWRP (Volumen + y Encendido).
    - Modo disco: `3-massstorage.cmd` y `5-montar.cmd`.
    - `windows\arreglar-setup.cmd K` (la letra de Windows).
    - Reinicia la tablet.
 3. Aparece el asistente de Windows (región, teclado, nombre y contraseña). Cuando pida conexión a Internet, pulsa **«No tengo Internet»** y luego **«Continuar con la configuración limitada»** para crear una cuenta local. El teclado en pantalla sale solo al tocar un cuadro de texto; también vale un teclado USB enchufado antes de encender.
-   (Con `-Automatica` no hay asistente: entra directamente con el usuario `tablet`.)
+   (Con `-Automatica` no hay asistente: entra directamente con el usuario de `windows\automatica.ini`.)
 4. Llega al escritorio con todo instalado. El registro de los ajustes queda en `C:\T500\primer-inicio.log` y el de WinRE en `C:\T500\activar-winre.log`.
 
 ## 10. Después de instalar
@@ -194,8 +194,8 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
 4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
-5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
+5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Syspart fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
-9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
+9. First boot takes ~10 min. If "Windows could not update the boot configuration" appears (it should not), rebuild the image with `-QuitarSpecializeBcd`, or: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
