@@ -74,7 +74,7 @@ public static class GptTool {
                 if (Encoding.ASCII.GetString(h, 0, 8) != "EFI PART") return "ERROR: sin cabecera GPT";
                 int hs = BitConverter.ToInt32(h, 12); long alt = BitConverter.ToInt64(h, 32); long ent = BitConverter.ToInt64(h, 72);
                 int n = BitConverter.ToInt32(h, 80), es = BitConverter.ToInt32(h, 84); int asec = (n * es + ss - 1) / ss;
-                byte[] ea = Rd(fs, ent, ss, asec * ss); byte[] bh = Rd(fs, alt, ss, ss); long bent = BitConverter.ToInt64(bh, 72);
+                byte[] ea = Rd(fs, ent, ss, asec * ss);
                 byte[] dg = new byte[16]; Array.Copy(h, 56, dg, 0, 16);
                 foreach (int p in parts) {
                     int o = (p - 1) * es;
@@ -85,6 +85,9 @@ public static class GptTool {
                 List<int> dl = Dups(ea, n, es, dg);
                 foreach (int i in dl) Array.Copy(Guid.NewGuid().ToByteArray(), 0, ea, i * es + 16, 16);
                 sb.AppendLine("GUID unicos corregidos: " + dl.Count);
+                // Si no cambia nada no se escribe (y no hace falta leer la copia del final del disco)
+                if (Crc(ea, 0, n * es) == BitConverter.ToUInt32(h, 88)) { sb.AppendLine("La tabla ya estaba bien: no se modifica"); return sb.ToString(); }
+                byte[] bh = Rd(fs, alt, ss, ss); long bent = BitConverter.ToInt64(bh, 72);
                 uint ec = Crc(ea, 0, n * es); SetCrcs(h, hs, ec); SetCrcs(bh, hs, ec);
                 Wr(fs, ent, ss, ea); Wr(fs, bent, ss, ea); Wr(fs, alt, ss, bh); Wr(fs, 1, ss, h);
             }

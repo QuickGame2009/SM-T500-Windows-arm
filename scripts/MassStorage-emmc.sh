@@ -37,9 +37,10 @@ DISK=/dev/block/mmcblk0
 UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
 [ -n "$UDC" ] || UDC=4e00000.dwc3
 
-# 1. soltar el UDC (se corta adb)
+# 1. soltar el UDC (se corta adb).  3 s desconectado para que el PC note la desconexion y, al volver,
+#    detecte el disco nuevo sin tener que quitar el cable.
 echo "" > $G/UDC
-sleep 1
+sleep 3
 
 # 2. configurar
 echo 0xEF > $G/bDeviceClass

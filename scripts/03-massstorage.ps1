@@ -29,19 +29,21 @@ $run = Invoke-Adb @('shell', 'sh /cache/MassStorage-emmc.sh') 30
 if ($run.Out.Trim() -ne '') { Write-Host $run.Out.Trim() }
 if ($run.Err.Trim() -ne '') { Write-Host $run.Err.Trim() }
 
+# Esperar al disco (y pedir a Windows que vuelva a buscar dispositivos, por si no lo ve solo)
+Write-Host 'Esperando a que el PC vea el disco de la tablet...'
+$disco = $null
+for ($i = 0; $i -lt 12 -and -not $disco; $i++) {
+    Start-Sleep 3
+    if ($i -eq 2 -or $i -eq 6) { & pnputil.exe /scan-devices | Out-Null }
+    Update-HostStorageCache -ErrorAction SilentlyContinue
+    $disco = Get-Disk | Where-Object { $_.BusType -eq 'USB' -and $_.Size -gt 50GB -and $_.Size -lt 70GB } | Select-Object -First 1
+}
 Write-Host ''
-Write-Host 'Espera unos segundos y abre "Administración de discos" (diskmgmt.msc).'
-Write-Host 'Debe aparecer un disco nuevo de unos 60 GB con muchas particiones.'
-Write-Host 'Si no aparece: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log  y envíame el resultado.'
-Write-Host ''
-Write-Host 'Siguiente paso, en una consola de administrador:'
-Write-Host '  diskpart'
-Write-Host '  lis dis                  (busca el disco de ~60 GB)'
-Write-Host '  sel dis N'
-Write-Host '  lis par                  (busca "win" (NTFS grande) y "esp" (FAT32 de 512 MB))'
-Write-Host '  sel par X'
-Write-Host '  assign letter=R          (para win)'
-Write-Host '  sel par Y'
-Write-Host '  assign letter=S          (para esp)'
-Write-Host '  exit'
-Write-Host 'Luego:  windows\apply-windows.cmd C:\ruta\install.wim R S 1'
+if ($disco) {
+    Write-Host ("Disco de la tablet visto: disco {0} ({1:N1} GB)" -f $disco.Number, ($disco.Size / 1GB)) -ForegroundColor Green
+    Write-Host 'Si Windows ofrece inicializar o formatear algun disco, CANCELA.'
+    Write-Host 'Siguiente:  5-montar.cmd   (o  5-montar.cmd -Formatear  la primera vez)'
+} else {
+    Write-Host 'El PC no ve el disco todavia.  Desconecta y conecta el cable, o prueba otro puerto USB.' -ForegroundColor Yellow
+    Write-Host 'Si sigue sin verse: reinicia la tablet a TWRP y ejecuta  adb shell cat /cache/ms.log'
+}
