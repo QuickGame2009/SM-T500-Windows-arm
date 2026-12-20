@@ -1,29 +1,28 @@
-# UEFI images and drivers for the Galaxy Tab A7 Wi-Fi (SM-T500, gta4lwifi)
+# UEFI y drivers para la Galaxy Tab A7 Wi-Fi (SM-T500, gta4lwifi)
 
-Full install guide (Spanish, with an English quick start): [../docs/TUTORIAL.md](../docs/TUTORIAL.md).
+Guía de instalación completa: [../docs/TUTORIAL.md](../docs/TUTORIAL.md) (English quick start at the end).
+También están en la página de **Releases** del repositorio.
 
-| File | What it is |
+| Fichero | Qué es |
 |---|---|
-| `Mu-gta4lwifi-SM-T500-2026-12-20.img` | **Current UEFI** (main, run 50635148831). Everything in 2026-12-19 plus: ACPI devices `SMTA0001-3` so Windows installs T500Pmic, T500Plataforma and T500UsbC by itself (no more root devices), panel put to sleep on the charging screen, fast charging on the charging screen (USB-C 3 A), no shutdown when unplugging after a reboot from TWRP. |
-| `Mu-gta4lwifi-SM-T500-2026-12-20-microsd-experimental.img` | Same + **EXPERIMENTAL** microSD slot (SDC2) in ACPI (run 50635154649). Untested: the card may not be powered/clocked by the UEFI. |
-| `SM-T500-drivers-2026-12-20.zip` | **Current drivers**: same set as below, with the CPU modes (CpuModo 0-4), USB-C moisture/no-charge retries and the ACPI ids `SMTA0001-3`. |
-| `Mu-gta4lwifi-SM-T500-2026-12-19.img` | Previous UEFI, built from source (main, GitHub Actions run 50390198188). Memory map of the SM-T500, touchscreen node TSC1 with its interrupt (GSIV 259), CPU thermal zone TZ0, and the off-mode charging screen (if the tablet is powered on by plugging the charger: battery %, mV, mA, charge speed and time left; hold power 1 s to boot Windows, unplug to power off). |
-| `SM-T500-drivers-2026-12-19.zip` | Windows drivers (ARM64, test-signed): HimaxSpiTouch (touch), T500Pmic (battery, fast charging, Type-C, buttons, RTC), T500Plataforma (CPU governor, panel brightness), T500Pep (PEP), T500UsbC (USB-C connector). See `LEEME.txt` inside. |
-| `Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img` | Older UEFI from 3 Nov 2026 (run 41670087534) patched with `tools/parchear-uefi.py --tactil`. Kept for reference. |
+| `Mu-gta4lwifi-SM-T500-2026-12-20.img` | **UEFI actual** (se flashea en la partición `boot`). Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, dispositivos ACPI `SMTA0001-3` para que Windows instale solo los drivers de batería, CPU y USB-C, y pantalla de carga con la tablet apagada (carga rápida USB-C 3 A). |
+| `Mu-gta4lwifi-SM-T500-2026-12-20-microsd-experimental.img` | Igual, más la ranura **microSD** (SDC2) en ACPI. **Experimental:** Windows ve la controladora, pero la tarjeta aún no está alimentada. |
+| `SM-T500-drivers-2026-12-20.zip` | Drivers de Windows (ARM64, firma de prueba): HimaxSpiTouch (táctil), T500Pmic (batería, carga, Type-C, botones, reloj), T500Plataforma (gobernador de CPU con modos, brillo), T500UsbC (conector USB-C) y T500Pep. `preparar-imagen` los usa solo. |
 
 SHA256:
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 - `Mu-gta4lwifi-SM-T500-2026-12-20-microsd-experimental.img` `b8e2ae499e8ef94fe9440dd6fd4bae4cbb434c916948b6f783a78834fce0968f`
-- `Mu-gta4lwifi-SM-T500-2026-12-19.img` `33491f38c42b15237f5b265b4f5205d8b484b056624fcfde16d018f1902e87cc`
-- `Mu-gta4lwifi-RELEASE-memdtb-xhci-tactil.img` `fe7fdfc4b196e3b233ff98f337789734f5a6f8c00e2b84f4f371f2f56e05a244`
+- `SM-T500-drivers-2026-12-20.zip` `cdc5f64de0fb0b5d24f3cac6e65f80125bdc28c7f9823a3d3bb01f954909a7ca`
 
-Flash from TWRP (back up `boot` first):
+Flashear desde TWRP (haz antes la copia de seguridad del paso 2 de la guía):
 
 ```
 adb push Mu-gta4lwifi-SM-T500-2026-12-20.img /tmp/uefi.img
 adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 ```
 
-Building the UEFI yourself: `.github/workflows/build-uefi.yml` (`lpi=none`). Images built from upstream sources
-without this repo's overlay hang right after bootmgfw: the ACPI tables FILE_GUID in upstream gta4lwifi
-`AcpiTables.inf` is not `gEfiAcpiTableStorageGuid`, so Windows starts without ACPI.
+Para volver a Android: lo mismo con tu `backup\boot.img`.
+
+Compilarla tú: `.github/workflows/build-uefi.yml` (`lpi=none`). Las imágenes compiladas desde Mu-Silicium sin el
+`overlay/` de este repositorio se cuelgan nada más arrancar bootmgfw: en el `AcpiTables.inf` original de gta4lwifi
+el FILE_GUID no es `gEfiAcpiTableStorageGuid` y Windows arranca sin ACPI.
