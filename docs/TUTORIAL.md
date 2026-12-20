@@ -106,7 +106,7 @@ El registro queda en `imagen\preparar-imagen.log`.
 La UEFI sustituye a la partición `boot` de Android. Con la tablet en TWRP:
 
 ```
-platform-tools\adb push binarios\Mu-gta4lwifi-SM-T500-2026-12-19.img /tmp/uefi.img
+platform-tools\adb push binarios\Mu-gta4lwifi-SM-T500-2026-12-20.img /tmp/uefi.img
 platform-tools\adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 ```
 

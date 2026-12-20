@@ -14,5 +14,6 @@ for sig in [b'DSDT',b'SSDT']:
         ln=struct.unpack_from('<I',dec,i+4)[0]
         if 36<ln<500000 and sum(dec[i:i+ln])%256==0:
             oem=re.sub(rb'[^A-Za-z0-9]',b'',dec[i+10:i+16]).decode()
-            open(f"{outdir}/{sig.decode()}_{oem}.aml",'wb').write(dec[i:i+ln]); print(sig, oem, ln)
+            tid=re.sub(rb'[^A-Za-z0-9]',b'',dec[i+16:i+24]).decode()   # varias SSDT del mismo fabricante
+            open(f"{outdir}/{sig.decode()}_{oem}_{tid}.aml",'wb').write(dec[i:i+ln]); print(sig, oem, tid, ln)
         i=dec.find(sig,i+1)
