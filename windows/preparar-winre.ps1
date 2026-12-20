@@ -99,14 +99,16 @@ try {
         $pk = & reg.exe query 'HKLM\T500RED\DriverDatabase\DriverPackages' /f 'hidvhf.inf_' /k 2>$null | Where-Object { $_ -like 'HKEY*' }
         foreach ($c in @($pk) + @('HKLM\T500RED\DriverDatabase\DriverInfFiles\hidvhf.inf')) {
             if (-not $c) { continue }
-            & reg.exe delete $c /f 2>$null | Out-Null
+            & cmd.exe /c "reg delete `"$c`" /f >nul 2>&1"
             if ($LASTEXITCODE -eq 0) { Write-Host "  quitado del registro de drivers: $($c -replace '^.*DriverDatabase\\','')" -ForegroundColor Yellow }
         }
     } finally { [gc]::Collect(); Start-Sleep 1; & reg.exe unload HKLM\T500RED | Out-Null }
     # Y el paquete de hidvhf de WinRE, para que no se pueda elegir aunque siga en alguna lista
     foreach ($x in @(Get-ChildItem (Join-Path $mnt 'Windows\System32\DriverStore\FileRepository') -Directory -Filter 'hidvhf.inf_*') + @(Get-ChildItem (Join-Path $mnt 'Windows\INF') -File -Filter 'hidvhf.*')) {
-        & takeown.exe /f $x.FullName /r /d s 2>$null | Out-Null; & takeown.exe /f $x.FullName /r /d y 2>$null | Out-Null
-        & icacls.exe $x.FullName /grant '*S-1-5-32-544:F' /t /c /q | Out-Null
+        # takeown /d acepta "s" o "y" segun el idioma de Windows: se prueban las dos sin mostrar errores
+        if ($x.PSIsContainer) { & cmd.exe /c "takeown /f `"$($x.FullName)`" /a /r /d s >nul 2>&1 & takeown /f `"$($x.FullName)`" /a /r /d y >nul 2>&1" }
+        else { & cmd.exe /c "takeown /f `"$($x.FullName)`" /a >nul 2>&1" }
+        & cmd.exe /c "icacls `"$($x.FullName)`" /grant *S-1-5-32-544:F /t /c /q >nul 2>&1"
         Remove-Item $x.FullName -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path $x.FullName) { & cmd.exe /c "rd /s /q `"$($x.FullName)`" 2>nul & del /f /q `"$($x.FullName)`" 2>nul" }
         if (Test-Path $x.FullName) { throw "No se pudo borrar $($x.FullName) de WinRE" }
