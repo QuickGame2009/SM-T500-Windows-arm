@@ -354,3 +354,13 @@ OPERATIVA
   CpuGovGuard, BrilloGuard.
 - Reinstalar: claude/reinstalacion-22631-specialize.md.  ISO 22631.7714 Pro de uupdump.
 - Respaldo privado (kit, logs, backup de particiones): repo QuickGame2009/SM-T500-respaldo.
+
+== 20-dic tarde: reinstalacion desde cero (en curso) ==
+- Kit nuevo descargado de GitHub en C:\Users\sbeut\Downloads\SM-T500\kit-nuevo (PC desktop-vvh0g78), firmware del tactil ya copiado.
+- preparar-imagen fallaba: "Acceso denegado" al crear Specialize.xml.orig en la imagen (carpetas de TrustedInstaller).
+  Corregido: copia en imagen\, y Escribible() da permiso en System32\drivers, Setup\Scripts, Panther y Winre.wim.  Sin probar aun.
+- La ISO de uupdump salia 22621.1: la conversion no integraba las actualizaciones porque C:\MountUUP seguia montado
+  de una conversion cancelada (0xc1420114 + archivo bloqueado, probablemente Defender).  Tutorial (paso 3) actualizado.
+- Siguiente: limpiar C:\MountUUP, convertir de nuevo, comprobar 22631.7714 con dism, preparar-imagen, UEFI 2026-12-20,
+  5-montar -Formatear, apply-windows, primer arranque (asistente normal).  Despues: guia publica (limpiar raiz del repo,
+  README, release con UEFI + drivers).

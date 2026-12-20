@@ -57,6 +57,10 @@ El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No u
 1. En [uupdump.net](https://uupdump.net/) busca `22631.7714` y elige la de **arm64**.
 2. Elige tu idioma y la edición **Windows Pro**. Método: *Descargar y convertir a ISO*.
 3. Descomprime el paquete en una ruta sin espacios y ejecuta `uup_download_windows.cmd`. Al final tendrás un fichero `.ISO`.
+   - Ejecútalo **como administrador** y con la *Protección en tiempo real* de Windows Defender desactivada mientras dure (si el antivirus bloquea un archivo de la imagen montada, el convertidor se salta las actualizaciones sin parar).
+   - Tarda 30-60 minutos. En la parte *Updating install.wim* no debe salir ningún `Error:`.
+   - Si una conversión anterior se canceló, antes limpia: `dism /Unmount-Image /MountDir:C:\MountUUP /Discard`, `dism /Cleanup-Mountpoints`, reinicia el PC y borra `C:\MountUUP`.
+4. **Comprueba la versión** antes de seguir: monta la ISO (doble clic) y ejecuta `dism /Get-WimInfo /WimFile:X:\sources\install.wim /Index:1` (X = letra de la ISO). Debe poner *Versión 10.0.22631* y *Compilación de Service Pack 7714*. El nombre del fichero ISO suele decir `22621.1…` aunque dentro esté la 7714: lo que cuenta es lo que dice `dism`. Si sale 22621.1, las actualizaciones no se integraron: repite la conversión.
 
 ## 4. Copiar el firmware del táctil
 
