@@ -59,3 +59,10 @@ echo 0 > $G/functions/mass_storage.0/lun.0/ro
 sleep 1
 echo $UDC > $G/UDC
 echo "Disco $DISK expuesto por $UDC"
+
+# 4. a los 2 s, desconectar y volver a conectar (como quitar y poner el cable) para que Windows lo detecte
+sleep 2
+echo "" > $G/UDC
+sleep 1
+echo $UDC > $G/UDC
+echo "Reconectado"
