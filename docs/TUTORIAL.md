@@ -88,8 +88,16 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 
 - `partmgr.sys` y `volmgr.sys` parcheados (sin esto Windows no encuentra su propio disco: error 0x7B o rueda infinita);
 - el arreglo de la instalación (quita las tareas `Sysprep_Online_Specialize_Bcd`) y la indicación de cuál es la partición de sistema (`Control\Syspart`), sin la que Windows no puede abrir su configuración de arranque;
-- el driver del táctil y su firmware, el PEP (`T500Pep`), y en `C:\T500` el resto de drivers, que se instalan solos al iniciar sesión por primera vez;
-- `unattend.xml`: salta el asistente y crea el usuario **tablet** con contraseña **Cambiar123** e inicio de sesión automático. Cámbiala después (o edita `windows\unattend.xml` antes de este paso).
+- los drivers del táctil (con su firmware), batería/carga, CPU/brillo y USB-C, y el PEP (`T500Pep`). Con la UEFI del 20-12-2026 o posterior Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
+- `SetupComplete.cmd`, que Windows ejecuta al terminar la instalación, antes del asistente: certificados de los drivers, ajustes de energía (sin hibernación ni suspensión del USB) y activación del entorno de recuperación (WinRE);
+- WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
+- el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB), y las actualizaciones automáticas desactivadas.
+
+Si prefieres saltarte el asistente, usa PowerShell como administrador con `-Automatica`: crea el usuario **tablet** con contraseña **Cambiar123** e inicio de sesión automático (edita `windows\unattend.xml` antes si quieres otros):
+
+```
+powershell -ExecutionPolicy Bypass -File windows\preparar-imagen.ps1 -Origen C:\ruta\de\la\ISO.iso -Firmware Himax_firmware_lide_hsd.bin -Automatica
+```
 
 El registro queda en `imagen\preparar-imagen.log`.
 
@@ -138,17 +146,20 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
    - Modo disco: `3-massstorage.cmd` y `5-montar.cmd`.
    - `windows\arreglar-setup.cmd K` (la letra de Windows).
    - Reinicia la tablet.
-3. Windows crea el usuario y llega al escritorio. En el primer inicio de sesión se instalan solos los drivers de batería, CPU y USB-C (`C:\T500\primer-inicio.cmd`, registro en `C:\T500\primer-inicio.log`). **Reinicia una vez** cuando llegues al escritorio.
+3. Aparece el asistente de Windows (región, teclado, nombre y contraseña). Cuando pida conexión a Internet, pulsa **«No tengo Internet»** y luego **«Continuar con la configuración limitada»** para crear una cuenta local. El teclado en pantalla sale solo al tocar un cuadro de texto; también vale un teclado USB enchufado antes de encender.
+   (Con `-Automatica` no hay asistente: entra directamente con el usuario `tablet`.)
+4. Llega al escritorio con todo instalado. El registro de los ajustes queda en `C:\T500\primer-inicio.log` y el de WinRE en `C:\T500\activar-winre.log`.
 
 ## 10. Después de instalar
 
-- **Cambia la contraseña** del usuario `tablet`.
+- Si usaste `-Automatica`, **cambia la contraseña** del usuario `tablet`.
 - **No actualices Windows.** `primer-inicio.cmd` desactiva las actualizaciones automáticas, porque una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar.
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
 - Ajustes útiles (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
-  - `T500Plataforma\Parameters\CpuPerfil`: 1 = rápido (por defecto), 0 = ahorro.
+  - `T500Plataforma\Parameters\CpuModo`: 0 = ahorro de batería, 1 = normal (por defecto), 2 = rendimiento, 3 = máximo rendimiento, 4 = personalizado (ver `drivers\HimaxSpiTouch\src\cpugov.c`). Se aplica en 2 segundos; también con `C:\T500\cpu-modo 0` … `4`.
   - `Log` = 1 en cualquiera de los drivers activa su registro en `C:\Windows\<driver>.log`.
 - La pantalla se puede girar a mano en *Configuración → Pantalla → Orientación*.
+- Para entrar en el entorno de recuperación: `shutdown /r /o /t 0` (o *Configuración → Sistema → Recuperación → Inicio avanzado*). Si cambias la orientación de la pantalla y quieres la misma en WinRE: `windows\preparar-winre.cmd <letra>` desde el PC.
 
 ## Problemas frecuentes
 
@@ -179,8 +190,8 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
 4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
-5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, unattend: user `tablet` / `Cambiar123`).
+5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Specialize fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE: user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
-9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers install at first logon (`C:\T500\primer-inicio.cmd`). Do not install Windows updates.
+9. First boot takes ~15 min. If "Windows could not update the boot configuration" appears: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
