@@ -18,7 +18,7 @@ Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 P
 - Recomendable: hub USB-C con teclado (o teclado USB-C) para la configuración inicial.
 - Descargas:
   - Este repositorio: botón **Code → Download ZIP**. Descomprímelo en una ruta **sin espacios**, por ejemplo `C:\sm-t500`.
-  - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb). Descomprímelas dentro de la carpeta del kit, de modo que quede `C:\sm-t500\platform-tools\adb.exe`.
+  - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb). Descomprímelas dentro de la carpeta del kit, de modo que quede `C:\sm-t500\platform-tools\adb.exe`. (Si ya tienes `adb` en el PATH no hace falta: escribe `adb` en vez de `platform-tools\adb` en los comandos de esta guía.)
   - **Odin** para Windows y los **drivers USB de Samsung**.
   - Un **TWRP para el SM-T500 (gta4lwifi)** en formato `.tar` para Odin.
   - La ISO de Windows (paso 3).
@@ -67,10 +67,10 @@ El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No u
 El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio), y **depende de la pantalla que lleve tu tablet**: el SM-T500 se fabricó con varios paneles. Con la tablet en TWRP, mira cuál es el tuyo:
 
 ```
-platform-tools\adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"
+platform-tools\adb shell grep -o mdss_dsi_[a-z0-9_]* /proc/cmdline
 ```
 
-Sale algo como `qcom,mdss_dsi_hx83102e_lide_hsd_video`. Lo que va entre `hx83102e_` y `_video` (aquí `lide_hsd`) es tu panel. Copia su firmware **siempre con el nombre `Himax_firmware_lide_hsd.bin`**, que es el que busca el driver (cambia `lide_hsd` en la segunda línea por el tuyo, por ejemplo `hlt_auo`):
+Sale algo como `mdss_dsi_hx83102e_lide_hsd_video`. Lo que va entre `hx83102e_` y `_video` (aquí `lide_hsd`) es tu panel. Copia su firmware **siempre con el nombre `Himax_firmware_lide_hsd.bin`**, que es el que busca el driver (cambia `lide_hsd` en la segunda línea por el tuyo, por ejemplo `hlt_auo`):
 
 ```
 platform-tools\adb shell mount /vendor
@@ -79,7 +79,7 @@ platform-tools\adb pull /vendor/firmware/Himax_firmware_lide_hsd.bin Himax_firmw
 
 Paneles probados: `lide_hsd` y `hlt_auo`. Si tu panel no empieza por `hx83102e` (por ejemplo `nt36523_…` o `ft8201ab_…`), el chip táctil es Novatek o FocalTech y este driver no sirve: usa teclado y ratón USB.
 
-Si `mount` falla, en TWRP ve a *Montar*, marca **Vendor** y repite el `adb pull`. Debe quedar `Himax_firmware_lide_hsd.bin` en la carpeta del kit.
+Si `mount` dice `not in fstab` o que ya está montada, no pasa nada: sigue con el `adb pull`. Si el `pull` falla, en TWRP ve a *Montar*, marca **Vendor** y repítelo. Debe quedar `Himax_firmware_lide_hsd.bin` en la carpeta del kit.
 (La partición vendor no se borra en esta guía, así que también se puede hacer más tarde.)
 
 ## 5. Preparar la imagen de Windows (en el PC)
@@ -162,7 +162,7 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 - Ajustes útiles (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
   - `T500Plataforma\Parameters\CpuModo`: 0 = ahorro de batería, 1 = normal (por defecto), 2 = rendimiento, 3 = máximo rendimiento, 4 = personalizado (ver `drivers\HimaxSpiTouch\src\cpugov.c`). Se aplica en 2 segundos; también con `C:\T500\cpu-modo 0` … `4`.
   - `Log` = 1 en cualquiera de los drivers activa su registro en `C:\Windows\<driver>.log`.
-- La pantalla se puede girar a mano en *Configuración → Pantalla → Orientación*.
+- Windows sale en **horizontal** desde el asistente (`windows\pantalla-horizontal.reg`, que pone `preparar-imagen`). La rueda del arranque sale en vertical: la dibuja la UEFI. Se puede cambiar en *Configuración → Pantalla → Orientación*.
 - Para entrar en el entorno de recuperación: `shutdown /r /o /t 0` (o *Configuración → Sistema → Recuperación → Inicio avanzado*). Si cambias la orientación de la pantalla y quieres la misma en WinRE: `windows\preparar-winre.cmd <letra>` desde el PC.
 
 ## Problemas frecuentes
@@ -193,7 +193,7 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 1. Unlock the bootloader, flash TWRP with Odin (AP), boot into TWRP (Vol+ & Power).
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
-4. Touch firmware depends on the panel: `adb shell "cat /proc/cmdline | tr ' ' '\n' | grep dsi_display"` gives e.g. `hx83102e_hlt_auo`; then `adb shell mount /vendor` and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
+4. Touch firmware depends on the panel: `adb shell grep -o mdss_dsi_[a-z0-9_]* /proc/cmdline` gives e.g. `mdss_dsi_hx83102e_hlt_auo_video`; then `adb shell mount /vendor` (an error is fine) and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
 5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Syspart fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
