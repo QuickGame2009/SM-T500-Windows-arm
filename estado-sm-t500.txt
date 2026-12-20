@@ -199,8 +199,14 @@ PENDIENTE (orden propuesto)
      T500Pmic (PROBADO 20-dic): cargador puesto y carga parada -> reconexion a los 2, 5 y 10 s; si sigue,
      no se fuerza: SinCargaAviso=1 (2 con humedad) y Windows recibe "no carga".  Probado: vuelve a cargar tras
      1 reintento y Windows ya no avisa en falso.
-[--] Siguiente: UEFI con dispositivos ACPI (T500Pmic/Plataforma/UsbC), drivers ACPI\, preparar-imagen
-     nuevo (OOBE normal + BypassNRO + SetupComplete, -Automatica, certificado, WinRE) e instalacion desde cero.
+[--] UEFI 2026-12-20 (binarios\Mu-gta4lwifi-SM-T500-2026-12-20.img, SIN PROBAR): tabla T500DEV con SMTA0001
+     (T500Pmic), SMTA0002 (T500Plataforma), SMTA0003 (T500UsbC); INF con ACPI\SMTA000x y ROOT\ (UEFI antiguas).
+     + CPU media al arrancar, panel dormido y carga rapida en la pantalla de carga, reinicio con cable.
+     Variante -microsd-experimental: SDC2 (QCOM24BF, 0x04784000, GSIV 382) sin GPIO de deteccion ni
+     alimentacion de la tarjeta: puede no ver la tarjeta.  Instalacion existente: windows\pasar-a-acpi.cmd.
+[--] preparar-imagen nuevo (SIN PROBAR): asistente normal + BypassNRO + NoAutoUpdate, -Automatica (unattend),
+     drivers en la imagen, SetupComplete.cmd -> primer-inicio.cmd + activar-winre.cmd /auto, WinRE preparado
+     (preparar-winre -Imagen).  CI deja los paquetes en ramas paquetes-drivers-main / paquetes-uefi-*.
 [--] Instalacion desde cero probada de principio a fin (19-dic, acordado): revisar cada paso, reinstalar
      siguiendo solo la guia y, si algo falla, corregir los scripts y empezar otra vez hasta que salga entera.
      preparar-imagen: por defecto asistente (OOBE) normal SIN unattend.xml, con BypassNRO ("No tengo
