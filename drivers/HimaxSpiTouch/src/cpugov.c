@@ -180,6 +180,8 @@ static VOID SetIdx(DOM *d, ULONG i)
     d->Cur = i;
 }
 
+static PUCHAR mA, mB;   /* buffers de la prueba de copia del vigia */
+
 static VOID GovThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -283,6 +285,37 @@ static VOID GovThread(PVOID Ctx)
             }
             ULONGLONG tt = dt * (nn ? nn : 1);
             LONG tc = -1000; (VOID)ReadTemp(6, &tc);
+            {   /* 20-dic: velocidad de copia de memoria cada minuto (solo con Log=1 y MemTest=1, por defecto), para
+                 * pillar la lentitud intermitente.  Copia 4 veces 8 MB en los Gold: unos 10-30 ms por minuto. */
+                static ULONG memTick; static BOOLEAN mNo;
+                if (!mNo && HxLogOn() && (memTick++ % 6) == 0) {
+                    const SIZE_T T = 8 * 1024 * 1024;
+                    if (!mA) {
+                        if (!GovParam(L"MemTest", 1)) mNo = TRUE;
+                        else {
+                            mA = (PUCHAR)ExAllocatePool2(POOL_FLAG_PAGED, T, 'mT5T');
+                            mB = (PUCHAR)ExAllocatePool2(POOL_FLAG_PAGED, T, 'mT5T');
+                            if (!mA || !mB) { HxLog("VIGIA: sin memoria para la prueba de copia"); mNo = TRUE; }
+                            else RtlFillMemory(mA, T, 0x5A);
+                        }
+                    }
+                    if (mA && mB) {
+                        GROUP_AFFINITY ga = { 0 }, old;
+                        ga.Mask = 0xF0;
+                        KeSetSystemGroupAffinityThread(&ga, &old);
+                        RtlCopyMemory(mB, mA, T);                     /* calentar */
+                        LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f);
+                        for (int k = 0; k < 4; k++) RtlCopyMemory(k & 1 ? mA : mB, k & 1 ? mB : mA, T);
+                        LARGE_INTEGER t1 = KeQueryPerformanceCounter(NULL);
+                        KeRevertToUserGroupAffinityThread(&old);
+                        ULONGLONG us = (ULONGLONG)(t1.QuadPart - t0.QuadPart) * 1000000ULL / (ULONGLONG)f.QuadPart;
+                        ULONGLONG mbs = us ? (4ULL * 8 * 1000000ULL) / us : 0;   /* MB copiados por s, como la prueba de PowerShell */
+                        HxLog("VIGIA: copia de memoria %llu.%02llu GB/s (%llu us) | %u/%u MHz",
+                              mbs / 1000, (mbs % 1000) / 10, us,
+                              dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0]);
+                    }
+                }
+            }
             {   /* 20-dic: periodo del reloj de la DDR (ps) en la direccion DdrDir (0x447D220 en el SM-T500, la que
                  * da RamRapidaDxe).  Solo para diagnosticar: probado que la DDR sigue a 1555 MHz en Windows. */
                 static volatile ULONG *ddr; static BOOLEAN ddrHecho;
@@ -417,6 +450,8 @@ static VOID GovThread(PVOID Ctx)
         }
     }
 out:
+    if (mA) { ExFreePoolWithTag(mA, 'mT5T'); mA = NULL; }
+    if (mB) { ExFreePoolWithTag(mB, 'mT5T'); mB = NULL; }
     for (ULONG d = 0; d < 2; d++) if (dom[d].Base) MmUnmapIoSpace(dom[d].Base, 0x1000);
     if (g_Tsens) { MmUnmapIoSpace(g_Tsens, 0x200); g_Tsens = NULL; }
     PsTerminateSystemThread(STATUS_SUCCESS);
