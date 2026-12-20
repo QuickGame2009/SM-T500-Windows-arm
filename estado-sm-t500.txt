@@ -190,6 +190,16 @@ RESUELTO
 =========================================================================
 PENDIENTE (orden propuesto)
 =========================================================================
+[OK] Gobernador por modos (20-dic, PROBADO): CpuModo 0 ahorro, 1 normal, 2 rendimiento, 3 maximo,
+     4 personalizado (CpuMargen, CpuSatur, CpuBajada, CpuMin0/1, CpuMax0/1, CpuSalto, CpuArrastre, CpuHotC).
+     Limite de temperatura en todos (tambien con CpuPerf0/1).  windows\cpu-modo.cmd.  OJO: T500Plataforma
+     se carga desde el DriverStore (ServiceBinary %13%), no desde System32\drivers.
+[OK] Quick Charge a 9 V (20-dic, PROBADO con el cargador del coche QC 3.0).  USB-C 3 A a 5 V: ~2 A a la bateria.
+[OK] Aviso de humedad del USB-C (0x150B bit7, 20-dic): a veces se enciende cargando y el PMIC corta la carga.
+     T500Pmic: con humedad + carga parada, un reintento (simula desenchufar); si sigue, no fuerza
+     (HumedadAviso=1, Windows "no carga").  "No carga" se publica solo tras 10 s seguidos.
+[--] Siguiente: UEFI con dispositivos ACPI (T500Pmic/Plataforma/UsbC), drivers ACPI\, preparar-imagen
+     nuevo (OOBE normal + BypassNRO + SetupComplete, -Automatica, certificado, WinRE) e instalacion desde cero.
 [--] Instalacion desde cero probada de principio a fin (19-dic, acordado): revisar cada paso, reinstalar
      siguiendo solo la guia y, si algo falla, corregir los scripts y empezar otra vez hasta que salga entera.
      preparar-imagen: por defecto asistente (OOBE) normal SIN unattend.xml, con BypassNRO ("No tengo
