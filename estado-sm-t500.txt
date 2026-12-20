@@ -204,6 +204,9 @@ PENDIENTE (orden propuesto)
      + panel dormido y carga rapida en la pantalla de carga, reinicio con cable.  PROBADA (20-dic): los 3
      dispositivos y sus drivers solos.  SubirCpu (CPU media antes de Windows) QUITADO: dejaba la memoria a
      1,1-1,5 GB/s (todo lento); sin el, 4,1 GB/s.  RamRapidaDxe: la DDR ya esta a 1555 MHz (no hace falta).
+     Medido en Windows (vigia, DdrDir=0x447D220, 20-dic): la DDR sigue a 1555 MHz siempre.  La lentitud de la
+     tarde era el gobernador desactivado por su guarda (CpuGov=0 tras un arranque cortado); con el: 3,6-4,1 GB/s.
+     Guarda nueva: solo tras 2 arranques cortados seguidos, y solo ese arranque (no deja CpuGov=0).
      Variante -microsd-experimental: SDC2 (QCOM24BF, 0x04784000, GSIV 382) sin GPIO de deteccion ni
      alimentacion de la tarjeta: puede no ver la tarjeta.  Instalacion existente: windows\pasar-a-acpi.cmd.
      microSD (TWRP, 20-dic): mmc1 en 4784000.sdhci OK; vmmc = pm6125_l22 2,952 V, vqmmc = pm6125_l5 1,648 V.
