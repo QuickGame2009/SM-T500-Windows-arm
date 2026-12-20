@@ -186,14 +186,19 @@ static VOID GovThread(PVOID Ctx)
     static const ULONGLONG phys[2] = { 0x0F521000ULL, 0x0F523000ULL };
     DOM dom[2];
     RtlZeroMemory(dom, sizeof(dom));
-    /* Guarda: si cambiar la frecuencia colgara o reiniciara la tablet, el siguiente arranque no lo hace. */
-    if (GovParam(L"CpuGovGuard", 0)) {
-        HxLog("GOV: el arranque anterior se cortó cambiando la frecuencia; gobernador desactivado (CpuGov=0)");
-        GovSet(L"CpuGov", 0, FALSE);
+    /* Guarda: si cambiar la frecuencia colgara o reiniciara la tablet, no seguir haciéndolo.  20-dic: antes,
+     * UN arranque cortado (p. ej. apagar antes de 30 s) dejaba CpuGov=0 para siempre y la tablet lenta sin
+     * avisar.  Ahora CpuGovGuard cuenta los arranques cortados seguidos: con 2, ESTE arranque va sin
+     * gobernador y el siguiente lo vuelve a intentar (CpuGov no se toca). */
+    ULONG guard = GovParam(L"CpuGovGuard", 0);
+    if (guard >= 2) {
+        HxLog("GOV: los %u arranques anteriores se cortaron con el gobernador activo; este arranque va sin el "
+              "(el siguiente lo vuelve a intentar)", guard);
         GovSet(L"CpuGovGuard", 0, TRUE);
         goto out;
     }
-    GovSet(L"CpuGovGuard", 1, FALSE);
+    if (guard) HxLog("GOV: el arranque anterior se cortó antes de 30 s (CpuGovGuard=%u); se sigue", guard);
+    GovSet(L"CpuGovGuard", guard + 1, FALSE);
     for (ULONG d = 0; d < 2; d++) {
         PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)phys[d];
         dom[d].Base = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
@@ -278,6 +283,16 @@ static VOID GovThread(PVOID Ctx)
             }
             ULONGLONG tt = dt * (nn ? nn : 1);
             LONG tc = -1000; (VOID)ReadTemp(6, &tc);
+            {   /* 20-dic: periodo del reloj de la DDR (ps) en la direccion DdrDir (0x447D220 en el SM-T500, la que
+                 * da RamRapidaDxe).  Solo para diagnosticar: probado que la DDR sigue a 1555 MHz en Windows. */
+                static volatile ULONG *ddr; static BOOLEAN ddrHecho;
+                if (!ddrHecho) {
+                    ddrHecho = TRUE;
+                    ULONG dir = GovParam(L"DdrDir", 0);
+                    if (dir) { PHYSICAL_ADDRESS pa; pa.QuadPart = dir; ddr = (volatile ULONG *)MmMapIoSpaceEx(pa, 4, PAGE_READWRITE | PAGE_NOCACHE); HxLog("VIGIA: DdrDir 0x%lx -> %p", dir, (PVOID)ddr); }
+                }
+                if (ddr) { ULONG v = *ddr; HxLog("VIGIA: DDR periodo %lu -> %lu MHz", v, v ? 1000000UL / v : 0); }
+            }
             HxLog("VIGIA: carga%% %s| int/s %llu | DPC %llu%% ISR %llu%% | %u/%u MHz | %ld C | peor despertar %llu ms",
                   linea, ints * 10000000 / dt, dpc * 100 / tt, isr * 100 / tt,
                   dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0],
