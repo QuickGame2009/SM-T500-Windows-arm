@@ -14,6 +14,8 @@
 
 [Binaries]
   ASL|SSDT.aml
+  # Dispositivos de T500Pmic (SMTA0001), T500Plataforma (SMTA0002) y T500UsbC (SMTA0003): acpi/t500-dispositivos.asl
+  ASL|T500Dev.aml
   # Common/SSDT.aml (dispositivo SSDE de DuoWoA, para el driver ssde.sys) quitado: aqui no se usa y salia
   # en el Administrador de dispositivos con el codigo 28.
   ASL|Kamorta/DSDT.aml

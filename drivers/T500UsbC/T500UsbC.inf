@@ -1,4 +1,4 @@
-; T500UsbC.inf — conector USB-C del SM-T500 (cliente de UcmCx).  Dispositivo raíz ROOT\T500UsbC.
+; T500UsbC.inf — conector USB-C del SM-T500 (cliente de UcmCx).  Dispositivo ACPI\SMTA0003 (UEFI) o raíz ROOT\T500UsbC.
 ; Se instala con tools\T500Instalar (crea el dispositivo raíz, como "devcon install").
 
 [Version]
@@ -23,7 +23,8 @@ T500UsbC.sys = 1
 %Prov% = Std, NTarm64
 
 [Std.NTarm64]
-%DevDesc% = UsbC_Inst, ROOT\T500UsbC
+%DevDesc% = UsbC_Inst, ACPI\SMTA0003    ; dispositivo de la UEFI (tabla T500DEV, 20-dic)
+%DevDesc% = UsbC_Inst, ROOT\T500UsbC    ; dispositivo raiz (T500Instalar), UEFI antiguas
 
 [UsbC_Inst.NT]
 CopyFiles = UsbC_Files

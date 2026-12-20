@@ -23,6 +23,11 @@ on:
         type: choice
         default: normal
         options: [normal, silencioso]
+      microsd:
+        description: 'Ranura microSD (SDC2) en el ACPI, EXPERIMENTAL: no o si'
+        type: choice
+        default: 'no'
+        options: ['no', 'si']
 
 env:
   CI_BUILD: "true"
@@ -102,6 +107,14 @@ jobs:
             sed -i "/\.$k /s/ | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY//" "$f"
           done
           grep -n "TimerFlags\|ALWAYS_ON" "$f"
+
+      - name: Ranura microSD (SDC2) en el ACPI (experimental)
+        if: ${{ inputs.microsd == 'si' }}
+        run: |
+          d=upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi
+          cp kit/variants/microsd/T500Sd.aml $d/
+          sed -i 's/^  ASL|T500Dev.aml$/  ASL|T500Dev.aml\n  ASL|T500Sd.aml/' $d/AcpiTables.inf
+          grep -n "ASL|" $d/AcpiTables.inf
 
       - name: Cambios del SM-T500 en el ACPI (TSC1 con interrupcion, zona termica TZ0)
         # todas las variantes de _LPI
