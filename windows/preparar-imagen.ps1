@@ -50,6 +50,8 @@ $montada = $false
 
 function Paso($t) { Write-Host ''; Write-Host "== $t" -ForegroundColor Cyan }
 function Permiso($f) { & takeown.exe /f $f /a | Out-Null; & icacls.exe $f /grant '*S-1-5-32-544:F' | Out-Null }
+# Las carpetas de la imagen son de TrustedInstaller: para crear ficheros en ellas hay que darse permiso
+function Escribible($d) { if (-not (Test-Path $d)) { Permiso (Split-Path $d); New-Item -ItemType Directory -Force $d | Out-Null }; Permiso $d }
 
 try {
     # ---------- 0. Drivers ----------
@@ -114,7 +116,7 @@ try {
     $re = '\r?\n<sysprepModule methodName="Sysprep_Online_Specialize_Bcd"[^>]*></sysprepModule>'
     $n = [regex]::Matches($t, $re).Count
     if ($n -gt 0) {
-        if (-not (Test-Path "$sx.orig")) { Copy-Item $sx "$sx.orig" }
+        Copy-Item $sx (Join-Path $Salida 'Specialize.xml.orig') -Force   # copia del original fuera de la imagen
         [IO.File]::WriteAllText($sx, [regex]::Replace($t, $re, ''), (New-Object Text.UTF8Encoding($false)))
     }
     Write-Host "Quitadas $n entradas Sysprep_Online_Specialize_Bcd"
@@ -124,6 +126,7 @@ try {
     foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC') {
         Add-WindowsDriver -Path $mnt -Driver (Join-Path $Drivers $d) -Recurse -ForceUnsigned | ForEach-Object { Write-Host "  $d -> $($_.Driver)" }
     }
+    Escribible (Join-Path $W 'System32\drivers')
     if ($Firmware) { Copy-Item $Firmware (Join-Path $W 'System32\drivers\Himax_firmware_lide_hsd.bin') -Force; Write-Host 'Firmware del tactil copiado' }
 
     # ---------- 5. Resto de drivers y primer inicio ----------
@@ -136,7 +139,8 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
     $sc = Join-Path $W 'Setup\Scripts'
-    New-Item -ItemType Directory -Force $sc | Out-Null
+    Escribible (Split-Path $sc)
+    Escribible $sc
     Copy-Item (Join-Path $PSScriptRoot 'SetupComplete.cmd') (Join-Path $sc 'SetupComplete.cmd') -Force
     Write-Host "SetupComplete.cmd: primer-inicio.cmd y activar-winre.cmd al terminar la instalacion"
     Get-ChildItem $Drivers -Recurse -Filter *.cer | Copy-Item -Destination $t500 -Force
@@ -179,7 +183,7 @@ try {
     # ---------- 6. Asistente o respuesta desatendida ----------
     if ($Automatica) {
         Paso 'unattend.xml (sin asistente)'
-        New-Item -ItemType Directory -Force (Join-Path $W 'Panther') | Out-Null
+        Escribible (Join-Path $W 'Panther')
         Copy-Item (Join-Path $PSScriptRoot 'unattend.xml') (Join-Path $W 'Panther\unattend.xml') -Force
         Write-Host 'Usuario: tablet   Contrasena: Cambiar123   (cambiala despues)'
     } else { Write-Host 'Asistente inicial normal (en la tablet se eligen idioma, teclado, usuario y contrasena)' }

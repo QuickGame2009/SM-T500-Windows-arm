@@ -169,7 +169,10 @@ try {
 
     Paso $(if ($Imagen) { 'Copiando a la imagen' } else { 'Copiando a la tablet' })
     New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-    if (Test-Path $dst) { attrib -r -h -s $dst }
+    if (Test-Path $dst) {
+        & takeown.exe /f $dst /a | Out-Null; & icacls.exe $dst /grant '*S-1-5-32-544:F' | Out-Null   # en la imagen es de TrustedInstaller
+        attrib -r -h -s $dst
+    }
     Copy-Item $wim $dst -Force
     attrib +h +s $dst
     Remove-Item $mnt, $tmp -Recurse -Force -ErrorAction SilentlyContinue
