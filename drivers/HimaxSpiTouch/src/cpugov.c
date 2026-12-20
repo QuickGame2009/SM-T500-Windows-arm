@@ -283,7 +283,7 @@ static VOID GovThread(PVOID Ctx)
                 if (!ddrHecho) {
                     ddrHecho = TRUE;
                     ULONG dir = GovParam(L"DdrDir", 0);
-                    if (dir) { PHYSICAL_ADDRESS pa; pa.QuadPart = dir; ddr = (volatile ULONG *)MmMapIoSpaceEx(pa, 4, PAGE_READONLY | PAGE_NOCACHE); }
+                    if (dir) { PHYSICAL_ADDRESS pa; pa.QuadPart = dir; ddr = (volatile ULONG *)MmMapIoSpaceEx(pa, 4, PAGE_READWRITE | PAGE_NOCACHE); HxLog("VIGIA: DdrDir 0x%lx -> %p", dir, (PVOID)ddr); }
                 }
                 if (ddr) { ULONG v = *ddr; HxLog("VIGIA: DDR periodo %lu -> %lu MHz", v, v ? 1000000UL / v : 0); }
             }
