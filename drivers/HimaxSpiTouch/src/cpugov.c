@@ -9,14 +9,25 @@
  * Sube al momento y baja tras 3 muestras seguidas por debajo.  Los límites térmicos (LMh) los
  * aplica el propio hardware.
  *
- * Parámetros: CpuGov (1 = activo, por defecto; 0 = no tocar), CpuPerf0 / CpuPerf1 (índice fijo
- * para ese grupo en lugar del gobernador), CpuGovMs (periodo, por defecto 50).
- * Ajuste (se releen cada 2 s, sin reiniciar):
- *   CpuPerfil  0 = normal (margen 125 %, al máximo con 90 % de carga, baja tras 3 muestras),
- *              1 = rápido (margen 160 %, al máximo con 75 %, baja tras 8 muestras = 400 ms,
- *                  Silver nunca por debajo del 3.er escalón).
- *   CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
- *   CpuMin0 / CpuMin1 (escalón mínimo de cada grupo): si existen, mandan sobre el perfil.
+ * Parámetros: CpuGov (1 = activo, por defecto; 0 = no tocar), CpuGovMs (periodo, por defecto 50).
+ *
+ * Modos (20-dic), CpuModo, se relee cada 2 s sin reiniciar:
+ *   0 = ahorro de batería: sube poco (margen 110 %, máximo con 95 % de carga, baja enseguida) y con techo:
+ *       Silver hasta el 5.º escalón (~1,3 GHz), Gold hasta la mitad de su tabla; temperatura máx. 75 C.
+ *   1 = normal (por defecto): margen 125 %, máximo con 90 % de carga, baja tras 3 muestras; 85 C.
+ *   2 = rendimiento: margen 160 %, máximo con 75 %, baja tras 8 muestras (400 ms), Silver como mínimo en
+ *       el 3.er escalón y Gold en el 2.º, subida brusca de 30 puntos -> al máximo, Gold acompaña a los
+ *       Silver saturados; 85 C.
+ *   3 = máximo rendimiento: los dos grupos siempre en el escalón más alto; 85 C.
+ *   4 = personalizado: cada valor se lee de su parámetro (si falta, el del modo normal):
+ *       CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
+ *       CpuMin0 / CpuMin1 y CpuMax0 / CpuMax1 (escalón mínimo y máximo de Silver / Gold; 0 = el primero),
+ *       CpuSalto (puntos de subida brusca que llevan al máximo, 0 = no), CpuArrastre (1 = Gold acompaña a
+ *       Silver saturados), CpuHotC (temperatura de la CPU a la que empieza a bajar el techo, en C).
+ * En TODOS los modos actúa el límite de temperatura: por encima de la temperatura del modo baja un escalón
+ * cada 2 s (no por debajo del 4.º) y lo recupera al bajar 10 C.
+ * Compatibilidad: sin CpuModo, CpuPerfil = 1 equivale al modo 2.  CpuPerf0 / CpuPerf1 (escalón fijo de un
+ * grupo, para pruebas) siguen funcionando, ahora también con el límite de temperatura.
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -202,7 +213,7 @@ static VOID GovThread(PVOID Ctx)
         }
         HxLog("GOV: dominio %u: %u escalones, %u-%u MHz, %s", d, dom[d].N, dom[d].Mhz[0],
               dom[d].Mhz[dom[d].N ? dom[d].N - 1 : 0],
-              dom[d].Fixed != 0xFFFFFFFF ? "fijo (CpuPerf)" : "gobernador");
+              dom[d].Fixed < dom[d].N ? "fijo (CpuPerf, con limite de temperatura)" : "gobernador");
     }
 
     for (ULONG d = 0; d < 2; d++) dom[d].Cap = dom[d].N ? dom[d].N - 1 : 0;
@@ -216,7 +227,7 @@ static VOID GovThread(PVOID Ctx)
               t6 / 10, t6 % 10, t10 / 10, t10 % 10, t15 / 10, t15 % 10);
         if (!ok && g_Tsens) { MmUnmapIoSpace(g_Tsens, 0x200); g_Tsens = NULL; }
     }
-    LONG hot = (LONG)GovParam(L"CpuHotC", 85) * 10;
+    LONG hot = 850;
     ULONG thermTick = 0, maxSeen = 0;
 
     ULONG ms = GovParam(L"CpuGovMs", 50);
@@ -232,7 +243,8 @@ static VOID GovThread(PVOID Ctx)
         goto out;
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
-    ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, ajTick = 0;
+    ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, maxIdx[2] = { 0xFF, 0xFF }, ajTick = 0;
+    ULONG salto = 0, arrastre = 0, prevLoad[2] = { 0, 0 }, modo = 1, modoAnt = 0xFF;
     /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
      * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
      * si este hilo (prioridad normal) tarda en despertar mucho más de lo pedido. */
@@ -273,12 +285,37 @@ static VOID GovThread(PVOID Ctx)
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
         if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
-            ULONG perfil = GovParam(L"CpuPerfil", 0);
-            margen = GovParam(L"CpuMargen", perfil ? 160 : 125);
-            satur = GovParam(L"CpuSatur", perfil ? 75 : 90);
-            bajada = GovParam(L"CpuBajada", perfil ? 8 : 3);
-            minIdx[0] = GovParam(L"CpuMin0", perfil ? 2 : 0);
-            minIdx[1] = GovParam(L"CpuMin1", 0);
+            modo = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 1);
+            if (modo > 4) modo = 1;
+            if (modo == 3 && !g_Tsens) modo = 2;   /* sin sensores de temperatura no se deja al máximo fijo */
+            /* valores del modo normal */
+            margen = 125; satur = 90; bajada = 3; minIdx[0] = minIdx[1] = 0; maxIdx[0] = maxIdx[1] = 0xFF;
+            salto = 0; arrastre = 0; hot = 850;
+            if (modo == 0) {                       /* ahorro de batería */
+                margen = 110; satur = 95; bajada = 2; hot = 750;
+                maxIdx[0] = 4; maxIdx[1] = dom[1].N ? (dom[1].N - 1) / 2 : 0;
+            } else if (modo == 2) {                /* rendimiento */
+                margen = 160; satur = 75; bajada = 8; minIdx[0] = 2; minIdx[1] = 1; salto = 30; arrastre = 1;
+            } else if (modo == 3) {                /* máximo rendimiento */
+                minIdx[0] = minIdx[1] = 0xFF;      /* = el último escalón */
+            } else if (modo == 4) {                /* personalizado */
+                margen = GovParam(L"CpuMargen", margen);
+                satur = GovParam(L"CpuSatur", satur);
+                bajada = GovParam(L"CpuBajada", bajada);
+                minIdx[0] = GovParam(L"CpuMin0", 0);  minIdx[1] = GovParam(L"CpuMin1", 0);
+                maxIdx[0] = GovParam(L"CpuMax0", 0xFF); maxIdx[1] = GovParam(L"CpuMax1", 0xFF);
+                salto = GovParam(L"CpuSalto", 0);
+                arrastre = GovParam(L"CpuArrastre", 0);
+                hot = (LONG)GovParam(L"CpuHotC", 85) * 10;
+            }
+            if (hot < 500) hot = 500;
+            if (hot > 1000) hot = 1000;            /* nunca por encima de 100 C */
+            if (modo != modoAnt) {
+                static const char *nom[] = { "ahorro", "normal", "rendimiento", "maximo", "personalizado" };
+                HxLog("GOV: modo %u (%s): margen %u, satur %u, bajada %u, min %u/%u, max %u/%u, salto %u, arrastre %u, %ld C",
+                      modo, nom[modo], margen, satur, bajada, minIdx[0], minIdx[1], maxIdx[0], maxIdx[1], salto, arrastre, hot / 10);
+                modoAnt = modo;
+            }
             if (margen < 100) margen = 100;
             if (satur < 30) satur = 30;
             if (bajada < 1) bajada = 1;
@@ -316,7 +353,7 @@ static VOID GovThread(PVOID Ctx)
                 hotTick = 0;
                 for (ULONG d = 0; d < 2; d++) if (dom[d].N && dom[d].Cap < dom[d].N - 1) dom[d].Cap++;
             }
-            for (ULONG d = 0; d < 2; d++) if (dom[d].Fixed == 0xFFFFFFFF && dom[d].Cur > dom[d].Cap && dom[d].Cur < dom[d].N) SetIdx(&dom[d], dom[d].Cap);
+            for (ULONG d = 0; d < 2; d++) if (dom[d].Cur > dom[d].Cap && dom[d].Cur < dom[d].N) SetIdx(&dom[d], dom[d].Cap);
             /* Para consultarlo desde Windows: reg query ...\HimaxSpiTouch\Parameters /v TempCpu */
             if (HxLogOn() && (thermTick % (10 * (1000 / ms + 1))) == 0) {
                 GovSet(L"TempCpu", (ULONG)tcpu, FALSE);
@@ -326,20 +363,28 @@ static VOID GovThread(PVOID Ctx)
 
         for (ULONG d = 0; d < 2; d++) {
             DOM *x = &dom[d];
-            if (x->Fixed != 0xFFFFFFFF || !x->N) continue;
-            /* objetivo: frecuencia actual * carga * 1,25 */
+            if (!x->N) continue;
+            /* objetivo: frecuencia actual * carga * margen */
             ULONG curMhz = x->Mhz[x->Cur < x->N ? x->Cur : x->N - 1];
             ULONG target = curMhz * load[d] * margen / 10000;
             ULONG want = x->N - 1;
             for (ULONG i = 0; i < x->N; i++) if (x->Mhz[i] >= target) { want = i; break; }
             if (load[d] >= satur) want = x->N - 1;                    /* saturado: al máximo */
-            if (want < minIdx[d] && minIdx[d] < x->N) want = minIdx[d];   /* escalón mínimo */
-            if (want > x->Cap) want = x->Cap;                          /* tope térmico */
+            if (salto && load[d] >= prevLoad[d] + salto) want = x->N - 1;   /* subida brusca: al máximo */
+            if (d == 1 && arrastre && load[0] >= satur && want < x->N / 2) want = x->N / 2;   /* Silver saturados */
+            ULONG mn = minIdx[d] < x->N ? minIdx[d] : x->N - 1;
+            ULONG mx = maxIdx[d] < x->N ? maxIdx[d] : x->N - 1;
+            if (mx < mn) mx = mn;
+            if (want < mn) want = mn;                                  /* escalón mínimo */
+            if (want > mx) want = mx;                                  /* escalón máximo del modo */
+            if (x->Fixed < x->N) want = x->Fixed;                      /* CpuPerf0/1: fijo (pruebas) */
+            if (want > x->Cap) want = x->Cap;                          /* tope térmico: siempre */
             if (want > x->Cur || x->Cur >= x->N) { SetIdx(x, want); x->Low = 0; changes[d]++; }
             else if (want < x->Cur) { if (++x->Low >= bajada) { SetIdx(x, want); x->Low = 0; changes[d]++; } }
             else x->Low = 0;
             upSum[d] += x->Cur;
         }
+        prevLoad[0] = load[0]; prevLoad[1] = load[1];
         if (++tick == 30000 / ms) { GovSet(L"CpuGovGuard", 0, TRUE); HxLog("GOV: 30 s sin problemas"); }
         if ((tick % (60000 / ms)) == 0) {   /* resumen cada minuto */
             ULONG t = 60000 / ms;
