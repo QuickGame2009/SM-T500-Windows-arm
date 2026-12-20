@@ -206,6 +206,8 @@ PENDIENTE (orden propuesto)
      1,1-1,5 GB/s (todo lento); sin el, 4,1 GB/s.  RamRapidaDxe: la DDR ya esta a 1555 MHz (no hace falta).
      Variante -microsd-experimental: SDC2 (QCOM24BF, 0x04784000, GSIV 382) sin GPIO de deteccion ni
      alimentacion de la tarjeta: puede no ver la tarjeta.  Instalacion existente: windows\pasar-a-acpi.cmd.
+     microSD (TWRP, 20-dic): mmc1 en 4784000.sdhci OK; vmmc = pm6125_l22 2,952 V, vqmmc = pm6125_l5 1,648 V.
+     Pendiente (tras reinstalar): que la UEFI encienda L22/L5 (los controla el RPM: PmicDxe) y los relojes de SDC2.
 [--] preparar-imagen nuevo (SIN PROBAR): asistente normal + BypassNRO + NoAutoUpdate, -Automatica (unattend),
      drivers en la imagen, SetupComplete.cmd -> primer-inicio.cmd + activar-winre.cmd /auto, WinRE preparado
      (preparar-winre -Imagen).  CI deja los paquetes en ramas paquetes-drivers-main / paquetes-uefi-*.
