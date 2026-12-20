@@ -598,7 +598,14 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
     }
     if (t.Rol == T500_TC_CARGADOR)
         t.Corriente = (snk & 0x02) ? T500_TC_I_3000 : (snk & 0x04) ? T500_TC_I_1500 : T500_TC_I_DEFECTO;
-    t.Cargando = p->Charging ? 1 : 0;
+    /* 20-dic: Windows avisaba "no está cargando" por cortes de un momento (cambio a 9 V del Quick Charge,
+     * reintento por humedad, rebotes del estado del PMIC).  Solo se publica "no carga" tras 10 s seguidos. */
+    {
+        static ULONGLONG ultimaCarga;
+        ULONGLONG ya = KeQueryInterruptTime();
+        if (p->Charging) ultimaCarga = ya;
+        t.Cargando = (p->Charging || (ultimaCarga && ya - ultimaCarga < 10ULL * 10000000)) ? 1 : 0;
+    }
     t.Lleno = (t.Rol == T500_TC_CARGADOR && (w[W_CHG1] & 7) == 5) ? 1 : 0;
     t.Registros = snk | ((ULONG)src << 8) | ((ULONG)misc << 16);
     t.Apsd = w[W_APSD];
