@@ -196,8 +196,9 @@ PENDIENTE (orden propuesto)
      se carga desde el DriverStore (ServiceBinary %13%), no desde System32\drivers.
 [OK] Quick Charge a 9 V (20-dic, PROBADO con el cargador del coche QC 3.0).  USB-C 3 A a 5 V: ~2 A a la bateria.
 [OK] Aviso de humedad del USB-C (0x150B bit7, 20-dic): a veces se enciende cargando y el PMIC corta la carga.
-     T500Pmic: con humedad + carga parada, un reintento (simula desenchufar); si sigue, no fuerza
-     (HumedadAviso=1, Windows "no carga").  "No carga" se publica solo tras 10 s seguidos.
+     T500Pmic (PROBADO 20-dic): cargador puesto y carga parada -> reconexion a los 2, 5 y 10 s; si sigue,
+     no se fuerza: SinCargaAviso=1 (2 con humedad) y Windows recibe "no carga".  Probado: vuelve a cargar tras
+     1 reintento y Windows ya no avisa en falso.
 [--] Siguiente: UEFI con dispositivos ACPI (T500Pmic/Plataforma/UsbC), drivers ACPI\, preparar-imagen
      nuevo (OOBE normal + BypassNRO + SetupComplete, -Automatica, certificado, WinRE) e instalacion desde cero.
 [--] Instalacion desde cero probada de principio a fin (19-dic, acordado): revisar cada paso, reinstalar
