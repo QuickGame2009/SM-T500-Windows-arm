@@ -21,6 +21,7 @@
 #   .\preparar-imagen.ps1 -Origen D:\Descargas\22631.7714...ARM64...ISO -Firmware C:\sm-t500\Himax_firmware_lide_hsd.bin
 # Opciones: -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
 #           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
+#           -Vertical: no deja la pantalla en horizontal desde el primer inicio (windows\pantalla-horizontal.reg)
 #           -Automatica: sin asistente (unattend.xml: usuario "tablet", contrasena "Cambiar123", equipo TABLET-T500)
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
@@ -30,7 +31,8 @@ param(
     [string]$Drivers = '',
     [switch]$SinPep,
     [switch]$SinWinRE,
-    [switch]$Automatica
+    [switch]$Automatica,
+    [switch]$Vertical
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
@@ -138,6 +140,7 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
+    Copy-Item (Join-Path $PSScriptRoot 'guardar-orientacion.cmd') $t500 -Force
     $sc = Join-Path $W 'Setup\Scripts'
     Escribible (Split-Path $sc)
     Escribible $sc
@@ -164,6 +167,18 @@ try {
         & reg.exe add "$S\Control\Power" /v HibernateEnabledDefault /t REG_DWORD /d 0 /f | Out-Null
         & reg.exe add "$S\Control\Syspart" /v SystemPartition /t REG_SZ /d '\Device\HarddiskVolume76' /f | Out-Null
         Write-Host 'BCD: Control\Syspart\SystemPartition = \Device\HarddiskVolume76'
+        # Pantalla en horizontal desde el primer inicio (asistente y WinRE incluidos): la configuracion de pantalla
+        # de una tablet ya instalada (windows\guardar-orientacion.cmd), que es la misma en todas las SM-T500.
+        $hz = Join-Path $PSScriptRoot 'pantalla-horizontal.reg'
+        if ($Vertical) { Write-Host 'Pantalla: vertical (-Vertical)' }
+        elseif (Test-Path $hz) {
+            $txt = [IO.File]::ReadAllText($hz) -replace '(?i)HKEY_LOCAL_MACHINE\\SYSTEM\\(CurrentControlSet|ControlSet00\d)\\', 'HKEY_LOCAL_MACHINE\T500IMG\ControlSet001\'
+            $tmpReg = Join-Path $Salida 'pantalla-horizontal.tmp.reg'
+            [IO.File]::WriteAllText($tmpReg, $txt, [Text.Encoding]::Unicode)
+            & cmd.exe /c "reg import `"$tmpReg`" >nul 2>&1"
+            if ($LASTEXITCODE -eq 0) { Write-Host 'Pantalla: horizontal desde el primer inicio' } else { Write-Host 'AVISO: no se pudo importar pantalla-horizontal.reg (saldra en vertical)' -ForegroundColor Yellow }
+            Remove-Item $tmpReg -Force -ErrorAction SilentlyContinue
+        } else { Write-Host 'Pantalla: sin windows\pantalla-horizontal.reg, el primer inicio saldra en vertical' }
     } finally {
         [gc]::Collect(); Start-Sleep 1
         & reg.exe unload HKLM\T500IMG | Out-Null
