@@ -164,6 +164,11 @@ AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
   if (Plan != NULL) {
     S = D->GetDDRFreqTable (D, Plan);
     Ap ("Tabla (%r): %u frecuencias, max_nom %u kHz\r\n", S, Plan->num_ddr_freqs, Plan->max_nom_ddr_freq);
+    /* 20-dic: direccion donde el sistema deja el periodo del reloj de la DDR: para leerla desde Windows
+       (T500Plataforma, parametro DdrDir) y ver si la RAM baja de velocidad despues de salir de la UEFI. */
+    if (Plan->clk_period_address != NULL) {
+      Ap ("Periodo DDR en 0x%lx = %u\r\n", (UINT64)(UINTN)Plan->clk_period_address, *Plan->clk_period_address);
+    }
     for (UINTN i = 0; !EFI_ERROR (S) && i < Plan->num_ddr_freqs && i < 14; i++) {
       Ap ("  %u kHz %a\r\n", Plan->ddr_freq[i].freq_khz, Plan->ddr_freq[i].enable ? "activa" : "no");
       if (Plan->ddr_freq[i].enable && Plan->ddr_freq[i].freq_khz > Max && Plan->ddr_freq[i].freq_khz < 3000000) {

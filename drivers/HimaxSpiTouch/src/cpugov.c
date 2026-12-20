@@ -278,6 +278,15 @@ static VOID GovThread(PVOID Ctx)
             }
             ULONGLONG tt = dt * (nn ? nn : 1);
             LONG tc = -1000; (VOID)ReadTemp(6, &tc);
+            {   /* 20-dic (prueba): periodo del reloj de la DDR en la direccion que da RamRapidaDxe (DdrDir) */
+                static volatile ULONG *ddr; static BOOLEAN ddrHecho;
+                if (!ddrHecho) {
+                    ddrHecho = TRUE;
+                    ULONG dir = GovParam(L"DdrDir", 0);
+                    if (dir) { PHYSICAL_ADDRESS pa; pa.QuadPart = dir; ddr = (volatile ULONG *)MmMapIoSpaceEx(pa, 4, PAGE_READONLY | PAGE_NOCACHE); }
+                }
+                if (ddr) { ULONG v = *ddr; HxLog("VIGIA: DDR periodo %lu -> %lu MHz", v, v ? 1000000UL / v : 0); }
+            }
             HxLog("VIGIA: carga%% %s| int/s %llu | DPC %llu%% ISR %llu%% | %u/%u MHz | %ld C | peor despertar %llu ms",
                   linea, ints * 10000000 / dt, dpc * 100 / tt, isr * 100 / tt,
                   dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0],
