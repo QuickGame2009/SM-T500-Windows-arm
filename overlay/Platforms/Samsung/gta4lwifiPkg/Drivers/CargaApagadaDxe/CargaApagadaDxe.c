@@ -635,43 +635,11 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 }
 
 /*
-  Velocidad de los nucleos al arrancar Windows (19-dic).  El cargador de arranque deja los Silver a 1305 MHz
-  y los Gold a 300 MHz, y Windows no la cambia hasta que carga T500Plataforma (en una instalacion nueva, hasta
-  el primer inicio de sesion: la fase specialize tarda ~15 min a esa velocidad).  Aqui se sube con el mismo
-  registro que usa el gobernador (qcom,cpufreq-hw, PERF_STATE 0x920 = indice de la tabla de 0x110 + 32*i):
-  los dos grupos a velocidad media (escalon central de su tabla; sin limite termico hasta que arranca el
-  gobernador, por eso no al maximo).
+  20-dic: QUITADO.  Subir aqui la CPU a velocidad media (PERF_STATE 0x920 de qcom,cpufreq-hw) antes de Windows
+  dejaba la copia de memoria en 1,1-1,5 GB/s en vez de 4,1 (todo iba lento), aunque luego el gobernador pusiera
+  la CPU al maximo.  Probado: misma UEFI sin esto = 4,1 GB/s.  La specialize vuelve a ir a la velocidad del
+  cargador de arranque.
 */
-#define CPUF_SILVER   0x0F521000UL
-#define CPUF_GOLD     0x0F523000UL
-
-STATIC
-UINT32
-CpuEscalonMedio (UINTN Base)
-{
-  UINT32 N = 0, Ultimo = 0xFFFFFFFF;
-  for (UINT32 i = 0; i < 16; i++) {
-    UINT32 F = MmioRead32 (Base + 0x110 + 32 * i);
-    if (F == Ultimo) {
-      break;
-    }
-    Ultimo = F;
-    N = i + 1;
-  }
-  return N / 2;
-}
-
-STATIC
-VOID
-SubirCpu (VOID)
-{
-  UINT32 S = CpuEscalonMedio (CPUF_SILVER);
-  UINT32 G = CpuEscalonMedio (CPUF_GOLD);
-  DEBUG ((DEBUG_WARN, "CargaApagada: CPU Silver %u -> %u, Gold %u -> %u\n",
-          MmioRead32 (CPUF_SILVER + 0x920), S, MmioRead32 (CPUF_GOLD + 0x920), G));
-  MmioWrite32 (CPUF_SILVER + 0x920, S);
-  MmioWrite32 (CPUF_GOLD + 0x920, G);
-}
 
 STATIC
 VOID
@@ -679,7 +647,6 @@ EFIAPI
 AlArrancar (IN EFI_EVENT Event, IN VOID *Context)
 {
   AlArrancarCarga (Event, Context);   /* pantalla de carga si toca; si vuelve, se arranca Windows */
-  SubirCpu ();
 }
 
 EFI_STATUS
