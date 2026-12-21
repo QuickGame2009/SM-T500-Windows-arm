@@ -43,7 +43,9 @@ typedef struct _CSRT_RESOURCE_GROUP_HEADER {
 typedef enum _OS_EXTENSION_INTERFACE { OsExtensionHalExtension = 0 } OS_EXTENSION_INTERFACE;
 
 typedef NTSTATUS (*tfpAddResourceGroup)(ULONG Handle, PCSRT_RESOURCE_GROUP_HEADER ResourceGroup);
-typedef void (*tfpGetSecurityCookie)(PULONG *Cookie, PULONG *Complement);
+/* En ARM64 la cookie /GS es de 64 bits (ULONG_PTR); el valor por defecto lo comprueba quien la inicializa */
+typedef unsigned long long ULONG_PTR, *PULONG_PTR;
+typedef void (*tfpGetSecurityCookie)(PULONG_PTR *Cookie, PULONG_PTR *Complement);
 
 typedef struct _OS_EXTENSION_HAL_EXTENSION_EXPORTS {
     tfpAddResourceGroup  AddResourceGroup;
@@ -64,11 +66,12 @@ static NTSTATUS AddResourceGroup(ULONG Handle, PCSRT_RESOURCE_GROUP_HEADER Resou
     return STATUS_SUCCESS;
 }
 
-static void GetSecurityCookie(PULONG *Cookie, PULONG *Complement)
+static ULONG_PTR g_Cookie = 0x00002B992DDFA232ull, g_CookieComplement = ~0x00002B992DDFA232ull;
+
+static void GetSecurityCookie(PULONG_PTR *Cookie, PULONG_PTR *Complement)
 {
-    static ULONG c = 0x2B992DDF, cc = ~0x2B992DDFu;
-    *Cookie = &c;
-    *Complement = &cc;
+    *Cookie = &g_Cookie;
+    *Complement = &g_CookieComplement;
 }
 
 static OS_EXTENSION_HAL_EXTENSION_EXPORTS g_Exports = { AddResourceGroup, GetSecurityCookie };
