@@ -1018,6 +1018,7 @@ static VOID Recibido(UCHAR Tipo, const UCHAR *D, ULONG Len)
     for (ULONG k = 0; k < g_CNum; k++) if (g_Cache[(g_CIni + k) % NCACHE].Tipo == Tipo) goto guardar;
     if (Entregar(Tipo, D, Len)) return;
 guardar:
+    if (Len > sizeof(g_Cache[0].Datos)) { Log("BTHX: paquete de %u bytes no cabe en la cache, se descarta", Len); return; }
     if (g_CNum == NCACHE) { Log("BTHX: cache llena, se pierde un paquete de tipo %u", Tipo); return; }
     {
         PKT *k = &g_Cache[(g_CIni + g_CNum) % NCACHE];
