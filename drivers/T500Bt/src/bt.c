@@ -1164,6 +1164,9 @@ static NTSTATUS CrearHijo(WDFDEVICE Fdo)
     pc.UniqueID = WdfTrue;
     WdfDeviceSetPnpCapabilities(hijo, &pc);
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
+    /* Sin gestion de energia: BthMini pide version y capacidades ANTES de entrar en D0.  Con la cola gestionada
+     * esas peticiones no llegan nunca y se queda bloqueado (y Configuracion con el).  Igual que SerialHCIBus. */
+    qc.PowerManaged = WdfFalse;
     qc.EvtIoDeviceControl = PdoIoctl;
     qc.EvtIoInternalDeviceControl = PdoIoctl;
     st = WdfIoQueueCreate(hijo, &qc, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
