@@ -28,6 +28,11 @@ on:
         type: choice
         default: 'no'
         options: ['no', 'si']
+      halext:
+        description: 'Tabla CSRT para la extension del HAL (drivers/T500HalExt), PRUEBA: no o si'
+        type: choice
+        default: 'no'
+        options: ['no', 'si']
 
 permissions:
   contents: write
@@ -124,6 +129,14 @@ jobs:
           sed -i 's/^  ASL|T500Dev.aml$/  ASL|T500Dev.aml\n  ASL|T500Sd.aml/' $d/AcpiTables.inf
           grep -n "ASL|" $d/AcpiTables.inf
 
+      - name: Tabla CSRT para la extension del HAL (prueba)
+        if: ${{ inputs.halext == 'si' }}
+        run: |
+          d=upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi
+          python3 kit/tools/csrt-t500.py $d/T500Csrt.aml
+          sed -i 's/^  ASL|T500Dev.aml$/  ASL|T500Dev.aml\n  ASL|T500Csrt.aml/' $d/AcpiTables.inf
+          grep -n "ASL|" $d/AcpiTables.inf
+
       - name: Cambios del SM-T500 en el ACPI (TSC1 con interrupcion, zona termica TZ0)
         # todas las variantes de _LPI
         run: |
@@ -168,7 +181,7 @@ jobs:
       - name: Subir resultado
         uses: actions/upload-artifact@v4
         with:
-          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}
+          name: Mu-gta4lwifi-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}${{ inputs.halext == 'si' && '-halext' || '' }}-${{ matrix.release }}
           path: |
             upstream/Mu-gta4lwifi.img
             upstream/Build/gta4lwifiPkg/${{ matrix.release }}_CLANGPDB/FV/SILICIUM_UEFI.fd
@@ -178,7 +191,7 @@ jobs:
       - name: Imagen en la rama paquetes-uefi
         if: success()
         run: |
-          rama="paquetes-uefi-${GITHUB_REF_NAME//\//-}-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}-${{ matrix.release }}"
+          rama="paquetes-uefi-${GITHUB_REF_NAME//\//-}-${{ inputs.dtb }}-lpi${{ inputs.lpi }}-log${{ inputs.log }}-sd${{ inputs.microsd }}${{ inputs.halext == 'si' && '-halext' || '' }}-${{ matrix.release }}"
           cd kit
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git checkout -q --orphan "$rama"
