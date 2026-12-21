@@ -170,9 +170,13 @@ CargaRapida (VOID)
   if (Icl == 0) {
     return;                                       /* cargador sin anuncio de corriente: se deja como está */
   }
-  if (!SpmiLeer (P_CHGR, 0x61, &mCrFcc0, 1) || !SpmiLeer (P_USBIN, 0x70, &mCrIcl0, 1) ||
-      !SpmiLeer (P_USBIN, 0x66, &mCrOpt0, 1) || !SpmiLeer (P_USBIN, 0x42, &mCrOvr0, 1)) {
-    return;
+  STATIC BOOLEAN Guardado;                       /* los valores originales se guardan solo la primera vez */
+  if (!Guardado) {
+    if (!SpmiLeer (P_CHGR, 0x61, &mCrFcc0, 1) || !SpmiLeer (P_USBIN, 0x70, &mCrIcl0, 1) ||
+        !SpmiLeer (P_USBIN, 0x66, &mCrOpt0, 1) || !SpmiLeer (P_USBIN, 0x42, &mCrOvr0, 1)) {
+      return;
+    }
+    Guardado = TRUE;
   }
   if (!SpmiEscribir (P_CHGR, 0x61, 2500 / 50)) {
     DEBUG ((DEBUG_WARN, "CargaApagada: sin permiso de escritura en el PMIC; carga normal\n"));
@@ -193,6 +197,7 @@ CargaRapidaFin (VOID)
   if (!mCrActivo) {
     return;
   }
+
   (VOID)SpmiEscribir (P_USBIN, 0x42, mCrOvr0);
   (VOID)SpmiEscribir (P_USBIN, 0x70, mCrIcl0);
   (VOID)SpmiEscribir (P_USBIN, 0x66, mCrOpt0);
@@ -323,6 +328,68 @@ PorTension (UINTN mV)
   return 100;
 }
 
+/* ---------- Cargador puesto pero sin cargar (21-dic, lo mismo que T500Pmic en Windows) ----------
+   A veces el PMIC deja de cargar con el cargador puesto (0 mA y el % bajando) y vuelve al desenchufar y
+   enchufar.  Si la carga esta parada (estado 0 o 7) con entrada: reconectar (quitar la proteccion 0x1572 bit4 y
+   Type-C apagado 0,5 s) a los 2 s, luego a los 5 s y a los 10 s.  Si sigue igual, no se fuerza mas: aviso en
+   pantalla hasta desenchufar. */
+STATIC UINTN  mSinCargaN, mSinCargaIntento;
+STATIC UINT8  mSinCargaAviso;   /* 1 = sigue sin cargar tras 3 reconexiones, 2 = con aviso de humedad */
+
+STATIC
+VOID
+Reconectar (VOID)
+{
+  UINT8 Wp = 0, Modo = 0;
+  if (!SpmiLeer (P_TYPEC, 0x44, &Modo, 1)) {
+    return;
+  }
+  if (SpmiLeer (P_TYPEC, 0x72, &Wp, 1) && (Wp & 0x10)) {
+    (VOID)SpmiEscribir (P_TYPEC, 0x72, (UINT8)(Wp & ~0x10));
+  }
+  (VOID)SpmiEscribir (P_TYPEC, 0x44, 0x01);                 /* TYPEC_DISABLE_CMD */
+  gBS->Stall (500 * 1000);
+  (VOID)SpmiEscribir (P_TYPEC, 0x44, (Modo == 0xEE || (Modo & 0x01)) ? 0x00 : Modo);
+}
+
+/* Cada 100 ms.  Devuelve TRUE si acaba de reconectar (para volver a poner la carga rapida). */
+STATIC
+BOOLEAN
+VigilarCarga (BOOLEAN Cable)
+{
+  STATIC CONST UINTN Espera[3] = { 20, 50, 100 };   /* decimas de segundo */
+  STATIC UINTN       Descon;
+  if (mPerif[P_TYPEC].Apid == 0xFFFF) {
+    return FALSE;
+  }
+  UINT8   Cs     = Leer1 (P_CHGR, 0x06, 0) & 7;
+  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7);
+  Descon = Cable ? 0 : Descon + 1;
+  if (Descon >= 30) {                         /* desenchufado de verdad (3 s): empezar de cero */
+    mSinCargaIntento = 0; mSinCargaAviso = 0; mSinCargaN = 0;
+  }
+  if (!Parada) {
+    if (!mSinCargaAviso) {
+      mSinCargaIntento = 0;
+    }
+    mSinCargaN = 0;
+    return FALSE;
+  }
+  if (mSinCargaAviso || ++mSinCargaN < Espera[mSinCargaIntento < 3 ? mSinCargaIntento : 2]) {
+    return FALSE;
+  }
+  mSinCargaN = 0;
+  if (mSinCargaIntento < 3) {
+    mSinCargaIntento++;
+    DEBUG ((DEBUG_WARN, "CargaApagada: sin cargar (estado %u); reconexion %u/3\n", Cs, mSinCargaIntento));
+    Reconectar ();
+    mCrActivo = FALSE;                        /* volver a poner la carga rapida (los originales ya estan guardados) */
+    return TRUE;
+  }
+  mSinCargaAviso = (Leer1 (P_TYPEC, 0x0B, 0) & 0x80) ? 2 : 1;
+  return FALSE;
+}
+
 /* ---------- Medidas de la carga (cada 5 s, también con la pantalla en negro) ---------- */
 #define CAPACIDAD_MAH  7040
 typedef struct {
@@ -449,6 +516,14 @@ Pantalla (BOOLEAN Visible)
     if (mM.Estado == 5) {
       Linea (13, L"Carga completa.                                                ");
     }
+  }
+  if (mSinCargaAviso) {
+    Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK));
+    Linea (14, L"AVISO: el cargador esta puesto pero no carga (3 reconexiones sin exito).");
+    Linea (15, mSinCargaAviso == 2 ? L"Posible humedad o suciedad en el conector: secalo y vuelve a enchufar."
+                                   : L"Desenchufa y vuelve a enchufar el cargador.");
+  } else if (mSinCargaIntento) {
+    Linea (14, L"Carga parada: reconectando el cargador (%d/3)...", (INT32)mSinCargaIntento);
   }
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
@@ -605,6 +680,14 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         Visible = 200;
       }
       Pulsado = 0;
+    }
+
+    if (VigilarCarga (Cable)) {
+      CargaRapida ();
+      Medir (Tick);
+      if (Visible > 0) {
+        Pantalla (TRUE);
+      }
     }
 
     SinCable = Cable ? 0 : SinCable + 1;
