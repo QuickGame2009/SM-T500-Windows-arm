@@ -95,7 +95,7 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 - los drivers del táctil (con su firmware), batería/carga, CPU/brillo y USB-C, y el PEP (`T500Pep`). Con la UEFI del 20-12-2026 o posterior Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
 - `SetupComplete.cmd`, que Windows ejecuta al terminar la instalación, antes del asistente: certificados de los drivers, ajustes de energía (sin hibernación ni suspensión del USB) y activación del entorno de recuperación (WinRE);
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
-- el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB), y las actualizaciones automáticas desactivadas.
+- el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB).
 
 Si prefieres saltarte el asistente, abre antes **`windows\automatica.ini`** con el Bloc de notas y pon tus respuestas (usuario, contraseña, inicio de sesión automático, nombre del equipo, idioma, teclado, zona horaria). Por defecto: usuario **tablet**, contraseña **Cambiar123**, español de España. Después usa PowerShell como administrador con `-Automatica`:
 
@@ -157,7 +157,8 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 ## 10. Después de instalar
 
 - Si usaste `-Automatica`, **cambia la contraseña** del usuario `tablet`.
-- **Windows Update:** las actualizaciones automáticas están desactivadas (por si acaso: una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar). En la práctica la versión 23H2 ya no recibe actualizaciones acumulativas (la de noviembre de 2026 fue la última), y las versiones nuevas (24H2 y posteriores) no funcionan en este procesador. Con Internet, en *Windows Update → Buscar actualizaciones* solo salen las de **Microsoft Defender**, que se pueden instalar sin problema; los drivers opcionales (por ejemplo, el USB de Samsung si conectas un móvil) no hacen falta.
+- **Windows Update** funciona como en cualquier PC, con las actualizaciones automáticas. La versión 23H2 ya no recibe actualizaciones acumulativas (la de noviembre de 2026 fue la última), así que solo llegan las de **Microsoft Defender** y algún driver opcional (por ejemplo, el USB de Samsung si conectas un móvil, que no hace falta). Las versiones nuevas (24H2 y posteriores) no funcionan en este procesador.
+  Si algún día una actualización cambiara `partmgr.sys`/`volmgr.sys`, Windows dejaría de arrancar (pantalla azul `INACCESSIBLE_BOOT_DEVICE`): ver *Problemas frecuentes*.
 - **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
 - **Los primeros minutos (hasta una hora) tras instalar Windows va lento**: está terminando tareas en segundo plano (aplicaciones de la Store, indexado, primer análisis de Defender). Es normal; después va fluido.

@@ -11,8 +11,7 @@
 #   5. Instala el PEP (T500Pep, Modo 11).
 #   6. Control\Syspart\SystemPartition = \Device\HarddiskVolume76 (si no, Windows no encuentra la ESP y el BCD
 #      no se abre: bcdedit, specialize y WinRE fallan con 0xC0000452).
-#   7. Asistente inicial normal con "No tengo Internet" (BypassNRO) y sin actualizaciones automaticas (una
-#      actualizacion sustituiria partmgr.sys/volmgr.sys y Windows no arrancaria).
+#   7. Asistente inicial normal con "No tengo Internet" (BypassNRO).  Windows Update se deja como viene.
 #   8. SetupComplete.cmd: al terminar la instalacion, antes del asistente, ejecuta C:\T500\primer-inicio.cmd
 #      (certificados, drivers con UEFI antiguas, energia) y activar-winre.cmd.
 #   9. WinRE con tactil, USB y disco (preparar-winre.ps1 -Imagen).
@@ -188,12 +187,12 @@ try {
         & reg.exe unload HKLM\T500IMG | Out-Null
     }
 
-    Paso 'Registro (asistente sin Internet, actualizaciones)'
+    Paso 'Registro (asistente sin Internet)'
     & reg.exe load HKLM\T500SW (Join-Path $W 'System32\config\SOFTWARE') | Out-Null
     try {
         & reg.exe add 'HKLM\T500SW\Microsoft\Windows\CurrentVersion\OOBE' /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
-        & reg.exe add 'HKLM\T500SW\Policies\Microsoft\Windows\WindowsUpdate\AU' /v NoAutoUpdate /t REG_DWORD /d 1 /f | Out-Null
-        Write-Host 'BypassNRO = 1 ("No tengo Internet" en el asistente); NoAutoUpdate = 1'
+        # Windows Update se deja como viene: la 23H2 ya no recibe actualizaciones acumulativas (solo Defender)
+        Write-Host 'BypassNRO = 1 ("No tengo Internet" en el asistente)'
     } finally {
         [gc]::Collect(); Start-Sleep 1
         & reg.exe unload HKLM\T500SW | Out-Null

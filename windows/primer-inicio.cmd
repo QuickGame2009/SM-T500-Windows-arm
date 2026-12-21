@@ -34,7 +34,6 @@ powercfg /setacvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48
 powercfg /setdcvalueindex scheme_current 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
 powercfg /setactive scheme_current
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance -Namespace root/wmi -ClassName MSPower_DeviceEnable | Where-Object InstanceName -match 'USB|URS' | ForEach-Object { Set-CimInstance -InputObject $_ -Property @{Enable=$false}; $_.InstanceName }"
-echo --- Windows Update automatico desactivado: una actualizacion sustituiria partmgr.sys/volmgr.sys y Windows no arrancaria
-reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v NoAutoUpdate /t REG_DWORD /d 1 /f
+rem Windows Update se deja como viene (21-dic): la 23H2 ya no recibe actualizaciones acumulativas, solo Defender.
 echo --- Fin %date% %time%
 exit /b 0
