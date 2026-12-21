@@ -671,9 +671,27 @@ fin:
 static ULONG g_Encender = 1, g_Uart = 1;
 static BOOLEAN g_Hecho = FALSE;
 
+/* TRUE si en este arranque ya se habló con el RPM.  Clave volátil (desaparece al reiniciar): reiniciar el
+ * canal GLINK por segunda vez en la misma sesión (al actualizar o reiniciar el driver) apagó la tablet. */
+static BOOLEAN YaHecho(VOID)
+{
+    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Bt\\Sesion");
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    ULONG disp = 0;
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateKey(&h, KEY_READ, &oa, 0, NULL, REG_OPTION_VOLATILE, &disp))) return FALSE;
+    ZwClose(h);
+    return disp == REG_OPENED_EXISTING_KEY;
+}
+
 static VOID Hilo(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
+    if (YaHecho()) {
+        Log("---- T500Bt: ya se hablo con el RPM en este arranque; no se repite (reinicia la tablet) ----");
+        PsTerminateSystemThread(STATUS_SUCCESS);
+    }
     Log("---- T500Bt (fase 1: alimentaciones), Encender=%u ----", g_Encender);
     Fase1(g_Encender);
     Log("fin de la fase 1");
