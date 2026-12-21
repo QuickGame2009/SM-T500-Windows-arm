@@ -18,6 +18,8 @@ def tabla(sig, rev, cuerpo, oemid=b"SAMSNG", tid=b"SM-T500 ", oemrev=1):
 # descriptor: Length, Type, Subtype, Uid + datos (base, tamaño, frecuencia, GSIV)
 datos = struct.pack("<QIII", 0x0F121000, 0x1000, 19200000, 40)
 desc = struct.pack("<IHHI", 12 + len(datos), 2, 0, 0) + datos
+# 21-dic: con el descriptor de temporizador Windows se queda en la rueda; de momento el grupo va vacío
+if "--temporizador" not in sys.argv: desc = b""
 grupo = struct.pack("<I4sIHHHHI", 24 + len(desc), b"SMTA", 0, 0x0001, 0, 1, 0, 0) + desc
 open(sys.argv[1], "wb").write(tabla(b"CSRT", 0, grupo))
 print("CSRT", 36 + len(grupo), "bytes")
