@@ -159,8 +159,20 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 - Si usaste `-Automatica`, **cambia la contraseña** del usuario `tablet`.
 - **No actualices Windows.** `primer-inicio.cmd` desactiva las actualizaciones automáticas, porque una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar.
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
-- Ajustes útiles (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
-  - `T500Plataforma\Parameters\CpuModo`: 0 = ahorro de batería, 1 = normal (por defecto), 2 = rendimiento, 3 = máximo rendimiento, 4 = personalizado (ver `drivers\HimaxSpiTouch\src\cpugov.c`). Se aplica en 2 segundos; también con `C:\T500\cpu-modo 0` … `4`.
+- **Los primeros minutos (hasta una hora) tras instalar Windows va lento**: está terminando tareas en segundo plano (aplicaciones de la Store, indexado, primer análisis de Defender). Es normal; después va fluido.
+- **Velocidad del procesador (modos).** El driver `T500Plataforma` decide a qué velocidad van los núcleos. Hay 5 modos:
+
+  | Modo | Qué hace | Para qué |
+  |---|---|---|
+  | 0 · Ahorro | Sube poco y con techo (núcleos pequeños hasta ~1,3 GHz, grandes hasta la mitad); baja enseguida; límite 75 °C | Más batería, leer, vídeo ligero |
+  | 1 · Normal (por defecto) | Sube y baja según la carga | Uso diario con equilibrio entre batería y fluidez |
+  | 2 · Rendimiento | Sube antes y tarda más en bajar; nunca baja del todo | Más fluido, algo más de consumo |
+  | 3 · Máximo | Todos los núcleos siempre a la máxima velocidad | Lo más fluido; gasta más batería y calienta más (en las pruebas no pasó de 62 °C) |
+  | 4 · Personalizado | Cada ajuste por separado (`CpuMargen`, `CpuSatur`, `CpuBajada`, `CpuMin0/1`, `CpuMax0/1`, `CpuSalto`, `CpuArrastre`, `CpuHotC`; detalles en `drivers\HimaxSpiTouch\src\cpugov.c`) | Para experimentar |
+
+  En todos los modos, si la CPU pasa de su temperatura límite (85 °C, 75 °C en ahorro), baja la velocidad hasta que se enfría.
+  **Cómo cambiarlo:** en CMD de administrador en la tablet, `C:\T500\cpu-modo 3` (o el número que quieras). Se aplica en 2 segundos, sin reiniciar. `C:\T500\cpu-modo` sin número muestra el modo actual. También se puede con `regedit`: `HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters`, valor `CpuModo` (DWORD).
+- Otros ajustes (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
   - `Log` = 1 en cualquiera de los drivers activa su registro en `C:\Windows\<driver>.log`.
 - Windows sale en **horizontal** desde el asistente (`windows\pantalla-horizontal.reg`, que pone `preparar-imagen`). La rueda del arranque sale en vertical: la dibuja la UEFI. Se puede cambiar en *Configuración → Pantalla → Orientación*.
 - Para entrar en el entorno de recuperación: `shutdown /r /o /t 0` (o *Configuración → Sistema → Recuperación → Inicio avanzado*). Si cambias la orientación de la pantalla y quieres la misma en WinRE: `windows\preparar-winre.cmd <letra>` desde el PC.
