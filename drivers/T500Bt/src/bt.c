@@ -22,6 +22,7 @@
 #include <wdf.h>
 #include <ntstrsafe.h>
 #include <bthxddi.h>
+#include <bcrypt.h>
 
 #define RPM_MSG_RAM      0x045F0000ull
 #define RPM_MSG_RAM_SIZE 0x7000
@@ -609,9 +610,11 @@ static ULONG LeerEvento(UART *u, UCHAR *Ev, ULONG Max, ULONG Ms)
 {
     for (ULONG t = 0; ; t++) {
         RxLlenar(u);
-        while (g_Rn && g_Rb[0] != 0x04) {          /* basura (p. ej. el 00 del encendido) */
-            Log("FW: byte suelto %02X", g_Rb[0]);
+        while (g_Rn && g_Rb[0] != 0x04) {          /* basura (p. ej. el 00 del encendido) o in-band sleep */
+            UCHAR c = g_Rb[0], ack = 0xFC;
             RtlMoveMemory(g_Rb, g_Rb + 1, --g_Rn);
+            if (c == 0xFD) UartTx(u, &ack, 1);
+            else if (c != 0xFE && c != 0xFC) Log("FW: byte suelto %02X", c);
         }
         if (g_Rn >= 3 && g_Rn >= 3u + g_Rb[2]) {
             ULONG n = 2u + g_Rb[2];
@@ -676,6 +679,80 @@ static PUCHAR LeerFichero(PCWSTR Ruta, PULONG Len)
     return b;
 }
 
+/* ---- Direccion Bluetooth propia de cada tablet ----
+ * La de la NVM sale de /vendor y es igual en todas.  La primera vez se inventa una al azar (bit "administrada
+ * localmente") y se guarda en Parameters\Direccion ("02:11:22:33:44:55"); se puede cambiar a mano.  Si no hay
+ * manera de tener una, se deja la de la NVM. */
+static UCHAR g_Dir[6];                /* en orden de lectura: g_Dir[0] es el primer byte escrito */
+static BOOLEAN g_DirOk;
+static ULONG g_Dormir = 1;
+
+static LONG Hex(WCHAR c)
+{
+    if (c >= L'0' && c <= L'9') return c - L'0';
+    if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+    if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+    return -1;
+}
+
+static BOOLEAN DirValida(const UCHAR *d)
+{
+    ULONG lap = ((ULONG)d[3] << 16) | ((ULONG)d[4] << 8) | d[5], o = 0;
+    for (ULONG i = 0; i < 6; i++) o |= d[i];
+    return o && !(d[0] & 1) && !(lap >= 0x9E8B00 && lap <= 0x9E8B3F);   /* LAP reservados para busquedas */
+}
+
+static VOID DireccionPropia(VOID)
+{
+    WDFKEY k;
+    WCHAR b[24];
+    UNICODE_STRING us, nom = RTL_CONSTANT_STRING(L"Direccion");
+    USHORT len = 0;
+    if (!NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_QUERY_VALUE | KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
+        Log("DIR: no se puede abrir Parameters; se deja la direccion de la NVM");
+        return;
+    }
+    RtlZeroMemory(b, sizeof(b));
+    us.Buffer = b; us.Length = 0; us.MaximumLength = sizeof(b) - sizeof(WCHAR);
+    if (NT_SUCCESS(WdfRegistryQueryUnicodeString(k, &nom, &len, &us))) {
+        BOOLEAN bien = (us.Length / sizeof(WCHAR) == 17);
+        for (ULONG i = 0; bien && i < 6; i++) {
+            LONG h = Hex(b[3 * i]), l = Hex(b[3 * i + 1]);
+            if (h < 0 || l < 0 || (i < 5 && b[3 * i + 2] != L':')) bien = FALSE;
+            else g_Dir[i] = (UCHAR)((h << 4) | l);
+        }
+        if (bien && DirValida(g_Dir)) { g_DirOk = TRUE; Log("DIR: direccion guardada"); }
+        else Log("DIR: Parameters\\Direccion no es valida (formato 02:11:22:33:44:55); se deja la de la NVM");
+    } else {
+        for (ULONG i = 0; i < 4 && !g_DirOk; i++) {
+            if (!NT_SUCCESS(BCryptGenRandom(NULL, g_Dir, 6, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) break;
+            g_Dir[0] = (UCHAR)((g_Dir[0] & ~1) | 2);
+            g_DirOk = DirValida(g_Dir);
+        }
+        if (g_DirOk) {
+            NTSTATUS st = RtlStringCbPrintfW(b, sizeof(b), L"%02X:%02X:%02X:%02X:%02X:%02X",
+                                             g_Dir[0], g_Dir[1], g_Dir[2], g_Dir[3], g_Dir[4], g_Dir[5]);
+            RtlInitUnicodeString(&us, b);
+            if (NT_SUCCESS(st)) st = WdfRegistryAssignUnicodeString(k, &nom, &us);
+            /* sin guardar cambiaria en cada arranque y se perderian los emparejamientos */
+            if (!NT_SUCCESS(st)) { g_DirOk = FALSE; Log("DIR: no se pudo guardar (%08X); se deja la de la NVM", st); }
+            else Log("DIR: primera vez, direccion nueva creada y guardada");
+        } else Log("DIR: sin numeros al azar; se deja la de la NVM");
+    }
+    WdfRegistryClose(k);
+}
+
+static VOID GuardarParametro(PCWSTR Nombre, ULONG V)
+{
+    WDFKEY k;
+    UNICODE_STRING n;
+    RtlInitUnicodeString(&n, Nombre);
+    if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
+        WdfRegistryAssignULong(k, &n, V);
+        WdfRegistryClose(k);
+    }
+}
+
 static VOID AjustarNvm(PUCHAR d, ULONG n, UCHAR Vel)
 {
     ULONG o = 4, tl, len;
@@ -690,12 +767,13 @@ static VOID AjustarNvm(PUCHAR d, ULONG n, UCHAR Vel)
         PUCHAR v = d + o + i + 12;
         if (i + 12 + tlen > len) break;
         if (id == 2 && tlen == 6) Log("FW: NVM direccion BT %02X:%02X:%02X:%02X:%02X:%02X", v[5], v[4], v[3], v[2], v[1], v[0]);
+        if (id == 2 && tlen == 6 && g_DirOk) for (ULONG q = 0; q < 6; q++) v[q] = g_Dir[5 - q];
         if (id == 17 && tlen >= 3) {
             Log("FW: NVM HCI antes %02X %02X %02X", v[0], v[1], v[2]);
-            v[0] &= ~0x80;     /* sin in-band sleep */
+            if (g_Dormir) v[0] |= 0x80; else v[0] &= ~0x80;      /* in-band sleep */
             v[2] = Vel;        /* 0 = 115200, 14 = 3000000 (enum qca_baudrate) */
         }
-        if (id == 27 && tlen >= 1) { Log("FW: NVM deep sleep antes %02X", v[0]); v[0] &= ~0x01; }
+        if (id == 27 && tlen >= 1) { Log("FW: NVM deep sleep antes %02X", v[0]); if (g_Dormir) v[0] |= 0x01; else v[0] &= ~0x01; }
         i += 12 + tlen;
     }
 }
@@ -806,6 +884,7 @@ static BOOLEAN Fase4(UART *u, BOOLEAN Rapido)
     if (Rapido && !SubirVelocidad(u)) goto fin;
     if (!Descargar(u, pat, lp, pat[14] == 3 || pat[14] == 1, "parche")) goto fin;
     Espera(10);
+    if (!g_DirOk) DireccionPropia();
     AjustarNvm(nvm, ln, Rapido ? 14 : 0);
     if (!Descargar(u, nvm, ln, FALSE, "NVM")) goto fin;
     Espera(50);
@@ -1040,6 +1119,14 @@ static VOID VaciarCache(VOID)
     }
 }
 
+/* In-band sleep de Qualcomm (hci_qca.c): bytes sueltos entre paquetes.  FD = me despierto, FC = enterado,
+ * FE = me duermo.  Cada lado puede dormir su transmision; con los dos dormidos el chip entra en sueno profundo. */
+static BOOLEAN g_TxDespierto, g_Enterado, g_ChipDormido;
+static ULONG g_FallosIbs, g_NSuenos;
+static ULONGLONG g_UltTx;
+
+static ULONGLONG AhoraMs(VOID) { return KeQueryInterruptTime() / 10000; }
+
 static VOID Separar(VOID)
 {
     for (;;) {
@@ -1049,10 +1136,15 @@ static VOID Separar(VOID)
         case 0x04: h = 3; if (g_Rn < h) return; len = g_Rb[2]; break;
         case 0x02: h = 5; if (g_Rn < h) return; len = g_Rb[3] | (g_Rb[4] << 8); break;
         case 0x03: h = 4; if (g_Rn < h) return; len = g_Rb[3]; break;
-        default:
-            Log("BTHX: byte suelto %02X", g_Rb[0]);
-            RtlMoveMemory(g_Rb, g_Rb + 1, --g_Rn);
+        default: {
+            UCHAR c = g_Rb[0], ack = 0xFC;
+            RtlMoveMemory(g_Rb, g_Rb + 1, --g_Rn);     /* quitarlo antes de transmitir: UartTx anade a g_Rb */
+            if (c == 0xFD) { g_ChipDormido = FALSE; UartTx(&u, &ack, 1); }
+            else if (c == 0xFE) { g_ChipDormido = TRUE; g_NSuenos++; }
+            else if (c == 0xFC) g_Enterado = TRUE;
+            else Log("BTHX: byte suelto %02X", c);
             continue;
+        }
         }
         if (h + len > sizeof(g_Rb)) { Log("BTHX: paquete demasiado largo (%u), se vacia el buffer", len); g_Rn = 0; return; }
         if (g_Rn < h + len) return;
@@ -1060,6 +1152,37 @@ static VOID Separar(VOID)
         g_Rn -= h + len;
         RtlMoveMemory(g_Rb, g_Rb + h + len, g_Rn);
     }
+}
+
+/* Antes de transmitir: despertar al chip (FD) y esperar su FC, repitiendo cada 100 ms como Linux. */
+static VOID Despertar(VOID)
+{
+    UCHAR fd = 0xFD;
+    if (!g_Dormir || g_TxDespierto) return;
+    g_Enterado = FALSE;
+    for (ULONG i = 0; i < 10 && !g_Enterado && !g_Parar; i++) {
+        ULONGLONG t0 = AhoraMs();
+        UartTx(&u, &fd, 1);
+        while (!g_Enterado && AhoraMs() - t0 < 100) {
+            RxLlenar(&u);
+            Separar();
+            if (!g_Enterado) { if (AhoraMs() - t0 < 3) KeStallExecutionProcessor(50); else Espera(1); }
+        }
+    }
+    g_TxDespierto = TRUE;
+    if (g_Enterado) return;
+    Log("IBS: el chip no contesta al despertar (fallo %u); se transmite igual", ++g_FallosIbs);
+    if (g_FallosIbs == 3) {
+        Log("IBS: 3 fallos: se deja de dormir y se guarda Dormir = 0 para el proximo arranque");
+        GuardarParametro(L"Dormir", 0);
+    }
+}
+
+static VOID DormirTx(VOID)
+{
+    UCHAR fe = 0xFE;
+    if (!g_Dormir || !g_TxDespierto || g_FallosIbs >= 3 || AhoraMs() - g_UltTx < 2000) return;
+    if (UartTx(&u, &fe, 1)) g_TxDespierto = FALSE;
 }
 
 static VOID Escrituras(VOID)
@@ -1077,7 +1200,9 @@ static VOID Escrituras(VOID)
             RtlCopyMemory(b + 1, c->Data, dl);
             if (c->Type == 1) g_NCmd++; else g_NTx++;
             if (c->Type == 1 && dl >= 3 && g_Traza < 80) { g_Traza++; Log("BTHX: -> orden %04X (%u bytes)", b[1] | (b[2] << 8), dl); }
+            Despertar();
             if (!UartTx(&u, b, dl + 1)) st = STATUS_IO_TIMEOUT;
+            g_UltTx = AhoraMs();
         } else if (NT_SUCCESS(st)) st = STATUS_INVALID_PARAMETER;
         if (NT_SUCCESS(st)) {
             PULONG o;
@@ -1091,37 +1216,47 @@ static VOID Escrituras(VOID)
     }
 }
 
-static VOID Resumen(VOID)
+static VOID Resumen(ULONG Vps)
 {
-    Log("BTHX: IOCTL version %d/%d capacidades %d lecturas %d escrituras %d otras %d | ordenes %u, ACL env %u, eventos %u, ACL rec %u, cache %u",
-        g_Io[0], g_Io[1], g_Io[2], g_Io[3], g_Io[4], g_Io[5], g_NCmd, g_NTx, g_NEv, g_NAcl, g_CNum);
+    Log("BTHX: IOCTL version %d/%d capacidades %d lecturas %d escrituras %d otras %d | ordenes %u, ACL env %u, eventos %u, ACL rec %u, cache %u, suenos del chip %u, vueltas/s %u",
+        g_Io[0], g_Io[1], g_Io[2], g_Io[3], g_Io[4], g_Io[5], g_NCmd, g_NTx, g_NEv, g_NAcl, g_CNum, g_NSuenos, Vps);
 }
 
 static VOID Bomba(VOID)
 {
-    ULONG vueltas = 0, quieto = 0;
-    ExSetTimerResolution(10000, TRUE);
+    ULONG vueltas = 0, quieto = 0, cada = 10000;
+    BOOLEAN fino = FALSE;
+    ULONGLONG ultimo = AhoraMs(), res = ultimo;
     InterlockedExchange(&g_Listo, 1);
-    /* El hijo se crea ahora y no en DeviceAdd: el chip tarda >30 s en cargar el firmware y BthMini
-     * agotaba la espera de su primera orden (0 ordenes, Configuracion bloqueada). */
-    if (!g_Parar) Log("BTHX: chip listo; se crea el hijo T500Bt\\UART_H4 -> %08X", CrearHijo(g_Fdo));
+    /* El hijo se crea cuando el chip ya responde: BthMini no espera a que se cargue el firmware. */
+    if (!g_Parar) Log("BTHX: chip listo (dormir %u); se crea el hijo T500Bt\\UART_H4 -> %08X", g_Dormir, CrearHijo(g_Fdo));
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);   /* que el audio no espere a otros hilos */
     while (!g_Parar) {
         ULONG antes = g_NCmd + g_NTx + g_NEv + g_NAcl, rn = g_Rn;
+        ULONGLONG ahora;
         LARGE_INTEGER ms;
+        vueltas++;
         RxLlenar(&u);
         rn = (g_Rn != rn);
         Separar();
         if (g_CNum) VaciarCache();
         Escrituras();
+        ahora = AhoraMs();
         /* con trafico se sigue mirando unos 200 us antes de dormir: a 3 M la FIFO (64 bytes) se llena en 213 us */
-        if (rn || antes != g_NCmd + g_NTx + g_NEv + g_NAcl) quieto = 0;
+        if (rn || antes != g_NCmd + g_NTx + g_NEv + g_NAcl) { quieto = 0; ultimo = ahora; }
         if (quieto < 4) { quieto++; KeStallExecutionProcessor(50); continue; }
-        if (++vueltas == 5000 || vueltas % 60000 == 0) Resumen();
-        ms.QuadPart = -10000;
+        DormirTx();
+        /* Con trafico en el ultimo segundo: cada 1 ms.  Sin trafico: cada ~15 ms y sin pedir a Windows el
+         * temporizador fino, que impide descansar a la CPU.  Nada se pierde: con la FIFO llena RFR frena al chip. */
+        if ((ahora - ultimo < 1000) != fino) { fino = !fino; ExSetTimerResolution(fino ? 10000 : 0, fino); }
+        if (ahora - res >= cada) {
+            Resumen((ULONG)(vueltas * 1000ull / (ahora - res)));
+            vueltas = 0; res = ahora; cada = (cada == 10000) ? 60000 : 600000;
+        }
+        ms.QuadPart = fino ? -10000 : -150000;
         KeWaitForSingleObject(&g_EvTx, Executive, KernelMode, FALSE, &ms);
     }
-    ExSetTimerResolution(0, FALSE);
+    if (fino) ExSetTimerResolution(0, FALSE);
     Log("BTHX: transporte parado");
 }
 
@@ -1185,7 +1320,7 @@ static VOID FdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULON
             BTHX_HCI_PACKET_TYPE t = *(BTHX_HCI_PACKET_TYPE *)in;
             if (t == HciPacketEvent || t == HciPacketAclData) {
                 st = WdfRequestForwardToIoQueue(r, t == HciPacketEvent ? g_QEv : g_QAcl);
-                if (NT_SUCCESS(st)) return;
+                if (NT_SUCCESS(st)) { if (g_CNum) KeSetEvent(&g_EvTx, IO_NO_INCREMENT, FALSE); return; }
             }
         }
         break;
@@ -1320,7 +1455,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[6];
+    RTL_QUERY_REGISTRY_TABLE q[7];
     ULONG def = 1;
     WCHAR ruta[300];
     UNICODE_STRING us;
@@ -1347,6 +1482,9 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[4] = q[0];
     q[4].Name = L"Rapido";
     q[4].EntryContext = &g_Rapido;
+    q[5] = q[0];
+    q[5].Name = L"Dormir";
+    q[5].EntryContext = &g_Dormir;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 

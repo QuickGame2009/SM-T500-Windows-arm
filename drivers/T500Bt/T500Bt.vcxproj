@@ -34,7 +34,7 @@
   <ItemDefinitionGroup>
     <ClCompile><WppEnabled>false</WppEnabled><AdditionalIncludeDirectories>$(KIT_SHARED_INC_PATH_WDK);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <Inf><SpecifyArchitecture>true</SpecifyArchitecture><Architecture>arm64</Architecture></Inf>
-    <Link><AdditionalDependencies>$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><AdditionalDependencies>$(DDK_LIB_PATH)ntstrsafe.lib;$(DDK_LIB_PATH)cng.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\bt.c" />
