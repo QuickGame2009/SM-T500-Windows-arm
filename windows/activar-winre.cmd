@@ -6,8 +6,9 @@ rem Requiere Control\Syspart (lo pone 5-montar.cmd): sin el, reagentc no puede a
 rem Para entrar en WinRE:  shutdown /r /o /t 0   (o Configuracion > Sistema > Recuperacion > Inicio avanzado)
 rem Con /auto (SetupComplete.cmd) no se para a esperar una tecla.
 set P=pause
-if /i "%~1"=="/auto" set P=rem
-net session >nul 2>&1 || (echo Hay que ejecutarlo como administrador & %P% & exit /b 1)
+rem (con /auto, P es un comando que no hace nada: "rem" dentro de un parentesis rompia el script)
+if /i "%~1"=="/auto" set P=cd .
+fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador & %P% & exit /b 1)
 if not exist C:\Recovery\WindowsRE\Winre.wim (
   if not exist C:\Windows\System32\Recovery\Winre.wim (echo No hay Winre.wim & %P% & exit /b 1)
   mkdir C:\Recovery\WindowsRE 2>nul
