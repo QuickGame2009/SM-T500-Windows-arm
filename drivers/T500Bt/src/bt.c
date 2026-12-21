@@ -21,6 +21,7 @@
 #include <ntddk.h>
 #include <wdf.h>
 #include <ntstrsafe.h>
+#include <bthxddi.h>
 
 #define RPM_MSG_RAM      0x045F0000ull
 #define RPM_MSG_RAM_SIZE 0x7000
@@ -708,9 +709,23 @@ static BOOLEAN Descargar(UART *u, PUCHAR d, ULONG n, BOOLEAN SinRespuesta, PCSTR
     return TRUE;
 }
 
-static VOID Fase4(UART *u)
+/* Espera el Command Complete (0x0E) o Command Status (0x0F) de Op.  Los demás eventos se apuntan y se tiran. */
+static ULONG EsperaCmd(UART *u, USHORT Op, UCHAR *Ev, ULONG Max, ULONG Ms)
+{
+    for (ULONG i = 0; i < 8; i++) {
+        ULONG n = LeerEvento(u, Ev, Max, Ms);
+        if (!n) return 0;
+        if (Ev[0] == 0x0E && n >= 5 && (Ev[3] | (Ev[4] << 8)) == Op) return n;
+        if (Ev[0] == 0x0F && n >= 6 && (Ev[4] | (Ev[5] << 8)) == Op) return n;
+        LogHex("FW: evento suelto", Ev, n);
+    }
+    return 0;
+}
+
+static BOOLEAN Fase4(UART *u)
 {
     ULONG lp = 0, ln = 0, n;
+    BOOLEAN ok = FALSE;
     PUCHAR pat = LeerFichero(L"\\SystemRoot\\T500Bt\\apbtfw11.tlv", &lp);
     PUCHAR nvm = LeerFichero(L"\\SystemRoot\\T500Bt\\apnv11.bin", &ln);
     UCHAR ev[260];
@@ -724,36 +739,36 @@ static VOID Fase4(UART *u)
     AjustarNvm(nvm, ln);
     if (!Descargar(u, nvm, ln, FALSE, "NVM")) goto fin;
     Espera(50);
-    {   /* HCI_Reset */
-        EnviarCmd(u, 0x0C03, NULL, 0);
-        n = LeerEvento(u, ev, sizeof(ev), 1000);
-        LogHex("FW: HCI_Reset ->", ev, n);
-    }
-    {   /* Read_Local_Version_Information */
-        EnviarCmd(u, 0x1001, NULL, 0);
-        n = LeerEvento(u, ev, sizeof(ev), 1000);
-        LogHex("FW: version local ->", ev, n);
-        if (n >= 14 && ev[0] == 0x0E && ev[5] == 0)
-            Log("FW: HCI %u rev %04X, LMP %u subversion %04X, fabricante %04X",
-                ev[6], *(PUSHORT)(ev + 7), ev[9], *(PUSHORT)(ev + 12), *(PUSHORT)(ev + 10));
-    }
-    {   /* Read_BD_ADDR */
-        EnviarCmd(u, 0x1009, NULL, 0);
-        n = LeerEvento(u, ev, sizeof(ev), 1000);
-        if (n >= 12 && ev[0] == 0x0E && ev[5] == 0)
-            Log("FW: direccion BT del chip %02X:%02X:%02X:%02X:%02X:%02X", ev[11], ev[10], ev[9], ev[8], ev[7], ev[6]);
-        else LogHex("FW: Read_BD_ADDR ->", ev, n);
-    }
+    while ((n = LeerEvento(u, ev, sizeof(ev), 20)) != 0) LogHex("FW: pendiente", ev, n);
+    EnviarCmd(u, 0x0C03, NULL, 0);
+    n = EsperaCmd(u, 0x0C03, ev, sizeof(ev), 1000);
+    LogHex("FW: HCI_Reset ->", ev, n);
+    if (!n || ev[5] != 0) goto fin;
+    EnviarCmd(u, 0x1001, NULL, 0);
+    n = EsperaCmd(u, 0x1001, ev, sizeof(ev), 1000);
+    if (n >= 14 && ev[5] == 0)
+        Log("FW: HCI %u rev %04X, LMP %u subversion %04X, fabricante %04X",
+            ev[6], *(PUSHORT)(ev + 7), ev[9], *(PUSHORT)(ev + 12), *(PUSHORT)(ev + 10));
+    else LogHex("FW: version local ->", ev, n);
+    EnviarCmd(u, 0x1009, NULL, 0);
+    n = EsperaCmd(u, 0x1009, ev, sizeof(ev), 1000);
+    if (n >= 12 && ev[5] == 0)
+        Log("FW: direccion BT del chip %02X:%02X:%02X:%02X:%02X:%02X", ev[11], ev[10], ev[9], ev[8], ev[7], ev[6]);
+    else LogHex("FW: Read_BD_ADDR ->", ev, n);
+    ok = TRUE;
 fin:
     if (pat) ExFreePoolWithTag(pat, 'tB05');
     if (nvm) ExFreePoolWithTag(nvm, 'tB05');
+    return ok;
 }
 
 static ULONG g_Firmware = 1;
 
-static VOID Fase3(VOID)
+static UART u;
+
+static BOOLEAN Fase3(VOID)
 {
-    UART u;
+    BOOLEAN listo = FALSE;
     PHYSICAL_ADDRESS pa;
     UCHAR rx[256];
     ULONG n;
@@ -847,12 +862,15 @@ static VOID Fase3(VOID)
     }
     Log("UART: GENI_STATUS %08X M_IRQ %08X S_IRQ %08X RX_FIFO %08X", SRD(&u, SE_GENI_STATUS),
         SRD(&u, SE_GENI_M_IRQ_STATUS), SRD(&u, SE_GENI_S_IRQ_STATUS), SRD(&u, SE_GENI_RX_FIFO_STATUS));
-    if (g_Firmware) { Log("---- fase 4: firmware ----"); Fase4(&u); Log("fin de la fase 4"); }
+    if (g_Firmware) { Log("---- fase 4: firmware ----"); listo = Fase4(&u); Log("fin de la fase 4"); }
+    if (listo) return TRUE;
 fin:
     if (u.Gcc) MmUnmapIoSpace(u.Gcc, GCC_LEN);
     if (u.Tlmm) MmUnmapIoSpace(u.Tlmm, 0x58000);
     if (u.Se) MmUnmapIoSpace(u.Se, 0x4000);
     if (u.Wrap) MmUnmapIoSpace(u.Wrap, 0x1000);
+    RtlZeroMemory(&u, sizeof(u));
+    return FALSE;
 }
 
 /* ---------------- KMDF ---------------- */
@@ -873,6 +891,132 @@ static BOOLEAN YaHecho(VOID)
     return disp == REG_OPENED_EXISTING_KEY;
 }
 
+/* ---------------- Fase 5: transporte Bluetooth para Windows (BTHX) ----------------
+ * Como el ejemplo SerialHCIBus de Microsoft: el FDO (ROOT\T500Bt) crea un hijo "T500Bt\UART_H4" con el id
+ * compatible MS_BTHX_BTHMINI, en el que Windows carga su BthMini (pila Bluetooth).  BthMini manda al hijo las
+ * IOCTL_BTHX_*; el hijo se las pasa al FDO.  Lecturas (eventos / ACL) y escrituras se dejan en colas manuales y
+ * las atiende un único hilo ("bomba") que mira la FIFO del UART cada milisegundo y separa los paquetes H4. */
+static WDFQUEUE g_QEv, g_QAcl, g_QWr;
+static volatile LONG g_Listo, g_Parar;
+static ULONG g_Bthx = 1;
+
+typedef struct _PKT { UCHAR Tipo; USHORT Len; UCHAR Datos[1032]; } PKT;
+#define NCACHE 48
+static PKT g_Cache[NCACHE];
+static ULONG g_CIni, g_CNum;
+static ULONG g_NEv, g_NAcl, g_NCmd, g_NTx;
+
+static BOOLEAN Entregar(UCHAR Tipo, const UCHAR *D, ULONG Len)
+{
+    WDFREQUEST r;
+    PBTHX_HCI_READ_WRITE_CONTEXT c;
+    size_t tam;
+    if (!NT_SUCCESS(WdfIoQueueRetrieveNextRequest(Tipo == 4 ? g_QEv : g_QAcl, &r))) return FALSE;
+    if (!NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + Len, (PVOID *)&c, &tam))) {
+        WdfRequestCompleteWithInformation(r, STATUS_BUFFER_TOO_SMALL, 0);
+        return TRUE;
+    }
+    c->Type = Tipo;
+    c->DataLen = Len;
+    RtlCopyMemory(c->Data, D, Len);
+    WdfRequestCompleteWithInformation(r, STATUS_SUCCESS, FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + Len);
+    return TRUE;
+}
+
+static VOID Recibido(UCHAR Tipo, const UCHAR *D, ULONG Len)
+{
+    if (Tipo == 4) g_NEv++; else g_NAcl++;
+    for (ULONG k = 0; k < g_CNum; k++) if (g_Cache[(g_CIni + k) % NCACHE].Tipo == Tipo) goto guardar;
+    if (Entregar(Tipo, D, Len)) return;
+guardar:
+    if (g_CNum == NCACHE) { Log("BTHX: cache llena, se pierde un paquete de tipo %u", Tipo); return; }
+    {
+        PKT *k = &g_Cache[(g_CIni + g_CNum) % NCACHE];
+        k->Tipo = Tipo; k->Len = (USHORT)Len; RtlCopyMemory(k->Datos, D, Len);
+        g_CNum++;
+    }
+}
+
+static VOID VaciarCache(VOID)
+{
+    for (ULONG k = 0; k < g_CNum; ) {
+        ULONG i = (g_CIni + k) % NCACHE;
+        BOOLEAN antes = FALSE;
+        for (ULONG m = 0; m < k; m++) if (g_Cache[(g_CIni + m) % NCACHE].Tipo == g_Cache[i].Tipo) { antes = TRUE; break; }
+        if (!antes && Entregar(g_Cache[i].Tipo, g_Cache[i].Datos, g_Cache[i].Len)) {
+            for (ULONG m = k; m + 1 < g_CNum; m++) g_Cache[(g_CIni + m) % NCACHE] = g_Cache[(g_CIni + m + 1) % NCACHE];
+            g_CNum--;
+        } else k++;
+    }
+}
+
+static VOID Separar(VOID)
+{
+    for (;;) {
+        ULONG h, len;
+        if (!g_Rn) return;
+        switch (g_Rb[0]) {
+        case 0x04: h = 3; if (g_Rn < h) return; len = g_Rb[2]; break;
+        case 0x02: h = 5; if (g_Rn < h) return; len = g_Rb[3] | (g_Rb[4] << 8); break;
+        case 0x03: h = 4; if (g_Rn < h) return; len = g_Rb[3]; break;
+        default:
+            Log("BTHX: byte suelto %02X", g_Rb[0]);
+            RtlMoveMemory(g_Rb, g_Rb + 1, --g_Rn);
+            continue;
+        }
+        if (h + len > sizeof(g_Rb)) { Log("BTHX: paquete demasiado largo (%u), se vacia el buffer", len); g_Rn = 0; return; }
+        if (g_Rn < h + len) return;
+        if (g_Rb[0] != 0x03) Recibido(g_Rb[0], g_Rb + 1, h - 1 + len);
+        g_Rn -= h + len;
+        RtlMoveMemory(g_Rb, g_Rb + h + len, g_Rn);
+    }
+}
+
+static VOID Escrituras(VOID)
+{
+    WDFREQUEST r;
+    while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(g_QWr, &r))) {
+        PBTHX_HCI_READ_WRITE_CONTEXT c;
+        size_t tam;
+        NTSTATUS st = WdfRequestRetrieveInputBuffer(r, FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data), (PVOID *)&c, &tam);
+        ULONG dl = 0;
+        if (NT_SUCCESS(st) && FIELD_OFFSET(BTHX_HCI_READ_WRITE_CONTEXT, Data) + c->DataLen <= tam && c->DataLen <= 1100) {
+            static UCHAR b[1104];
+            dl = c->DataLen;
+            b[0] = c->Type;
+            RtlCopyMemory(b + 1, c->Data, dl);
+            if (c->Type == 1) g_NCmd++; else g_NTx++;
+            if (!UartTx(&u, b, dl + 1)) st = STATUS_IO_TIMEOUT;
+        } else if (NT_SUCCESS(st)) st = STATUS_INVALID_PARAMETER;
+        if (NT_SUCCESS(st)) {
+            PULONG o;
+            if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, sizeof(ULONG), (PVOID *)&o, &tam))) {
+                *o = dl;
+                WdfRequestCompleteWithInformation(r, st, sizeof(ULONG));
+                continue;
+            }
+        }
+        WdfRequestCompleteWithInformation(r, st, 0);
+    }
+}
+
+static VOID Bomba(VOID)
+{
+    ULONG vueltas = 0;
+    ExSetTimerResolution(10000, TRUE);
+    InterlockedExchange(&g_Listo, 1);
+    Log("BTHX: transporte listo; esperando a la pila Bluetooth de Windows");
+    while (!g_Parar) {
+        RxLlenar(&u);
+        Separar();
+        if (g_CNum) VaciarCache();
+        Escrituras();
+        if (++vueltas % 60000 == 0)
+            Log("BTHX: ordenes %u, ACL enviados %u, eventos %u, ACL recibidos %u, en cache %u", g_NCmd, g_NTx, g_NEv, g_NAcl, g_CNum);
+        Espera(1);
+    }
+}
+
 static VOID Hilo(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -883,8 +1027,125 @@ static VOID Hilo(PVOID Ctx)
     Log("---- T500Bt (fase 1: alimentaciones), Encender=%u ----", g_Encender);
     Fase1(g_Encender);
     Log("fin de la fase 1");
-    if (g_Encender && g_Uart) { Log("---- fase 3: UART ----"); Fase3(); Log("fin de la fase 3"); }
+    if (g_Encender && g_Uart) {
+        BOOLEAN listo;
+        Log("---- fase 3: UART ----");
+        listo = Fase3();
+        Log("fin de la fase 3");
+        if (listo && g_Bthx) Bomba();
+    }
     PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static VOID FdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULONG Code)
+{
+    NTSTATUS st = STATUS_INVALID_PARAMETER;
+    PVOID in = NULL, out = NULL;
+    size_t tam;
+    UNREFERENCED_PARAMETER(Q);
+    switch (Code) {
+    case IOCTL_BTHX_GET_VERSION:
+        if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, sizeof(BTHX_VERSION), &out, &tam))) {
+            *(BTHX_VERSION *)out = Microsoft_BTHX_DDI_Version;
+            WdfRequestCompleteWithInformation(r, STATUS_SUCCESS, sizeof(BTHX_VERSION));
+            return;
+        }
+        break;
+    case IOCTL_BTHX_SET_VERSION:
+        st = STATUS_SUCCESS;
+        break;
+    case IOCTL_BTHX_QUERY_CAPABILITIES:
+        if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, sizeof(BTHX_CAPABILITIES), &out, &tam))) {
+            BTHX_CAPABILITIES *c = (BTHX_CAPABILITIES *)out;
+            RtlZeroMemory(c, sizeof(*c));
+            c->MaxAclTransferInSize = 4 + 1021;
+            c->ScoSupport = ScoSupportNone;
+            c->MaxScoChannels = 0;
+            c->IsDeviceIdleCapable = FALSE;
+            c->IsDeviceWakeCapable = FALSE;
+            WdfRequestCompleteWithInformation(r, STATUS_SUCCESS, sizeof(BTHX_CAPABILITIES));
+            return;
+        }
+        break;
+    case IOCTL_BTHX_READ_HCI:
+        if (InLen == sizeof(BTHX_HCI_PACKET_TYPE) && NT_SUCCESS(WdfRequestRetrieveInputBuffer(r, sizeof(BTHX_HCI_PACKET_TYPE), &in, &tam))) {
+            BTHX_HCI_PACKET_TYPE t = *(BTHX_HCI_PACKET_TYPE *)in;
+            if (t == HciPacketEvent || t == HciPacketAclData) {
+                st = WdfRequestForwardToIoQueue(r, t == HciPacketEvent ? g_QEv : g_QAcl);
+                if (NT_SUCCESS(st)) return;
+            }
+        }
+        break;
+    case IOCTL_BTHX_WRITE_HCI:
+        if (OutLen >= sizeof(ULONG)) {
+            st = WdfRequestForwardToIoQueue(r, g_QWr);
+            if (NT_SUCCESS(st)) return;
+        }
+        break;
+    default:
+        st = STATUS_INVALID_DEVICE_REQUEST;
+        break;
+    }
+    WdfRequestComplete(r, st);
+}
+
+static VOID PdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULONG Code)
+{
+    NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+    UNREFERENCED_PARAMETER(OutLen);
+    UNREFERENCED_PARAMETER(InLen);
+    switch (Code) {
+    case IOCTL_BTHX_GET_VERSION: case IOCTL_BTHX_SET_VERSION: case IOCTL_BTHX_QUERY_CAPABILITIES:
+    case IOCTL_BTHX_WRITE_HCI: case IOCTL_BTHX_READ_HCI: {
+        WDF_REQUEST_FORWARD_OPTIONS fo;
+        WDFDEVICE padre = WdfPdoGetParent(WdfIoQueueGetDevice(Q));
+        WDF_REQUEST_FORWARD_OPTIONS_INIT(&fo);
+        fo.Flags = WDF_REQUEST_FORWARD_OPTION_SEND_AND_FORGET;
+        st = WdfRequestForwardToParentDeviceIoQueue(r, WdfDeviceGetDefaultQueue(padre), &fo);
+        if (NT_SUCCESS(st)) return;
+        break;
+    }
+    default:
+        break;
+    }
+    WdfRequestComplete(r, st);
+}
+
+static NTSTATUS CrearHijo(WDFDEVICE Fdo)
+{
+    PWDFDEVICE_INIT pi = WdfPdoInitAllocate(Fdo);
+    DECLARE_CONST_UNICODE_STRING(id, L"T500Bt\\UART_H4");
+    DECLARE_CONST_UNICODE_STRING(compat, L"MS_BTHX_BTHMINI");
+    DECLARE_CONST_UNICODE_STRING(inst, L"01");
+    DECLARE_CONST_UNICODE_STRING(texto, L"Bluetooth WCN3988 (SM-T500)");
+    DECLARE_CONST_UNICODE_STRING(lugar, L"T500Bt");
+    WDFDEVICE hijo;
+    WDF_IO_QUEUE_CONFIG qc;
+    WDF_DEVICE_PNP_CAPABILITIES pc;
+    NTSTATUS st;
+    if (!pi) return STATUS_INSUFFICIENT_RESOURCES;
+    WdfDeviceInitSetDeviceType(pi, FILE_DEVICE_BUS_EXTENDER);
+    st = WdfPdoInitAssignDeviceID(pi, &id);
+    if (NT_SUCCESS(st)) st = WdfPdoInitAddHardwareID(pi, &id);
+    if (NT_SUCCESS(st)) st = WdfPdoInitAddCompatibleID(pi, &compat);
+    if (NT_SUCCESS(st)) st = WdfPdoInitAssignInstanceID(pi, &inst);
+    if (NT_SUCCESS(st)) st = WdfPdoInitAddDeviceText(pi, &texto, &lugar, 0x409);
+    if (!NT_SUCCESS(st)) { WdfDeviceInitFree(pi); return st; }
+    WdfPdoInitSetDefaultLocale(pi, 0x409);
+    WdfPdoInitAllowForwardingRequestToParent(pi);
+    st = WdfDeviceCreate(&pi, WDF_NO_OBJECT_ATTRIBUTES, &hijo);
+    if (!NT_SUCCESS(st)) { if (pi) WdfDeviceInitFree(pi); return st; }
+    WDF_DEVICE_PNP_CAPABILITIES_INIT(&pc);
+    pc.Removable = WdfFalse;
+    pc.SurpriseRemovalOK = WdfFalse;
+    pc.UniqueID = WdfTrue;
+    WdfDeviceSetPnpCapabilities(hijo, &pc);
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
+    qc.EvtIoDeviceControl = PdoIoctl;
+    qc.EvtIoInternalDeviceControl = PdoIoctl;
+    st = WdfIoQueueCreate(hijo, &qc, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
+    if (!NT_SUCCESS(st)) return st;
+    return WdfFdoAddStaticChild(Fdo, hijo);
 }
 
 static NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)
@@ -903,15 +1164,31 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     WDF_PNPPOWER_EVENT_CALLBACKS pp;
     WDFDEVICE dev;
     UNREFERENCED_PARAMETER(Driver);
+    WDF_IO_QUEUE_CONFIG qc;
+    NTSTATUS st;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
     pp.EvtDeviceD0Entry = EvtD0Entry;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
-    return WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    if (!NT_SUCCESS(st) || !g_Bthx) return st;
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
+    qc.EvtIoDeviceControl = FdoIoctl;
+    qc.EvtIoInternalDeviceControl = FdoIoctl;
+    st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
+    if (!NT_SUCCESS(st)) return st;
+    WDF_IO_QUEUE_CONFIG_INIT(&qc, WdfIoQueueDispatchManual);
+    st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, &g_QEv);
+    if (NT_SUCCESS(st)) st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, &g_QAcl);
+    if (NT_SUCCESS(st)) st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, &g_QWr);
+    if (!NT_SUCCESS(st)) return st;
+    st = CrearHijo(dev);
+    Log("BTHX: hijo T500Bt\\UART_H4 -> %08X", st);
+    return STATUS_SUCCESS;
 }
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[4];
+    RTL_QUERY_REGISTRY_TABLE q[5];
     ULONG def = 1;
     WCHAR ruta[300];
     UNICODE_STRING us;
@@ -932,6 +1209,9 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[2] = q[0];
     q[2].Name = L"Firmware";
     q[2].EntryContext = &g_Firmware;
+    q[3] = q[0];
+    q[3].Name = L"Bthx";
+    q[3].EntryContext = &g_Bthx;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 
