@@ -61,7 +61,9 @@ static NTSTATUS AddResourceGroup(ULONG Handle, PCSRT_RESOURCE_GROUP_HEADER Resou
     (void)Handle;
     (void)ResourceGroup;
 #if PRUEBA_CARGA == 1
-    __debugbreak();   /* KMODE_EXCEPTION_NOT_HANDLED 0x80000003: la extensión está cargada */
+    /* Bucle infinito y no __debugbreak(): el HAL parece capturar la excepción de AddResourceGroup
+       (con la cookie bien, la parada con brk dejaba arrancar Windows) */
+    for (volatile int i = 1; i; ) { }
 #endif
     return STATUS_SUCCESS;
 }
