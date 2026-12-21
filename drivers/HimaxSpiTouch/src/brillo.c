@@ -12,7 +12,7 @@
  *   Brillo       0..100 (%); se aplica cuando cambia (se mira cada 200 ms)
  *   (HKLM\\SOFTWARE\\T500Brillo\\Brillo, si existe, manda: lo escribe el regulador de la bandeja)
  *   BrilloLp     1 = mandar en modo de bajo consumo (LP) en vez de alta velocidad
- *   BrilloGuard  guarda: si el arranque anterior se cortó mandando el comando, pasa a BrilloStage=1
+ *   BrilloGuard  guarda: tras 3 arranques seguidos cortados al mandar el comando, pasa a BrilloStage=1
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -177,11 +177,14 @@ static VOID BrThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
     ULONG stage = BrParam(L"BrilloStage", 2);
-    if (stage >= 2 && BrParam(L"BrilloGuard", 0)) {
-        HxLog("BRILLO: el arranque anterior se cortó mandando el brillo; BrilloStage=1");
+    /* BrilloGuard cuenta los arranques SEGUIDOS cortados en los 10 s tras mandar el brillo.  Hasta el 21-dic
+     * bastaba uno y el brillo quedaba desactivado por cuelgues que no tenían nada que ver. */
+    ULONG cortes = BrParam(L"BrilloGuard", 0);
+    if (stage >= 2 && cortes >= 3) {
+        HxLog("BRILLO: %u arranques seguidos cortados tras mandar el brillo; BrilloStage=1", cortes);
         BrSet(L"BrilloStage", 1, FALSE); BrSet(L"BrilloGuard", 0, TRUE);
         stage = 1;
-    }
+    } else if (cortes) HxLog("BRILLO: %u arranque(s) cortado(s) tras mandar el brillo; se sigue (limite 3)", cortes);
     PHYSICAL_ADDRESS pa; pa.QuadPart = (LONGLONG)DSI0_PHYS;
     g_Dsi = (PUCHAR)MmMapIoSpaceEx(pa, 0x400, PAGE_READWRITE | PAGE_NOCACHE);
     if (!g_Dsi) { HxLog("BRILLO: no se pudo mapear el DSI"); goto out; }
@@ -203,13 +206,13 @@ static VOID BrThread(PVOID Ctx)
         if (pct != 0xFFFFFFFF && pct != last) {
             if (pct > 100) pct = 100;
             ULONG lvl = BL_MIN + (BL_MAX - BL_MIN) * pct / 100;
-            if (!guardOn) { BrSet(L"BrilloGuard", 1, FALSE); guardOn = TRUE; tick = 0; }
+            if (!guardOn) { BrSet(L"BrilloGuard", cortes + 1, FALSE); guardOn = TRUE; tick = 0; }
             BOOLEAN ok = SendBrightness(lvl, BrParam(L"BrilloLp", 0) != 0);
             HxLog("BRILLO: %u %% -> nivel 0x%03X, %s", pct, lvl, ok ? "enviado (DMA_DONE)" : "SIN DMA_DONE");
             if (last == 0xFFFFFFFF) DumpRegs("tras el primer envío");
             last = pct;
         }
-        if (guardOn && ++tick == 50) { BrSet(L"BrilloGuard", 0, TRUE); HxLog("BRILLO: 10 s sin problemas"); }
+        if (guardOn && ++tick == 50) { BrSet(L"BrilloGuard", 0, TRUE); cortes = 0; HxLog("BRILLO: 10 s sin problemas"); }
         LARGE_INTEGER due; due.QuadPart = -2000000LL;    /* 200 ms: el regulador responde al momento */
         PVOID ev[2] = { &g_BrStop, &g_PanEv };
         if (KeWaitForMultipleObjects(2, ev, WaitAny, Executive, KernelMode, FALSE, &due, NULL) == STATUS_WAIT_0) break;
