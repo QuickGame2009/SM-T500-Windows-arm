@@ -320,7 +320,9 @@ static VOID BrPonerUsuario(ULONG v)
  * Con GpioScan = 1 lee cada 200 ms la entrada de las 113 patillas del TLMM (solo lectura, registro IO + 4,
  * bit 0) y apunta las que cambian: se pasa un imán por los bordes y la patilla del sensor Hall aparece en
  * el log ("GPIO n: 0 -> 1").  Tiles del SM6115 (pinctrl-sm6115.c): WEST 0x00500000, SOUTH 0x00900000,
- * EAST 0x00D00000.  Guarda: antes de la primera lectura de cada patilla se apunta en GpioScanPin; si la
+ * EAST 0x00D00000.  Va en su propio hilo (21-dic: leer la 17 dejó colgado el hilo del gobernador y la tablet
+ * lenta).  Se saltan siempre 0-3 y 14-17 (reservadas para TrustZone en el SM6115: la 15 reinicia y la 17
+ * cuelga) y las de GpioSaltar0..3 (máscaras).  Guarda: antes de la primera lectura de cada patilla se apunta en GpioScanPin; si la
  * tablet se reinicia leyéndola, en el siguiente arranque esa patilla pasa a GpioMalas0..3 y no se lee. */
 #define NGPIO 113
 static PUCHAR g_Tile[3];
@@ -343,7 +345,9 @@ static VOID GpioEscanear(VOID)
         g_GpioListo = TRUE;
         if (!GovParam(L"GpioScan", 0)) return;
         static const PCWSTR mal[4] = { L"GpioMalas0", L"GpioMalas1", L"GpioMalas2", L"GpioMalas3" };
-        for (ULONG i = 0; i < 4; i++) g_GpioMalas[i] = GovParam(mal[i], 0);
+        static const PCWSTR sal[4] = { L"GpioSaltar0", L"GpioSaltar1", L"GpioSaltar2", L"GpioSaltar3" };
+        for (ULONG i = 0; i < 4; i++) g_GpioMalas[i] = GovParam(mal[i], 0) | GovParam(sal[i], 0);
+        g_GpioMalas[0] |= 0x0003C00F;                          /* 0-3 y 14-17 */
         ULONG pin = GovParam(L"GpioScanPin", 0xFFFF);
         if (pin < NGPIO) {
             g_GpioMalas[pin / 32] |= 1u << (pin % 32);
@@ -382,6 +386,16 @@ static VOID GpioEscanear(VOID)
             g_GpioVal[n] = (UCHAR)v;
         }
     }
+}
+
+static PETHREAD g_GpioThread;
+static VOID GpioThread(PVOID Ctx)
+{
+    UNREFERENCED_PARAMETER(Ctx);
+    LARGE_INTEGER t; t.QuadPart = -200LL * 10000;
+    do GpioEscanear(); while (g_GpioOn && KeWaitForSingleObject(&g_GovStop, Executive, KernelMode, FALSE, &t) == STATUS_TIMEOUT);
+    for (ULONG k = 0; k < 3; k++) if (g_Tile[k]) { MmUnmapIoSpace(g_Tile[k], 0x100000); g_Tile[k] = NULL; }
+    PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 static VOID GovThread(PVOID Ctx)
@@ -534,8 +548,7 @@ static VOID GovThread(PVOID Ctx)
                   tc / 10, peorRetraso);
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
-        if ((tick % (1000 / ms + 1)) == 0) PantallaVigiar();
-        if ((tick % (200 / ms + 1)) == 0) GpioEscanear();       /* búsqueda del sensor de la funda (GpioScan) */   /* vigía de la pantalla, cada segundo */
+        if ((tick % (1000 / ms + 1)) == 0) PantallaVigiar();   /* vigía de la pantalla, cada segundo */
         if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
             ULONG pedido = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 5);
             modo = pedido;
@@ -681,7 +694,6 @@ static VOID GovThread(PVOID Ctx)
     }
 out:
     PantallaFin();
-    for (ULONG t = 0; t < 3; t++) if (g_Tile[t]) { MmUnmapIoSpace(g_Tile[t], 0x100000); g_Tile[t] = NULL; }
     if (mA) { ExFreePoolWithTag(mA, 'mT5T'); mA = NULL; }
     if (mB) { ExFreePoolWithTag(mB, 'mT5T'); mB = NULL; }
     for (ULONG d = 0; d < 2; d++) if (dom[d].Base) MmUnmapIoSpace(dom[d].Base, 0x1000);
@@ -702,6 +714,11 @@ VOID CpuGovStart(VOID)
     if (NT_SUCCESS(ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_GovThread, NULL)))
         g_GovRunning = TRUE;
     ZwClose(h);
+    if (GovParam(L"GpioScan", 0) && NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, GpioThread, NULL))) {
+        if (!NT_SUCCESS(ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_GpioThread, NULL)))
+            g_GpioThread = NULL;
+        ZwClose(h);
+    }
 }
 
 VOID CpuGovStop(VOID)
@@ -709,6 +726,11 @@ VOID CpuGovStop(VOID)
     if (!g_GovRunning) return;
     KeSetEvent(&g_GovStop, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(g_GovThread, Executive, KernelMode, FALSE, NULL);
+    if (g_GpioThread) {   /* si se ha colgado leyendo una patilla no se espera más de 1 s */
+        LARGE_INTEGER t1; t1.QuadPart = -10000000LL;
+        if (KeWaitForSingleObject(g_GpioThread, Executive, KernelMode, FALSE, &t1) == STATUS_SUCCESS) ObDereferenceObject(g_GpioThread);
+        g_GpioThread = NULL;
+    }
     ObDereferenceObject(g_GovThread);
     g_GovThread = NULL;
     g_GovRunning = FALSE;
