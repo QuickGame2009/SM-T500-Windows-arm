@@ -202,6 +202,88 @@ static NTSTATUS PowerSettingCb(LPCGUID Setting, PVOID Value, ULONG Length, PVOID
     return STATUS_SUCCESS;
 }
 
+
+/* ---------- Vigía de la pantalla (21-dic) ----------
+ * A veces la imagen se queda congelada y se va borrando (el panel deja de recibir fotogramas), aunque Windows
+ * sigue vivo y el panel obedece dormir/despertar.  La pantalla la deja funcionando el cargador de arranque
+ * (MDSS + DSI0, "continuous splash"); Windows solo escribe en el framebuffer.  Aquí se leen (solo lecturas):
+ *   DISPCC MDSS_GDSC (0x05F03000): bit 31 = alimentado.  Si no lo está, no se toca nada más.
+ *   MDP (0x05E01000): INTR_STATUS 0x010 (bit 26 underrun del INTF_1, bit 27 vsync).
+ *   INTF_1 (0x05E6B800): TIMING_ENGINE_EN 0x06C, FRAME_COUNT 0x0AC, LINE_COUNT 0x0B0, STATUS 0x26C.
+ *   DSI0 (0x05E94000): CTRL 0x004, STATUS 0x008, FIFO 0x00C, VIDEO_MODE_CTRL 0x010, INT_CTRL 0x110.
+ * Cada segundo mira si FRAME_COUNT avanza; si deja de avanzar lo apunta con todo el estado ("PANTALLA:
+ * PARADA"), y otra línea si vuelve.  Cada minuto, una línea de resumen (fotogramas/s).
+ * Parámetros (T500Plataforma\Parameters): PantallaVigia (1 = activo, por defecto).  PantallaGuard: lo pone
+ * antes de la primera lectura y lo quita después; si al arrancar sigue puesto (la lectura colgó la tablet),
+ * el vigía no se activa en ese arranque y se borra. */
+static PUCHAR g_PvCc, g_PvMdp, g_PvIntf, g_PvDsi;
+static ULONG  g_PvFrame, g_PvParado, g_PvTick, g_PvFrame60;
+static BOOLEAN g_PvOff;
+
+static ULONG PvRd(PUCHAR b, ULONG o) { return READ_REGISTER_ULONG((volatile ULONG *)(b + o)); }
+
+static VOID PantallaEstado(const char *Que)
+{
+    ULONG gdsc = PvRd(g_PvCc, 0x000);
+    if (!(gdsc & 0x80000000)) { HxLog("PANTALLA: %s | MDSS_GDSC %08X: SIN ALIMENTACION", Que, gdsc); return; }
+    HxLog("PANTALLA: %s | GDSC %08X | INTR %08X | TE_EN %08X FRAME %u LINE %u ST %08X | DSI CTRL %08X ST %08X FIFO %08X VIDEO %08X INT %08X",
+          Que, gdsc, PvRd(g_PvMdp, 0x010), PvRd(g_PvIntf, 0x06C), PvRd(g_PvIntf, 0x0AC), PvRd(g_PvIntf, 0x0B0),
+          PvRd(g_PvIntf, 0x26C), PvRd(g_PvDsi, 0x004), PvRd(g_PvDsi, 0x008), PvRd(g_PvDsi, 0x00C),
+          PvRd(g_PvDsi, 0x010), PvRd(g_PvDsi, 0x110));
+}
+
+static PUCHAR PvMap(ULONGLONG Phys)
+{
+    PHYSICAL_ADDRESS pa; pa.QuadPart = Phys;
+    return (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+}
+
+/* Cada segundo desde el hilo del gobernador. */
+static VOID PantallaVigiar(VOID)
+{
+    if (g_PvOff) return;
+    if (!g_PvCc) {
+        if (!GovParam(L"PantallaVigia", 1)) { g_PvOff = TRUE; return; }
+        if (GovParam(L"PantallaGuard", 0)) {
+            HxLog("PANTALLA: la lectura anterior colgo la tablet (PantallaGuard); vigia desactivado en este arranque");
+            GovSet(L"PantallaGuard", 0, TRUE); g_PvOff = TRUE; return;
+        }
+        g_PvCc = PvMap(0x05F03000ULL); g_PvMdp = PvMap(0x05E01000ULL);
+        g_PvIntf = PvMap(0x05E6B000ULL); g_PvDsi = PvMap(0x05E94000ULL);
+        if (!g_PvCc || !g_PvMdp || !g_PvIntf || !g_PvDsi) { HxLog("PANTALLA: no se pueden mapear los registros"); g_PvOff = TRUE; return; }
+        g_PvIntf += 0x800;                                    /* INTF_1 = 0x05E6B800 */
+        GovSet(L"PantallaGuard", 1, FALSE);
+        PantallaEstado("inicio");
+        GovSet(L"PantallaGuard", 0, TRUE);
+        g_PvFrame = g_PvFrame60 = PvRd(g_PvIntf, 0x0AC);
+        return;
+    }
+    if (!(PvRd(g_PvCc, 0x000) & 0x80000000)) {               /* MDSS sin alimentación: no leer el MDP */
+        if (g_PvParado++ == 1) PantallaEstado("PARADA");
+        return;
+    }
+    ULONG f = PvRd(g_PvIntf, 0x0AC);
+    if (f == g_PvFrame) {
+        if (++g_PvParado == 2) PantallaEstado("PARADA (el contador de fotogramas no avanza)");
+    } else {
+        if (g_PvParado >= 2) { HxLog("PANTALLA: vuelve tras %u s parada", g_PvParado); PantallaEstado("vuelve"); }
+        g_PvParado = 0;
+    }
+    g_PvFrame = f;
+    if (++g_PvTick % 60 == 0) {
+        HxLog("PANTALLA: %u fotogramas/s, INTR %08X", (f - g_PvFrame60) / 60, PvRd(g_PvMdp, 0x010));
+        g_PvFrame60 = f;
+    }
+}
+
+static VOID PantallaFin(VOID)
+{
+    if (g_PvCc)   { MmUnmapIoSpace(g_PvCc, 0x1000);   g_PvCc = NULL; }
+    if (g_PvMdp)  { MmUnmapIoSpace(g_PvMdp, 0x1000);  g_PvMdp = NULL; }
+    if (g_PvIntf) { MmUnmapIoSpace(g_PvIntf - 0x800, 0x1000); g_PvIntf = NULL; }
+    if (g_PvDsi)  { MmUnmapIoSpace(g_PvDsi, 0x1000);  g_PvDsi = NULL; }
+}
+
 static VOID GovThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -352,6 +434,7 @@ static VOID GovThread(PVOID Ctx)
                   tc / 10, peorRetraso);
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
+        if ((tick % (1000 / ms + 1)) == 0) PantallaVigiar();   /* vigía de la pantalla, cada segundo */
         if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
             ULONG pedido = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 5);
             modo = pedido;
@@ -476,6 +559,7 @@ static VOID GovThread(PVOID Ctx)
         }
     }
 out:
+    PantallaFin();
     if (mA) { ExFreePoolWithTag(mA, 'mT5T'); mA = NULL; }
     if (mB) { ExFreePoolWithTag(mB, 'mT5T'); mB = NULL; }
     for (ULONG d = 0; d < 2; d++) if (dom[d].Base) MmUnmapIoSpace(dom[d].Base, 0x1000);
