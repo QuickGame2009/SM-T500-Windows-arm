@@ -1082,8 +1082,10 @@ static VOID FdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULON
             BTHX_CAPABILITIES *c = (BTHX_CAPABILITIES *)out;
             RtlZeroMemory(c, sizeof(*c));
             c->MaxAclTransferInSize = 4 + 1021;
-            c->ScoSupport = ScoSupportNone;
-            c->MaxScoChannels = 0;
+            /* Obligatorio segun la documentacion de IOCTL_BTHX_QUERY_CAPABILITIES: con otros valores Windows no
+             * carga la pila (codigo 10, STATUS_DEVICE_CONFIGURATION_ERROR), aunque no haya audio SCO. */
+            c->ScoSupport = ScoSupportHCIBypass;
+            c->MaxScoChannels = 1;
             c->IsDeviceIdleCapable = FALSE;
             c->IsDeviceWakeCapable = FALSE;
             WdfRequestCompleteWithInformation(r, STATUS_SUCCESS, sizeof(BTHX_CAPABILITIES));
