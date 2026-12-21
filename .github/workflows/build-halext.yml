@@ -37,14 +37,14 @@ jobs:
           set K=C:\Program Files (x86)\Windows Kits\10
           set V=10.0.22621.0
           cd drivers\T500HalExt\wdk
-          cl /nologo /c /kernel /O2 /GS /Gy /W4 /WX- /Zl /D_ARM64_ /DARM64 /D_WIN64 /D_KERNEL_MODE /DWINNT=1 /DNTDDI_VERSION=0x0A00000C /D_WIN32_WINNT=0x0A00 /I"%K%\Include\%V%\km" /I"%K%\Include\%V%\shared" /I"%K%\Include\%V%\km\crt" HalExtT500Timer.c || exit /b 1
+          cl /nologo /c /kernel /O2 /GS /Gy /W4 /WX- /Zl /D_ARM64_ /DARM64 /D_WIN64 /DWINNT=1 /DNTDDI_VERSION=0x0A00000C /D_WIN32_WINNT=0x0A00 /I"%K%\Include\%V%\km" /I"%K%\Include\%V%\shared" /I"%K%\Include\%V%\km\crt" HalExtT500Timer.c || exit /b 1
           link /nologo /DLL /DRIVER /RELEASE /SUBSYSTEM:NATIVE /MACHINE:ARM64 /NODEFAULTLIB /ENTRY:HalExtensionInit /OUT:HalExtT500Timer.dll HalExtT500Timer.obj /LIBPATH:"%K%\Lib\%V%\km\arm64" halextlib.lib libcntpr.lib bufferoverflowfastfailk.lib || exit /b 1
           dumpbin /nologo /imports /exports HalExtT500Timer.dll
       - name: Comprobar que no importa nada (las extensiones del HAL no pueden)
         shell: pwsh
         working-directory: drivers/T500HalExt/wdk
         run: |
-          $i = dumpbin /nologo /imports HalExtT500Timer.dll | Select-String "\.(dll|sys|exe)$"
+          $i = dumpbin /nologo /imports HalExtT500Timer.dll | Select-String "^\s+\S+\.(dll|sys|exe)\s*$"
           if ($i) { $i; throw "la DLL tiene importaciones" }
       - name: Publicar en la rama paquetes-halext
         shell: pwsh
