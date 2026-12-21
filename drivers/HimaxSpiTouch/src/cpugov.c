@@ -315,6 +315,75 @@ static VOID BrPonerUsuario(ULONG v)
     }
 }
 
+
+/* ---------- Búsqueda del sensor de la funda (21-dic, prueba) ----------
+ * Con GpioScan = 1 lee cada 200 ms la entrada de las 113 patillas del TLMM (solo lectura, registro IO + 4,
+ * bit 0) y apunta las que cambian: se pasa un imán por los bordes y la patilla del sensor Hall aparece en
+ * el log ("GPIO n: 0 -> 1").  Tiles del SM6115 (pinctrl-sm6115.c): WEST 0x00500000, SOUTH 0x00900000,
+ * EAST 0x00D00000.  Guarda: antes de la primera lectura de cada patilla se apunta en GpioScanPin; si la
+ * tablet se reinicia leyéndola, en el siguiente arranque esa patilla pasa a GpioMalas0..3 y no se lee. */
+#define NGPIO 113
+static PUCHAR g_Tile[3];
+static UCHAR  g_GpioTile[NGPIO], g_GpioVal[NGPIO], g_GpioOk[NGPIO];
+static ULONG  g_GpioMalas[4];
+static BOOLEAN g_GpioOn, g_GpioListo;
+
+static VOID GpioTiles(VOID)
+{
+    /* 0 = WEST, 1 = SOUTH, 2 = EAST */
+    static const struct { UCHAR a, z, t; } r[] = { {0,7,0}, {8,11,2}, {12,17,0}, {18,64,2}, {65,71,0}, {72,79,1},
+        {80,86,0}, {87,88,2}, {89,89,0}, {90,91,2}, {92,97,0}, {98,112,1} };
+    for (ULONG i = 0; i < sizeof(r) / sizeof(r[0]); i++)
+        for (ULONG n = r[i].a; n <= r[i].z; n++) g_GpioTile[n] = r[i].t;
+}
+
+static VOID GpioEscanear(VOID)
+{
+    if (!g_GpioListo) {
+        g_GpioListo = TRUE;
+        if (!GovParam(L"GpioScan", 0)) return;
+        static const PCWSTR mal[4] = { L"GpioMalas0", L"GpioMalas1", L"GpioMalas2", L"GpioMalas3" };
+        for (ULONG i = 0; i < 4; i++) g_GpioMalas[i] = GovParam(mal[i], 0);
+        ULONG pin = GovParam(L"GpioScanPin", 0xFFFF);
+        if (pin < NGPIO) {
+            g_GpioMalas[pin / 32] |= 1u << (pin % 32);
+            GovSet(mal[pin / 32], g_GpioMalas[pin / 32], FALSE);
+            HxLog("GPIO: la lectura de la patilla %u reinicio la tablet; se marca y no se vuelve a leer", pin);
+        }
+        GovSet(L"GpioScanPin", 0, TRUE);
+        static const ULONGLONG base[3] = { 0x00500000ULL, 0x00900000ULL, 0x00D00000ULL };
+        for (ULONG t = 0; t < 3; t++) {
+            PHYSICAL_ADDRESS pa; pa.QuadPart = base[t];
+            g_Tile[t] = (PUCHAR)MmMapIoSpaceEx(pa, 0x100000, PAGE_READWRITE | PAGE_NOCACHE);
+            if (!g_Tile[t]) { HxLog("GPIO: no se puede mapear el tile %u", t); return; }
+        }
+        GpioTiles();
+        g_GpioOn = TRUE;
+        HxLog("GPIO: busqueda activa (pasa un iman por los bordes); malas %08X %08X %08X %08X",
+              g_GpioMalas[0], g_GpioMalas[1], g_GpioMalas[2], g_GpioMalas[3]);
+        return;
+    }
+    if (!g_GpioOn) return;
+    for (ULONG n = 0; n < NGPIO; n++) {
+        if (g_GpioMalas[n / 32] & (1u << (n % 32))) continue;
+        if (!g_GpioOk[n]) GovSet(L"GpioScanPin", n, FALSE);           /* guarda de la primera lectura */
+        ULONG v = READ_REGISTER_ULONG((volatile ULONG *)(g_Tile[g_GpioTile[n]] + 0x1000 * n + 4)) & 1;
+        if (!g_GpioOk[n]) {
+            g_GpioOk[n] = 1; g_GpioVal[n] = (UCHAR)v;
+            if (n == NGPIO - 1) {
+                GovSet(L"GpioScanPin", 0, TRUE);
+                char s[NGPIO + 1];
+                for (ULONG k = 0; k < NGPIO; k++) s[k] = (g_GpioMalas[k / 32] & (1u << (k % 32))) ? 'x' : (char)('0' + g_GpioVal[k]);
+                s[NGPIO] = 0;
+                HxLog("GPIO: estado inicial 0..112: %s", s);
+            }
+        } else if (v != g_GpioVal[n]) {
+            HxLog("GPIO: patilla %u: %u -> %u", n, g_GpioVal[n], v);
+            g_GpioVal[n] = (UCHAR)v;
+        }
+    }
+}
+
 static VOID GovThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -465,7 +534,8 @@ static VOID GovThread(PVOID Ctx)
                   tc / 10, peorRetraso);
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
-        if ((tick % (1000 / ms + 1)) == 0) PantallaVigiar();   /* vigía de la pantalla, cada segundo */
+        if ((tick % (1000 / ms + 1)) == 0) PantallaVigiar();
+        if ((tick % (200 / ms + 1)) == 0) GpioEscanear();       /* búsqueda del sensor de la funda (GpioScan) */   /* vigía de la pantalla, cada segundo */
         if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
             ULONG pedido = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 5);
             modo = pedido;
@@ -611,6 +681,7 @@ static VOID GovThread(PVOID Ctx)
     }
 out:
     PantallaFin();
+    for (ULONG t = 0; t < 3; t++) if (g_Tile[t]) { MmUnmapIoSpace(g_Tile[t], 0x100000); g_Tile[t] = NULL; }
     if (mA) { ExFreePoolWithTag(mA, 'mT5T'); mA = NULL; }
     if (mB) { ExFreePoolWithTag(mB, 'mT5T'); mB = NULL; }
     for (ULONG d = 0; d < 2; d++) if (dom[d].Base) MmUnmapIoSpace(dom[d].Base, 0x1000);
