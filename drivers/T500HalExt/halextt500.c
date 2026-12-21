@@ -58,7 +58,7 @@ static NTSTATUS AddResourceGroup(ULONG Handle, PCSRT_RESOURCE_GROUP_HEADER Resou
 {
     (void)Handle;
     (void)ResourceGroup;
-#if PRUEBA_CARGA
+#if PRUEBA_CARGA == 1
     __debugbreak();   /* KMODE_EXCEPTION_NOT_HANDLED 0x80000003: la extensión está cargada */
 #endif
     return STATUS_SUCCESS;
@@ -76,6 +76,9 @@ static OS_EXTENSION_HAL_EXTENSION_EXPORTS g_Exports = { AddResourceGroup, GetSec
 NTSTATUS HalExtensionInit(OS_EXTENSION_INTERFACE Interface, POS_EXTENSION_HAL_EXTENSION_EXPORTS *Exports,
                           POS_EXTENSION_HAL_EXTENSION_IMPORTS Imports)
 {
+#if PRUEBA_CARGA == 2
+    __debugbreak();   /* prueba: ¿llama Windows a HalExtensionInit? */
+#endif
     if (Interface != OsExtensionHalExtension) return STATUS_NOINTERFACE;
     *Exports = &g_Exports;
     g_Imports = Imports;

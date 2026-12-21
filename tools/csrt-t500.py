@@ -19,7 +19,10 @@ def tabla(sig, rev, cuerpo, oemid=b"SAMSNG", tid=b"SM-T500 ", oemrev=1):
 datos = struct.pack("<QIII", 0x0F121000, 0x1000, 19200000, 40)
 desc = struct.pack("<IHHI", 12 + len(datos), 2, 0, 0) + datos
 # 21-dic: con el descriptor de temporizador Windows se queda en la rueda; de momento el grupo va vacío
-if "--temporizador" not in sys.argv: desc = b""
+# Por defecto: un descriptor de tipo propio (0x7F00) que el HAL no conoce y solo lee nuestra extensión,
+# con los mismos datos del QTimer.  --vacio = grupo sin descriptores (arranca, AddResourceGroup no se llama)
+if "--temporizador" not in sys.argv:
+    desc = b"" if "--vacio" in sys.argv else struct.pack("<IHHI", 12 + len(datos), 0x7F00, 0, 0) + datos
 grupo = struct.pack("<I4sIHHHHI", 24 + len(desc), b"SMTA", 0, 0x0001, 0, 1, 0, 0) + desc
 open(sys.argv[1], "wb").write(tabla(b"CSRT", 0, grupo))
 print("CSRT", 36 + len(grupo), "bytes")
