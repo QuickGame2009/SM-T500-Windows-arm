@@ -326,10 +326,10 @@ static VOID Fase1(ULONG Encender)
     for (ULONG i = 0; i < RPM_TOC_SIZE / 4; i++)
         toc[i] = READ_REGISTER_ULONG((PULONG)(g.Ram + RPM_MSG_RAM_SIZE - RPM_TOC_SIZE + 4 * i));
     Log("TOC: magia %08X, %u entradas", toc[0], toc[1]);
-    if (toc[0] != RPM_TOC_MAGIC || toc[1] > (RPM_TOC_SIZE - 8) / 12) { Log("TOC no válida"); goto fin; }
+    if (toc[0] != RPM_TOC_MAGIC || toc[1] > (RPM_TOC_SIZE - 8) / 12) { Log("TOC no valida"); goto fin; }
     for (ULONG i = 0; i < toc[1]; i++) {
         ULONG id = toc[2 + 3 * i], off = toc[3 + 3 * i], sz = toc[4 + 3 * i];
-        Log("TOC: id %08X desplazamiento %X tamaño %X", id, off, sz);
+        Log("TOC: id %08X desplaz. %X tamano %X", id, off, sz);
         if (off > RPM_MSG_RAM_SIZE || off + sz > RPM_MSG_RAM_SIZE) continue;
         PIPE *p = (id == RPM_RX_FIFO_ID) ? &g.Rx : (id == RPM_TX_FIFO_ID) ? &g.Tx : NULL;
         if (!p) continue;
@@ -338,7 +338,7 @@ static VOID Fase1(ULONG Encender)
         p->Head = (volatile ULONG *)(g.Ram + off + 4);
         p->Fifo = g.Ram + off + 8;
     }
-    if (!g.Rx.Fifo || !g.Tx.Fifo) { Log("no están las colas ap2r/r2ap"); goto fin; }
+    if (!g.Rx.Fifo || !g.Tx.Fifo) { Log("no estan las colas ap2r/r2ap"); goto fin; }
     Log("colas: salida tail %u head %u, entrada tail %u head %u",
         READ_REGISTER_ULONG((PULONG)g.Tx.Tail), READ_REGISTER_ULONG((PULONG)g.Tx.Head),
         READ_REGISTER_ULONG((PULONG)g.Rx.Tail), READ_REGISTER_ULONG((PULONG)g.Rx.Head));
@@ -370,8 +370,305 @@ fin:
     if (g.Apcs) MmUnmapIoSpace(g.Apcs, 0x1000);
 }
 
+/* ---------------- Fase 3: UART del SE3 y primer contacto con el chip ----------------
+ * GCC (gcc-sm6115.c): voto 0x7900C bits 6-9 (wrap0 m/s ahb, core, core2x) y 13 (wrap0_s3); CBCR s3 0x1F4D4,
+ * RCG s3 0x1F4D8 (DFS en +0x14).  TLMM: GPIO 8-11 en la tesela EAST (0x00D00000 + 0x1000*n), función 1 = qup3
+ * (DT: 8 CTS y 11 RX sin pull, 9 RTS pull-down, 10 TX pull-up, 2 mA).  SE3 = 0x04A8C000, wrapper 0x04AC0000.
+ * UART como qcom_geni_serial.c en modo FIFO, sin DMA ni interrupción; CTS ignorado, RFR manual "listo".
+ * Arranque del WCN3988 como hci_qca.c: pulso 0xC0 a 2400 baudios (a modo de arranque), 0xFC a 115200 (encender,
+ * 100 ms), y EDL_PATCH_VER_REQ (01 00 FC 01 19) -> el chip debe contestar 04 0E ... con su versión. */
+#define GCC_BASE      0x01400000ull
+#define GCC_LEN       0x001F0000
+#define GCC_VOTE      0x7900C
+#define CBCR_OFF      (1u << 31)
+#define S3_CBCR       0x1F4D4
+#define S3_RCGR       0x1F4D8
+#define TLMM_EAST     0x00D00000ull
+#define SE3_BASE      0x04A8C000ull
+#define QUP0_WRAP     0x04AC0000ull
+
+#define GENI_FORCE_DEFAULT_REG 0x020
+#define GENI_OUTPUT_CTRL      0x024
+#define SE_GENI_CGC_CTRL      0x028
+#define SE_GENI_STATUS        0x040
+#define GENI_SER_M_CLK_CFG    0x048
+#define GENI_SER_S_CLK_CFG    0x04C
+#define GENI_FW_REVISION_RO   0x068
+#define SE_GENI_CLK_SEL       0x07C
+#define SE_UART_LOOPBACK_CFG  0x22C
+#define SE_GENI_DMA_MODE_EN   0x258
+#define SE_UART_TX_TRANS_CFG  0x25C
+#define SE_GENI_TX_PACKING_CFG0 0x260
+#define SE_GENI_TX_PACKING_CFG1 0x264
+#define SE_UART_TX_WORD_LEN   0x268
+#define SE_UART_TX_STOP_BIT_LEN 0x26C
+#define SE_UART_TX_TRANS_LEN  0x270
+#define SE_UART_RX_TRANS_CFG  0x280
+#define SE_GENI_RX_PACKING_CFG0 0x284
+#define SE_GENI_RX_PACKING_CFG1 0x288
+#define SE_UART_RX_WORD_LEN   0x28C
+#define SE_UART_RX_STALE_CNT  0x294
+#define SE_UART_TX_PARITY_CFG 0x2A4
+#define SE_UART_RX_PARITY_CFG 0x2A8
+#define SE_UART_MANUAL_RFR    0x2AC
+#define SE_GENI_M_CMD0        0x600
+#define SE_GENI_M_CMD_CTRL_REG 0x604
+#define SE_GENI_M_IRQ_STATUS  0x610
+#define SE_GENI_M_IRQ_CLEAR   0x618
+#define SE_GENI_S_CMD0        0x630
+#define SE_GENI_S_CMD_CTRL_REG 0x634
+#define SE_GENI_S_IRQ_STATUS  0x640
+#define SE_GENI_S_IRQ_CLEAR   0x648
+#define SE_GENI_TX_FIFOn      0x700
+#define SE_GENI_RX_FIFOn      0x780
+#define SE_GENI_TX_FIFO_STATUS 0x800
+#define SE_GENI_RX_FIFO_STATUS 0x804
+#define SE_GENI_RX_WATERMARK_REG 0x810
+#define SE_GENI_RX_RFR_WATERMARK_REG 0x814
+#define SE_DMA_TX_IRQ_CLR     0xC44
+#define SE_DMA_RX_IRQ_CLR     0xD44
+#define SE_GSI_EVENT_EN       0xE18
+#define SE_IRQ_EN             0xE1C
+#define SE_HW_PARAM_0         0xE24
+#define SE_DMA_GENERAL_CFG    0xE30
+
+typedef struct _UART {
+    PUCHAR Gcc, Tlmm, Se, Wrap;
+    ULONG ClkHz, ClkSel, Ovs, Depth;
+} UART;
+
+#define SRD(u, o)    READ_REGISTER_ULONG((PULONG)((u)->Se + (o)))
+#define SWR(u, o, v) WRITE_REGISTER_ULONG((PULONG)((u)->Se + (o)), (v))
+#define GRD(u, o)    READ_REGISTER_ULONG((PULONG)((u)->Gcc + (o)))
+#define GWR(u, o, v) WRITE_REGISTER_ULONG((PULONG)((u)->Gcc + (o)), (v))
+#define TCTL(n)      (0x1000u * (n))
+#define TRD(u, o)    READ_REGISTER_ULONG((PULONG)((u)->Tlmm + (o)))
+#define TWR(u, o, v) WRITE_REGISTER_ULONG((PULONG)((u)->Tlmm + (o)), (v))
+
+static BOOLEAN RamaEncendida(UART *u, ULONG Cbcr, PCSTR Nom)
+{
+    for (ULONG i = 0; i < 200; i++) {
+        if (!(GRD(u, Cbcr) & CBCR_OFF)) return TRUE;
+        KeStallExecutionProcessor(5);
+    }
+    Log("UART: reloj %s sigue apagado (CBCR %08X)", Nom, GRD(u, Cbcr));
+    return FALSE;
+}
+
+/* Frecuencia de un nivel DFS (clk_rcg2_dfs_populate_freq).  0 si la fuente es desconocida. */
+static ULONG FrecNivel(UART *u, ULONG l, PULONG Cfg)
+{
+    static const ULONG fuente[8] = { 19200000, 600000000, 300000000, 0, 0, 0, 0, 0 };
+    ULONG cfg = GRD(u, S3_RCGR + 0x1C + 4 * l), src = (cfg >> 8) & 7, div = cfg & 0x1F, mode = (cfg >> 12) & 3;
+    ULONGLONG f = fuente[src];
+    *Cfg = cfg;
+    if (!f) return 0;
+    if (div) f = f * 2 / (div + 1);
+    if (mode) {
+        ULONG m = GRD(u, S3_RCGR + 0x5C + 4 * l) & 0xFFFF, n = ((~GRD(u, S3_RCGR + 0x9C + 4 * l)) & 0xFFFF) + m;
+        if (!n) return 0;
+        f = f * m / n;
+    }
+    return (ULONG)f;
+}
+
+static BOOLEAN Relojes(UART *u)
+{
+    GWR(u, GCC_VOTE, GRD(u, GCC_VOTE) | (0xFu << 6));
+    if (!RamaEncendida(u, 0x1F004, "m_ahb") || !RamaEncendida(u, 0x1F008, "s_ahb") ||
+        !RamaEncendida(u, 0x1F00C, "core") || !RamaEncendida(u, 0x1F014, "core_2x")) return FALSE;
+    ULONG dfs = GRD(u, S3_RCGR + 0x14) & 1;
+    Log("UART: RCG s3 CMD %08X CFG %08X DFS %u", GRD(u, S3_RCGR), GRD(u, S3_RCGR + 4), dfs);
+    u->ClkHz = 0;
+    if (dfs) {
+        for (ULONG l = 0; l < 8; l++) {
+            ULONG cfg, f = FrecNivel(u, l, &cfg);
+            Log("UART: DFS nivel %u CFG %08X -> %u Hz", l, cfg, f);
+            if (f && f % 3686400 == 0 && (!u->ClkHz || f < u->ClkHz)) { u->ClkHz = f; u->ClkSel = l; }
+        }
+        if (!u->ClkHz) { Log("UART: ningun nivel DFS sirve para 115200"); return FALSE; }
+    } else {
+        /* 7,3728 MHz = GPLL0_OUT_AUX2 (300 MHz) * 384 / 15625, como la tabla de Linux */
+        GWR(u, S3_RCGR + 8, 384);                       /* M */
+        GWR(u, S3_RCGR + 12, (~(15625u - 384)) & 0xFFFF); /* N */
+        GWR(u, S3_RCGR + 16, (~15625u) & 0xFFFF);        /* D */
+        GWR(u, S3_RCGR + 4, (2u << 8) | (2u << 12));     /* fuente 2, sin predivisor, MND dual edge */
+        GWR(u, S3_RCGR, GRD(u, S3_RCGR) | 1);
+        for (ULONG i = 0; i < 500 && (GRD(u, S3_RCGR) & 1); i++) KeStallExecutionProcessor(1);
+        u->ClkHz = 7372800; u->ClkSel = 0;
+        Log("UART: RCG s3 programado a 7372800 Hz (CMD %08X)", GRD(u, S3_RCGR));
+    }
+    GWR(u, GCC_VOTE, GRD(u, GCC_VOTE) | (1u << 13));
+    if (!RamaEncendida(u, S3_CBCR, "wrap0_s3")) return FALSE;
+    Log("UART: relojes del SE3 encendidos, %u Hz (nivel %u)", u->ClkHz, u->ClkSel);
+    return TRUE;
+}
+
+static VOID Baudios(UART *u, ULONG Baud)
+{
+    ULONG f = Baud * u->Ovs, div = (u->ClkHz + f - 1) / f, cfg = (div << 4) | 1;
+    SWR(u, SE_GENI_CLK_SEL, u->ClkSel);
+    SWR(u, GENI_SER_M_CLK_CFG, cfg);
+    SWR(u, GENI_SER_S_CLK_CFG, cfg);
+    Log("UART: %u baudios (div %u, real %u)", Baud, div, u->ClkHz / (u->Ovs * div));
+}
+
+static BOOLEAN UartTx(UART *u, const UCHAR *b, ULONG n)
+{
+    SWR(u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF);
+    SWR(u, SE_UART_TX_TRANS_LEN, n);
+    SWR(u, SE_GENI_M_CMD0, 1u << 27);              /* UART_START_TX */
+    for (ULONG i = 0; i < n; i += 4) {
+        ULONG w = 0;
+        for (ULONG k = 0; k < 4 && i + k < n; k++) w |= (ULONG)b[i + k] << (8 * k);
+        for (ULONG t = 0; t < 1000 && (SRD(u, SE_GENI_TX_FIFO_STATUS) & 0x0FFFFFFF) >= u->Depth; t++) KeStallExecutionProcessor(10);
+        SWR(u, SE_GENI_TX_FIFOn, w);
+    }
+    for (ULONG t = 0; t < 2000; t++) {             /* hasta 200 ms (2400 baudios: ~4 ms/byte) */
+        if (SRD(u, SE_GENI_M_IRQ_STATUS) & 1) { SWR(u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF); return TRUE; }
+        KeStallExecutionProcessor(100);
+    }
+    Log("UART: TX sin terminar (M_IRQ %08X GENI_STATUS %08X)", SRD(u, SE_GENI_M_IRQ_STATUS), SRD(u, SE_GENI_STATUS));
+    SWR(u, SE_GENI_M_CMD_CTRL_REG, 2);              /* abortar */
+    KeStallExecutionProcessor(1000);
+    SWR(u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF);
+    return FALSE;
+}
+
+/* Recoge lo que llegue durante Ms milisegundos. */
+static ULONG UartRx(UART *u, UCHAR *b, ULONG Max, ULONG Ms)
+{
+    ULONG n = 0;
+    for (ULONG t = 0; t < Ms; t++) {
+        ULONG st = SRD(u, SE_GENI_RX_FIFO_STATUS), wc = st & 0x1FFFFFF;
+        for (ULONG i = 0; i < wc; i++) {
+            ULONG w = SRD(u, SE_GENI_RX_FIFOn), nb = 4;
+            if (i == wc - 1 && (st & 0x80000000u)) { nb = (st >> 28) & 7; if (!nb) nb = 4; }
+            for (ULONG k = 0; k < nb && n < Max; k++) b[n++] = (UCHAR)(w >> (8 * k));
+        }
+        if (wc) SWR(u, SE_GENI_S_IRQ_CLEAR, 0xFFFFFFFF);
+        Espera(1);
+    }
+    return n;
+}
+
+static VOID LogHex(PCSTR Que, const UCHAR *b, ULONG n)
+{
+    CHAR s[3 * 48 + 8];
+    ULONG k = 0;
+    s[0] = 0;
+    for (ULONG i = 0; i < n && i < 48; i++) {
+        RtlStringCbPrintfA(s + k, sizeof(s) - k, "%02X ", b[i]);
+        k += 3;
+    }
+    Log("%s (%u bytes): %s%s", Que, n, s, n > 48 ? "..." : "");
+}
+
+static VOID Fase3(VOID)
+{
+    UART u;
+    PHYSICAL_ADDRESS pa;
+    UCHAR rx[256];
+    ULONG n;
+    RtlZeroMemory(&u, sizeof(u));
+    pa.QuadPart = GCC_BASE;  u.Gcc  = (PUCHAR)MmMapIoSpaceEx(pa, GCC_LEN, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = TLMM_EAST; u.Tlmm = (PUCHAR)MmMapIoSpaceEx(pa, 0x58000, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = SE3_BASE;  u.Se   = (PUCHAR)MmMapIoSpaceEx(pa, 0x4000, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = QUP0_WRAP; u.Wrap = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!u.Gcc || !u.Tlmm || !u.Se || !u.Wrap) { Log("UART: no se pudo mapear"); goto fin; }
+
+    for (ULONG g = 8; g <= 11; g++) Log("UART: GPIO %u CTL %08X IO %08X", g, TRD(&u, TCTL(g)), TRD(&u, TCTL(g) + 4));
+    Log("UART: GPIO 87 (sw_ctrl) CTL %08X IO %08X", TRD(&u, TCTL(87)), TRD(&u, TCTL(87) + 4));
+
+    if (!Relojes(&u)) goto fin;
+    {
+        ULONG fw = SRD(&u, GENI_FW_REVISION_RO), ver = READ_REGISTER_ULONG((PULONG)(u.Wrap + 4)), hw0 = SRD(&u, SE_HW_PARAM_0);
+        ULONG proto = (fw >> 8) & 0xFF;
+        u.Depth = (hw0 >> 16) & 0x3F;
+        u.Ovs = (ver >= 0x20050000) ? 16 : 32;
+        Log("UART: SE3 FW_REVISION %08X (protocolo %u; 2 = UART) QUP_HW_VER %08X HW_PARAM_0 %08X (FIFO %u palabras)",
+            fw, proto, ver, hw0, u.Depth);
+        if (proto != 2) { Log("UART: el SE3 no tiene el firmware de UART; se para"); goto fin; }
+        if (u.Depth < 4) u.Depth = 16;
+    }
+
+    /* pines: función qup3 */
+    TWR(&u, TCTL(8), (1u << 2) | 0);
+    TWR(&u, TCTL(9), (1u << 2) | 1);
+    TWR(&u, TCTL(10), (1u << 2) | 3);
+    TWR(&u, TCTL(11), (1u << 2) | 0);
+    Log("UART: pines 8-11 en qup3: %08X %08X %08X %08X", TRD(&u, TCTL(8)), TRD(&u, TCTL(9)), TRD(&u, TCTL(10)), TRD(&u, TCTL(11)));
+
+    /* geni_se_irq_clear + io_init + FIFO */
+    SWR(&u, SE_GENI_S_CMD_CTRL_REG, 2);   /* abortar lectura que hubiera */
+    KeStallExecutionProcessor(100);
+    SWR(&u, SE_GSI_EVENT_EN, 0);
+    SWR(&u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF);
+    SWR(&u, SE_GENI_S_IRQ_CLEAR, 0xFFFFFFFF);
+    SWR(&u, SE_DMA_TX_IRQ_CLR, 0xFFFFFFFF);
+    SWR(&u, SE_DMA_RX_IRQ_CLR, 0xFFFFFFFF);
+    SWR(&u, SE_IRQ_EN, 0xFFFFFFFF);
+    SWR(&u, SE_GENI_CGC_CTRL, SRD(&u, SE_GENI_CGC_CTRL) | 0x7F);
+    SWR(&u, SE_DMA_GENERAL_CFG, SRD(&u, SE_DMA_GENERAL_CFG) | 0xF);
+    SWR(&u, GENI_OUTPUT_CTRL, 0x7F);
+    SWR(&u, GENI_FORCE_DEFAULT_REG, 1);
+    SWR(&u, SE_GENI_DMA_MODE_EN, SRD(&u, SE_GENI_DMA_MODE_EN) & ~1u);
+    {   /* empaquetado 8 bits, 4 por palabra, LSB primero (geni_se_config_packing(8, 4, false)) */
+        ULONG v[4];
+        for (ULONG i = 0; i < 4; i++) v[i] = ((i * 8) << 5) | (7u << 1);
+        v[3] |= 1;
+        SWR(&u, SE_GENI_TX_PACKING_CFG0, v[0] | (v[1] << 10)); SWR(&u, SE_GENI_TX_PACKING_CFG1, v[2] | (v[3] << 10));
+        SWR(&u, SE_GENI_RX_PACKING_CFG0, v[0] | (v[1] << 10)); SWR(&u, SE_GENI_RX_PACKING_CFG1, v[2] | (v[3] << 10));
+    }
+    SWR(&u, SE_GENI_RX_WATERMARK_REG, 2);
+    SWR(&u, SE_GENI_RX_RFR_WATERMARK_REG, u.Depth - 2);
+    SWR(&u, SE_UART_RX_STALE_CNT, 10 * 16);
+    SWR(&u, SE_UART_LOOPBACK_CFG, 0);
+    SWR(&u, SE_UART_TX_TRANS_CFG, 2);          /* UART_CTS_MASK: no mirar CTS */
+    SWR(&u, SE_UART_TX_PARITY_CFG, 0);
+    SWR(&u, SE_UART_RX_TRANS_CFG, 0);
+    SWR(&u, SE_UART_RX_PARITY_CFG, 0);
+    SWR(&u, SE_UART_TX_WORD_LEN, 8);
+    SWR(&u, SE_UART_RX_WORD_LEN, 8);
+    SWR(&u, SE_UART_TX_STOP_BIT_LEN, 0);
+    SWR(&u, SE_UART_MANUAL_RFR, 0x80000000u | 1);   /* RFR manual, "listo" */
+
+    /* 1) pulso de apagado/arranque 0xC0 a 2400 */
+    Baudios(&u, 2400);
+    { UCHAR c = 0xC0; Log("UART: pulso 0xC0 a 2400: %s", UartTx(&u, &c, 1) ? "enviado" : "FALLO"); }
+    Espera(10);
+    /* 2) pulso de encendido 0xFC a 115200 y 100 ms */
+    Baudios(&u, 115200);
+    SWR(&u, SE_GENI_S_CMD0, 1u << 27);              /* UART_START_READ */
+    { UCHAR c = 0xFC; Log("UART: pulso 0xFC a 115200: %s", UartTx(&u, &c, 1) ? "enviado" : "FALLO"); }
+    n = UartRx(&u, rx, sizeof(rx), 150);
+    LogHex("UART: tras el encendido llega", rx, n);
+    Log("UART: GPIO 87 (sw_ctrl) IO %08X", TRD(&u, TCTL(87) + 4));
+    /* 3) EDL_PATCH_VER_REQ */
+    {
+        static const UCHAR ver[] = { 0x01, 0x00, 0xFC, 0x01, 0x19 };
+        Log("UART: version (01 00 FC 01 19): %s", UartTx(&u, ver, sizeof(ver)) ? "enviado" : "FALLO");
+        n = UartRx(&u, rx, sizeof(rx), 500);
+        LogHex("UART: respuesta", rx, n);
+    }
+    /* 4) HCI_Reset */
+    {
+        static const UCHAR rst[] = { 0x01, 0x03, 0x0C, 0x00 };
+        Log("UART: HCI_Reset (01 03 0C 00): %s", UartTx(&u, rst, sizeof(rst)) ? "enviado" : "FALLO");
+        n = UartRx(&u, rx, sizeof(rx), 500);
+        LogHex("UART: respuesta", rx, n);
+    }
+    Log("UART: GENI_STATUS %08X M_IRQ %08X S_IRQ %08X RX_FIFO %08X", SRD(&u, SE_GENI_STATUS),
+        SRD(&u, SE_GENI_M_IRQ_STATUS), SRD(&u, SE_GENI_S_IRQ_STATUS), SRD(&u, SE_GENI_RX_FIFO_STATUS));
+fin:
+    if (u.Gcc) MmUnmapIoSpace(u.Gcc, GCC_LEN);
+    if (u.Tlmm) MmUnmapIoSpace(u.Tlmm, 0x58000);
+    if (u.Se) MmUnmapIoSpace(u.Se, 0x4000);
+    if (u.Wrap) MmUnmapIoSpace(u.Wrap, 0x1000);
+}
+
 /* ---------------- KMDF ---------------- */
-static ULONG g_Encender = 1;
+static ULONG g_Encender = 1, g_Uart = 1;
 static BOOLEAN g_Hecho = FALSE;
 
 static VOID Hilo(PVOID Ctx)
@@ -380,6 +677,7 @@ static VOID Hilo(PVOID Ctx)
     Log("---- T500Bt (fase 1: alimentaciones), Encender=%u ----", g_Encender);
     Fase1(g_Encender);
     Log("fin de la fase 1");
+    if (g_Encender && g_Uart) { Log("---- fase 3: UART ----"); Fase3(); Log("fin de la fase 3"); }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -407,7 +705,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[2];
+    RTL_QUERY_REGISTRY_TABLE q[3];
     ULONG def = 1;
     WCHAR ruta[300];
     UNICODE_STRING us;
@@ -422,6 +720,9 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     q[0].DefaultData = &def;
     q[0].DefaultLength = sizeof(ULONG);
+    q[1] = q[0];
+    q[1].Name = L"Uart";
+    q[1].EntryContext = &g_Uart;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 
