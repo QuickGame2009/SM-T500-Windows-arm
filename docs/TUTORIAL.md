@@ -166,14 +166,18 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 
   | Modo | Qué hace | Para qué |
   |---|---|---|
+  | 5 · Automático (por defecto) | Con el cargador puesto, el 3 (máximo); con batería, el 1 (normal). Cambia solo al enchufar o desenchufar | Uso diario sin pensar en ello |
   | 0 · Ahorro | Sube poco y con techo (núcleos pequeños hasta ~1,3 GHz, grandes hasta la mitad); baja enseguida; límite 75 °C | Más batería, leer, vídeo ligero |
-  | 1 · Normal (por defecto) | Sube y baja según la carga | Uso diario con equilibrio entre batería y fluidez |
+  | 1 · Normal | Sube y baja según la carga | Equilibrio entre batería y fluidez |
   | 2 · Rendimiento | Sube antes y tarda más en bajar; nunca baja del todo | Más fluido, algo más de consumo |
   | 3 · Máximo | Todos los núcleos siempre a la máxima velocidad | Lo más fluido; gasta más batería y calienta más (en las pruebas no pasó de 62 °C) |
   | 4 · Personalizado | Cada ajuste por separado (`CpuMargen`, `CpuSatur`, `CpuBajada`, `CpuMin0/1`, `CpuMax0/1`, `CpuSalto`, `CpuArrastre`, `CpuHotC`; detalles en `drivers\HimaxSpiTouch\src\cpugov.c`) | Para experimentar |
 
+  Si activas el **Ahorro de batería de Windows** (en el centro de actividades o en *Configuración → Sistema → Energía y batería*), la CPU pasa al modo 0 mientras esté activo, sea cual sea el modo elegido (salvo el 4).
+  En el automático se puede cambiar qué modo usa en cada caso con los valores `CpuAutoAC` (con cargador, 3), `CpuAutoBat` (con batería, 1) y `CpuAutoAhorro` (con ahorro de batería, 0).
   En todos los modos, si la CPU pasa de su temperatura límite (85 °C, 75 °C en ahorro), baja la velocidad hasta que se enfría.
-  **Cómo cambiarlo:** en CMD de administrador en la tablet, `C:\T500\cpu-modo 3` (o el número que quieras). Se aplica en 2 segundos, sin reiniciar. `C:\T500\cpu-modo` sin número muestra el modo actual. También se puede con `regedit`: `HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters`, valor `CpuModo` (DWORD).
+  Con batería y el modo 3 fijo, la tablet dura bastante poco (unas 2-3 horas): el automático es la mejor opción para el día a día.
+  **Cómo cambiarlo:** en CMD de administrador en la tablet, `C:\T500\cpu-modo 3` (o el número que quieras; `cpu-modo 5` vuelve al automático). Se aplica en 2 segundos, sin reiniciar. `C:\T500\cpu-modo` sin número muestra el modo actual. También se puede con `regedit`: `HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters`, valor `CpuModo` (DWORD).
 - Otros ajustes (`regedit`, en `HKLM\SYSTEM\CurrentControlSet\Services\...\Parameters`):
   - `Log` = 1 en cualquiera de los drivers activa su registro en `C:\Windows\<driver>.log`.
 - Windows sale en **horizontal** desde el asistente (`windows\pantalla-horizontal.reg`, que pone `preparar-imagen`). La rueda del arranque sale en vertical: la dibuja la UEFI. Se puede cambiar en *Configuración → Pantalla → Orientación*.

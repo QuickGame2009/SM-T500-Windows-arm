@@ -19,6 +19,10 @@
  *       el 3.er escalón y Gold en el 2.º, subida brusca de 30 puntos -> al máximo, Gold acompaña a los
  *       Silver saturados; 85 C.
  *   3 = máximo rendimiento: los dos grupos siempre en el escalón más alto; 85 C.
+ *   5 = automático (por defecto desde el 21-dic): con el cargador puesto, CpuAutoAC (3 = máximo); con batería,
+ *       CpuAutoBat (1 = normal).  Windows avisa al cambiar (GUID_ACDC_POWER_SOURCE).
+ *   Ahorro de batería de Windows activado (GUID_POWER_SAVING_STATUS): CpuAutoAhorro (0 = ahorro) en
+ *   cualquier modo salvo el 4; CpuAhorroWin = 0 lo desactiva.
  *   4 = personalizado: cada valor se lee de su parámetro (si falta, el del modo normal):
  *       CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
  *       CpuMin0 / CpuMin1 y CpuMax0 / CpuMax1 (escalón mínimo y máximo de Silver / Gold; 0 = el primero),
@@ -182,6 +186,22 @@ static VOID SetIdx(DOM *d, ULONG i)
 
 static PUCHAR mA, mB;   /* buffers de la prueba de copia del vigia */
 
+/* 21-dic: origen de la energía y ahorro de batería de Windows, para el modo 5 (automático). */
+static const GUID kGuidAcDc   = { 0x5d3e9a59, 0xe9d5, 0x4b00, { 0xa6, 0xbd, 0xff, 0x34, 0xff, 0x51, 0x65, 0x48 } };
+static const GUID kGuidAhorro = { 0xe00958c0, 0xc213, 0x4ace, { 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5 } };
+static volatile LONG g_EnCorriente = 1, g_AhorroWin = 0;
+static PVOID g_PsAcDc, g_PsAhorro;
+
+static NTSTATUS PowerSettingCb(LPCGUID Setting, PVOID Value, ULONG Length, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    if (!Value || Length < sizeof(ULONG)) return STATUS_SUCCESS;
+    ULONG v = *(ULONG *)Value;
+    if (RtlEqualMemory(Setting, &kGuidAcDc, sizeof(GUID)))   InterlockedExchange(&g_EnCorriente, v == 0);   /* 0 = PoAc */
+    if (RtlEqualMemory(Setting, &kGuidAhorro, sizeof(GUID))) InterlockedExchange(&g_AhorroWin, v != 0);
+    return STATUS_SUCCESS;
+}
+
 static VOID GovThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -333,7 +353,10 @@ static VOID GovThread(PVOID Ctx)
             vT0 = KeQueryInterruptTime(); peorRetraso = 0;
         }
         if ((ajTick++ % (2000 / ms + 1)) == 0) {   /* ajustes, cada 2 s */
-            modo = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 1);
+            ULONG pedido = GovParam(L"CpuModo", GovParam(L"CpuPerfil", 0) ? 2 : 5);
+            modo = pedido;
+            if (modo == 5) modo = g_EnCorriente ? GovParam(L"CpuAutoAC", 3) : GovParam(L"CpuAutoBat", 1);
+            if (g_AhorroWin && pedido != 4 && GovParam(L"CpuAhorroWin", 1)) modo = GovParam(L"CpuAutoAhorro", 0);
             if (modo > 4) modo = 1;
             if (modo == 3 && !g_Tsens) modo = 2;   /* sin sensores de temperatura no se deja al máximo fijo */
             /* valores del modo normal */
@@ -360,6 +383,9 @@ static VOID GovThread(PVOID Ctx)
             if (hot > 1000) hot = 1000;            /* nunca por encima de 100 C */
             if (modo != modoAnt) {
                 static const char *nom[] = { "ahorro", "normal", "rendimiento", "maximo", "personalizado" };
+                if (pedido == 5 || g_AhorroWin)
+                    HxLog("GOV: CpuModo %u: %s%s -> modo %u", pedido, g_EnCorriente ? "con cargador" : "con bateria",
+                          g_AhorroWin ? ", ahorro de bateria de Windows" : "", modo);
                 HxLog("GOV: modo %u (%s): margen %u, satur %u, bajada %u, min %u/%u, max %u/%u, salto %u, arrastre %u, %ld C",
                       modo, nom[modo], margen, satur, bajada, minIdx[0], minIdx[1], maxIdx[0], maxIdx[1], salto, arrastre, hot / 10);
                 modoAnt = modo;
@@ -462,6 +488,8 @@ VOID CpuGovStart(VOID)
     if (g_GovRunning) return;
     if (GovParam(L"CpuGov", 1) == 0 || GovParam(L"CpuReport", 1) == 0) { HxLog("GOV: desactivado"); return; }
     KeInitializeEvent(&g_GovStop, NotificationEvent, FALSE);
+    if (!g_PsAcDc)   (VOID)PoRegisterPowerSettingCallback(NULL, &kGuidAcDc, PowerSettingCb, NULL, &g_PsAcDc);
+    if (!g_PsAhorro) (VOID)PoRegisterPowerSettingCallback(NULL, &kGuidAhorro, PowerSettingCb, NULL, &g_PsAhorro);
     HANDLE h; OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, GovThread, NULL))) return;
@@ -478,4 +506,6 @@ VOID CpuGovStop(VOID)
     ObDereferenceObject(g_GovThread);
     g_GovThread = NULL;
     g_GovRunning = FALSE;
+    if (g_PsAcDc)   { (VOID)PoUnregisterPowerSettingCallback(g_PsAcDc);   g_PsAcDc = NULL; }
+    if (g_PsAhorro) { (VOID)PoUnregisterPowerSettingCallback(g_PsAhorro); g_PsAhorro = NULL; }
 }

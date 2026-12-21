@@ -5,6 +5,6 @@ rem testsigning en todas las entradas del BCD (WinRE incluida) en cada arranque,
 schtasks /create /tn "T500\BCD" /tr "C:\T500\bcd-testsigning.cmd" /sc onstart /ru SYSTEM /rl highest /f >nul
 call C:\T500\primer-inicio.cmd
 rem La instalacion va con la CPU en modo 3 (maximo, puesto por preparar-imagen); despues, modo 1 (normal).
-reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters /v CpuModo /t REG_DWORD /d 1 /f >nul
+reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters /v CpuModo /t REG_DWORD /d 5 /f >nul
 call C:\T500\activar-winre.cmd /auto > C:\T500\activar-winre.log 2>&1
 exit /b 0
