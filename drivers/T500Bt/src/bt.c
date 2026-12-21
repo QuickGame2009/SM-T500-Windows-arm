@@ -564,6 +564,193 @@ static VOID LogHex(PCSTR Que, const UCHAR *b, ULONG n)
     Log("%s (%u bytes): %s%s", Que, n, s, n > 48 ? "..." : "");
 }
 
+/* ---------------- Fase 4: carga del firmware (como btqca.c, WCN3988) ----------------
+ * Parche apbtfw11.tlv y configuración apnv11.bin, de \SystemRoot\T500Bt\.  Se mandan en trozos de 243 bytes con
+ * la orden de fabricante 0xFC00 [0x1E, longitud, datos].  El parche tiene download_mode 3 (sin respuesta salvo
+ * el último trozo); la NVM contesta cada trozo con 04 FF 03 00 04 <resultado>.
+ * En la NVM (etiquetas de 12 bytes de cabecera): 17 = HCI (datos[0] bit7 = in-band sleep, datos[2] = baudios,
+ * 0x11 = 3,2 M), 27 = deep sleep.  Aquí se quitan el in-band sleep y el deep sleep (el driver aún no los maneja)
+ * y se dejan 115200 baudios.  Durante la carga se respeta CTS (control de flujo por hardware). */
+static UCHAR g_Rb[2048];
+static ULONG g_Rn;
+
+static VOID RxLlenar(UART *u)
+{
+    ULONG st = SRD(u, SE_GENI_RX_FIFO_STATUS), wc = st & 0x1FFFFFF;
+    for (ULONG i = 0; i < wc; i++) {
+        ULONG w = SRD(u, SE_GENI_RX_FIFOn), nb = 4;
+        if (i == wc - 1 && (st & 0x80000000u)) { nb = (st >> 28) & 7; if (!nb) nb = 4; }
+        for (ULONG k = 0; k < nb && g_Rn < sizeof(g_Rb); k++) g_Rb[g_Rn++] = (UCHAR)(w >> (8 * k));
+    }
+    if (wc) SWR(u, SE_GENI_S_IRQ_CLEAR, 0xFFFFFFFF);
+}
+
+/* Siguiente evento HCI (sin el 0x04): Ev[0] = código, Ev[1] = longitud, datos.  0 si no llega en Ms. */
+static ULONG LeerEvento(UART *u, UCHAR *Ev, ULONG Max, ULONG Ms)
+{
+    for (ULONG t = 0; ; t++) {
+        RxLlenar(u);
+        while (g_Rn && g_Rb[0] != 0x04) {          /* basura (p. ej. el 00 del encendido) */
+            Log("FW: byte suelto %02X", g_Rb[0]);
+            RtlMoveMemory(g_Rb, g_Rb + 1, --g_Rn);
+        }
+        if (g_Rn >= 3 && g_Rn >= 3u + g_Rb[2]) {
+            ULONG n = 2u + g_Rb[2];
+            if (n > Max) n = Max;
+            RtlCopyMemory(Ev, g_Rb + 1, n);
+            g_Rn -= 3u + g_Rb[2];
+            RtlMoveMemory(g_Rb, g_Rb + 3 + Ev[1], g_Rn);
+            return n;
+        }
+        if (t >= Ms) return 0;
+        Espera(1);
+    }
+}
+
+static BOOLEAN EnviarCmd(UART *u, USHORT Op, const UCHAR *P, ULONG N)
+{
+    UCHAR b[260];
+    b[0] = 0x01; b[1] = (UCHAR)Op; b[2] = (UCHAR)(Op >> 8); b[3] = (UCHAR)N;
+    RtlCopyMemory(b + 4, P, N);
+    return UartTx(u, b, N + 4);
+}
+
+/* Espera el VSE de un trozo: FF 03 00 04 <resultado>.  Los Command Complete se ignoran. */
+static BOOLEAN EsperaTrozo(UART *u, ULONG Ms, ULONG Seg)
+{
+    UCHAR ev[260];
+    for (ULONG i = 0; i < 4; i++) {
+        ULONG n = LeerEvento(u, ev, sizeof(ev), Ms);
+        if (!n) { Log("FW: trozo %u sin respuesta", Seg); return FALSE; }
+        if (ev[0] == 0xFF && n >= 5 && ev[2] == 0x00 && ev[3] == 0x04) {
+            if (ev[4]) { Log("FW: trozo %u resultado %02X", Seg, ev[4]); return FALSE; }
+            return TRUE;
+        }
+        if (ev[0] != 0x0E) LogHex("FW: evento inesperado", ev, n);
+    }
+    return FALSE;
+}
+
+static PUCHAR LeerFichero(PCWSTR Ruta, PULONG Len)
+{
+    UNICODE_STRING us;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    FILE_STANDARD_INFORMATION fi;
+    HANDLE h;
+    PUCHAR b = NULL;
+    RtlInitUnicodeString(&us, Ruta);
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0, FILE_SHARE_READ, FILE_OPEN,
+                                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
+        Log("FW: no se puede abrir %ws", Ruta);
+        return NULL;
+    }
+    if (NT_SUCCESS(ZwQueryInformationFile(h, &io, &fi, sizeof(fi), FileStandardInformation)) &&
+        fi.EndOfFile.QuadPart > 0 && fi.EndOfFile.QuadPart < 1024 * 1024) {
+        *Len = (ULONG)fi.EndOfFile.QuadPart;
+        b = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, *Len, 'tB05');
+        if (b && !NT_SUCCESS(ZwReadFile(h, NULL, NULL, NULL, &io, b, *Len, NULL, NULL))) { ExFreePoolWithTag(b, 'tB05'); b = NULL; }
+    }
+    ZwClose(h);
+    if (b) Log("FW: %ws (%u bytes)", Ruta, *Len);
+    return b;
+}
+
+static VOID AjustarNvm(PUCHAR d, ULONG n)
+{
+    ULONG o = 4, tl, len;
+    if (n < 8) return;
+    tl = *(PULONG)d;
+    if ((tl & 0xFF) == 4) { tl = *(PULONG)(d + 4); o = 8; }
+    if ((tl & 0xFF) != 2) return;
+    len = tl >> 8;
+    if (o + len > n) return;
+    for (ULONG i = 0; i + 12 <= len; ) {
+        USHORT id = *(PUSHORT)(d + o + i), tlen = *(PUSHORT)(d + o + i + 2);
+        PUCHAR v = d + o + i + 12;
+        if (i + 12 + tlen > len) break;
+        if (id == 2 && tlen == 6) Log("FW: NVM direccion BT %02X:%02X:%02X:%02X:%02X:%02X", v[5], v[4], v[3], v[2], v[1], v[0]);
+        if (id == 17 && tlen >= 3) {
+            Log("FW: NVM HCI antes %02X %02X %02X", v[0], v[1], v[2]);
+            v[0] &= ~0x80;     /* sin in-band sleep */
+            v[2] = 0x00;       /* 115200 */
+        }
+        if (id == 27 && tlen >= 1) { Log("FW: NVM deep sleep antes %02X", v[0]); v[0] &= ~0x01; }
+        i += 12 + tlen;
+    }
+}
+
+static BOOLEAN Descargar(UART *u, PUCHAR d, ULONG n, BOOLEAN SinRespuesta, PCSTR Nom)
+{
+    ULONG seg = 0;
+    LARGE_INTEGER t0, t1;
+    KeQuerySystemTime(&t0);
+    for (ULONG off = 0; off < n; seg++) {
+        ULONG sz = (n - off > 243) ? 243 : n - off;
+        BOOLEAN ultimo = (off + sz >= n) || sz < 243;
+        UCHAR p[245];
+        p[0] = 0x1E; p[1] = (UCHAR)sz;
+        RtlCopyMemory(p + 2, d + off, sz);
+        if (!EnviarCmd(u, 0xFC00, p, sz + 2)) { Log("FW: %s trozo %u: fallo al enviar", Nom, seg); return FALSE; }
+        if (!SinRespuesta || ultimo) {
+            if (!EsperaTrozo(u, 2000, seg)) { Log("FW: %s se para en el trozo %u", Nom, seg); return FALSE; }
+        } else {
+            UCHAR ev[64];
+            ULONG k = LeerEvento(u, ev, sizeof(ev), 0);
+            if (k && ev[0] != 0x0E) LogHex("FW: evento durante la carga", ev, k);
+        }
+        off += sz;
+        if (seg % 200 == 0) Log("FW: %s %u/%u bytes", Nom, off, n);
+    }
+    KeQuerySystemTime(&t1);
+    Log("FW: %s cargado: %u trozos en %u ms", Nom, seg, (ULONG)((t1.QuadPart - t0.QuadPart) / 10000));
+    return TRUE;
+}
+
+static VOID Fase4(UART *u)
+{
+    ULONG lp = 0, ln = 0, n;
+    PUCHAR pat = LeerFichero(L"\\SystemRoot\\T500Bt\\apbtfw11.tlv", &lp);
+    PUCHAR nvm = LeerFichero(L"\\SystemRoot\\T500Bt\\apnv11.bin", &ln);
+    UCHAR ev[260];
+    if (!pat || !nvm) { Log("FW: faltan los ficheros en C:\\Windows\\T500Bt"); goto fin; }
+    Log("FW: parche: tipo %u, modo de descarga %u, producto %04X, ROM %04X", pat[0], pat[14], *(PUSHORT)(pat + 16), *(PUSHORT)(pat + 18));
+    g_Rn = 0;
+    SWR(u, SE_UART_TX_TRANS_CFG, 0);           /* respetar CTS */
+    SWR(u, SE_UART_MANUAL_RFR, 0);             /* RFR automático */
+    if (!Descargar(u, pat, lp, pat[14] == 3 || pat[14] == 1, "parche")) goto fin;
+    Espera(10);
+    AjustarNvm(nvm, ln);
+    if (!Descargar(u, nvm, ln, FALSE, "NVM")) goto fin;
+    Espera(50);
+    {   /* HCI_Reset */
+        EnviarCmd(u, 0x0C03, NULL, 0);
+        n = LeerEvento(u, ev, sizeof(ev), 1000);
+        LogHex("FW: HCI_Reset ->", ev, n);
+    }
+    {   /* Read_Local_Version_Information */
+        EnviarCmd(u, 0x1001, NULL, 0);
+        n = LeerEvento(u, ev, sizeof(ev), 1000);
+        LogHex("FW: version local ->", ev, n);
+        if (n >= 14 && ev[0] == 0x0E && ev[5] == 0)
+            Log("FW: HCI %u rev %04X, LMP %u subversion %04X, fabricante %04X",
+                ev[6], *(PUSHORT)(ev + 7), ev[9], *(PUSHORT)(ev + 12), *(PUSHORT)(ev + 10));
+    }
+    {   /* Read_BD_ADDR */
+        EnviarCmd(u, 0x1009, NULL, 0);
+        n = LeerEvento(u, ev, sizeof(ev), 1000);
+        if (n >= 12 && ev[0] == 0x0E && ev[5] == 0)
+            Log("FW: direccion BT del chip %02X:%02X:%02X:%02X:%02X:%02X", ev[11], ev[10], ev[9], ev[8], ev[7], ev[6]);
+        else LogHex("FW: Read_BD_ADDR ->", ev, n);
+    }
+fin:
+    if (pat) ExFreePoolWithTag(pat, 'tB05');
+    if (nvm) ExFreePoolWithTag(nvm, 'tB05');
+}
+
+static ULONG g_Firmware = 1;
+
 static VOID Fase3(VOID)
 {
     UART u;
@@ -660,6 +847,7 @@ static VOID Fase3(VOID)
     }
     Log("UART: GENI_STATUS %08X M_IRQ %08X S_IRQ %08X RX_FIFO %08X", SRD(&u, SE_GENI_STATUS),
         SRD(&u, SE_GENI_M_IRQ_STATUS), SRD(&u, SE_GENI_S_IRQ_STATUS), SRD(&u, SE_GENI_RX_FIFO_STATUS));
+    if (g_Firmware) { Log("---- fase 4: firmware ----"); Fase4(&u); Log("fin de la fase 4"); }
 fin:
     if (u.Gcc) MmUnmapIoSpace(u.Gcc, GCC_LEN);
     if (u.Tlmm) MmUnmapIoSpace(u.Tlmm, 0x58000);
@@ -723,7 +911,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[3];
+    RTL_QUERY_REGISTRY_TABLE q[4];
     ULONG def = 1;
     WCHAR ruta[300];
     UNICODE_STRING us;
@@ -741,6 +929,9 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[1] = q[0];
     q[1].Name = L"Uart";
     q[1].EntryContext = &g_Uart;
+    q[2] = q[0];
+    q[2].Name = L"Firmware";
+    q[2].EntryContext = &g_Firmware;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 
