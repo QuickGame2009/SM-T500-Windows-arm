@@ -241,6 +241,7 @@ jobs:
           New-Item -ItemType Directory -Force "$d\T500Pep" | Out-Null
           Get-ChildItem drivers/T500Pep -Recurse -File -Include T500Pep.sys, *.cer | Where-Object FullName -match '\\ARM64\\Debug\\' | ForEach-Object { Copy-Item $_.FullName "$d\T500Pep\" -Force }
           Copy-Item tools/T500Instalar/T500Instalar.exe $d
+          if (Test-Path tools/T500Brillo/T500Brillo.exe) { Copy-Item tools/T500Brillo/T500Brillo.exe $d }
           Copy-Item drivers/instalar-separados.cmd $d
           Copy-Item drivers/T500UsbC/instalar-usbc.cmd "$d\T500UsbC\"
           "Drivers del SM-T500 compilados por GitHub Actions desde el commit $env:GITHUB_SHA ($env:GITHUB_REF_NAME)." | Set-Content "$p\LEEME.txt"

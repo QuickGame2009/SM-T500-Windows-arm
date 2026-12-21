@@ -1,0 +1,27 @@
+## @file
+#  RealTimeClockLib del SM-T500 (21-dic-2026): hora = fecha de compilación de la UEFI + tiempo desde el
+#  encendido (en vez del 2019-01-00 inválido de RealTimeClockLibNull), y SetTime guarda el desfase mientras
+#  dure el arranque.  Así Windows tiene una fecha razonable desde la instalación (antes usaba mayo de 2022 y
+#  la Store registraba mal el Bloc de notas).  La hora real la pone después T500Pmic con el RTC del PMIC.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = RealTimeClockLibT500
+  FILE_GUID                      = 6B3C1E3A-2D6B-4E31-9D8F-5A0F6C0B7E21
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = RealTimeClockLib
+
+[Sources]
+  RealTimeClockT500.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  ArmGenericTimerCounterLib
+  TimeBaseLib
+  TimerLib

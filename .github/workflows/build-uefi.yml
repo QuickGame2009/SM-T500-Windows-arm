@@ -83,6 +83,11 @@ jobs:
       - name: Aplicar el port gta4lwifi
         run: cp -r kit/overlay/. upstream/
 
+      - name: Fecha de compilacion para el reloj de la UEFI
+        run: |
+          echo "#define T500_BUILD_EPOCH $(date -u +%s)ULL" > upstream/Platforms/Samsung/gta4lwifiPkg/Library/RealTimeClockLibT500/T500BuildEpoch.h
+          cat upstream/Platforms/Samsung/gta4lwifiPkg/Library/RealTimeClockLibT500/T500BuildEpoch.h
+
       - name: Sin texto de depuracion (solo errores)
         if: ${{ inputs.log == 'silencioso' }}
         run: |

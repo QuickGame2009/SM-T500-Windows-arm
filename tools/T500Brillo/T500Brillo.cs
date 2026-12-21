@@ -52,7 +52,8 @@ static class Programa
         }
     }
 
-    public static int Actual { get { return brillo; } }
+    // Se relee siempre: el gobernador de T500Plataforma lo cambia al cambiar de modo (21-dic).
+    public static int Actual { get { brillo = Leer(); ActualizarTexto(); return brillo; } }
 
     public static void Poner(int v)
     {
@@ -97,6 +98,8 @@ static class Programa
     static bool ArrancaSolo()
     {
         using (var k = Registry.CurrentUser.OpenSubKey(Inicio))
+            if (k != null && k.GetValue("T500Brillo") != null) return true;
+        using (var k = Registry.LocalMachine.OpenSubKey(Inicio))     // lo pone primer-inicio para todos
             return k != null && k.GetValue("T500Brillo") != null;
     }
 

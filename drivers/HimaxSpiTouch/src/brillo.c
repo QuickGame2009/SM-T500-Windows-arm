@@ -8,7 +8,7 @@
  * igual que dsi_ctrl_hw_cmn_kickoff_fifo_command() de Linux, en mitad del vídeo.
  *
  * Parámetros (Services\HimaxSpiTouch\Parameters):
- *   BrilloStage  0 = nada, 1 = solo leer y apuntar los registros del DSI (defecto), 2 = mandar el brillo
+ *   BrilloStage  0 = nada, 1 = solo leer y apuntar los registros del DSI, 2 = mandar el brillo (defecto, 21-dic)
  *   Brillo       0..100 (%); se aplica cuando cambia (se mira cada 200 ms)
  *   (HKLM\\SOFTWARE\\T500Brillo\\Brillo, si existe, manda: lo escribe el regulador de la bandeja)
  *   BrilloLp     1 = mandar en modo de bajo consumo (LP) en vez de alta velocidad
@@ -176,7 +176,7 @@ static VOID PanelProcesar(ULONG *Last)
 static VOID BrThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
-    ULONG stage = BrParam(L"BrilloStage", 1);
+    ULONG stage = BrParam(L"BrilloStage", 2);
     if (stage >= 2 && BrParam(L"BrilloGuard", 0)) {
         HxLog("BRILLO: el arranque anterior se cortó mandando el brillo; BrilloStage=1");
         BrSet(L"BrilloStage", 1, FALSE); BrSet(L"BrilloGuard", 0, TRUE);

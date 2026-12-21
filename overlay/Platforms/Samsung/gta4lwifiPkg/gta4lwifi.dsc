@@ -73,6 +73,12 @@
   #
   ConfigurationMapLib|gta4lwifiPkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf
 
+[LibraryClasses.common.DXE_RUNTIME_DRIVER]
+  #
+  # Hora: fecha de compilacion + tiempo desde el encendido (21-dic)
+  #
+  RealTimeClockLib|gta4lwifiPkg/Library/RealTimeClockLibT500/RealTimeClockLibT500.inf
+
 [Components]
   #
   # ACPI Tables

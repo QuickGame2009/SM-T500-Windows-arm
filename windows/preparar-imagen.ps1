@@ -141,6 +141,7 @@ try {
     New-Item -ItemType Directory -Force $t500 | Out-Null
     foreach ($d in 'T500Pmic', 'T500Plataforma', 'T500UsbC') { Copy-Item (Join-Path $Drivers $d) $t500 -Recurse -Force }
     Copy-Item (Join-Path $Drivers 'T500Instalar.exe') $t500 -Force
+    if (Test-Path (Join-Path $Drivers 'T500Brillo.exe')) { Copy-Item (Join-Path $Drivers 'T500Brillo.exe') $t500 -Force }   # regulador de brillo
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force

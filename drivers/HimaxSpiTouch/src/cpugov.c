@@ -23,6 +23,10 @@
  *       CpuAutoBat (1 = normal).  Windows avisa al cambiar (GUID_ACDC_POWER_SOURCE).
  *   Ahorro de batería de Windows activado (GUID_POWER_SAVING_STATUS): CpuAutoAhorro (0 = ahorro) en
  *   cualquier modo salvo el 4; CpuAhorroWin = 0 lo desactiva.
+ *   Brillo por modo (21-dic): al cambiar de modo se pone en HKLM\SOFTWARE\T500Brillo\Brillo (lo que usa el
+ *   regulador de la bandeja y aplica HimaxSpiTouch) el brillo de ese modo, BrilloModoN (por defecto 30 / 50 /
+ *   70 / 80 / 50 para los modos 0-4).  Si después lo cambias con el regulador, se guarda como el de ese modo.
+ *   BrilloPorModo = 0 lo desactiva.
  *   4 = personalizado: cada valor se lee de su parámetro (si falta, el del modo normal):
  *       CpuMargen (%), CpuSatur (% de carga para ir al máximo), CpuBajada (muestras antes de bajar),
  *       CpuMin0 / CpuMin1 y CpuMax0 / CpuMax1 (escalón mínimo y máximo de Silver / Gold; 0 = el primero),
@@ -284,6 +288,33 @@ static VOID PantallaFin(VOID)
     if (g_PvDsi)  { MmUnmapIoSpace(g_PvDsi, 0x1000);  g_PvDsi = NULL; }
 }
 
+/* Brillo por modo: HKLM\SOFTWARE\T500Brillo\Brillo (0-100). */
+static ULONG BrUsuario(ULONG Def)
+{
+    UNICODE_STRING path = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\T500Brillo"), name = RTL_CONSTANT_STRING(L"Brillo");
+    OBJECT_ATTRIBUTES oa; HANDLE h; ULONG v = Def, len = 0;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
+    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_QUERY_VALUE, &oa))) {
+        PKEY_VALUE_PARTIAL_INFORMATION i = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+        if (NT_SUCCESS(ZwQueryValueKey(h, &name, KeyValuePartialInformation, i, sizeof(buf), &len)) &&
+            i->Type == REG_DWORD && i->DataLength == 4) v = *(ULONG *)i->Data;
+        ZwClose(h);
+    }
+    return v;
+}
+
+static VOID BrPonerUsuario(ULONG v)
+{
+    UNICODE_STRING path = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\T500Brillo"), name = RTL_CONSTANT_STRING(L"Brillo");
+    OBJECT_ATTRIBUTES oa; HANDLE h;
+    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_SET_VALUE, &oa))) {   /* solo si está instalado el regulador */
+        (VOID)ZwSetValueKey(h, &name, 0, REG_DWORD, &v, sizeof(v));
+        ZwClose(h);
+    }
+}
+
 static VOID GovThread(PVOID Ctx)
 {
     UNREFERENCED_PARAMETER(Ctx);
@@ -464,6 +495,26 @@ static VOID GovThread(PVOID Ctx)
             }
             if (hot < 500) hot = 500;
             if (hot > 1000) hot = 1000;            /* nunca por encima de 100 C */
+            {   /* brillo por modo */
+                static ULONG brPuesto = 0xFFFFFFFF, brModo = 0xFF;
+                static const ULONG brDef[5] = { 30, 50, 70, 80, 50 };
+                static const PCWSTR brNom[5] = { L"BrilloModo0", L"BrilloModo1", L"BrilloModo2", L"BrilloModo3", L"BrilloModo4" };
+                if (GovParam(L"BrilloPorModo", 1)) {
+                    ULONG ahora = BrUsuario(0xFFFFFFFF);
+                    if (modo == brModo) {
+                        if (ahora != 0xFFFFFFFF && brPuesto != 0xFFFFFFFF && ahora != brPuesto && ahora <= 100) {
+                            GovSet(brNom[modo], ahora, FALSE);              /* lo ha cambiado el usuario */
+                            HxLog("GOV: brillo del modo %u = %u %% (cambiado por el usuario)", modo, ahora);
+                            brPuesto = ahora;
+                        }
+                    } else if (ahora != 0xFFFFFFFF) {
+                        ULONG v = GovParam(brNom[modo], brDef[modo]);
+                        if (v > 100) v = 100;
+                        if (v != ahora) { BrPonerUsuario(v); HxLog("GOV: brillo del modo %u: %u %%", modo, v); }
+                        brPuesto = v; brModo = modo;
+                    }
+                }
+            }
             if (modo != modoAnt) {
                 static const char *nom[] = { "ahorro", "normal", "rendimiento", "maximo", "personalizado" };
                 if (pedido == 5 || g_AhorroWin)
