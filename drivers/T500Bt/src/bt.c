@@ -904,7 +904,11 @@ typedef struct _PKT { UCHAR Tipo; USHORT Len; UCHAR Datos[1032]; } PKT;
 #define NCACHE 48
 static PKT g_Cache[NCACHE];
 static ULONG g_CIni, g_CNum;
-static ULONG g_NEv, g_NAcl, g_NCmd, g_NTx;
+static ULONG g_NEv, g_NAcl, g_NCmd, g_NTx, g_Traza;
+static volatile LONG g_Io[6];              /* GET_VERSION, SET_VERSION, CAPS, READ, WRITE, otras */
+static WDFDEVICE g_Fdo;
+static PVOID g_HiloObj;
+static NTSTATUS CrearHijo(WDFDEVICE Fdo);
 
 static BOOLEAN Entregar(UCHAR Tipo, const UCHAR *D, ULONG Len)
 {
@@ -926,6 +930,12 @@ static BOOLEAN Entregar(UCHAR Tipo, const UCHAR *D, ULONG Len)
 static VOID Recibido(UCHAR Tipo, const UCHAR *D, ULONG Len)
 {
     if (Tipo == 4) g_NEv++; else g_NAcl++;
+    if (Tipo == 4 && g_Traza < 80) {       /* solo codigo, orden y estado: nada de claves ni datos */
+        g_Traza++;
+        if (D[0] == 0x0E && Len >= 6) Log("BTHX: <- fin de orden %04X estado %02X", D[3] | (D[4] << 8), D[5]);
+        else if (D[0] == 0x0F && Len >= 6) Log("BTHX: <- estado de orden %04X: %02X", D[4] | (D[5] << 8), D[2]);
+        else Log("BTHX: <- evento %02X (%u bytes)", D[0], Len);
+    }
     for (ULONG k = 0; k < g_CNum; k++) if (g_Cache[(g_CIni + k) % NCACHE].Tipo == Tipo) goto guardar;
     if (Entregar(Tipo, D, Len)) return;
 guardar:
@@ -986,6 +996,7 @@ static VOID Escrituras(VOID)
             b[0] = c->Type;
             RtlCopyMemory(b + 1, c->Data, dl);
             if (c->Type == 1) g_NCmd++; else g_NTx++;
+            if (c->Type == 1 && dl >= 3 && g_Traza < 80) { g_Traza++; Log("BTHX: -> orden %04X (%u bytes)", b[1] | (b[2] << 8), dl); }
             if (!UartTx(&u, b, dl + 1)) st = STATUS_IO_TIMEOUT;
         } else if (NT_SUCCESS(st)) st = STATUS_INVALID_PARAMETER;
         if (NT_SUCCESS(st)) {
@@ -1000,21 +1011,30 @@ static VOID Escrituras(VOID)
     }
 }
 
+static VOID Resumen(VOID)
+{
+    Log("BTHX: IOCTL version %d/%d capacidades %d lecturas %d escrituras %d otras %d | ordenes %u, ACL env %u, eventos %u, ACL rec %u, cache %u",
+        g_Io[0], g_Io[1], g_Io[2], g_Io[3], g_Io[4], g_Io[5], g_NCmd, g_NTx, g_NEv, g_NAcl, g_CNum);
+}
+
 static VOID Bomba(VOID)
 {
     ULONG vueltas = 0;
     ExSetTimerResolution(10000, TRUE);
     InterlockedExchange(&g_Listo, 1);
-    Log("BTHX: transporte listo; esperando a la pila Bluetooth de Windows");
+    /* El hijo se crea ahora y no en DeviceAdd: el chip tarda >30 s en cargar el firmware y BthMini
+     * agotaba la espera de su primera orden (0 ordenes, Configuracion bloqueada). */
+    if (!g_Parar) Log("BTHX: chip listo; se crea el hijo T500Bt\\UART_H4 -> %08X", CrearHijo(g_Fdo));
     while (!g_Parar) {
         RxLlenar(&u);
         Separar();
         if (g_CNum) VaciarCache();
         Escrituras();
-        if (++vueltas % 60000 == 0)
-            Log("BTHX: ordenes %u, ACL enviados %u, eventos %u, ACL recibidos %u, en cache %u", g_NCmd, g_NTx, g_NEv, g_NAcl, g_CNum);
+        if (++vueltas == 5000 || vueltas % 60000 == 0) Resumen();
         Espera(1);
     }
+    ExSetTimerResolution(0, FALSE);
+    Log("BTHX: transporte parado");
 }
 
 static VOID Hilo(PVOID Ctx)
@@ -1043,6 +1063,9 @@ static VOID FdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULON
     PVOID in = NULL, out = NULL;
     size_t tam;
     UNREFERENCED_PARAMETER(Q);
+    InterlockedIncrement(&g_Io[Code == IOCTL_BTHX_GET_VERSION ? 0 : Code == IOCTL_BTHX_SET_VERSION ? 1 :
+                               Code == IOCTL_BTHX_QUERY_CAPABILITIES ? 2 : Code == IOCTL_BTHX_READ_HCI ? 3 :
+                               Code == IOCTL_BTHX_WRITE_HCI ? 4 : 5]);
     switch (Code) {
     case IOCTL_BTHX_GET_VERSION:
         if (NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, sizeof(BTHX_VERSION), &out, &tam))) {
@@ -1155,8 +1178,23 @@ static NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Prev)
     UNREFERENCED_PARAMETER(Prev);
     if (g_Hecho) return STATUS_SUCCESS;
     g_Hecho = TRUE;
-    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Hilo, NULL))) ZwClose(h);
+    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Hilo, NULL))) {
+        if (!NT_SUCCESS(ObReferenceObjectByHandle(h, SYNCHRONIZE, *PsThreadType, KernelMode, &g_HiloObj, NULL))) g_HiloObj = NULL;
+        ZwClose(h);
+    }
     return STATUS_SUCCESS;
+}
+
+/* Al quitar o actualizar el dispositivo: parar el hilo antes de que se descargue el driver (si no, pantalla azul). */
+static VOID EvtCleanup(WDFDEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+    InterlockedExchange(&g_Parar, 1);
+    if (g_HiloObj) {
+        KeWaitForSingleObject(g_HiloObj, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(g_HiloObj);
+        g_HiloObj = NULL;
+    }
 }
 
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
@@ -1168,6 +1206,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     NTSTATUS st;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
     pp.EvtDeviceD0Entry = EvtD0Entry;
+    pp.EvtDeviceSelfManagedIoCleanup = EvtCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
     st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
     if (!NT_SUCCESS(st) || !g_Bthx) return st;
@@ -1181,8 +1220,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (NT_SUCCESS(st)) st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, &g_QAcl);
     if (NT_SUCCESS(st)) st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, &g_QWr);
     if (!NT_SUCCESS(st)) return st;
-    st = CrearHijo(dev);
-    Log("BTHX: hijo T500Bt\\UART_H4 -> %08X", st);
+    g_Fdo = dev;
     return STATUS_SUCCESS;
 }
 
