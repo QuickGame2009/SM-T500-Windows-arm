@@ -190,19 +190,36 @@ static BOOLEAN SpmiReadSid(PMIC_STATE *p, UCHAR Sid, UCHAR Periph, UCHAR Reg, UC
     return FALSE;
 }
 
-static VOID SdDiag(PMIC_STATE *p)
+typedef struct { UCHAR per; const char *nom; } LDO_DIAG;
+
+static VOID LdoDiag(PMIC_STATE *p, const char *Tag, const LDO_DIAG *l, ULONG n)
 {
-    static const struct { UCHAR per; const char *nom; } l[] = { { 0x44, "L5 (vqmmc)" }, { 0x55, "L22 (vmmc)" } };
     for (UCHAR sid = 0; sid <= 1; sid++)
-        for (ULONG i = 0; i < 2; i++) {
+        for (ULONG i = 0; i < n; i++) {
             UCHAR t[2] = { 0 }, st = 0, v[2] = { 0 }, en = 0; ULONG own = 9;
             if (!SpmiReadSid(p, sid, l[i].per, 0x04, t, 2, &own)) continue;
             (VOID)SpmiReadSid(p, sid, l[i].per, 0x08, &st, 1, NULL);
             (VOID)SpmiReadSid(p, sid, l[i].per, 0x40, v, 2, NULL);
             (VOID)SpmiReadSid(p, sid, l[i].per, 0x46, &en, 1, NULL);
-            HxLog("SD: SID%u 0x%02X00 %s: tipo %02X/%02X dueño EE%u STATUS %02X (%s) VSET %u mV EN_CTL %02X",
-                  sid, l[i].per, l[i].nom, t[0], t[1], own, st, (st & 0x80) ? "encendido" : "apagado", v[0] | (v[1] << 8), en);
+            HxLog("%s: SID%u 0x%02X00 %s: tipo %02X/%02X dueño EE%u STATUS %02X (%s) VSET %u mV EN_CTL %02X",
+                  Tag, sid, l[i].per, l[i].nom, t[0], t[1], own, st, (st & 0x80) ? "encendido" : "apagado", v[0] | (v[1] << 8), en);
         }
+}
+
+/* Diagnóstico del Bluetooth (21-dic): BtDiag = 1 apunta, al arrancar y cada 30 s, las alimentaciones del
+ * WCN3990 según el DT de Android (bt_wcn3990): vdd-io = pm6125_l9 (1,7-1,9 V), vdd-xtal = L16 (1,7-1,9 V),
+ * vdd-core = L17 (1,304 V), vdd-pa = L23 (3-3,3 V).  Son reguladores del RPM: solo se leen (canal observador). */
+static VOID BtDiag(PMIC_STATE *p)
+{
+    static const LDO_DIAG l[] = { { 0x48, "L9 (bt vdd-io)" }, { 0x4F, "L16 (bt vdd-xtal)" },
+                                  { 0x50, "L17 (bt vdd-core)" }, { 0x56, "L23 (bt vdd-pa)" } };
+    LdoDiag(p, "BT", l, 4);
+}
+
+static VOID SdDiag(PMIC_STATE *p)
+{
+    static const LDO_DIAG l[] = { { 0x44, "L5 (vqmmc)" }, { 0x55, "L22 (vmmc)" } };
+    LdoDiag(p, "SD", l, 2);
     if (ParamGet(L"SdDiagHc", 0)) {
         PHYSICAL_ADDRESS pa; pa.QuadPart = 0x04784000ULL;
         PUCHAR hc = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
@@ -790,6 +807,7 @@ static VOID PmicThread(PVOID Context)
 
     RtcSync(p, TRUE);
     if (ParamGet(L"SdDiag", 0)) SdDiag(p);
+    if (ParamGet(L"BtDiag", 0)) BtDiag(p);
     UCHAR btnPrev = 0;
     BOOLEAN btnOn = ParamGet(L"Buttons", 1) != 0;
     if (btnOn) {
@@ -1038,7 +1056,7 @@ static VOID PmicThread(PVOID Context)
         if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
-        { static ULONG sdTick; if ((++sdTick % (30000 / ms + 1)) == 0 && ParamGet(L"SdDiag", 0)) SdDiag(p); }
+        { static ULONG sdTick; if ((++sdTick % (30000 / ms + 1)) == 0) { if (ParamGet(L"SdDiag", 0)) SdDiag(p); if (ParamGet(L"BtDiag", 0)) BtDiag(p); } }
 
         if (changed) {
             HxLog("PMIC: 1006=%02X 1007=%02X 1010=%02X 110B=%02X 1110=%02X 1140=%02X 1210=%02X 1308=%02X 1310=%02X 1340=%02X",
