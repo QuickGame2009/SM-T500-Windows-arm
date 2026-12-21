@@ -19,8 +19,8 @@ Windows 11 Pro ARM64 (22631.7714) en la Samsung Galaxy Tab A7 Wi-Fi **SM-T500** 
 | 8 núcleos con gobernador propio y modos (ahorro … máximo), suspensión, apagado | |
 | Entorno de recuperación (WinRE) con táctil y USB | |
 
-Sin Wi-Fi, para tener Internet vale un adaptador de red USB o compartir Internet desde el móvil por USB.
-**No actualices Windows:** la actualización acumulativa sustituye dos ficheros parcheados y Windows dejaría de arrancar.
+Sin Wi-Fi, para tener Internet vale un adaptador de red USB o compartir Internet desde el móvil por USB (ver la guía).
+Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de Defender, que se pueden instalar); las versiones 24H2 y posteriores no funcionan en este procesador.
 
 ## Qué necesitas
 

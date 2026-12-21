@@ -157,7 +157,8 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 ## 10. Después de instalar
 
 - Si usaste `-Automatica`, **cambia la contraseña** del usuario `tablet`.
-- **No actualices Windows.** `primer-inicio.cmd` desactiva las actualizaciones automáticas, porque una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar.
+- **Windows Update:** las actualizaciones automáticas están desactivadas (por si acaso: una actualización acumulativa sustituiría `partmgr.sys`/`volmgr.sys` y Windows dejaría de arrancar). En la práctica la versión 23H2 ya no recibe actualizaciones acumulativas (la de noviembre de 2026 fue la última), y las versiones nuevas (24H2 y posteriores) no funcionan en este procesador. Con Internet, en *Windows Update → Buscar actualizaciones* solo salen las de **Microsoft Defender**, que se pueden instalar sin problema; los drivers opcionales (por ejemplo, el USB de Samsung si conectas un móvil) no hacen falta.
+- **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
 - **Los primeros minutos (hasta una hora) tras instalar Windows va lento**: está terminando tareas en segundo plano (aplicaciones de la Store, indexado, primer análisis de Defender). Es normal; después va fluido.
 - **Velocidad del procesador (modos).** El driver `T500Plataforma` decide a qué velocidad van los núcleos. Hay 5 modos:
