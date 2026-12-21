@@ -145,6 +145,7 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
+    Copy-Item (Join-Path $PSScriptRoot 'bcd-testsigning.cmd') $t500 -Force
     $sc = Join-Path $W 'Setup\Scripts'
     Escribible (Split-Path $sc)
     Escribible $sc
