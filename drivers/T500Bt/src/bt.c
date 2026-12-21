@@ -473,6 +473,21 @@ static ULONG FrecNivel(UART *u, ULONG l, PULONG Cfg)
     return (ULONG)f;
 }
 
+/* RCG del SE3 sin DFS: fuente 2 (GPLL0_OUT_AUX2, 300 MHz) * M / N.  Valores de la tabla de gcc-sm6115.c. */
+static BOOLEAN RelojSe3(UART *u, ULONG M, ULONG N, ULONG Hz)
+{
+    GWR(u, S3_RCGR + 8, M);
+    GWR(u, S3_RCGR + 12, (~(N - M)) & 0xFFFF);
+    GWR(u, S3_RCGR + 16, (~N) & 0xFFFF);
+    GWR(u, S3_RCGR + 4, (2u << 8) | (2u << 12));     /* fuente 2, sin predivisor, MND dual edge */
+    GWR(u, S3_RCGR, GRD(u, S3_RCGR) | 1);
+    for (ULONG i = 0; i < 500 && (GRD(u, S3_RCGR) & 1); i++) KeStallExecutionProcessor(1);
+    if (GRD(u, S3_RCGR) & 1) { Log("UART: el RCG s3 no acepta %u Hz", Hz); return FALSE; }
+    u->ClkHz = Hz; u->ClkSel = 0;
+    Log("UART: RCG s3 programado a %u Hz (CMD %08X)", Hz, GRD(u, S3_RCGR));
+    return TRUE;
+}
+
 static BOOLEAN Relojes(UART *u)
 {
     GWR(u, GCC_VOTE, GRD(u, GCC_VOTE) | (0xFu << 6));
@@ -490,14 +505,7 @@ static BOOLEAN Relojes(UART *u)
         if (!u->ClkHz) { Log("UART: ningun nivel DFS sirve para 115200"); return FALSE; }
     } else {
         /* 7,3728 MHz = GPLL0_OUT_AUX2 (300 MHz) * 384 / 15625, como la tabla de Linux */
-        GWR(u, S3_RCGR + 8, 384);                       /* M */
-        GWR(u, S3_RCGR + 12, (~(15625u - 384)) & 0xFFFF); /* N */
-        GWR(u, S3_RCGR + 16, (~15625u) & 0xFFFF);        /* D */
-        GWR(u, S3_RCGR + 4, (2u << 8) | (2u << 12));     /* fuente 2, sin predivisor, MND dual edge */
-        GWR(u, S3_RCGR, GRD(u, S3_RCGR) | 1);
-        for (ULONG i = 0; i < 500 && (GRD(u, S3_RCGR) & 1); i++) KeStallExecutionProcessor(1);
-        u->ClkHz = 7372800; u->ClkSel = 0;
-        Log("UART: RCG s3 programado a 7372800 Hz (CMD %08X)", GRD(u, S3_RCGR));
+        if (!RelojSe3(u, 384, 15625, 7372800)) return FALSE;
     }
     GWR(u, GCC_VOTE, GRD(u, GCC_VOTE) | (1u << 13));
     if (!RamaEncendida(u, S3_CBCR, "wrap0_s3")) return FALSE;
@@ -514,21 +522,30 @@ static VOID Baudios(UART *u, ULONG Baud)
     Log("UART: %u baudios (div %u, real %u)", Baud, div, u->ClkHz / (u->Ovs * div));
 }
 
+static BOOLEAN g_Drenar;             /* durante la carga y el transporte: recoger RX mientras se transmite */
+static VOID RxLlenar(UART *u);
+
 static BOOLEAN UartTx(UART *u, const UCHAR *b, ULONG n)
 {
     SWR(u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF);
     SWR(u, SE_UART_TX_TRANS_LEN, n);
     SWR(u, SE_GENI_M_CMD0, 1u << 27);              /* UART_START_TX */
     for (ULONG i = 0; i < n; i += 4) {
-        ULONG w = 0;
+        ULONG w = 0, t = 0;
         for (ULONG k = 0; k < 4 && i + k < n; k++) w |= (ULONG)b[i + k] << (8 * k);
-        for (ULONG t = 0; t < 1000 && (SRD(u, SE_GENI_TX_FIFO_STATUS) & 0x0FFFFFFF) >= u->Depth; t++) KeStallExecutionProcessor(10);
+        while ((SRD(u, SE_GENI_TX_FIFO_STATUS) & 0x0FFFFFFF) >= u->Depth) {
+            if (++t > 50000) goto fallo;           /* 500 ms con la FIFO llena: el chip no deja enviar (CTS) */
+            if (g_Drenar) RxLlenar(u);
+            KeStallExecutionProcessor(10);
+        }
         SWR(u, SE_GENI_TX_FIFOn, w);
     }
-    for (ULONG t = 0; t < 2000; t++) {             /* hasta 200 ms (2400 baudios: ~4 ms/byte) */
+    for (ULONG t = 0; t < 25000; t++) {            /* hasta 500 ms */
         if (SRD(u, SE_GENI_M_IRQ_STATUS) & 1) { SWR(u, SE_GENI_M_IRQ_CLEAR, 0xFFFFFFFF); return TRUE; }
-        KeStallExecutionProcessor(100);
+        if (g_Drenar) RxLlenar(u);
+        KeStallExecutionProcessor(20);
     }
+fallo:
     Log("UART: TX sin terminar (M_IRQ %08X GENI_STATUS %08X)", SRD(u, SE_GENI_M_IRQ_STATUS), SRD(u, SE_GENI_STATUS));
     SWR(u, SE_GENI_M_CMD_CTRL_REG, 2);              /* abortar */
     KeStallExecutionProcessor(1000);
@@ -572,12 +589,13 @@ static VOID LogHex(PCSTR Que, const UCHAR *b, ULONG n)
  * En la NVM (etiquetas de 12 bytes de cabecera): 17 = HCI (datos[0] bit7 = in-band sleep, datos[2] = baudios,
  * 0x11 = 3,2 M), 27 = deep sleep.  Aquí se quitan el in-band sleep y el deep sleep (el driver aún no los maneja)
  * y se dejan 115200 baudios.  Durante la carga se respeta CTS (control de flujo por hardware). */
-static UCHAR g_Rb[2048];
+static UCHAR g_Rb[8192];
 static ULONG g_Rn;
 
 static VOID RxLlenar(UART *u)
 {
     ULONG st = SRD(u, SE_GENI_RX_FIFO_STATUS), wc = st & 0x1FFFFFF;
+    if (g_Rn + 4 * wc > sizeof(g_Rb)) return;      /* sin sitio: se queda en la FIFO y RFR frena al chip */
     for (ULONG i = 0; i < wc; i++) {
         ULONG w = SRD(u, SE_GENI_RX_FIFOn), nb = 4;
         if (i == wc - 1 && (st & 0x80000000u)) { nb = (st >> 28) & 7; if (!nb) nb = 4; }
@@ -658,7 +676,7 @@ static PUCHAR LeerFichero(PCWSTR Ruta, PULONG Len)
     return b;
 }
 
-static VOID AjustarNvm(PUCHAR d, ULONG n)
+static VOID AjustarNvm(PUCHAR d, ULONG n, UCHAR Vel)
 {
     ULONG o = 4, tl, len;
     if (n < 8) return;
@@ -675,7 +693,7 @@ static VOID AjustarNvm(PUCHAR d, ULONG n)
         if (id == 17 && tlen >= 3) {
             Log("FW: NVM HCI antes %02X %02X %02X", v[0], v[1], v[2]);
             v[0] &= ~0x80;     /* sin in-band sleep */
-            v[2] = 0x00;       /* 115200 */
+            v[2] = Vel;        /* 0 = 115200, 14 = 3000000 (enum qca_baudrate) */
         }
         if (id == 27 && tlen >= 1) { Log("FW: NVM deep sleep antes %02X", v[0]); v[0] &= ~0x01; }
         i += 12 + tlen;
@@ -722,7 +740,57 @@ static ULONG EsperaCmd(UART *u, USHORT Op, UCHAR *Ev, ULONG Max, ULONG Ms)
     return 0;
 }
 
-static BOOLEAN Fase4(UART *u)
+/* Arranque del chip como hci_qca.c: 0xC0 a 2400 (a modo de arranque) y 0xFC a 115200.  Reloj a 7,3728 MHz. */
+static VOID Reencender(UART *u)
+{
+    UCHAR c = 0xC0;
+    g_Drenar = FALSE;
+    RelojSe3(u, 384, 15625, 7372800);
+    SWR(u, SE_UART_TX_TRANS_CFG, 2);
+    SWR(u, SE_UART_MANUAL_RFR, 0x80000000u | 1);
+    Baudios(u, 2400);
+    UartTx(u, &c, 1);
+    Espera(10);
+    Baudios(u, 115200);
+    c = 0xFC;
+    UartTx(u, &c, 1);
+    Espera(150);
+    g_Rn = 0; RxLlenar(u); g_Rn = 0;
+}
+
+/* 3 Mbaudios (qca_set_speed de hci_qca.c): orden 0xFC48 [14] a la velocidad vieja, cambiar la nuestra y comprobar.
+ * Se usa 3 M y no los 3,2 M de Android porque 48 MHz / 16 sale exacto con un reloj de SE de tension baja. */
+static BOOLEAN SubirVelocidad(UART *u)
+{
+    static const UCHAR vel = 14, ver = 0x19;
+    UCHAR ev[260];
+    SWR(u, SE_UART_TX_TRANS_CFG, 2);                   /* sin CTS */
+    SWR(u, SE_UART_MANUAL_RFR, 0x80000000u | 2);       /* RFR: no listo */
+    if (!EnviarCmd(u, 0xFC48, &vel, 1)) return FALSE;
+    Espera(10);
+    if (!RelojSe3(u, 4, 25, 48000000)) return FALSE;
+    Baudios(u, 3000000);
+    SWR(u, SE_UART_TX_TRANS_CFG, 0);
+    SWR(u, SE_UART_MANUAL_RFR, 0);
+    Espera(20);
+    RxLlenar(u);
+    if (g_Rn) LogHex("FW: tras el cambio de velocidad llega", g_Rb, g_Rn);
+    g_Rn = 0;
+    EnviarCmd(u, 0xFC00, &ver, 1);
+    for (ULONG i = 0; i < 4; i++) {
+        ULONG n = LeerEvento(u, ev, sizeof(ev), 500);
+        if (!n) break;
+        LogHex("FW: a 3 M contesta", ev, n);
+        if (ev[0] == 0xFF && n >= 6 && ev[2] == 0x00 && ev[3] == 0x02) {
+            while (LeerEvento(u, ev, sizeof(ev), 20)) { }
+            return TRUE;
+        }
+    }
+    Log("FW: el chip no contesta a 3 Mbaudios");
+    return FALSE;
+}
+
+static BOOLEAN Fase4(UART *u, BOOLEAN Rapido)
 {
     ULONG lp = 0, ln = 0, n;
     BOOLEAN ok = FALSE;
@@ -734,9 +802,11 @@ static BOOLEAN Fase4(UART *u)
     g_Rn = 0;
     SWR(u, SE_UART_TX_TRANS_CFG, 0);           /* respetar CTS */
     SWR(u, SE_UART_MANUAL_RFR, 0);             /* RFR automático */
+    g_Drenar = TRUE;
+    if (Rapido && !SubirVelocidad(u)) goto fin;
     if (!Descargar(u, pat, lp, pat[14] == 3 || pat[14] == 1, "parche")) goto fin;
     Espera(10);
-    AjustarNvm(nvm, ln);
+    AjustarNvm(nvm, ln, Rapido ? 14 : 0);
     if (!Descargar(u, nvm, ln, FALSE, "NVM")) goto fin;
     Espera(50);
     while ((n = LeerEvento(u, ev, sizeof(ev), 20)) != 0) LogHex("FW: pendiente", ev, n);
@@ -762,7 +832,7 @@ fin:
     return ok;
 }
 
-static ULONG g_Firmware = 1;
+static ULONG g_Firmware = 1, g_Rapido = 1;
 
 static UART u;
 
@@ -862,7 +932,15 @@ static BOOLEAN Fase3(VOID)
     }
     Log("UART: GENI_STATUS %08X M_IRQ %08X S_IRQ %08X RX_FIFO %08X", SRD(&u, SE_GENI_STATUS),
         SRD(&u, SE_GENI_M_IRQ_STATUS), SRD(&u, SE_GENI_S_IRQ_STATUS), SRD(&u, SE_GENI_RX_FIFO_STATUS));
-    if (g_Firmware) { Log("---- fase 4: firmware ----"); listo = Fase4(&u); Log("fin de la fase 4"); }
+    if (g_Firmware) { Log("---- fase 4: firmware ----"); 
+        listo = Fase4(&u, g_Rapido != 0);
+        if (!listo && g_Rapido) {
+            Log("FW: a 3 Mbaudios no ha ido bien; se reenciende el chip y se repite a 115200");
+            Reencender(&u);
+            listo = Fase4(&u, FALSE);
+        }
+        Log("fin de la fase 4 (%s, %u Hz de reloj)", listo ? "bien" : "FALLO", u.ClkHz);
+    }
     if (listo) return TRUE;
 fin:
     if (u.Gcc) MmUnmapIoSpace(u.Gcc, GCC_LEN);
@@ -908,6 +986,7 @@ static ULONG g_NEv, g_NAcl, g_NCmd, g_NTx, g_Traza;
 static volatile LONG g_Io[6];              /* GET_VERSION, SET_VERSION, CAPS, READ, WRITE, otras */
 static WDFDEVICE g_Fdo;
 static PVOID g_HiloObj;
+static KEVENT g_EvTx;                       /* hay una escritura pendiente */
 static NTSTATUS CrearHijo(WDFDEVICE Fdo);
 
 static BOOLEAN Entregar(UCHAR Tipo, const UCHAR *D, ULONG Len)
@@ -1019,19 +1098,27 @@ static VOID Resumen(VOID)
 
 static VOID Bomba(VOID)
 {
-    ULONG vueltas = 0;
+    ULONG vueltas = 0, quieto = 0;
     ExSetTimerResolution(10000, TRUE);
     InterlockedExchange(&g_Listo, 1);
     /* El hijo se crea ahora y no en DeviceAdd: el chip tarda >30 s en cargar el firmware y BthMini
      * agotaba la espera de su primera orden (0 ordenes, Configuracion bloqueada). */
     if (!g_Parar) Log("BTHX: chip listo; se crea el hijo T500Bt\\UART_H4 -> %08X", CrearHijo(g_Fdo));
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);   /* que el audio no espere a otros hilos */
     while (!g_Parar) {
+        ULONG antes = g_NCmd + g_NTx + g_NEv + g_NAcl, rn = g_Rn;
+        LARGE_INTEGER ms;
         RxLlenar(&u);
+        rn = (g_Rn != rn);
         Separar();
         if (g_CNum) VaciarCache();
         Escrituras();
+        /* con trafico se sigue mirando unos 200 us antes de dormir: a 3 M la FIFO (64 bytes) se llena en 213 us */
+        if (rn || antes != g_NCmd + g_NTx + g_NEv + g_NAcl) quieto = 0;
+        if (quieto < 4) { quieto++; KeStallExecutionProcessor(50); continue; }
         if (++vueltas == 5000 || vueltas % 60000 == 0) Resumen();
-        Espera(1);
+        ms.QuadPart = -10000;
+        KeWaitForSingleObject(&g_EvTx, Executive, KernelMode, FALSE, &ms);
     }
     ExSetTimerResolution(0, FALSE);
     Log("BTHX: transporte parado");
@@ -1104,7 +1191,7 @@ static VOID FdoIoctl(WDFQUEUE Q, WDFREQUEST r, size_t OutLen, size_t InLen, ULON
     case IOCTL_BTHX_WRITE_HCI:
         if (OutLen >= sizeof(ULONG)) {
             st = WdfRequestForwardToIoQueue(r, g_QWr);
-            if (NT_SUCCESS(st)) return;
+            if (NT_SUCCESS(st)) { KeSetEvent(&g_EvTx, IO_NO_INCREMENT, FALSE); return; }
         }
         break;
     default:
@@ -1209,6 +1296,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     UNREFERENCED_PARAMETER(Driver);
     WDF_IO_QUEUE_CONFIG qc;
     NTSTATUS st;
+    KeInitializeEvent(&g_EvTx, SynchronizationEvent, FALSE);
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
     pp.EvtDeviceD0Entry = EvtD0Entry;
     pp.EvtDeviceSelfManagedIoCleanup = EvtCleanup;
@@ -1231,7 +1319,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[5];
+    RTL_QUERY_REGISTRY_TABLE q[6];
     ULONG def = 1;
     WCHAR ruta[300];
     UNICODE_STRING us;
@@ -1255,6 +1343,9 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[3] = q[0];
     q[3].Name = L"Bthx";
     q[3].EntryContext = &g_Bthx;
+    q[4] = q[0];
+    q[4].Name = L"Rapido";
+    q[4].EntryContext = &g_Rapido;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 
