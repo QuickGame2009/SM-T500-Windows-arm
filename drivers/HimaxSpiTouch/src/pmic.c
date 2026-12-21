@@ -165,6 +165,55 @@ static BOOLEAN SpmiRead(PMIC_STATE *p, ULONG Addr, UCHAR *Buf, ULONG Len)
     return TRUE;
 }
 
+
+/* ---------- Diagnóstico de la microSD (21-dic, para probar con la UEFI -microsd-experimental) ----------
+ * SdDiag = 1: al arrancar y cada 30 s apunta el estado de las alimentaciones de la tarjeta según el DT de
+ * Android (vmmc = pm6125_l22 2,952 V, vqmmc = pm6125_l5): para cada candidato SID 0/1, periféricos 0x44 (L5) y
+ * 0x55 (L22), tipo/subtipo (0x04-05), STATUS (0x08, bit7 = encendido), VSET (0x40-41, mV) y EN_CTL (0x46).
+ * Solo lecturas por el canal observador; los busca en la tabla APID (dueño incluido).
+ * SdDiagHc = 1: además lee PRESENT_STATE (0x24, bit16 = tarjeta dentro) y POWER/HOST (0x28) del SDHCI de SDC2
+ * (0x04784000).  Apagado por defecto: si SDC2 no tiene reloj, leerlo podría colgar la tablet. */
+static BOOLEAN SpmiReadSid(PMIC_STATE *p, UCHAR Sid, UCHAR Periph, UCHAR Reg, UCHAR *Buf, ULONG Len, ULONG *Owner)
+{
+    for (ULONG n = 0; n < ARB_MAX_APID; n++) {
+        ULONG m = Rd32(p->Core, ARB_APID_MAP(n));
+        if (!m || ((m >> 8) & 0xFFF) != (((ULONG)Sid << 8) | Periph)) continue;
+        if (Owner) *Owner = Rd32(p->Cnfg, ARB_OWNER(n)) & 7;
+        ULONG off = 0x80u * n, st = 0;
+        WRITE_REGISTER_ULONG((volatile ULONG *)(p->Obsrvr + off + OBS_CMD), (OP_EXT_READL << 27) | ((ULONG)Reg << 4) | ((Len - 1) & 7));
+        for (ULONG t = 0; t < 1000; t++) { st = Rd32(p->Obsrvr, off + OBS_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
+        if (!(st & 1) || (st & 0xE)) return FALSE;
+        ULONG d = Rd32(p->Obsrvr, off + OBS_RDATA0);
+        for (ULONG k = 0; k < Len; k++) Buf[k] = (UCHAR)(d >> (8 * k));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID SdDiag(PMIC_STATE *p)
+{
+    static const struct { UCHAR per; const char *nom; } l[] = { { 0x44, "L5 (vqmmc)" }, { 0x55, "L22 (vmmc)" } };
+    for (UCHAR sid = 0; sid <= 1; sid++)
+        for (ULONG i = 0; i < 2; i++) {
+            UCHAR t[2] = { 0 }, st = 0, v[2] = { 0 }, en = 0; ULONG own = 9;
+            if (!SpmiReadSid(p, sid, l[i].per, 0x04, t, 2, &own)) continue;
+            (VOID)SpmiReadSid(p, sid, l[i].per, 0x08, &st, 1, NULL);
+            (VOID)SpmiReadSid(p, sid, l[i].per, 0x40, v, 2, NULL);
+            (VOID)SpmiReadSid(p, sid, l[i].per, 0x46, &en, 1, NULL);
+            HxLog("SD: SID%u 0x%02X00 %s: tipo %02X/%02X dueño EE%u STATUS %02X (%s) VSET %u mV EN_CTL %02X",
+                  sid, l[i].per, l[i].nom, t[0], t[1], own, st, (st & 0x80) ? "encendido" : "apagado", v[0] | (v[1] << 8), en);
+        }
+    if (ParamGet(L"SdDiagHc", 0)) {
+        PHYSICAL_ADDRESS pa; pa.QuadPart = 0x04784000ULL;
+        PUCHAR hc = (PUCHAR)MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+        if (hc) {
+            ULONG ps = READ_REGISTER_ULONG((volatile ULONG *)(hc + 0x24)), pw = READ_REGISTER_ULONG((volatile ULONG *)(hc + 0x28));
+            HxLog("SD: SDC2 PRESENT_STATE %08X (tarjeta %s) HOST/POWER %08X", ps, (ps & 0x10000) ? "DENTRO" : "fuera", pw);
+            MmUnmapIoSpace(hc, 0x1000);
+        }
+    }
+}
+
 /* Escribe un byte. Solo se permite 0x1140 (OTG). */
 static BOOLEAN SpmiWriteOtg(PMIC_STATE *p, UCHAR Val)
 {
@@ -740,6 +789,7 @@ static VOID PmicThread(PVOID Context)
     CwSetup(c);
 
     RtcSync(p, TRUE);
+    if (ParamGet(L"SdDiag", 0)) SdDiag(p);
     UCHAR btnPrev = 0;
     BOOLEAN btnOn = ParamGet(L"Buttons", 1) != 0;
     if (btnOn) {
@@ -988,6 +1038,7 @@ static VOID PmicThread(PVOID Context)
         if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
+        { static ULONG sdTick; if ((++sdTick % (30000 / ms + 1)) == 0 && ParamGet(L"SdDiag", 0)) SdDiag(p); }
 
         if (changed) {
             HxLog("PMIC: 1006=%02X 1007=%02X 1010=%02X 110B=%02X 1110=%02X 1140=%02X 1210=%02X 1308=%02X 1310=%02X 1340=%02X",
