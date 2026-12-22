@@ -5,6 +5,9 @@
  *   SMTA0001  T500Pmic        bateria, carga, USB-C, botones, hora
  *   SMTA0002  T500Plataforma  gobernador de la CPU y brillo
  *   SMTA0003  T500UsbC        conector USB-C (UcmCx)
+ *   SMTA0004  T500Rpm         alimentaciones por el RPM (para T500Bt y T500Sd)
+ *   SMTA0005  T500Bt          Bluetooth
+ *   (SMTA0006, T500Sd, la ranura microSD, va en t500-microsd.asl)
  * Compilar:  iasl -p T500Dev acpi/t500-dispositivos.asl  (el .aml va en overlay/.../gta4lwifi/T500Dev.aml)
  */
 DefinitionBlock ("T500Dev.aml", "SSDT", 2, "SAMSNG", "T500DEV", 1)
@@ -32,6 +35,22 @@ DefinitionBlock ("T500Dev.aml", "SSDT", 2, "SAMSNG", "T500DEV", 1)
             Name (_HID, "SMTA0003")
             Name (_UID, 0)
             Name (_DDN, "Conector USB-C del SM-T500")
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+
+        Device (TRPM)
+        {
+            Name (_HID, "SMTA0004")
+            Name (_UID, 0)
+            Name (_DDN, "Alimentaciones (RPM) del SM-T500")
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+
+        Device (TBLU)
+        {
+            Name (_HID, "SMTA0005")
+            Name (_UID, 0)
+            Name (_DDN, "Bluetooth del SM-T500")
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
     }

@@ -2,7 +2,7 @@ name: Build HimaxSpiTouch (ARM64)
 
 on:
   push:
-    paths: ["tools/T500Brillo/**", "drivers/HimaxSpiTouch/**", "drivers/T500Pep/**", "drivers/T500Display/**", "drivers/T500UsbC/**", "drivers/T500Bt/**", "drivers/common/**", "drivers/T500Pmic/**", "drivers/T500Plataforma/**", "drivers/instalar-separados.cmd", "tools/T500Instalar/**", ".github/workflows/build-touch.yml"]
+    paths: ["tools/T500Brillo/**", "drivers/HimaxSpiTouch/**", "drivers/T500Pep/**", "drivers/T500Display/**", "drivers/T500UsbC/**", "drivers/T500Bt/**", "drivers/T500Rpm/**", "drivers/T500Sd/**", "drivers/common/**", "drivers/T500Pmic/**", "drivers/T500Plataforma/**", "drivers/instalar-separados.cmd", "tools/T500Instalar/**", ".github/workflows/build-touch.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -112,10 +112,14 @@ jobs:
         shell: pwsh
         run: msbuild drivers/T500UsbC/T500UsbC.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
 
-      - name: Compilar T500Bt (Debug|ARM64)
+      - name: Compilar T500Rpm, T500Bt y T500Sd (Debug|ARM64)
         if: always()
         shell: pwsh
-        run: msbuild drivers/T500Bt/T500Bt.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
+        run: |
+          foreach ($d in 'T500Rpm', 'T500Bt', 'T500Sd') {
+            msbuild "drivers/$d/$d.sln" /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
+            if ($LASTEXITCODE) { throw "$d no compila" }
+          }
 
       - name: Compilar el instalador de dispositivos raíz (T500Instalar.exe)
         if: always()
@@ -244,13 +248,15 @@ jobs:
           Copia drivers/T500Plataforma T500Plataforma
           Copia drivers/T500UsbC T500UsbC
           Copia drivers/T500Bt T500Bt
+          Copia drivers/T500Rpm T500Rpm
+          Copia drivers/T500Sd T500Sd
           New-Item -ItemType Directory -Force "$d\T500Pep" | Out-Null
           Get-ChildItem drivers/T500Pep -Recurse -File -Include T500Pep.sys, *.cer | Where-Object FullName -match '\\ARM64\\Debug\\' | ForEach-Object { Copy-Item $_.FullName "$d\T500Pep\" -Force }
           Copy-Item tools/T500Instalar/T500Instalar.exe $d
           if (Test-Path tools/T500Brillo/T500Brillo.exe) { Copy-Item tools/T500Brillo/T500Brillo.exe $d }
           Copy-Item drivers/instalar-separados.cmd $d
           Copy-Item drivers/T500UsbC/instalar-usbc.cmd "$d\T500UsbC\"
-          Copy-Item drivers/T500Bt/instalar-bt.cmd "$d\T500Bt\"
+          Copy-Item drivers/instalar-bt-sd.cmd $d
           "Drivers del SM-T500 compilados por GitHub Actions desde el commit $env:GITHUB_SHA ($env:GITHUB_REF_NAME)." | Set-Content "$p\LEEME.txt"
           Get-ChildItem $p -Recurse -File | ForEach-Object { "{0}  {1}" -f $_.FullName.Substring($p.Length), $_.Length }
           $zip = "$env:RUNNER_TEMP\SM-T500-drivers.zip"

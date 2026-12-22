@@ -1,5 +1,4 @@
-; T500Bt.inf — Bluetooth WCN3990 del SM-T500.  Fase 1: pide al RPM (GLINK) que encienda las alimentaciones
-; del chip (L16, L17 y L23).  Dispositivo raíz ROOT\T500Bt (se instala con tools\T500Instalar).
+; T500Bt.inf - Bluetooth WCN3988 del SM-T500.  Necesita T500Rpm y el firmware en C:\Windows\T500Bt.
 
 [Version]
 Signature   = "$WINDOWS NT$"
@@ -23,6 +22,7 @@ T500Bt.sys = 1
 %Prov% = Std, NTarm64
 
 [Std.NTarm64]
+%DevDesc% = Bt_Inst, ACPI\SMTA0005
 %DevDesc% = Bt_Inst, ROOT\T500Bt
 
 [Bt_Inst.NT]
@@ -53,4 +53,4 @@ KmdfLibraryVersion = 1.33
 [Strings]
 Prov    = "SM-T500 WoA"
 Disk    = "T500Bt"
-DevDesc = "Bluetooth WCN3990 (SM-T500)"
+DevDesc = "Bluetooth WCN3988 (SM-T500)"
