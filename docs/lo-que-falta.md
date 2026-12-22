@@ -9,7 +9,7 @@ Investigación del 22-12-2026 para quien continúe con el hardware que aún no f
 
 | Parte | Depende de | Dificultad | Primer paso útil |
 |---|---|---|---|
-| Vídeo (Venus) | TrustZone, SMMU | Alta | Hablar con su firmware, que ya arranca (rama `venus`) |
+| Vídeo (Venus) | TrustZone, SMMU | Alta | Driver permanente y MFT: ya descodifica H.264 (rama `venus`) |
 | Sonido | ADSP | Muy alta | Arrancar el ADSP |
 | Giro automático y luz | ADSP | Alta, una vez arrancado el ADSP | Arrancar el ADSP |
 | Wi-Fi | Módem | Muy alta | Arrancar el módem y servirle sus ficheros |
@@ -72,7 +72,7 @@ Venus usa colas propias. Los otros necesitan, por capas:
 | `0x860`, `0x880` | Venus |
 | `0x1A0`, `0x1A1` | Wi-Fi |
 
-**Idea:** una entrada nueva apuntando a un contexto libre con la traducción apagada, de modo que la dirección sea la física. En algunos chips de Qualcomm el hipervisor convierte el modo «directo» en «fallo»; por eso Linux usa un contexto (`arm-smmu-qcom.c`). No hay que tocar las 5 entradas existentes: por ellas pasan dispositivos ya en marcha.
+**Medido:** funciona con entradas nuevas (la 48 y la 49) que apuntan a un contexto libre (el 47) con la traducción apagada, de modo que la dirección es la física. Un contexto está libre si ninguna entrada apunta a él y el bit 0 de su `SCTLR` es 0; los demás bits no son cero tras un reset. En algunos chips de Qualcomm el hipervisor convierte el modo «directo» en «fallo»; por eso Linux usa un contexto (`arm-smmu-qcom.c`). No hay que tocar las 5 entradas existentes: por ellas pasan dispositivos ya en marcha.
 
 Conviene un dueño único también aquí. La GPU tiene su propio SMMU en `0x059A0000`.
 
@@ -92,8 +92,8 @@ Conviene un dueño único también aquí. La GPU tiene su propio SMMU en `0x059A
 
 1. **Mirar.** Hecha (medido).
 2. **Arrancar el firmware y pararlo.** Hecha (medido).
-3. **Hablar con él (HFI).** Escrita, sin probar. Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
-4. **Descodificar un H.264 de prueba** desde un programa propio y comparar el resultado con ffmpeg.
+3. **Hablar con él (HFI).** Hecha (medido): contesta en 94 ms. Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
+4. **Descodificar un H.264 de prueba.** Hecha (medido): 60 fotogramas de 640x360, todos idénticos a los de ffmpeg, a unos 44 por segundo con el reloj mínimo (19,2 MHz). Por esa cuenta, 1080p a 30 necesitaría unos 120 MHz: bastaría el primer escalón, 133 MHz (estimado). La prueba está en `deco.h`, dentro del driver.
 5. **Integrarlo en los programas** (ver más abajo).
 
 **Cuidado con las direcciones:** la zona no protegida empieza en `0x70800000` y Linux limita la memoria a menos de `0xE0000000`. Si se usa la dirección física tal cual, hay que reservar la memoria dentro de ese margen. TrustZone recibe esos límites con `0C.08`.
@@ -120,7 +120,7 @@ Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_medi
 
 ### Atajos sin driver de GPU
 
-**Ideas, sin probar.** Todas necesitan antes que Venus descodifique (fase 4).
+**Ideas, sin probar.** Venus ya descodifica (fase 4); falta que los programas puedan pedírselo.
 
 - **Redirigir el descodificador de Windows:** registrar nuestro MFT en lugar del de H.264 de Microsoft, cambiando el registro y no su DLL. Sirve para las aplicaciones de Media Foundation y quizá para Firefox. A Chrome y Edge no les afecta.
 - **Extensión con programa auxiliar:** la extensión captura los trozos de vídeo que recibe la página (MSE) y se los pasa a un programa local, que descodifica con Venus y dibuja encima del vídeo. Valdría para Chrome, Edge y Firefox. Dificultades: sincronizar con el sonido, pantalla completa y que el navegador no descodifique también por su cuenta. No vale para vídeo protegido.
@@ -216,7 +216,7 @@ abujcec tiene un primer driver (`T500Gpu`, rama `gpu-bringup` de su copia) que s
 3. **Sensores**, para comprobar QRTR y QMI con algo sencillo.
 4. **Sonido** por los altavoces.
 5. **Wi-Fi**, reutilizando los puntos 2 y 3.
-6. **Venus, fases 3 a 5**, en cualquier momento: no dependen del ADSP.
+6. **Venus, fase 5**, en cualquier momento: no dependen del ADSP.
 
 ## Reglas para no romper nada
 
