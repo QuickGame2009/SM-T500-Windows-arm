@@ -310,7 +310,7 @@ static VOID GuardarBmp(VOID)
 static VOID Descodificar(VOID)
 {
     PUCHAR f; ULONG t, np, nf, ent[8], ne = 0, sig = 0, primeraSal; const ULONG *c, *tam; const UCHAR *dat; ULONG64 resto, suma = 0; ULONG mayor = 0;
-    BOOLEAN sesion = FALSE, empezada = FALSE, eos = FALSE, config = FALSE; REQ *r; LARGE_INTEGER fr, t0; LONGLONG ult; ULONG ultN = 0;
+    BOOLEAN sesion = FALSE, empezada = FALSE, eos = FALSE, config = FALSE; REQ *r; LARGE_INTEGER fr = { 0 }, t0 = { 0 }; LONGLONG ult = 0; ULONG ultN = 0;
     RtlZeroMemory(&g_S, sizeof(g_S));
     f = Leer(L"prueba.t5v", &t);
     if (!f) return;
