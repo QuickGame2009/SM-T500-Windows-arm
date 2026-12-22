@@ -1250,6 +1250,7 @@ static VOID Bomba(VOID)
         ULONGLONG ahora;
         LARGE_INTEGER ms;
         vueltas++;
+        SdAtender();
         RxLlenar(&u);
         rn = (g_Rn != rn);
         Separar();
@@ -1265,6 +1266,7 @@ static VOID Bomba(VOID)
         if ((ahora - ultimo < 1000) != fino) { fino = !fino; ExSetTimerResolution(fino ? 10000 : 0, fino); }
         if (ahora - res >= cada) {
             Resumen((ULONG)(vueltas * 1000ull / (ahora - res)));
+            SdResumen();
             vueltas = 0; res = ahora; cada = (cada == 10000) ? 60000 : 600000;
         }
         ms.QuadPart = fino ? -10000 : -150000;
@@ -1291,6 +1293,7 @@ static VOID Hilo(PVOID Ctx)
         Log("fin de la fase 3");
         if (listo && g_Bthx) Bomba();
     }
+    if (g_SdHc) { PUCHAR hc = g_SdHc; g_SdHc = NULL; MmUnmapIoSpace(hc, 0x1000); }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 

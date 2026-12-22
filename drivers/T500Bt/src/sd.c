@@ -60,26 +60,71 @@ static BOOLEAN SdReloj400k(SDC *s)
     return TRUE;
 }
 
+/* La controladora de Qualcomm avisa de cada cambio de alimentacion (bits 0-1 corriente fuera/dentro, 2-3 senales a
+ * 1,8 V / 3 V) y espera el visto bueno, como sdhci_msm_handle_pwr_irq.  Sin el, un reset con la corriente dada no
+ * termina nunca (22-dic).  Las senales a 1,8 V se rechazan: L5 sigue a 2,96 V. */
+static ULONG SdAviso(PUCHAR Hc)
+{
+    ULONG st = READ_REGISTER_ULONG((PULONG)(Hc + 0x240)) & 0xF, ok = 0;
+    if (!st) return 0;
+    WRITE_REGISTER_ULONG((PULONG)(Hc + 0x248), st);
+    for (ULONG i = 0; i < 10 && (READ_REGISTER_ULONG((PULONG)(Hc + 0x240)) & st); i++) {
+        KeStallExecutionProcessor(10);
+        WRITE_REGISTER_ULONG((PULONG)(Hc + 0x248), st);
+    }
+    if (st & 3) ok |= 1;
+    if (st & 4) ok |= 8;
+    if (st & 8) ok |= 4;
+    KeMemoryBarrier();
+    WRITE_REGISTER_ULONG((PULONG)(Hc + 0x24C), ok);
+    return st;
+}
+
+static VOID SdVistoBueno(SDC *s)
+{
+    for (ULONG i = 0; i < 20; i++) {
+        ULONG st = SdAviso(s->Hc);
+        if (st) Log("SD: aviso de alimentacion %X atendido", st);
+        Espera(1);
+    }
+}
+
 static BOOLEAN SdReset(SDC *s, UCHAR Bits)
 {
     HW8(0x2F, Bits);
-    for (ULONG i = 0; i < 100; i++) { if (!(H8(0x2F) & Bits)) return TRUE; Espera(1); }
+    for (ULONG i = 0; i < 100; i++) {
+        ULONG st = SdAviso(s->Hc);
+        if (st) Log("SD: aviso %X durante el reset %02X, atendido", st, Bits);
+        if (!(H8(0x2F) & Bits)) return TRUE;
+        Espera(1);
+    }
     Log("SD: el reset %02X no termina", Bits);
     return FALSE;
 }
 
-/* La controladora de Qualcomm avisa de cada cambio de alimentacion y espera el visto bueno (sdhci_msm_handle_pwr_irq). */
-static VOID SdVistoBueno(SDC *s)
+/* Mientras Windows usa la tarjeta, el hilo del Bluetooth atiende los avisos (en Android es la interrupcion pwr_irq). */
+static PUCHAR g_SdHc;
+static VOID SdAtender(VOID)
 {
-    for (ULONG i = 0; i < 20; i++) {
-        ULONG st = H32(0x240) & 0xF;
-        if (st) {
-            HW32(0x248, st);
-            HW32(0x24C, ((st & 3) ? 1u : 0) | ((st & 0xC) ? 4u : 0));
-            Log("SD: aviso de alimentacion %X atendido", st);
-        }
-        Espera(1);
+    static ULONG n;
+    ULONG st;
+    if (!g_SdHc) return;
+    st = SdAviso(g_SdHc);
+    if (st && n < 40) {
+        n++;
+        Log("SD: Windows: aviso %X atendido (CLOCK %04X HOST/POWER %08X HOST2 %04X)", st, READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x2C)),
+            READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x28)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x3E)));
     }
+}
+
+static VOID SdResumen(VOID)
+{
+    if (!g_SdHc) return;
+    Log("SD: estado: PRESENT %08X HOST/POWER %08X CLOCK %04X HOST2 %04X INT %08X SIGNAL %08X CAPS1 %08X CMD %04X",
+        READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x24)), READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x28)),
+        READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x2C)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x3E)),
+        READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x30)), READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x38)),
+        READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x44)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x0E)));
 }
 
 /* Flags: respuesta 1 = 136 bits, 2 = 48 bits; 8 = CRC; 0x10 = indice; 0x20 = con datos (lectura de 1 bloque). */
@@ -231,5 +276,6 @@ fin:
     if (s->Gcc) MmUnmapIoSpace(s->Gcc, 0x001F0000);
     if (s->Tlmm) MmUnmapIoSpace(s->Tlmm, 0x1000);
     if (s->Cd) MmUnmapIoSpace(s->Cd, 0x1000);
-    if (s->Hc) MmUnmapIoSpace(s->Hc, 0x1000);
+    if (s->Hc && hay && g_MicroSd == 2) g_SdHc = s->Hc;     /* lo sigue usando SdAtender */
+    else if (s->Hc) MmUnmapIoSpace(s->Hc, 0x1000);
 }
