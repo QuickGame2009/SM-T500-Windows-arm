@@ -138,7 +138,7 @@ Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_medi
 
 **Idea, sin probar.** Un driver WDDM que dibuja con la CPU, como ahora, y descodifica con Venus. Hacen falta cuatro piezas:
 
-1. **Driver de kernel WDDM** completo: memoria, colas y pantalla. El de prueba (`experimental/T500Display`) solo es de pantalla. Modelo abierto: [viogpu3d](https://github.com/virtio-win/kvm-guest-drivers-windows/pull/943), que es de máquinas virtuales y sigue sin integrarse oficialmente.
+1. **Driver de kernel WDDM** completo: memoria, colas y pantalla. El de prueba (`drivers/T500Display`) solo es de pantalla. Modelo abierto: [viogpu3d](https://github.com/virtio-win/kvm-guest-drivers-windows/pull/943), que es de máquinas virtuales y sigue sin integrarse oficialmente.
 2. **Driver de Direct3D en modo usuario** que dibuje con la CPU. Mesa tuvo uno, `d3d10umd` con `llvmpipe`, [retirado en octubre de 2026](https://www.phoronix.com/news/Mesa-Drops-Direct3D-10-UMD); habría que partir de una versión anterior a la 26.3. Es de Direct3D 10 y las funciones de vídeo son de la 11.1.
 3. **Las funciones de vídeo de Direct3D 11** (`D3D11_1DDI_VIDEODEVICEFUNCS`).
 4. **Traductor de DXVA a Venus.** DXVA entrega cada imagen ya analizada (parámetros y trozos) y decide qué imágenes se guardan. Venus espera el vídeo original y lo gestiona él. Habría que reconstruir las cabeceras (SPS/PPS) y pedirle las imágenes en orden de descodificación.

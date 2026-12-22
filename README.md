@@ -140,7 +140,7 @@ Este proyecto se apoya en el trabajo de mucha gente. Lo más importante:
 
 **Windows**
 
-- [Documentación de drivers de Microsoft](https://learn.microsoft.com/windows-hardware/drivers/) y sus [ejemplos](https://github.com/microsoft/Windows-driver-samples) (`experimental/T500Display` parte de uno).
+- [Documentación de drivers de Microsoft](https://learn.microsoft.com/windows-hardware/drivers/) y sus [ejemplos](https://github.com/microsoft/Windows-driver-samples) (`drivers/T500Display` parte de uno).
 - [UUP dump](https://uupdump.net/): para obtener la ISO de Windows ARM64.
 
 **Personas**
