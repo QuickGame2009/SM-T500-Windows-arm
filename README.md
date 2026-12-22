@@ -19,7 +19,7 @@ Windows 11 Pro ARM64 (22631.7714) en la Samsung Galaxy Tab A7 Wi-Fi **SM-T500** 
 | 8 núcleos con gobernador propio y modos (ahorro … máximo), suspensión, apagado | |
 | Entorno de recuperación (WinRE) con táctil y USB | |
 | Bluetooth: teclado, ratón, altavoces, Internet desde el móvil (se instala aparte, ver la guía) | |
-| Ranura microSD (hasta ~22 MB/s, cambio de tarjeta en marcha; reciente, se instala con el Bluetooth) | |
+| Ranura microSD (hasta ~22 MB/s, cambio de tarjeta en marcha; se instala con el Bluetooth) | |
 
 Sin Wi-Fi, para tener Internet vale un adaptador de red USB o compartir Internet desde el móvil por USB (ver la guía).
 Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de Defender, que se pueden instalar); las versiones 24H2 y posteriores no funcionan en este procesador.
@@ -39,7 +39,7 @@ binarios/                     UEFI lista para flashear y paquete de drivers
 6-bluetooth.cmd               Saca de tu tablet el firmware del Bluetooth
 windows/                      preparar-imagen (crea la imagen a partir de tu ISO), apply-windows,
                               automatica.ini (respuestas para la instalación sin asistente), WinRE
-drivers/                      Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep, T500Bt)
+drivers/                      Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep, T500Rpm, T500Bt, T500Sd)
 overlay/, acpi/, tools/       Port gta4lwifi para Mu-Silicium, tablas ACPI y herramientas de la UEFI
 .github/workflows/            Compilación de la UEFI y de los drivers en GitHub Actions
 estado-sm-t500.txt            Estado técnico detallado

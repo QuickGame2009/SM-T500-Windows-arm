@@ -1,7 +1,7 @@
 ﻿# Saca de la propia tablet los dos ficheros de firmware del Bluetooth (particion vendor de Android), con TWRP
 # abierto.  En la tablet solo lee.  Son de Qualcomm/Samsung: no se pueden publicar, cada uno saca los suyos.
 # Uso:  .\6-bluetooth.cmd      (o)  scripts\06-bluetooth.ps1 [-Out carpeta] [-Imagen vendor.img ya copiada]
-param([string]$Out = (Join-Path (Split-Path -Parent $PSScriptRoot) 'bluetooth\firmware'), [string]$Imagen = '')
+param([string]$Out = (Join-Path (Split-Path -Parent $PSScriptRoot) 'bluetooth-microsd\firmware'), [string]$Imagen = '')
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 # Busca "vendor" en los metadatos LP de super (geometria en 0x1000, primera cabecera en 0x3000).
