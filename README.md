@@ -33,8 +33,8 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | CPU | ✅ | 8 núcleos, con modos de ahorro a máximo |
 | Suspensión y apagado | ✅ | La hibernación está desactivada |
 | Recuperación de Windows (WinRE) | ✅ | Con táctil y USB |
-| Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil. Se instala aparte |
-| Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha. Se instala con el Bluetooth |
+| Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil. Usa el firmware de tu tablet |
+| Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha |
 | Wi-Fi | ❌ | Alternativa: adaptador de red USB o Internet desde el móvil por USB o Bluetooth |
 | Sonido de la tablet | ❌ | Alternativa: altavoces o auriculares Bluetooth |
 | Aceleración gráfica (GPU) | ❌ | El escritorio lo dibuja la CPU: los juegos 3D no son viables |
@@ -55,12 +55,11 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 
 1. Desbloquear el bootloader e instalar TWRP.
 2. `1-info.cmd` y `2-backup.cmd`: comprobar la tablet y hacer la **copia de seguridad**. Las particiones `efs` y `persist` son únicas de cada tablet: guárdalas bien y no las compartas.
-3. Descargar Windows y copiar el firmware del táctil de tu propia tablet.
+3. Descargar Windows y copiar de tu tablet el firmware del táctil y el del Bluetooth (`6-bluetooth.cmd`).
 4. `windows\preparar-imagen.cmd`: crear la imagen de instalación a partir de tu ISO.
 5. Flashear la UEFI en la partición `boot`.
 6. `3-massstorage.cmd` y `5-montar.cmd -Formatear`: ver la tablet como un disco en el PC y formatearla.
 7. `windows\apply-windows.cmd`: instalar Windows y reiniciar. El primer arranque tarda unos 10 minutos.
-8. Opcional, `6-bluetooth.cmd`: añadir el Bluetooth y la ranura microSD.
 
 ## Uso diario
 

@@ -8,6 +8,8 @@
 #   4. Anade los drivers del tactil (HimaxSpiTouch, con su firmware si se lo das), bateria/carga (T500Pmic),
 #      CPU/brillo (T500Plataforma) y USB-C (T500UsbC): con la UEFI del 20-dic en adelante Windows los instala
 #      solo durante la instalacion (dispositivos ACPI\SMTA0001-3).  Copia de todo en C:\T500.
+#      Si el paquete los trae, tambien alimentacion, Bluetooth y microSD (T500Rpm, T500Bt, T500Sd; UEFI del 22-dic),
+#      y el firmware del Bluetooth que saca 6-bluetooth.cmd.
 #   5. Instala el PEP (T500Pep, Modo 11).
 #   6. Control\Syspart\SystemPartition = \Device\HarddiskVolume76 (si no, Windows no encuentra la ESP y el BCD
 #      no se abre: bcdedit, specialize y WinRE fallan con 0xC0000452).
@@ -18,13 +20,15 @@
 #
 # Uso (PowerShell como administrador, o con preparar-imagen.cmd):
 #   .\preparar-imagen.ps1 -Origen D:\Descargas\22631.7714...ARM64...ISO -Firmware C:\sm-t500\Himax_firmware_lide_hsd.bin
-# Opciones: -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
+# Opciones: -FirmwareBt carpeta (por defecto bluetooth-microsd\firmware, donde lo deja 6-bluetooth.cmd)
+#           -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
 #           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
 #           -Automatica: sin asistente; las respuestas (usuario, contrasena, idioma, zona horaria...) se toman de
 #                        windows\automatica.ini
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
     [string]$Firmware = '',
+    [string]$FirmwareBt = '',
     [string]$Edicion = 'Pro',
     [string]$Salida = '',
     [string]$Drivers = '',
@@ -68,6 +72,14 @@ try {
     foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500Pep', 'T500UsbC') {
         if (-not (Test-Path (Join-Path $Drivers $d))) { throw "Falta la carpeta $Drivers\$d" }
     }
+    $extra = @('T500Rpm', 'T500Bt', 'T500Sd' | Where-Object { Test-Path (Join-Path $Drivers "$_\$_.inf") })
+    if ($extra.Count -and $extra -notcontains 'T500Rpm') { throw 'T500Bt y T500Sd necesitan T500Rpm' }
+    $btPedido = [bool]$FirmwareBt
+    if (-not $FirmwareBt) { $FirmwareBt = Join-Path $kit 'bluetooth-microsd\firmware' }
+    $hayBt = $true
+    foreach ($f in 'apbtfw11.tlv', 'apnv11.bin') { if (-not (Test-Path (Join-Path $FirmwareBt $f))) { $hayBt = $false } }
+    if ($btPedido -and -not $hayBt) { throw "Faltan apbtfw11.tlv o apnv11.bin en $FirmwareBt" }
+    if ($extra -contains 'T500Bt' -and -not $hayBt) { Write-Host 'AVISO: sin el firmware del Bluetooth (6-bluetooth.cmd, con la tablet en TWRP) el Bluetooth no funcionara; lo demas si' -ForegroundColor Yellow }
     if ($Firmware -and -not (Test-Path $Firmware)) { throw "No existe $Firmware" }
     if (-not $Firmware) { Write-Host 'AVISO: sin -Firmware el tactil no funcionara hasta copiar Himax_firmware_lide_hsd.bin a C:\Windows\System32\drivers' -ForegroundColor Yellow }
 
@@ -128,18 +140,24 @@ try {
     }
 
     # ---------- 4. Drivers ----------
-    Paso 'Drivers (tactil, bateria/carga, CPU/brillo, USB-C)'
-    foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC') {
+    Paso 'Drivers (tactil, bateria/carga, CPU/brillo, USB-C, Bluetooth, microSD)'
+    foreach ($d in @('HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC') + $extra) {
         Add-WindowsDriver -Path $mnt -Driver (Join-Path $Drivers $d) -Recurse -ForceUnsigned | ForEach-Object { Write-Host "  $d -> $($_.Driver)" }
     }
     Escribible (Join-Path $W 'System32\drivers')
     if ($Firmware) { Copy-Item $Firmware (Join-Path $W 'System32\drivers\Himax_firmware_lide_hsd.bin') -Force; Write-Host 'Firmware del tactil copiado' }
+    if ($extra -contains 'T500Bt' -and $hayBt) {
+        $bt = Join-Path $W 'T500Bt'
+        Escribible $bt
+        foreach ($f in 'apbtfw11.tlv', 'apnv11.bin') { Copy-Item (Join-Path $FirmwareBt $f) $bt -Force }
+        Write-Host 'Firmware del Bluetooth copiado'
+    }
 
     # ---------- 5. Resto de drivers y primer inicio ----------
     Paso 'C:\T500 (copia de los drivers y scripts)'
     $t500 = Join-Path $mnt 'T500'
     New-Item -ItemType Directory -Force $t500 | Out-Null
-    foreach ($d in 'T500Pmic', 'T500Plataforma', 'T500UsbC') { Copy-Item (Join-Path $Drivers $d) $t500 -Recurse -Force }
+    foreach ($d in @('T500Pmic', 'T500Plataforma', 'T500UsbC') + $extra) { Copy-Item (Join-Path $Drivers $d) $t500 -Recurse -Force }
     Copy-Item (Join-Path $Drivers 'T500Instalar.exe') $t500 -Force
     if (Test-Path (Join-Path $Drivers 'T500Brillo.exe')) { Copy-Item (Join-Path $Drivers 'T500Brillo.exe') $t500 -Force }   # regulador de brillo
     Copy-Item (Join-Path $PSScriptRoot 'primer-inicio.cmd') $t500 -Force

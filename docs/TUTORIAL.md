@@ -7,7 +7,7 @@ Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 P
 > - Se **borra Android** y todos los datos de la tablet. Para volver a Android hay que flashear el firmware oficial con Odin.
 > - Desbloquear el bootloader activa Knox para siempre y puede anular la garantía.
 > - Es un proyecto experimental: lo haces bajo tu responsabilidad.
-> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado. Bluetooth y ranura microSD, instalándolos aparte (paso 10).
+> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado, Bluetooth y ranura microSD.
 > - **Qué no funciona:** Wi-Fi, sonido de la tablet, cámaras, GPU (sin aceleración), giro automático. Para tener Internet: un adaptador de red USB compatible con Windows ARM64 o el móvil compartiendo Internet.
 
 ## Qué necesitas
@@ -62,7 +62,7 @@ El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No u
    - Si una conversión anterior se canceló, antes limpia: `dism /Unmount-Image /MountDir:C:\MountUUP /Discard`, `dism /Cleanup-Mountpoints`, reinicia el PC y borra `C:\MountUUP`.
 4. **Comprueba la versión** antes de seguir: monta la ISO (doble clic) y ejecuta `dism /Get-WimInfo /WimFile:X:\sources\install.wim /Index:1` (X = letra de la ISO). Debe poner *Versión 10.0.22631* y *Compilación de Service Pack 7714*. El nombre del fichero ISO suele decir `22621.1…` aunque dentro esté la 7714: lo que cuenta es lo que dice `dism`. Si sale 22621.1, las actualizaciones no se integraron: repite la conversión.
 
-## 4. Copiar el firmware del táctil
+## 4. Copiar el firmware del táctil y del Bluetooth
 
 El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio), y **depende de la pantalla que lleve tu tablet**: el SM-T500 se fabricó con varios paneles. Con la tablet en TWRP, mira cuál es el tuyo:
 
@@ -82,6 +82,14 @@ Paneles probados: `lide_hsd` y `hlt_auo`. Si tu panel no empieza por `hx83102e` 
 Si `mount` dice `not in fstab` o que ya está montada, no pasa nada: sigue con el `adb pull`. Si el `pull` falla, en TWRP ve a *Montar*, marca **Vendor** y repítelo. Debe quedar `Himax_firmware_lide_hsd.bin` en la carpeta del kit.
 (La partición vendor no se borra en esta guía, así que también se puede hacer más tarde.)
 
+**Bluetooth.** También necesita el firmware de tu tablet. Con ella todavía en TWRP:
+
+```
+6-bluetooth.cmd
+```
+
+Solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth-microsd\firmware`, donde los busca el paso siguiente. Hazlo **antes de cambiar nada más en la tablet**. Si te lo saltas, funcionará todo menos el Bluetooth.
+
 ## 5. Preparar la imagen de Windows (en el PC)
 
 ```
@@ -92,7 +100,7 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 
 - `partmgr.sys` y `volmgr.sys` parcheados (sin esto Windows no encuentra su propio disco: error 0x7B o rueda infinita);
 - la indicación de cuál es la partición de sistema (`Control\Syspart`), sin la que Windows no puede abrir su configuración de arranque y la instalación no termina;
-- los drivers del táctil (con su firmware), batería/carga, CPU/brillo y USB-C, y el PEP (`T500Pep`). Con la UEFI del 20-12-2026 o posterior Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
+- los drivers del táctil (con su firmware), batería/carga, CPU/brillo, USB-C, Bluetooth (con su firmware) y microSD, y el PEP (`T500Pep`). Con la UEFI del 22-12-2026 Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
 - `SetupComplete.cmd`, que Windows ejecuta al terminar la instalación, antes del asistente: certificados de los drivers, ajustes de energía (sin hibernación ni suspensión del USB) y activación del entorno de recuperación (WinRE);
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
 - el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB).
@@ -110,7 +118,7 @@ El registro queda en `imagen\preparar-imagen.log`.
 La UEFI sustituye a la partición `boot` de Android. Con la tablet en TWRP:
 
 ```
-platform-tools\adb push binarios\Mu-gta4lwifi-SM-T500-2026-12-20.img /tmp/uefi.img
+platform-tools\adb push binarios\Mu-gta4lwifi-SM-T500-2026-12-22.img /tmp/uefi.img
 platform-tools\adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 ```
 
@@ -144,6 +152,8 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 
 ## 9. Primer arranque
 
+Deja la ranura microSD **sin tarjeta** hasta llegar al escritorio.
+
 1. Aparece el logo de Samsung, la UEFI y la rueda de Windows. **El primer arranque tarda unos 10 minutos**; no la apagues.
 2. Si al final aparece **"Windows no puede actualizar la configuración de arranque"** (no debería: pasaba con versiones anteriores del kit), vuelve a preparar la imagen añadiendo `-QuitarSpecializeBcd` y reinstala, o haz esto:
    - Mantén Encendido para apagar y entra en TWRP (Volumen + y Encendido).
@@ -161,11 +171,7 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
   Si algún día una actualización cambiara `partmgr.sys`/`volmgr.sys`, Windows dejaría de arrancar (pantalla azul `INACCESSIBLE_BOOT_DEVICE`): ver *Problemas frecuentes*.
 - **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
-- **Bluetooth y ranura microSD.** Se instalan aparte porque el Bluetooth necesita el firmware de tu propia tablet, que no se puede publicar:
-  1. Descomprime en el PC `binarios\SM-T500-bluetooth-microsd-2026-12-22.zip`.
-  2. Con la tablet en TWRP, ejecuta su `6-bluetooth.cmd`. En la tablet solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth-microsd\firmware`.
-  3. Flashea la UEFI del paquete (carpeta `uefi`), como en el paso de la UEFI.
-  4. Pasa la carpeta `bluetooth-microsd` a la tablet y, en Windows, ejecuta `instalar-bt-sd.cmd` como administrador. Reinicia.
+- **Bluetooth y ranura microSD:** ya vienen en la imagen. Si Windows ya estaba instalado de antes, o te saltaste `6-bluetooth.cmd`, se añaden con `binarios\SM-T500-bluetooth-microsd-2026-12-22.zip`: descomprímelo y sigue su `README.txt`.
 
   Cada tablet se crea su propia dirección Bluetooth la primera vez; al reinstalar Windows cambia y hay que volver a emparejar. La tarjeta aparece sola al meter la bandeja y desaparece al sacarla: expúlsala antes desde el icono de junto al reloj.
 - **Los primeros minutos (hasta una hora) tras instalar Windows va lento**: está terminando tareas en segundo plano (aplicaciones de la Store, indexado, primer análisis de Defender). Es normal; después va fluido.
@@ -220,9 +226,10 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 2. `1-info.cmd`, `2-backup.cmd` — keep `backup\` safe and private (efs/persist are unique).
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
 4. Touch firmware depends on the panel: `adb shell grep -o mdss_dsi_[a-z0-9_]* /proc/cmdline` gives e.g. `mdss_dsi_hx83102e_hlt_auo_video`; then `adb shell mount /vendor` (an error is fine) and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
+   Bluetooth firmware: `6-bluetooth.cmd` (read-only, tablet still in TWRP) saves it where the next step looks for it.
 5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Syspart fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
 9. First boot takes ~10 min. If "Windows could not update the boot configuration" appears (it should not), rebuild the image with `-QuitarSpecializeBcd`, or: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
-10. Bluetooth and microSD slot (optional): unzip `binarios\SM-T500-bluetooth-microsd-2026-12-22.zip` and follow its `README.txt` (extract the Bluetooth firmware from your own tablet, flash the included UEFI, run `instalar-bt-sd.cmd` as administrator, reboot).
+10. Bluetooth and the microSD slot are part of the image. Keep the slot empty until you reach the desktop. To add them to an existing install, use `binarios\SM-T500-bluetooth-microsd-2026-12-22.zip` and its `README.txt`.
