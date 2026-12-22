@@ -28,7 +28,7 @@ static REQ g_Req[24];
 static ULONG g_NReq;
 
 static struct {
-    BOOLEAN Muerta, Parando, Cambio, Fin;
+    BOOLEAN Muerta, Parando, Cambio, Fin, Comprobar;
     ULONG Ancho, Alto, MinDpb;          /* tamano que dice el firmware */
     ULONG An, Al;                       /* con el que se ha configurado la salida */
     ULONG VisAn, VisAl;                 /* lo que se ve */
@@ -173,7 +173,7 @@ static VOID Mensaje(ULONG n)
             if (g_S.Salidos == 0 && lleno) Log("DEC: PRIMERA IMAGEN: %ux%u en %u,%u, %u bytes, flags %08X, error %08X", g_Pkt[15], g_Pkt[16], g_Pkt[17], g_Pkt[18], lleno, fl, err);
             if (lleno && !g_S.Parando) {
                 if (err || (fl & (F_CORRUPTO | F_DESCARTADO))) Log("DEC: imagen %u: error %08X, flags %08X", g_S.Salidos, err, fl);
-                Fotograma(&g_B[i]);
+                if (g_S.Comprobar) Fotograma(&g_B[i]); else g_S.Salidos++;
             }
             if (fl & F_EOS) { g_S.Fin = TRUE; g_S.T1 = KeQueryPerformanceCounter(NULL).QuadPart; }
         }
@@ -307,13 +307,17 @@ static VOID GuardarBmp(VOID)
 }
 
 /* ---------------- la prueba ---------------- */
-static VOID Descodificar(VOID)
+/* Comprobar = FALSE: solo mide la velocidad (leer las imagenes para compararlas tarda mas que descodificarlas).
+ * Devuelve TRUE si la sesion se ha cerrado bien: entonces Venus ya no usa la memoria y se puede soltar. */
+static BOOLEAN Descodificar(BOOLEAN Comprobar)
 {
+    BOOLEAN bien = TRUE;
     PUCHAR f; ULONG t, np, nf, ent[8], ne = 0, sig = 0, primeraSal; const ULONG *c, *tam; const UCHAR *dat; ULONG64 resto, suma = 0; ULONG mayor = 0;
     BOOLEAN sesion = FALSE, empezada = FALSE, eos = FALSE, config = FALSE; REQ *r; LARGE_INTEGER fr = { 0 }, t0 = { 0 }; LONGLONG ult = 0; ULONG ultN = 0;
     RtlZeroMemory(&g_S, sizeof(g_S));
+    g_S.Comprobar = Comprobar;
     f = Leer(L"prueba.t5v", &t);
-    if (!f) return;
+    if (!f) return TRUE;
     c = (const ULONG *)f;
     if (t < 20 || c[0] != 0x31563554 || c[1] < 128 || c[1] > 1920 || (c[1] & 1) || c[2] < 128 || c[2] > 1088 || (c[2] & 1) || !c[3] || c[3] > 2000 || !c[4] || c[4] > 2000 || t < 20 + 4 * (c[3] + c[4])) { Log("DEC: prueba.t5v no vale"); goto fuera; }
     np = c[3]; nf = c[4]; tam = c + 5; g_S.Crc = tam + np; g_S.NCrc = nf; dat = (const UCHAR *)(g_S.Crc + nf);
@@ -321,9 +325,9 @@ static VOID Descodificar(VOID)
     for (ULONG i = 0; i < np; i++) { suma += tam[i]; mayor = max(mayor, tam[i]); }
     if (suma != resto || mayor > 0x400000) { Log("DEC: prueba.t5v esta cortado"); goto fuera; }
     g_S.VisAn = c[1]; g_S.VisAl = c[2]; g_S.CualFoto = nf / 2;
-    g_S.Foto = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, g_S.VisAn * g_S.VisAl * 3 / 2, ETIQ);
+    if (Comprobar) g_S.Foto = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, g_S.VisAn * g_S.VisAl * 3 / 2, ETIQ);
     for (ULONG i = 0; i < 256; i++) { ULONG v = i; for (int k = 0; k < 8; k++) v = (v >> 1) ^ (0xEDB88320 & (0 - (v & 1))); g_S.Tabla[i] = v; }
-    Log("DEC: video de prueba H.264 %ux%u, %u fotogramas", g_S.VisAn, g_S.VisAl, nf);
+    Log("DEC: ---- video H.264 %ux%u, %u fotogramas: %s ----", g_S.VisAn, g_S.VisAl, nf, Comprobar ? "comparar con ffmpeg" : "medir la velocidad");
 
     /* sesion: tipo 2 = descodificar, codec 2 = H.264 */
     { ULONG p[5] = { 20, 0x10007, SES, 2, 2 }; if (!Paso(40) || !Mandar(p)) goto fuera; }
@@ -386,12 +390,13 @@ cerrar:
     g_S.Parando = TRUE;
     if (empezada) {
         ULONG ms = (ULONG)(((g_S.Fin ? g_S.T1 : KeQueryPerformanceCounter(NULL).QuadPart) - g_S.T0) * 1000 / fr.QuadPart);
-        Log("DEC: %u fotogramas de %u en %u ms; iguales que ffmpeg: %u", g_S.Salidos, nf, ms, g_S.Iguales);
-        if (g_S.Iguales == nf && g_S.Salidos == nf) Log("DEC: VENUS DESCODIFICA H.264 PERFECTO");
+        if (!Comprobar) Log("DEC: VELOCIDAD: %u fotogramas de %u en %u ms = %u por segundo", g_S.Salidos, nf, ms, ms ? g_S.Salidos * 1000 / ms : 0);
+        else Log("DEC: %u fotogramas de %u; iguales que ffmpeg: %u", g_S.Salidos, nf, g_S.Iguales);
+        if (Comprobar && g_S.Iguales == nf && g_S.Salidos == nf) Log("DEC: VENUS DESCODIFICA H.264 PERFECTO");
         GuardarBmp();
     }
     if (sesion && Paso(44)) {
-        BOOLEAN bien = !g_S.Muerta;
+        bien = !g_S.Muerta;
         if (bien && empezada) {
             ULONG p[4] = { 16, 0x211008, SES, 0x1000004 };
             bien = Mandar(p) && Atender(0x221006, 2000, "vaciar") && Orden(0x211003) && Atender(0x221003, 2000, "parar sesion") &&
@@ -401,6 +406,8 @@ cerrar:
         if (!bien) { Orden(0x210001); Atender(0x220004, 2000, "abortar"); }
         else Log("DEC: sesion cerrada bien");
     }
+    else if (sesion) bien = FALSE;
 fuera:
     ExFreePoolWithTag(f, ETIQ);
+    return bien;
 }

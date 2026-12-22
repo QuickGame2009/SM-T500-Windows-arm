@@ -15,7 +15,10 @@
  *      direccion = fisica), prepara las colas HFI en RAM, inicia el firmware, pide su version y lo apaga.  Al acabar
  *      deja el SMMU como estaba.  Las 5 entradas que ya habia no se tocan.
  *   4  ADEMAS DESCODIFICA un video H.264 de prueba y compara cada fotograma con el de ffmpeg (deco.h).  Enciende tambien el
- *      nucleo de video (GDSC vcodec0 y sus dos relojes), a la misma velocidad: 19,2 MHz.
+ *      nucleo de video (GDSC vcodec0 y sus dos relojes).
+ * Parameters\Mhz (fase 4): 0 = 19,2 MHz; 133, 240 o 300 = con el PLL propio de Venus (GPLL11, 600 MHz).  Nivel de VDD_CX
+ *   que pide cada uno (gcc-bengal.c): 133 el mas bajo en marcha (LOW_SVS), 240 SVS, 300 SVS_L1.  Este driver NO pide tension:
+ *   133 vale siempre, porque el nivel mas bajo ya lo necesita el eMMC; para los otros hay que pedirla antes a T500Rpm.
  * Parameters\Paso: guarda.  Se escribe (en disco) antes de cada paso y se pone a 0 al acabar; si al cargar no es 0,
  *   el arranque anterior se corto ahi y no se hace nada.
  *
@@ -509,6 +512,75 @@ static BOOLEAN EncenderNucleo(PUCHAR Gcc)
     return TRUE;
 }
 
+/* ---------------- velocidad: GPLL11 (solo lo usa Venus) y su RCG ---------------- */
+#define PLL(o) G(0xB000 + (o))
+static BOOLEAN g_Rapido;
+
+static BOOLEAN RcgPon(PUCHAR Gcc, ULONG Cfg)
+{
+    WRITE_REGISTER_ULONG(G(0x58064), Cfg);
+    WRITE_REGISTER_ULONG(G(0x58060), READ_REGISTER_ULONG(G(0x58060)) | 1);
+    for (ULONG i = 0; i < 500; i++) { if (!(READ_REGISTER_ULONG(G(0x58060)) & 1)) return TRUE; KeStallExecutionProcessor(1); }
+    return FALSE;
+}
+
+static VOID PllQuitar(PUCHAR Gcc)
+{
+    ULONG m = READ_REGISTER_ULONG(PLL(0));
+    if (m & (1u << 20)) WRITE_REGISTER_ULONG(G(0x79000), READ_REGISTER_ULONG(G(0x79000)) & ~(1u << 11));
+    else {
+        WRITE_REGISTER_ULONG(PLL(0), m & ~1u); KeStallExecutionProcessor(5);
+        WRITE_REGISTER_ULONG(PLL(0), m & ~7u);
+    }
+}
+
+static VOID Despacio(PUCHAR Gcc)
+{
+    if (!g_Rapido) return;
+    g_Rapido = FALSE;
+    if (RcgPon(Gcc, 0)) { PllQuitar(Gcc); Log("GCC: Venus otra vez a 19,2 MHz"); }
+    else Log("GCC: el reloj de Venus no vuelve a 19,2 MHz (%08X)", READ_REGISTER_ULONG(G(0x58060)));
+}
+
+static BOOLEAN Deprisa(PUCHAR Gcc, ULONG Mhz)
+{
+    /* divisor en medios: valor = 2 * divisor - 1.  600/4,5 = 133; 600/2,5 = 240; 600/2 = 300 */
+    ULONG div = Mhz == 133 ? 8 : Mhz == 240 ? 4 : Mhz == 300 ? 3 : 0, m, i;
+    if (!Mhz) return TRUE;
+    if (!div) { Log("GCC: %u MHz no esta en la tabla", Mhz); return FALSE; }
+    m = READ_REGISTER_ULONG(PLL(0));
+    Log("GCC: GPLL11 antes: modo %08X, L %X, alfa %X:%X, user %08X, config %08X; rcg %08X %08X", m, READ_REGISTER_ULONG(PLL(4)), READ_REGISTER_ULONG(PLL(0xC)),
+        READ_REGISTER_ULONG(PLL(8)), READ_REGISTER_ULONG(PLL(0x18)), READ_REGISTER_ULONG(PLL(0x20)), READ_REGISTER_ULONG(G(0x58060)), READ_REGISTER_ULONG(G(0x58064)));
+    if ((READ_REGISTER_ULONG(G(0x58064)) >> 8) & 7) { Log("GCC: Venus ya usa ese PLL; no se toca"); return FALSE; }
+    PllQuitar(Gcc);
+    KeStallExecutionProcessor(20);
+    if (READ_REGISTER_ULONG(PLL(0)) & 0x40000000) { Log("GCC: GPLL11 sigue en marcha: lo usa otro"); return FALSE; }
+    WRITE_REGISTER_ULONG(PLL(4), 0x1F);                 /* 19,2 * 31,25 = 600 MHz (gpll11_config) */
+    WRITE_REGISTER_ULONG(PLL(8), 0);
+    WRITE_REGISTER_ULONG(PLL(0x20), 0x4001055B);
+    WRITE_REGISTER_ULONG(PLL(0xC), 0x40);
+    WRITE_REGISTER_ULONG(PLL(0x18), (READ_REGISTER_ULONG(PLL(0x18)) & ~((3u << 20) | (0xFu << 8))) | (2u << 20) | (1u << 24) | 1);
+    WRITE_REGISTER_ULONG(PLL(0x14), READ_REGISTER_ULONG(PLL(0x14)) & ~1u);
+    m = READ_REGISTER_ULONG(PLL(0));
+    if (m & (1u << 20)) {                               /* lo enciende el hardware por votos */
+        WRITE_REGISTER_ULONG(G(0x79000), READ_REGISTER_ULONG(G(0x79000)) | (1u << 11));
+        for (i = 0; i < 1500 && !(READ_REGISTER_ULONG(PLL(0)) & 0x40000000); i++) KeStallExecutionProcessor(1);
+    } else {
+        WRITE_REGISTER_ULONG(PLL(0), m | 2); KeStallExecutionProcessor(10);
+        WRITE_REGISTER_ULONG(PLL(0), m | 6);
+        for (i = 0; i < 1500 && !(READ_REGISTER_ULONG(PLL(0)) & 0x80000000); i++) KeStallExecutionProcessor(1);
+        if (i < 1500) WRITE_REGISTER_ULONG(PLL(0), m | 7);
+    }
+    if (i >= 1500) { Log("GCC: GPLL11 no engancha (%08X)", READ_REGISTER_ULONG(PLL(0))); PllQuitar(Gcc); return FALSE; }
+    KeStallExecutionProcessor(50);
+    g_Rapido = TRUE;
+    if (!RcgPon(Gcc, (1u << 8) | div)) { Log("GCC: el reloj de Venus no cambia (%08X)", READ_REGISTER_ULONG(G(0x58060))); return FALSE; }
+    Log("GCC: Venus a %u MHz (modo %08X, rcg %08X)", Mhz, READ_REGISTER_ULONG(PLL(0)), READ_REGISTER_ULONG(G(0x58064)));
+    return TRUE;
+}
+
+static ULONG g_Mhz;
+
 static VOID Hablar(ULONG Fase)
 {
     static const ULONG init[] = { 12, 0x10001, 1 }, version[] = { 16, 0x10006, 1, 6 }, depura[] = { 24, 0x10005, 1, 1, 0x1C, 1 }, dormir[] = { 8, 0x10002 };
@@ -537,7 +609,9 @@ static VOID Hablar(ULONG Fase)
         if (Paso(33) && Mandar(init) && Mandar(depura) && Mandar(version)) {
             BOOLEAN ok = Esperar(0x2000A, 3000);
             Log("HFI: %s", ok ? "VENUS HABLA CON WINDOWS" : "no ha llegado la version");
-            if (ok && Fase >= 4 && Paso(35) && EncenderNucleo(g_Gcc)) Descodificar();
+            if (ok && Fase >= 4 && Paso(35) && EncenderNucleo(g_Gcc) && Paso(36) && Deprisa(g_Gcc, g_Mhz)) {
+                if (Descodificar(FALSE) && g_S.Fin) { LiberarBufs(); Descodificar(TRUE); }
+            }
         }
         if (Paso(34) && Mandar(dormir)) {
             Esperar(0x20002, 500);
@@ -602,7 +676,7 @@ fin:
         /* si no se ha parado puede seguir usando su memoria: se deja reservada y con paso hasta reiniciar */
         if (e == 0 && res == 0) { CerrarSmmu(); LiberarColas(); }
     }
-    if (encendido && Gcc) { ApagarNucleo(Gcc); Apagar(Gcc); }
+    if (encendido && Gcc) { Despacio(Gcc); ApagarNucleo(Gcc); Apagar(Gcc); }
     if (Gcc) MmUnmapIoSpace(Gcc, 0x80000);
     if (meta) MmFreeContiguousMemorySpecifyCache(meta, ROUND_TO_PAGES(t), MmWriteCombined);
     ExFreePoolWithTag(mdt, ETIQ);
@@ -624,6 +698,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
         MirarTz();
         if (Paso(2)) { MirarGcc(); if (Paso(3)) { MirarSmmu(); Paso(0); } }
     }
+    { DECLARE_CONST_UNICODE_STRING(nMhz, L"Mhz"); g_Mhz = ParamLee(&nMhz, 0); }
     if (fase >= 2 && Paso(10)) { ArrancarFw(fase); Paso(0); }
     KeRevertToUserGroupAffinityThread(&antes);
     Log("fin");
