@@ -243,9 +243,12 @@ static BOOLEAN Encender(PUCHAR Gcc)
     if (!EsperaBit31(Gcc, 0x5807C, TRUE)) { Log("GCC: el GDSC de Venus no enciende (%08X)", READ_REGISTER_ULONG(G(0x5807C))); return FALSE; }
     for (ULONG i = 0; i < ARRAYSIZE(g_Rel); i++) {
         WRITE_REGISTER_ULONG(G(g_Rel[i].Hab), READ_REGISTER_ULONG(G(g_Rel[i].Hab)) | (1u << g_Rel[i].Bit));
+        /* bit 1 = modo automatico: el reloj solo late cuando se usa y el bit 31 no dice nada (clk-branch.c, clk_branch_wait) */
+        if (READ_REGISTER_ULONG(G(g_Rel[i].Est)) & 2) { KeStallExecutionProcessor(10); continue; }
         if (!EsperaBit31(Gcc, g_Rel[i].Est, FALSE)) { Log("GCC: el reloj %s no arranca (%08X)", g_Rel[i].Que, READ_REGISTER_ULONG(G(g_Rel[i].Est))); return FALSE; }
     }
-    Log("GCC: Venus encendido (GDSC y 4 relojes, a 19,2 MHz)");
+    Log("GCC: Venus encendido a 19,2 MHz: ctl %08X, axi %08X, ahb %08X, throttle %08X, xo %08X", READ_REGISTER_ULONG(G(0x5808C)),
+        READ_REGISTER_ULONG(G(0x6E004)), READ_REGISTER_ULONG(G(0x17004)), READ_REGISTER_ULONG(G(0x17068)), READ_REGISTER_ULONG(G(0x17024)));
     return TRUE;
 }
 
