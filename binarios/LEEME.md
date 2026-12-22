@@ -26,5 +26,5 @@ adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 Para volver a Android: lo mismo con tu `backup\boot.img`.
 
 Compilarla tú: `.github/workflows/build-uefi.yml` (`lpi=none`). Las imágenes compiladas desde Mu-Silicium sin el
-`overlay/` de este repositorio se cuelgan nada más arrancar bootmgfw: en el `AcpiTables.inf` original de gta4lwifi
+`uefi/overlay/` de este repositorio se cuelgan nada más arrancar bootmgfw: en el `AcpiTables.inf` original de gta4lwifi
 el FILE_GUID no es `gEfiAcpiTableStorageGuid` y Windows arranca sin ACPI.

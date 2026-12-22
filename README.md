@@ -33,16 +33,15 @@ Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de D
 ## Contenido
 
 ```
-docs/TUTORIAL.md              Guía de instalación paso a paso
-binarios/                     UEFI lista para flashear y paquete de drivers
-1-info.cmd ... 5-montar.cmd   Scripts del PC: información, copia de seguridad, modo disco, formato
-6-bluetooth.cmd               Saca de tu tablet el firmware del Bluetooth
-windows/                      preparar-imagen (crea la imagen a partir de tu ISO), apply-windows,
-                              automatica.ini (respuestas para la instalación sin asistente), WinRE
-drivers/                      Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep, T500Rpm, T500Bt, T500Sd)
-overlay/, acpi/, tools/       Port gta4lwifi para Mu-Silicium, tablas ACPI y herramientas de la UEFI
-.github/workflows/            Compilación de la UEFI y de los drivers en GitHub Actions
-estado-sm-t500.txt            Estado técnico detallado
+1-info.cmd ... 6-bluetooth.cmd   Los pasos que se ejecutan en el PC (su código está en scripts/)
+docs/                            Guía de instalación (TUTORIAL.md), mapa del hardware y diario del proyecto
+binarios/                        UEFI lista para flashear y paquetes de drivers
+windows/                         preparar-imagen (crea la imagen a partir de tu ISO), instalación y WinRE
+drivers/                         Código de los drivers, uno por carpeta (ver drivers/README.md)
+uefi/                            Lo propio del SM-T500 para Mu-Silicium: port, tablas ACPI y herramientas
+tools/                           Utilidades: brillo, prueba de la microSD, actualizar un driver
+experimental/                    Pruebas aparcadas; nada de aquí se instala
+.github/workflows/               Compilación de los drivers y de la UEFI en GitHub Actions
 ```
 
 Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil y del Bluetooth tampoco se incluye: se copia de la propia tablet.
@@ -50,7 +49,7 @@ Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\pr
 ## Compilar
 
 - **UEFI:** *Actions → Compilar UEFI gta4lwifi (SM-T500) → Run workflow* (`lpi = none`).
-- **Drivers:** *Actions → Build HimaxSpiTouch (ARM64)* (compila todos). Salen con firma de prueba (por eso la instalación activa `testsigning`).
+- **Drivers:** *Actions → Compilar drivers (ARM64)* (también solo, con cada cambio en `drivers/`). Salen con firma de prueba (por eso la instalación activa `testsigning`).
 
 ## Créditos
 
