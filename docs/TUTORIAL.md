@@ -7,8 +7,8 @@ Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 P
 > - Se **borra Android** y todos los datos de la tablet. Para volver a Android hay que flashear el firmware oficial con Odin.
 > - Desbloquear el bootloader activa Knox para siempre y puede anular la garantía.
 > - Es un proyecto experimental: lo haces bajo tu responsabilidad.
-> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado.
-> - **Qué no funciona:** Wi-Fi, Bluetooth, sonido, cámaras, GPU (sin aceleración), giro automático. Para tener internet hace falta un adaptador USB de red compatible con Windows ARM64.
+> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado. Bluetooth y ranura microSD, instalándolos aparte (paso 10).
+> - **Qué no funciona:** Wi-Fi, sonido de la tablet, cámaras, GPU (sin aceleración), giro automático. Para tener Internet: un adaptador de red USB compatible con Windows ARM64 o el móvil compartiendo Internet.
 
 ## Qué necesitas
 
