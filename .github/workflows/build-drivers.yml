@@ -86,7 +86,7 @@ jobs:
         shell: pwsh
         run: |
           $mal = @()
-          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Bt', 'T500Sd') {
+          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Bt', 'T500Sd', 'T500Pantalla') {
             Write-Host "== $d"
             msbuild "drivers/$d/$d.sln" /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
             if ($LASTEXITCODE) { $mal += $d }
@@ -124,7 +124,7 @@ jobs:
         run: |
           $p = "$env:RUNNER_TEMP\paq"; $d = "$p\drivers"; $pdb = "$env:RUNNER_TEMP\pdb"
           New-Item -ItemType Directory -Force $d, $pdb | Out-Null
-          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Bt', 'T500Sd') {
+          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Bt', 'T500Sd', 'T500Pantalla') {
             New-Item -ItemType Directory -Force "$d\$n" | Out-Null
             $sal = Get-ChildItem "drivers/$n" -Recurse -File | Where-Object FullName -match '\\ARM64\\Debug\\'
             $sal | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object { Copy-Item $_.FullName "$d\$n\" -Force }
