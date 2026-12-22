@@ -250,6 +250,7 @@ jobs:
           if (Test-Path tools/T500Brillo/T500Brillo.exe) { Copy-Item tools/T500Brillo/T500Brillo.exe $d }
           Copy-Item drivers/instalar-separados.cmd $d
           Copy-Item drivers/T500UsbC/instalar-usbc.cmd "$d\T500UsbC\"
+          Copy-Item drivers/T500Bt/instalar-bt.cmd "$d\T500Bt\"
           "Drivers del SM-T500 compilados por GitHub Actions desde el commit $env:GITHUB_SHA ($env:GITHUB_REF_NAME)." | Set-Content "$p\LEEME.txt"
           Get-ChildItem $p -Recurse -File | ForEach-Object { "{0}  {1}" -f $_.FullName.Substring($p.Length), $_.Length }
           $zip = "$env:RUNNER_TEMP\SM-T500-drivers.zip"

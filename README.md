@@ -11,13 +11,14 @@ Windows 11 Pro ARM64 (22631.7714) en la Samsung Galaxy Tab A7 Wi-Fi **SM-T500** 
 
 | Funciona | No funciona (todavía) |
 |---|---|
-| Instalación normal con el asistente de Windows (o automática), en horizontal | Wi-Fi, Bluetooth |
+| Instalación normal con el asistente de Windows (o automática), en horizontal | Wi-Fi |
 | Pantalla táctil (Himax HX83102E por SPI) | Sonido, cámaras |
 | USB host: teclado, ratón, hub, red USB, detección en caliente | GPU (sin aceleración) |
 | Batería con % real, carga rápida (USB-C 3 A y QC 9 V), carga con la tablet apagada | Giro automático |
 | Botones, hora, temperatura, brillo | Ranura microSD (experimental) |
 | 8 núcleos con gobernador propio y modos (ahorro … máximo), suspensión, apagado | |
 | Entorno de recuperación (WinRE) con táctil y USB | |
+| Bluetooth: teclado, ratón, altavoces, Internet desde el móvil (se instala aparte, ver la guía) | |
 
 Sin Wi-Fi, para tener Internet vale un adaptador de red USB o compartir Internet desde el móvil por USB (ver la guía).
 Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de Defender, que se pueden instalar); las versiones 24H2 y posteriores no funcionan en este procesador.
@@ -34,15 +35,16 @@ Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de D
 docs/TUTORIAL.md              Guía de instalación paso a paso
 binarios/                     UEFI lista para flashear y paquete de drivers
 1-info.cmd ... 5-montar.cmd   Scripts del PC: información, copia de seguridad, modo disco, formato
+6-bluetooth.cmd               Saca de tu tablet el firmware del Bluetooth
 windows/                      preparar-imagen (crea la imagen a partir de tu ISO), apply-windows,
                               automatica.ini (respuestas para la instalación sin asistente), WinRE
-drivers/                      Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep)
+drivers/                      Código de los drivers (HimaxSpiTouch, T500Pmic, T500Plataforma, T500UsbC, T500Pep, T500Bt)
 overlay/, acpi/, tools/       Port gta4lwifi para Mu-Silicium, tablas ACPI y herramientas de la UEFI
 .github/workflows/            Compilación de la UEFI y de los drivers en GitHub Actions
 estado-sm-t500.txt            Estado técnico detallado
 ```
 
-Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil tampoco se incluye: se copia de la propia tablet.
+Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil y del Bluetooth tampoco se incluye: se copia de la propia tablet.
 
 ## Compilar
 
