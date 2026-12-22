@@ -321,6 +321,8 @@ static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, UL
 static BOOLEAN PedirLdo(GLINK *g, ULONG Id, ULONG Uv, ULONG MsgId) { return PedirLdoMa(g, Id, TRUE, Uv, 0, MsgId); }
 
 static ULONG g_MicroSd = 0;
+static GLINK g_Gl;                    /* canal con el RPM abierto, para la microSD (solo lo usa el hilo) */
+static BOOLEAN g_GlOk;
 static VOID GuardarParametro(PCWSTR Nombre, ULONG V);
 #include "sd.c"
 
@@ -381,6 +383,7 @@ static VOID Fase1(ULONG Encender)
     PedirLdo(&g, 23, 3304000, 3);   /* vdd-pa   */
     if (g_MicroSd) { if (g_MicroSd != 2) GuardarParametro(L"MicroSd", 0); SdPrueba(&g); }
 fin:
+    if (g_SdHc && g.OpenAck) { g_Gl = g; g_GlOk = TRUE; return; }      /* se cierra al parar el hilo */
     if (g.Ram) MmUnmapIoSpace(g.Ram, RPM_MSG_RAM_SIZE);
     if (g.Apcs) MmUnmapIoSpace(g.Apcs, 0x1000);
 }
@@ -1242,7 +1245,7 @@ static VOID Bomba(VOID)
     BOOLEAN fino = FALSE;
     ULONGLONG ultimo = AhoraMs(), res = ultimo;
     InterlockedExchange(&g_Listo, 1);
-    if (g_SdHc) SdMarcarLista();            /* desde aqui se atienden los avisos de la controladora de la microSD */
+    if (g_SdHc) SdMarcar(g_SdPuesta, FALSE);   /* desde aqui se atienden los avisos de la controladora de la microSD */
     /* El hijo se crea cuando el chip ya responde: BthMini no espera a que se cargue el firmware. */
     if (!g_Parar) Log("BTHX: chip listo (dormir %u); se crea el hijo T500Bt\\UART_H4 -> %08X", g_Dormir, CrearHijo(g_Fdo));
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);   /* que el audio no espere a otros hilos */
@@ -1295,6 +1298,11 @@ static VOID Hilo(PVOID Ctx)
     }
     if (g_SdHc) { PUCHAR hc = g_SdHc; g_SdHc = NULL; MmUnmapIoSpace(hc, 0x1000); }
     if (g_SdCd) { PUCHAR cd = g_SdCd; g_SdCd = NULL; MmUnmapIoSpace(cd, 0x1000); }
+    if (g_GlOk) {
+        g_GlOk = FALSE;
+        MmUnmapIoSpace(g_Gl.Ram, RPM_MSG_RAM_SIZE);
+        MmUnmapIoSpace(g_Gl.Apcs, 0x1000);
+    }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 

@@ -104,6 +104,31 @@ static BOOLEAN SdReset(SDC *s, UCHAR Bits)
 
 /* Mientras Windows usa la tarjeta, el hilo del Bluetooth atiende los avisos (en Android es la interrupcion pwr_irq). */
 static PUCHAR g_SdHc, g_SdCd;
+static BOOLEAN g_SdPuesta;                  /* bandeja dentro y con corriente */
+/* Avisa a la tarea T500-microSD (windows/t500-sd.ps1): deja SdLista = 1 (hay bandeja con corriente) o 0 en una clave
+ * volatil y, si Evento, apunta un suceso de "T500Bt" en el registro Sistema (100 = metida, 101 = sacada), que es lo que
+ * lanza la tarea.  Asi no hace falta ningun programa residente. */
+static VOID SdMarcar(ULONG Lista, BOOLEAN Evento)
+{
+    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Bt\\Sesion");
+    UNICODE_STRING n = RTL_CONSTANT_STRING(L"SdLista");
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_SET_VALUE, &oa))) {
+        ZwSetValueKey(h, &n, 0, REG_DWORD, &Lista, sizeof(Lista));
+        ZwClose(h);
+    }
+    if (Evento) {
+        PIO_ERROR_LOG_PACKET e = (PIO_ERROR_LOG_PACKET)IoAllocateErrorLogEntry(WdfDriverWdmGetDriverObject(WdfGetDriver()), sizeof(IO_ERROR_LOG_PACKET));
+        if (e) {
+            RtlZeroMemory(e, sizeof(*e));
+            e->ErrorCode = (NTSTATUS)(0x60050000u | (Lista ? 100 : 101));      /* informativo, de cliente */
+            IoWriteErrorLogEntry(e);
+        }
+    }
+}
+
 static VOID SdResumen(VOID)
 {
     if (!g_SdHc) return;
@@ -116,19 +141,35 @@ static VOID SdResumen(VOID)
 
 static VOID SdAtender(VOID)
 {
-    static ULONG n, veces, nivel = 2, cambios;
+    static ULONG n, veces, nivel = 2, iguales;
+    static BOOLEAN encendida;
     static ULONGLONG ultCd;
     static ULONGLONG ultimo;
     ULONGLONG ahora = KeQueryInterruptTime() / 10000;
     ULONG st;
     if (!g_SdHc) return;
     if (veces < 40 && ahora - ultimo >= 15000) { ultimo = ahora; veces++; SdResumen(); }    /* los primeros 10 min */
-    /* Pin de deteccion (GPIO 88, pull-up como en Android): de momento solo se apunta cuando cambia */
-    if (g_SdCd && ahora - ultCd >= 300) {
+    /* Bandeja (GPIO 88, activo alto con pull-up, como en Android): al sacarla se corta la corriente y al meterla se
+     * vuelve a dar, para que la tarjeta nueva empiece de cero.  Detecta la bandeja, no la tarjeta. */
+    if (g_SdCd && g_GlOk && ahora - ultCd >= 300) {
         ULONG v = READ_REGISTER_ULONG((PULONG)(g_SdCd + 4)) & 1;
         ultCd = ahora;
-        if (v != nivel && cambios < 60) { cambios++; Log("SD: deteccion: nivel %u", v); }
-        nivel = v;
+        if (v != nivel) { nivel = v; iguales = 0; } else if (iguales < 100) iguales++;
+        if (!v && g_SdPuesta && iguales >= 1) {
+            g_SdPuesta = FALSE;
+            Log("SD: bandeja fuera");
+            PedirLdoMa(&g_Gl, 5, FALSE, 0, 0, 20);
+            PedirLdoMa(&g_Gl, 22, FALSE, 0, 0, 21);
+            SdMarcar(0, TRUE);
+        } else if (v && !g_SdPuesta && iguales == 3) {
+            Log("SD: bandeja dentro");
+            if (PedirLdoMa(&g_Gl, 22, TRUE, 2960000, 800, 22) && PedirLdoMa(&g_Gl, 5, TRUE, 2960000, 22, 23)) encendida = TRUE;
+        } else if (v && !g_SdPuesta && encendida && iguales == 5) {
+            g_SdPuesta = TRUE;
+            encendida = FALSE;
+            SdMarcar(1, TRUE);
+        }
+        if (!v) encendida = FALSE;
     }
     st = SdAviso(g_SdHc);
     if (st && n < 40) {
@@ -233,26 +274,11 @@ static BOOLEAN SdSinUhs(SDC *s)
     return !(H32(0x44) & 7);
 }
 
-/* Avisa a la tarea de inicio (windows/t500-sd.ps1) de que ya puede reiniciar la ranura en Windows.  La clave es
- * volatil: desaparece al apagar. */
-static VOID SdMarcarLista(VOID)
-{
-    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Bt\\Sesion");
-    UNICODE_STRING n = RTL_CONSTANT_STRING(L"SdLista");
-    OBJECT_ATTRIBUTES oa;
-    HANDLE h;
-    ULONG v = 1;
-    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_SET_VALUE, &oa))) return;
-    ZwSetValueKey(h, &n, 0, REG_DWORD, &v, sizeof(v));
-    ZwClose(h);
-}
-
 static VOID SdPrueba(GLINK *g)
 {
     SDC sd = { 0 }, *s = &sd;
     ULONG rcg[4] = { 0 }, senal = 0, estado = 0;
-    BOOLEAN hay = FALSE;
+    BOOLEAN hay = FALSE, segura = FALSE;
     Log("---- microSD: %s ----", g_MicroSd == 2 ? "encendido para Windows (MicroSd = 2)" : "prueba (MicroSd vuelve a 0)");
     s->Gcc = SdMapa(0x01400000ull, 0x001F0000);
     s->Tlmm = SdMapa(TLMM_SOUTH + SDC2_PADS, 0x1000);
@@ -276,9 +302,9 @@ static VOID SdPrueba(GLINK *g)
     if (senal) { Log("SD: Windows ya tiene abierta SDC2; se le quitan las interrupciones durante la prueba"); HW32(0x38, 0); }
     for (ULONG k = 0; k < 4; k++) rcg[k] = G32(SDC2_RCGR + 4 + 4 * k);
     if (SdReloj400k(s)) hay = SdTarjeta(s);
-    if (hay && !SdSinUhs(s)) {
-        Log("SD: no se pueden quitar los modos de 1,8 V: por seguridad se apaga la tarjeta");
-        hay = FALSE;
+    if (hay || g_MicroSd == 2) {
+        segura = SdSinUhs(s);
+        if (!segura) { Log("SD: no se pueden quitar los modos de 1,8 V: por seguridad se apaga la tarjeta"); hay = FALSE; }
     }
     if (hay) Log("SD: hay tarjeta: se deja encendida");
     else { HW16(0x2C, 0); HW8(0x29, 0); SdVistoBueno(s); }
@@ -292,7 +318,7 @@ static VOID SdPrueba(GLINK *g)
     HW32(0x38, senal);
 apagar:
     if (!hay) {
-        if (!senal) GW32(SDC2_APPS, G32(SDC2_APPS) & ~1u);
+        if (!senal && g_MicroSd != 2) GW32(SDC2_APPS, G32(SDC2_APPS) & ~1u);
         PedirLdoMa(g, 5, FALSE, 0, 0, 13);
         PedirLdoMa(g, 22, FALSE, 0, 0, 14);
         PedirLdoMa(g, 7, FALSE, 0, 0, 15);
@@ -302,8 +328,12 @@ fin:
     Log("---- microSD: fin de la prueba ----");
     if (s->Gcc) MmUnmapIoSpace(s->Gcc, 0x001F0000);
     if (s->Tlmm) MmUnmapIoSpace(s->Tlmm, 0x1000);
-    if (s->Hc && hay && g_MicroSd == 2) g_SdHc = s->Hc;     /* lo sigue usando SdAtender */
-    else if (s->Hc) MmUnmapIoSpace(s->Hc, 0x1000);
+    if (s->Hc && segura && g_MicroSd == 2) {                /* lo sigue usando SdAtender */
+        g_SdHc = s->Hc;
+        g_SdPuesta = hay;
+        if (!hay) PedirLdoMa(g, 7, TRUE, 1256000, 6, 16);
+    }
+    if (s->Hc && !g_SdHc) MmUnmapIoSpace(s->Hc, 0x1000);
     if (g_SdHc) { WRITE_REGISTER_ULONG((PULONG)s->Cd, 3); g_SdCd = s->Cd; }     /* entrada, pull-up, 2 mA */
     else if (s->Cd) MmUnmapIoSpace(s->Cd, 0x1000);
 }
