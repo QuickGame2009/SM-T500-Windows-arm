@@ -1,7 +1,7 @@
 /*
  * T500Sd - ranura microSD (SDC2) del SM-T500, para que la use el driver SD de Windows (sdbus).
  *
- * El dispositivo que ve Windows es ACPI\QCOM24BF\1 (\_SB.SDC2, en acpi/t500-microsd.asl), pero solo "existe" cuando
+ * El dispositivo que ve Windows es ACPI\QCOM24BF\1 (\_SB.SDC2, en uefi/acpi/t500-microsd.asl), pero solo "existe" cuando
  * este driver lo dice.  T500Sd (ACPI\SMTA0006, \_SB.TSDC):
  *   - vigila la bandeja (GPIO 88: 1 = dentro, aunque este vacia; pull-up, como en Android);
  *   - al meterla, da corriente (T500Rpm: L22 2,96 V tarjeta, L5 2,96 V senales, L7 1,256 V) y pone los pines activos;

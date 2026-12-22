@@ -7,8 +7,8 @@ Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 P
 > - Se **borra Android** y todos los datos de la tablet. Para volver a Android hay que flashear el firmware oficial con Odin.
 > - Desbloquear el bootloader activa Knox para siempre y puede anular la garantía.
 > - Es un proyecto experimental: lo haces bajo tu responsabilidad.
-> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado.
-> - **Qué no funciona:** Wi-Fi, Bluetooth, sonido, cámaras, GPU (sin aceleración), giro automático. Para tener internet hace falta un adaptador USB de red compatible con Windows ARM64.
+> - **Qué funciona:** pantalla táctil, USB (teclado, ratón, hub, detección en caliente), batería con % real, carga (también con la tablet apagada), botones, hora, brillo, los 8 núcleos con gobernador propio, suspensión y apagado. Bluetooth y ranura microSD, instalándolos aparte (paso 10).
+> - **Qué no funciona:** Wi-Fi, sonido de la tablet, cámaras, GPU (sin aceleración), giro automático. Para tener Internet: un adaptador de red USB compatible con Windows ARM64 o el móvil compartiendo Internet.
 
 ## Qué necesitas
 
@@ -179,7 +179,7 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
   | 1 · Normal | Sube y baja según la carga | Equilibrio entre batería y fluidez |
   | 2 · Rendimiento | Sube antes y tarda más en bajar; nunca baja del todo | Más fluido, algo más de consumo |
   | 3 · Máximo | Todos los núcleos siempre a la máxima velocidad | Lo más fluido; gasta más batería y calienta más (en las pruebas no pasó de 62 °C) |
-  | 4 · Personalizado | Cada ajuste por separado (`CpuMargen`, `CpuSatur`, `CpuBajada`, `CpuMin0/1`, `CpuMax0/1`, `CpuSalto`, `CpuArrastre`, `CpuHotC`; detalles en `drivers\HimaxSpiTouch\src\cpugov.c`) | Para experimentar |
+  | 4 · Personalizado | Cada ajuste por separado (`CpuMargen`, `CpuSatur`, `CpuBajada`, `CpuMin0/1`, `CpuMax0/1`, `CpuSalto`, `CpuArrastre`, `CpuHotC`; detalles en `drivers\T500Plataforma\src\cpugov.c`) | Para experimentar |
 
   Si activas el **Ahorro de batería de Windows** (en el centro de actividades o en *Configuración → Sistema → Energía y batería*), la CPU pasa al modo 0 mientras esté activo, sea cual sea el modo elegido (salvo el 4).
   En el automático se puede cambiar qué modo usa en cada caso con los valores `CpuAutoAC` (con cargador, 3), `CpuAutoBat` (con batería, 1) y `CpuAutoAhorro` (con ahorro de batería, 0).
@@ -205,9 +205,9 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 
 ## Cómo funciona (resumen técnico)
 
-- **UEFI:** Mu-Silicium (port gta4lwifi) compilada desde este repositorio (`.github/workflows/build-uefi.yml` + `overlay/`), con el mapa de memoria corregido según el DTB de Samsung, ACPI del táctil y la pantalla de carga con la tablet apagada.
+- **UEFI:** Mu-Silicium (port gta4lwifi) compilada desde este repositorio (`.github/workflows/build-uefi.yml` + `uefi/`), con el mapa de memoria corregido según el DTB de Samsung, ACPI del táctil y la pantalla de carga con la tablet apagada.
 - **Disco:** no se puede cambiar la tabla de particiones del eMMC, así que Windows usa `userdata` (80) y la ESP usa `cache` (76). Windows necesita dos parches: `partmgr.sys` (la GPT tiene GUID repetidos y el disco quedaría offline) y `volmgr.sys` (reconocer el tipo de partición de Samsung). `windows\parchear-sistema.ps1` los aplica sobre los ficheros de tu propia imagen y los firma con un certificado de prueba generado en tu PC.
-- **Drivers propios** (código en `drivers\`): HimaxSpiTouch (táctil SPI), T500Pmic (batería, carga, Type-C, botones, RTC), T500Plataforma (frecuencia de CPU y brillo), T500UsbC (conector USB-C para Windows) y T500Pep (PEP).
+- **Drivers propios** (código en `drivers\`): HimaxSpiTouch (táctil SPI), T500Pmic (batería, carga, Type-C, botones, RTC), T500Plataforma (frecuencia de CPU y brillo), T500UsbC (conector USB-C para Windows), T500Pep (PEP), T500Rpm (alimentación), T500Bt (Bluetooth) y T500Sd (ranura microSD).
 - Estado detallado: `estado-sm-t500.txt`.
 
 ---
