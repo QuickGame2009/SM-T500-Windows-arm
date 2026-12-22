@@ -4,7 +4,7 @@
  * Parameters\Fase = 1: SOLO MIRA.  Lee como dejo la UEFI la pantalla (relojes, capa, mezclador, tiempos del panel) y mide
  *   a cuantos Hz va.  La unica escritura posible es encender el contador de fotogramas del panel si estaba apagado, y se
  *   deja como estaba al acabar.  No cambia lo que se ve.
- * Parameters\Fase = 2: CAMBIO DE IMAGEN.  Reserva dos imagenes en RAM, copia en ellas lo que se ve y mueve una barra: primero
+ * Parameters\Fase = 2: CAMBIO DE IMAGEN.  Usa dos imagenes en RAM reservada, copia en ellas lo que se ve y mueve una barra: primero
  *   como ahora (escribiendo en la imagen que se esta viendo) y luego con dos imagenes, cambiando de una a otra en el
  *   refresco del panel (direccion de la capa + CTL_FLUSH).  Al acabar vuelve a la imagen de Windows.
  * Parameters\Paso: guarda.  Si el arranque anterior se corto a medias, no se hace nada.
@@ -157,6 +157,9 @@ fin:
 #define BARRA  120
 #define SALTO  12
 #define ETIQ   'aP5T'
+/* Windows no da 9,6 MB seguidos ni recien arrancado (medido el 22-dic).  Las imagenes van en la zona del CDSP (0x51A00000, 30 MB):
+   la UEFI la reserva ("PIL Reserved"), Windows no la toca y el CDSP no se arranca. */
+#define ZONA_IMG 0x51A00000
 
 static ULONG Fot(PUCHAR B) { return R32(B, INTF + 0xAC); }
 
@@ -205,7 +208,7 @@ static VOID ProbarCambio(VOID)
         { PAGE_READWRITE | PAGE_WRITECOMBINE, "agrupando escrituras" }, { PAGE_READWRITE | PAGE_NOCACHE, "sin cache" }, { PAGE_READWRITE, "con cache" },
     };
     PUCHAR m = Mapa(0x05E00000, 0x72000), B, orig = NULL, fondo = NULL, img[2] = { 0 }; ULONG fis[2] = { 0 }, antes[2] = { MAXULONG, MAXULONG }, win, en;
-    PHYSICAL_ADDRESS cero, alto, pa; LARGE_INTEGER fr, t, t0, t1; ULONG malos = 0, n, lento = 0, peor = 0, dib = 0; BOOLEAN vuelto = TRUE, tocado = FALSE;
+    PHYSICAL_ADDRESS pa; LARGE_INTEGER fr, t, t0, t1; ULONG malos = 0, n, lento = 0, peor = 0, dib = 0; BOOLEAN vuelto = TRUE;
     if (!m) return;
     B = m + 0x1000;
     KeQueryPerformanceCounter(&fr);
@@ -214,13 +217,10 @@ static VOID ProbarCambio(VOID)
         Log("CAMBIO: la capa no esta como se esperaba; no se toca"); goto fin;
     }
     fondo = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, TAM_B, ETIQ);
-    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
     for (ULONG i = 0; i < 2; i++) {
-        for (ULONG v = 0; v < 5 && !img[i]; v++) {
-            if (v) Espera(200);
-            img[i] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TAM_B, cero, alto, cero, MmWriteCombined);
-        }
-        if (img[i]) fis[i] = (ULONG)MmGetPhysicalAddress(img[i]).QuadPart;
+        fis[i] = ZONA_IMG + i * 0xA00000;
+        pa.QuadPart = fis[i];
+        img[i] = (PUCHAR)MmMapIoSpaceEx(pa, TAM_B, PAGE_READWRITE | PAGE_WRITECOMBINE);
     }
     pa.QuadPart = win;
     /* Windows ya la tiene mapeada y puede no admitir otro tipo de cache: se prueban los tres.  Solo se lee. */
@@ -230,6 +230,14 @@ static VOID ProbarCambio(VOID)
     }
     Log("CAMBIO: memoria: fondo %s, imagen 1 %s, imagen 2 %s", fondo ? "si" : "NO", img[0] ? "si" : "NO", img[1] ? "si" : "NO");
     if (!fondo || !img[0] || !img[1] || !orig) { Log("CAMBIO: falta algo de lo anterior; no se toca la pantalla"); goto fin; }
+    /* primero una sola palabra de cada una: si TrustZone la protegiera, se sabria aqui (Paso 8) */
+    if (!Paso(8)) goto fin;
+    for (ULONG i = 0; i < 2; i++) {
+        volatile ULONG *a = (volatile ULONG *)img[i], *z = (volatile ULONG *)(img[i] + TAM_B - 4);
+        *a = 0x5A5A0000 + i; *z = 0xA5A50000 + i; KeMemoryBarrier();
+        if (*a != 0x5A5A0000 + i || *z != 0xA5A50000 + i) { Log("CAMBIO: la zona %08X no guarda lo que se escribe (%08X, %08X)", fis[i], *a, *z); goto fin; }
+    }
+    Log("CAMBIO: la zona reservada %08X se puede usar", ZONA_IMG);
     t0 = KeQueryPerformanceCounter(NULL);
     for (ULONG i = 0; i < TAM_B / 8; i++) ((ULONG64 *)fondo)[i] = ((volatile ULONG64 *)orig)[i];   /* siempre alineado: vale para memoria de dispositivo */
     t1 = KeQueryPerformanceCounter(NULL);
@@ -242,7 +250,7 @@ static VOID ProbarCambio(VOID)
     if (en != 3) { W32(B, INTF + 0xA8, 3); Espera(50); }
     if (!OtroFot(B)) { Log("CAMBIO: el panel no cuenta fotogramas"); goto fin; }
 
-    tocado = TRUE; vuelto = FALSE;
+    vuelto = FALSE;
     if (!Cambiar(B, fis[0])) { Log("CAMBIO: la capa no cambia (%08X, flush %08X)", R32(B, VIG + 0xA4), R32(B, CTL + 0x18)); goto volver; }
     Log("CAMBIO: LA PANTALLA YA ENSENA NUESTRA IMAGEN");
 
@@ -284,8 +292,7 @@ fin:
     if (en != 3) W32(B, INTF + 0xA8, en);
     if (orig) MmUnmapIoSpace(orig, TAM_B);
     if (fondo) ExFreePoolWithTag(fondo, ETIQ);
-    /* si la pantalla sigue leyendo de las nuestras, no se sueltan */
-    for (ULONG i = 0; i < 2; i++) if (img[i] && (!tocado || vuelto)) MmFreeContiguousMemorySpecifyCache(img[i], TAM_B, MmWriteCombined);
+    for (ULONG i = 0; i < 2; i++) if (img[i]) MmUnmapIoSpace(img[i], TAM_B);
     MmUnmapIoSpace(m, 0x72000);
 }
 
