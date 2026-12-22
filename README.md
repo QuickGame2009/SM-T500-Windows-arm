@@ -7,7 +7,7 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 
 > ⚠️ Se borra Android y todos los datos de la tablet. Desbloquear el bootloader activa Knox para siempre. Proyecto experimental: lo haces bajo tu responsabilidad.
 
-**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos](#créditos)
+**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos y fuentes](#créditos-y-fuentes)
 
 ## La tablet
 
@@ -80,7 +80,7 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 
 ```
 1-info.cmd ... 6-bluetooth.cmd   Los pasos que se ejecutan en el PC (su código está en scripts/)
-docs/                            Guía de instalación (TUTORIAL.md), mapa del hardware y diario del proyecto
+docs/                            Guía de instalación, mapa del hardware, lo que falta y diario del proyecto
 binarios/                        UEFI lista para flashear y paquetes de drivers
 windows/                         preparar-imagen (crea la imagen a partir de tu ISO), instalación y WinRE
 drivers/                         Código de los drivers, uno por carpeta (ver drivers/README.md)
@@ -119,10 +119,32 @@ Si lo pruebas, cuéntalo en [Issues](../../issues), aunque funcione todo. Es út
 
 **No subas** la carpeta `backup\`, `efs`, `persist` ni los ficheros de firmware: contienen datos únicos de tu tablet o material de los fabricantes.
 
-Lo que más falta hace es Wi-Fi, sonido y GPU.
+Lo que más falta hace es Wi-Fi, sonido y GPU. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
 
-## Créditos
+## Créditos y fuentes
 
-Basado en [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) (port gta4l) y en las guías de Project Silicium.
-El protocolo del táctil y del PMIC se tomó del kernel de Android de la tablet (LineageOS `android_kernel_samsung_sm6115`).
-Gracias a quienes lo han probado en sus tablets (issue #1).
+Este proyecto se apoya en el trabajo de mucha gente. Lo más importante:
+
+**Base del proyecto**
+
+- [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium): la UEFI. Partimos de su port `gta4l` (Galaxy Tab A7 LTE).
+- [Silicium-ACPI](https://github.com/Project-Silicium/Silicium-ACPI) y [Device-Binaries](https://github.com/Project-Silicium/Device-Binaries): tablas ACPI del SM6115 y binarios de la plataforma.
+- [Guías de Project Silicium](https://github.com/Project-Silicium/Guides): instalación de Windows en dispositivos con Snapdragon.
+
+**Cómo funciona el hardware**
+
+- [Kernel de Android de la tablet](https://github.com/LineageOS/android_kernel_samsung_sm6115) (Samsung y Qualcomm, publicado por LineageOS): protocolo del táctil Himax, cargador, batería, USB-C, panel y formatos de vídeo.
+- [Linux](https://github.com/torvalds/linux): la referencia principal del chip SM6115. De ahí salen los relojes, los pines, el SPI y la UART (GENI), el RPM y GLINK, la microSD, el Bluetooth (`btqca`, `hci_qca`), las llamadas a TrustZone y Venus.
+- [Soporte de la Lenovo Tab P11 en Linux](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/sm6115p-lenovo-j606f.dts): la tablet más parecida a esta.
+- [postmarketOS: Snapdragon 460/662](https://wiki.postmarketos.org/wiki/Qualcomm_Snapdragon_460/662_(SM4250/SM6115)): qué funciona en Linux con este chip.
+
+**Windows**
+
+- [Documentación de drivers de Microsoft](https://learn.microsoft.com/windows-hardware/drivers/) y sus [ejemplos](https://github.com/microsoft/Windows-driver-samples) (`experimental/T500Display` parte de uno).
+- [UUP dump](https://uupdump.net/): para obtener la ISO de Windows ARM64.
+
+**Personas**
+
+- abujcec y quienes lo han probado en sus tablets ([issue #1](../../issues/1)).
+
+Cada proyecto conserva su propia licencia. El firmware de Qualcomm, Samsung y Himax es de sus dueños y no se incluye aquí.
