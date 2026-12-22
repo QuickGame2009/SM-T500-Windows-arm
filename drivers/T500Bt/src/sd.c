@@ -4,8 +4,10 @@
  *   1. Alimentaciones del DT de Android: L7 1,256 V (io-bias), L22 2,96 V (tarjeta), L5 2,96 V (senales).
  *   2. Relojes de gcc-sm6115.c (AHB y APPS a 400 kHz) y pines sdc2 del TLMM.
  *   3. SDHCI v5 de Qualcomm (sdhci-msm.c) a mano, sin interrupciones: identifica la tarjeta y lee el sector 0.
- * No escribe nunca en la tarjeta.  Si no hay tarjeta, lo deja todo apagado.  Si Windows ya usa SDC2 (UEFI con la
- * microSD en el ACPI), solo se da corriente y reloj. */
+ * No escribe nunca en la tarjeta.  Si no hay tarjeta, lo deja todo apagado.  Si Windows ya tiene abierta SDC2 (UEFI
+ * con la microSD en el ACPI), se callan sus interrupciones durante la prueba y luego se le devuelven.
+ * Primera prueba (22-dic, tablet con la ranura rota, sin tarjeta): L5/L7/L22 aceptados, controladora 10000072 lista,
+ * CMD8 y CMD55 acaban por tiempo.  La UEFI ya deja encendidos los relojes de SDC2 (100 MHz). */
 #define SDC2_BASE     0x04784000ull
 #define TLMM_SOUTH    0x00900000ull
 #define SDC2_PADS     0x73000
@@ -160,7 +162,8 @@ static BOOLEAN SdTarjeta(SDC *s)
 static VOID SdPrueba(GLINK *g)
 {
     SDC sd = { 0 }, *s = &sd;
-    BOOLEAN usada, hay = FALSE;
+    ULONG rcg[4] = { 0 }, senal = 0, estado = 0;
+    BOOLEAN hay = FALSE;
     Log("---- microSD: prueba (MicroSd vuelve a 0) ----");
     s->Gcc = SdMapa(0x01400000ull, 0x001F0000);
     s->Tlmm = SdMapa(TLMM_SOUTH + SDC2_PADS, 0x1000);
@@ -179,20 +182,24 @@ static VOID SdPrueba(GLINK *g)
                          (7u << 6) | (3u << 11) | (4u << 3) | (3u << 9) | 7u);
     /* Con el reloj apagado, tocar la controladora colgaria la tablet: primero los relojes */
     if (!SdRama(s, SDC2_AHB, "AHB") || !SdRama(s, SDC2_APPS, "APPS")) goto apagar;
-    usada = H32(0x38) != 0;
-    Log("SD: controladora: version %08X/%04X CAPS %08X PRESENT %08X SIGNAL %08X", H32(0x318), H16(0xFE), H32(0x40), H32(0x24), H32(0x38));
-    if (usada) {
-        Log("SD: Windows ya usa SDC2: se deja con corriente y reloj, sin mas pruebas");
-        hay = TRUE;
-        goto fin;
-    }
-    if (!SdReloj400k(s)) goto apagar;
-    hay = SdTarjeta(s);
+    senal = H32(0x38); estado = H32(0x34);
+    Log("SD: controladora: version %08X/%04X CAPS %08X PRESENT %08X SIGNAL %08X", H32(0x318), H16(0xFE), H32(0x40), H32(0x24), senal);
+    if (senal) { Log("SD: Windows ya tiene abierta SDC2; se le quitan las interrupciones durante la prueba"); HW32(0x38, 0); }
+    for (ULONG k = 0; k < 4; k++) rcg[k] = G32(SDC2_RCGR + 4 + 4 * k);
+    if (SdReloj400k(s)) hay = SdTarjeta(s);
     if (hay) Log("SD: hay tarjeta: se deja encendida");
     else { HW16(0x2C, 0); HW8(0x29, 0); SdVistoBueno(s); }
+    /* el reloj, como estaba (la UEFI lo deja a 100 MHz) */
+    HW16(0x2C, H16(0x2C) & ~4);
+    for (ULONG k = 0; k < 4; k++) GW32(SDC2_RCGR + 4 + 4 * k, rcg[k]);
+    GW32(SDC2_RCGR, G32(SDC2_RCGR) | 1);
+    for (ULONG i = 0; i < 500 && (G32(SDC2_RCGR) & 1); i++) KeStallExecutionProcessor(1);
+    HW32(0x30, 0xFFFFFFFF);
+    HW32(0x34, estado);
+    HW32(0x38, senal);
 apagar:
     if (!hay) {
-        GW32(SDC2_APPS, G32(SDC2_APPS) & ~1u);
+        if (!senal) GW32(SDC2_APPS, G32(SDC2_APPS) & ~1u);
         PedirLdoMa(g, 5, FALSE, 0, 0, 13);
         PedirLdoMa(g, 22, FALSE, 0, 0, 14);
         PedirLdoMa(g, 7, FALSE, 0, 0, 15);
