@@ -201,6 +201,9 @@ static VOID Barra(PUCHAR Img, const UCHAR *Fondo, ULONG *Antes, ULONG X)
 
 static VOID ProbarCambio(VOID)
 {
+    static const struct { ULONG Prot; PCSTR Que; } modos[] = {
+        { PAGE_READWRITE | PAGE_WRITECOMBINE, "agrupando escrituras" }, { PAGE_READWRITE | PAGE_NOCACHE, "sin cache" }, { PAGE_READWRITE, "con cache" },
+    };
     PUCHAR m = Mapa(0x05E00000, 0x72000), B, orig = NULL, fondo = NULL, img[2] = { 0 }; ULONG fis[2] = { 0 }, antes[2] = { MAXULONG, MAXULONG }, win, en;
     PHYSICAL_ADDRESS cero, alto, pa; LARGE_INTEGER fr, t, t0, t1; ULONG malos = 0, n, lento = 0, peor = 0, dib = 0; BOOLEAN vuelto = TRUE, tocado = FALSE;
     if (!m) return;
@@ -213,14 +216,22 @@ static VOID ProbarCambio(VOID)
     fondo = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, TAM_B, ETIQ);
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
     for (ULONG i = 0; i < 2; i++) {
-        img[i] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TAM_B, cero, alto, cero, MmWriteCombined);
+        for (ULONG v = 0; v < 5 && !img[i]; v++) {
+            if (v) Espera(200);
+            img[i] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TAM_B, cero, alto, cero, MmWriteCombined);
+        }
         if (img[i]) fis[i] = (ULONG)MmGetPhysicalAddress(img[i]).QuadPart;
     }
     pa.QuadPart = win;
-    orig = (PUCHAR)MmMapIoSpaceEx(pa, TAM_B, PAGE_READWRITE | PAGE_WRITECOMBINE);
-    if (!fondo || !img[0] || !img[1] || !orig) { Log("CAMBIO: no hay RAM seguida: reinicia y prueba otra vez"); goto fin; }
+    /* Windows ya la tiene mapeada y puede no admitir otro tipo de cache: se prueban los tres.  Solo se lee. */
+    for (ULONG i = 0; i < ARRAYSIZE(modos) && !orig; i++) {
+        orig = (PUCHAR)MmMapIoSpaceEx(pa, TAM_B, modos[i].Prot);
+        Log("CAMBIO: mapear la imagen de Windows %s: %s", modos[i].Que, orig ? "bien" : "no");
+    }
+    Log("CAMBIO: memoria: fondo %s, imagen 1 %s, imagen 2 %s", fondo ? "si" : "NO", img[0] ? "si" : "NO", img[1] ? "si" : "NO");
+    if (!fondo || !img[0] || !img[1] || !orig) { Log("CAMBIO: falta algo de lo anterior; no se toca la pantalla"); goto fin; }
     t0 = KeQueryPerformanceCounter(NULL);
-    RtlCopyMemory(fondo, orig, TAM_B);
+    for (ULONG i = 0; i < TAM_B / 8; i++) ((ULONG64 *)fondo)[i] = ((volatile ULONG64 *)orig)[i];   /* siempre alineado: vale para memoria de dispositivo */
     t1 = KeQueryPerformanceCounter(NULL);
     RtlCopyMemory(img[0], fondo, TAM_B); RtlCopyMemory(img[1], fondo, TAM_B);
     t = KeQueryPerformanceCounter(NULL);
