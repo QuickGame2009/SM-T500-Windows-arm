@@ -1,0 +1,71 @@
+// registro.cxx - registro en C:\Windows\T500Display.log y guarda de arranque del driver de pantalla del SM-T500.
+#include "BDD.hxx"
+#define T500_LOG L"\\SystemRoot\\T500Display.log"
+#include "../common/t500log.h"
+
+static LONG  g_Lineas;
+static WCHAR g_Clave[260];
+
+// Solo escribe a PASSIVE_LEVEL; en cualquier otro nivel no hace nada.  Como mucho 500 lineas por carga.
+VOID T5Log(_In_ PCSTR Fmt, ...)
+{
+    CHAR b[260];
+    va_list a;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || InterlockedIncrement(&g_Lineas) > 500) return;
+    va_start(a, Fmt);
+    RtlStringCbVPrintfA(b, sizeof(b), Fmt, a);
+    va_end(a);
+    Log("%s", b);
+}
+
+static HANDLE Abrir(ACCESS_MASK Acceso)
+{
+    UNICODE_STRING us;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h = NULL;
+    RtlInitUnicodeString(&us, g_Clave);
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    return NT_SUCCESS(ZwOpenKey(&h, Acceso, &oa)) ? h : NULL;
+}
+
+ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto)
+{
+    UCHAR b[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+    KEY_VALUE_PARTIAL_INFORMATION* v = reinterpret_cast<KEY_VALUE_PARTIAL_INFORMATION*>(b);
+    UNICODE_STRING us;
+    ULONG n, r = Defecto;
+    HANDLE h = Abrir(KEY_READ);
+    if (!h) return Defecto;
+    RtlInitUnicodeString(&us, Nombre);
+    if (NT_SUCCESS(ZwQueryValueKey(h, &us, KeyValuePartialInformation, v, sizeof(b), &n)) && v->Type == REG_DWORD && v->DataLength == 4)
+        RtlCopyMemory(&r, v->Data, sizeof(r));
+    ZwClose(h);
+    return r;
+}
+
+BOOLEAN T5Paso(_In_ ULONG N)
+{
+    UNICODE_STRING us;
+    HANDLE h = Abrir(KEY_READ | KEY_WRITE);
+    BOOLEAN ok;
+    if (!h) return FALSE;
+    RtlInitUnicodeString(&us, L"Paso");
+    ok = NT_SUCCESS(ZwSetValueKey(h, &us, 0, REG_DWORD, &N, sizeof(N))) && NT_SUCCESS(ZwFlushKey(h));
+    ZwClose(h);
+    return ok;
+}
+
+// Antes de registrarse en dxgkrnl.  Si dice que no, el driver no se carga y Windows sigue con BasicDisplay.
+BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
+{
+    ULONG s = (ULONG)(KeQueryInterruptTime() / 10000000), min, paso;
+    if (!NT_SUCCESS(RtlStringCbPrintfW(g_Clave, sizeof(g_Clave), L"%wZ\\Parameters", Servicio))) return FALSE;
+    T5Log("---- T500Display: carga a los %u s de encender ----", s);
+    min = T5Param(L"EsperaMin", 180);
+    paso = T5Param(L"Paso", 0);
+    if (paso) { T5Log("la vez anterior no acabo bien (paso %u): no se carga", paso); return FALSE; }
+    if (s < min) { T5Log("en pruebas no se carga hasta los %u s: Windows sigue con BasicDisplay", min); return FALSE; }
+    if (!T5Paso(1)) { T5Log("no puedo guardar el paso: no se carga"); return FALSE; }
+    Espera(1);
+    return TRUE;
+}

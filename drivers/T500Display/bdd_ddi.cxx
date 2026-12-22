@@ -26,6 +26,7 @@ DriverEntry(
 {
     PAGED_CODE();
 
+    if (!T5Permiso(pRegistryPath)) return STATUS_UNSUCCESSFUL;
 
     // Initialize DDI function pointers and dxgkrnl
     KMDDOD_INITIALIZATION_DATA InitialData = {0};
@@ -60,9 +61,10 @@ DriverEntry(
     InitialData.DxgkDdiStopDeviceAndReleasePostDisplayOwnership = BddDdiStopDeviceAndReleasePostDisplayOwnership;
     InitialData.DxgkDdiSystemDisplayEnable          = BddDdiSystemDisplayEnable;
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
-    InitialData.DxgkDdiQueryInterface               = BddDdiQueryInterface;   // control de brillo (brillo.cxx)
 
     NTSTATUS Status = DxgkInitializeDisplayOnlyDriver(pDriverObject, pRegistryPath, &InitialData);
+    T5Log("registro en dxgkrnl, version %X: %08X", (ULONG)InitialData.Version, Status);
+    if (!NT_SUCCESS(Status)) T5Paso(0);
     if (!NT_SUCCESS(Status))
     {
         BDD_LOG_ERROR1("DxgkInitializeDisplayOnlyDriver failed with Status: 0x%I64x", Status);

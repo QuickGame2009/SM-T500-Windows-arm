@@ -52,6 +52,18 @@ extern "C"
 
 #define EDID_V1_BLOCK_SIZE 128
 
+// SM-T500 (registro.cxx)
+VOID T5Log(_In_ PCSTR Fmt, ...);
+ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
+BOOLEAN T5Paso(_In_ ULONG N);
+BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
+
+// Sin depurador un NT_ASSERT es un pantallazo azul: se cambian por una linea en el registro.
+#undef NT_ASSERT
+#undef NT_VERIFY
+#define NT_ASSERT(e) ((e) ? (void)0 : T5Log("COMPROBACION %s:%d", __FILE__, __LINE__))
+#define NT_VERIFY(e) NT_ASSERT(e)
+
 #include "BDD_ErrorLog.hxx"
 
 #define MIN_WIDTH                    640
@@ -311,6 +323,12 @@ private:
     VOID CleanUp();
 
     NTSTATUS CommonStart();
+
+    // SM-T500: cuentas de lo que pinta Windows
+    ULONG    m_Presentes;
+    ULONG64  m_PresenteUs;
+    ULONG    m_PresentePeor;
+    LONGLONG m_PresenteT0;
 
     NTSTATUS GetEdid(D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId);
 

@@ -10,12 +10,12 @@
 #ifndef _BDD_ERRORLOG_HXX_
 #define _BDD_ERRORLOG_HXX_
 
-#define BDD_LOG_ERROR0(Msg) 
-#define BDD_LOG_ERROR1(Msg,Param1)
-#define BDD_LOG_ERROR2(Msg,Param1,Param2)
-#define BDD_LOG_ERROR3(Msg,Param1,Param2,Param3)
-#define BDD_LOG_ERROR4(Msg,Param1,Param2,Param3,Param4)
-#define BDD_LOG_ERROR5(Msg,Param1,Param2,Param3,Param4,Param5)
+#define BDD_LOG_ERROR0(Msg) T5Log("ERROR %s", Msg)
+#define BDD_LOG_ERROR1(Msg,Param1) T5Log("ERROR %s", Msg)
+#define BDD_LOG_ERROR2(Msg,Param1,Param2) T5Log("ERROR %s", Msg)
+#define BDD_LOG_ERROR3(Msg,Param1,Param2,Param3) T5Log("ERROR %s", Msg)
+#define BDD_LOG_ERROR4(Msg,Param1,Param2,Param3,Param4) T5Log("ERROR %s", Msg)
+#define BDD_LOG_ERROR5(Msg,Param1,Param2,Param3,Param4,Param5) T5Log("ERROR %s", Msg)
 
 //
 // Warnings
@@ -54,23 +54,23 @@
 // Low resource logging macros.
 //
 
-#define BDD_LOG_LOW_RESOURCE0(Msg)
-#define BDD_LOG_LOW_RESOURCE1(Msg,Param1)
-#define BDD_LOG_LOW_RESOURCE2(Msg,Param1,Param2)
-#define BDD_LOG_LOW_RESOURCE3(Msg,Param1,Param2,Param3)
-#define BDD_LOG_LOW_RESOURCE4(Msg,Param1,Param2,Param3,Param4)
-#define BDD_LOG_LOW_RESOURCE5(Msg,Param1,Param2,Param3,Param4,Param5)
+#define BDD_LOG_LOW_RESOURCE0(Msg) T5Log("ERROR %s", Msg)
+#define BDD_LOG_LOW_RESOURCE1(Msg,Param1) T5Log("ERROR %s", Msg)
+#define BDD_LOG_LOW_RESOURCE2(Msg,Param1,Param2) T5Log("ERROR %s", Msg)
+#define BDD_LOG_LOW_RESOURCE3(Msg,Param1,Param2,Param3) T5Log("ERROR %s", Msg)
+#define BDD_LOG_LOW_RESOURCE4(Msg,Param1,Param2,Param3,Param4) T5Log("ERROR %s", Msg)
+#define BDD_LOG_LOW_RESOURCE5(Msg,Param1,Param2,Param3,Param4,Param5) T5Log("ERROR %s", Msg)
 
 //
 // Assertion logging macros.
 //
 
-#define BDD_LOG_ASSERTION0(Msg) NT_ASSERT(FALSE)
-#define BDD_LOG_ASSERTION1(Msg,Param1) NT_ASSERT(FALSE)
-#define BDD_LOG_ASSERTION2(Msg,Param1,Param2) NT_ASSERT(FALSE)
-#define BDD_LOG_ASSERTION3(Msg,Param1,Param2,Param3) NT_ASSERT(FALSE)
-#define BDD_LOG_ASSERTION4(Msg,Param1,Param2,Param3,Param4) NT_ASSERT(FALSE)
-#define BDD_LOG_ASSERTION5(Msg,Param1,Param2,Param3,Param4,Param5) NT_ASSERT(FALSE)
+#define BDD_LOG_ASSERTION0(Msg) T5Log("COMPROBACION %s", Msg)
+#define BDD_LOG_ASSERTION1(Msg,Param1) T5Log("COMPROBACION %s", Msg)
+#define BDD_LOG_ASSERTION2(Msg,Param1,Param2) T5Log("COMPROBACION %s", Msg)
+#define BDD_LOG_ASSERTION3(Msg,Param1,Param2,Param3) T5Log("COMPROBACION %s", Msg)
+#define BDD_LOG_ASSERTION4(Msg,Param1,Param2,Param3,Param4) T5Log("COMPROBACION %s", Msg)
+#define BDD_LOG_ASSERTION5(Msg,Param1,Param2,Param3,Param4,Param5) T5Log("COMPROBACION %s", Msg)
 #define BDD_ASSERT(exp) {if (!(exp)) {BDD_LOG_ASSERTION0(#exp);}}
 
 #if DBG

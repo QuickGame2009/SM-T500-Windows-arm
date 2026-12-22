@@ -720,6 +720,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetSourceModeAndPath(CONST D3DKMDT_VIDPN_SOURCE_M
     pCurrentBddMode->SrcModeWidth = pSourceMode->Format.Graphics.PrimSurfSize.cx;
     pCurrentBddMode->SrcModeHeight = pSourceMode->Format.Graphics.PrimSurfSize.cy;
     pCurrentBddMode->Rotation = pPath->ContentTransformation.Rotation;
+    T5Log("modo: %ux%u, giro %u, escala %u", pCurrentBddMode->SrcModeWidth, pCurrentBddMode->SrcModeHeight, (ULONG)pCurrentBddMode->Rotation, (ULONG)pCurrentBddMode->Scaling);
 
 
     if (!pCurrentBddMode->Flags.DoNotMapOrUnmap)

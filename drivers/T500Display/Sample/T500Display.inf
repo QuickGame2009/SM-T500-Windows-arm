@@ -1,0 +1,102 @@
+;++
+;
+; Copyright (c) 2011 Microsoft Corporation
+;
+; Module Name:
+;
+;    SampleDisplay.inf
+;
+; Abstract:
+;
+;    Driver de pantalla básico (muestra KMDOD de Microsoft) para el SM-T500
+;
+;--
+
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/22/2026, 1.1.0.0
+CatalogFile=T500Display.cat
+PnpLockdown=1
+
+[DestinationDirs]
+T500Disp.Files = 13
+
+[SourceDisksNames]
+0=%SampleDisk%
+
+[SourceDisksFiles]
+T500Display.sys=0
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTarm64
+
+;
+;    Dispositivo propio.  NUNCA ROOT\BasicDisplay: es el de reserva de Windows, y sin el no hay pantalla si este falla.
+;
+[Standard.NTarm64]
+%SampleDeviceName% = T500Disp_Inst, ROOT\T500Display
+
+[T500Disp_Inst]
+FeatureScore=F9
+CopyFiles = T500Disp.Files
+
+;
+;   Install driver service
+;
+[T500Disp_Inst.Services]
+AddService = T500Display,0x00000002,T500Disp_Service_Inst,T500Disp_EventLog_Inst
+
+[T500Disp_Service_Inst]
+ServiceType = %SERVICE_KERNEL_DRIVER%
+StartType = %SERVICE_DEMAND_START%
+ErrorControl = %SERVICE_ERROR_IGNORE%
+ServiceBinary = %13%\T500Display.sys
+AddReg = T500Disp_Params
+
+;   Paso: 0 = la ultima vez acabo bien.  EsperaMin: segundos desde el encendido antes de los que no se carga (pruebas)
+[T500Disp_Params]
+HKR,Parameters,"Paso",%REG_DWORD%,0
+HKR,Parameters,"EsperaMin",%REG_DWORD%,180
+
+;
+;   Display Adapter Specific Settings
+;
+[T500Disp.Files]
+T500Display.sys
+
+[T500Disp_EventLog_Inst]
+AddReg = T500Disp_EventLog_Inst.AddReg
+
+[T500Disp_EventLog_Inst.AddReg]
+HKR,,EventMessageFile,%REG_EXPAND_SZ%,"%%SystemRoot%%\System32\IoLogMsg.dll"
+HKR,,TypesSupported,%REG_DWORD%,7
+
+
+[Strings]
+
+;  *******Localizable Strings*******
+ProviderString="SM-T500 Windows"
+ManufacturerName="SM-T500 Windows"
+SampleDisk = "Sample Disk"
+SampleDeviceName = "Pantalla SM-T500"
+
+;  *******Non Localizable Strings*******
+
+SERVICE_BOOT_START = 0x0
+SERVICE_SYSTEM_START = 0x1
+SERVICE_AUTO_START = 0x2
+SERVICE_DEMAND_START = 0x3
+SERVICE_DISABLED = 0x4
+
+SERVICE_KERNEL_DRIVER = 0x1
+SERVICE_ERROR_IGNORE = 0x0
+SERVICE_ERROR_NORMAL = 0x1
+SERVICE_ERROR_SEVERE = 0x2
+SERVICE_ERROR_CRITICAL = 0x3
+
+REG_MULTI_SZ   = 0x00010000
+REG_EXPAND_SZ = 0x00020000
+REG_DWORD = 0x00010001

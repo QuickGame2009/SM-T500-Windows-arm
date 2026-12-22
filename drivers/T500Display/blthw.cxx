@@ -312,7 +312,8 @@ BDD_HWBLT::ExecutePresentDisplayOnly(
 
     // Alternate between synch and asynch execution, for demonstrating 
     // that a real hardware implementation can do either
-    m_SynchExecution = !m_SynchExecution;
+    // SM-T500: siempre aqui mismo, sin crear un hilo por imagen
+    m_SynchExecution = TRUE;
 
     ctx->SynchExecution   = m_SynchExecution;
 

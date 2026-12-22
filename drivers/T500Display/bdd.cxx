@@ -24,6 +24,9 @@ BASIC_DISPLAY_DRIVER::BASIC_DISPLAY_DRIVER(_In_ DEVICE_OBJECT* pPhysicalDeviceOb
     RtlZeroMemory(&m_StartInfo, sizeof(m_StartInfo));
     RtlZeroMemory(m_CurrentModes, sizeof(m_CurrentModes));
     RtlZeroMemory(&m_DeviceInfo, sizeof(m_DeviceInfo));
+    m_Presentes = m_PresentePeor = 0;
+    m_PresenteUs = 0;
+    m_PresenteT0 = 0;
 
 
     for (UINT i=0;i<MAX_VIEWS;i++)
@@ -57,6 +60,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
     RtlCopyMemory(&m_DxgkInterface, pDxgkInterface, sizeof(m_DxgkInterface));
     RtlZeroMemory(m_CurrentModes, sizeof(m_CurrentModes));
     m_CurrentModes[0].DispInfo.TargetId = D3DDDI_ID_UNINITIALIZED;
+    T5Log("StartDevice");
 
     // Get device information from OS.
     NTSTATUS Status = m_DxgkInterface.DxgkCbGetDeviceInformation(m_DxgkInterface.DeviceHandle, &m_DeviceInfo);
@@ -80,10 +84,14 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
     // This sample driver only uses the frame buffer of the POST device. DxgkCbAcquirePostDisplayOwnership
     // gives you the frame buffer address and ensures that no one else is drawing to it. Be sure to give it back!
     Status = m_DxgkInterface.DxgkCbAcquirePostDisplayOwnership(m_DxgkInterface.DeviceHandle, &(m_CurrentModes[0].DispInfo));
+    T5Log("tomar la pantalla: %08X; %ux%u, paso %u, formato %u, memoria %08X, destino %d, ACPI %d", Status, m_CurrentModes[0].DispInfo.Width, m_CurrentModes[0].DispInfo.Height,
+          m_CurrentModes[0].DispInfo.Pitch, (ULONG)m_CurrentModes[0].DispInfo.ColorFormat, m_CurrentModes[0].DispInfo.PhysicAddress.LowPart,
+          (int)m_CurrentModes[0].DispInfo.TargetId, (int)m_CurrentModes[0].DispInfo.AcpiId);
     if (!NT_SUCCESS(Status) || m_CurrentModes[0].DispInfo.Width == 0)
     {
         // The most likely cause of failure is that the driver is simply not running on a POST device, or we are running
         // after a pre-WDDM 1.2 driver. Since we can't draw anything, we should fail to start.
+        T5Paso(0);
         return STATUS_UNSUCCESSFUL;
     }
     m_Flags.DriverStarted = TRUE;
@@ -100,7 +108,14 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDevice(VOID)
 
     CleanUp();
 
+    if (m_Presentes)
+    {
+        ULONG Ms = (ULONG)((KeQueryInterruptTime() - m_PresenteT0) / 10000);
+        T5Log("parar: Windows ha pintado %u veces en %u ms; cada una %u us de media, %u la peor", m_Presentes, Ms, (ULONG)(m_PresenteUs / m_Presentes), m_PresentePeor);
+    }
+    else T5Log("parar: Windows no ha pintado nada");
     m_Flags.DriverStarted = FALSE;
+    T5Paso(0);
 
     return STATUS_SUCCESS;
 }
@@ -483,7 +498,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
                     m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeWidth)*DstBitPerPixel/8;
                 pDst += (int)CenterShift/2;
             }
-            return m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
+            LARGE_INTEGER Fr, T0 = KeQueryPerformanceCounter(&Fr);
+            NTSTATUS StPres = m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
                                                                     DstBitPerPixel,
                                                                     (BYTE*)pPresentDisplayOnly->pSource,
                                                                     pPresentDisplayOnly->BytesPerPixel,
@@ -493,6 +509,12 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
                                                                     pPresentDisplayOnly->NumDirtyRects,
                                                                     pPresentDisplayOnly->pDirtyRect,
                                                                     RotationNeededByFb);
+            ULONG Us = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - T0.QuadPart) * 1000000 / Fr.QuadPart);
+            if (!m_Presentes++) { m_PresenteT0 = KeQueryInterruptTime(); T5Log("primera imagen: %08X, %u us, giro %u", StPres, Us, (ULONG)RotationNeededByFb); }
+            m_PresenteUs += Us;
+            if (Us > m_PresentePeor) m_PresentePeor = Us;
+            if (m_Presentes == 120) { T5Paso(0); T5Log("120 imagenes pintadas: va bien"); }
+            return StPres;
     }
 
     return STATUS_SUCCESS;
