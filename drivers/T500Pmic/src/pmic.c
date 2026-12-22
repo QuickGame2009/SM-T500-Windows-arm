@@ -481,10 +481,6 @@ static BOOLEAN XhciPorts(PDEVICE_CONTEXT c, ULONG *Mask, ULONG *Ports, ULONG *Sc
 
 static VOID CwGuard(ULONG Bus, ULONG Step) { ParamSet(L"CwGuard", 10 * Bus + Step, FALSE); }
 
-static VOID CwUnmap(PMIC_STATE *p)
-{
-}
-
 /* Lee % / mV / temperatura / modo. */
 static BOOLEAN CwSample(PDEVICE_CONTEXT c, LONG *Pct, LONG *Mv, LONG *TempDc, UCHAR *Mode)
 {
@@ -1075,7 +1071,6 @@ static VOID PmicThread(PVOID Context)
 out:
     TcClose();
     BtnHidDelete(c);
-    CwUnmap(p);
     if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }
     Unmap(p);
     PsTerminateSystemThread(STATUS_SUCCESS);
