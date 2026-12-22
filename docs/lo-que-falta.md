@@ -61,7 +61,7 @@ Venus usa colas propias. Los otros necesitan, por capas:
 
 - **ADSP:** `VDD_LPI_CX` y `VDD_LPI_MX`. **Módem, Venus y GPU:** `VDD_CX`. Todas las lleva el RPM.
 - `T500Rpm` tiene preparada la petición general (`IOCTL_T500RPM_RECURSO`, rama `venus`), con esos recursos **desactivados**. Activar uno es poner su máximo en `g_Recursos`.
-- Venus puede arrancar a 19,2 MHz sin tocar tensiones. Para vídeo fluido necesita 133-384 MHz y pedir más `VDD_CX`.
+- Venus puede arrancar a 19,2 MHz sin tocar tensiones. A 133 MHz tampoco (medido), y ya da 1080p fluido. De 240 MHz en adelante hay que asegurar más `VDD_CX`.
 
 ### SMMU (control de acceso a la memoria)
 
@@ -93,7 +93,15 @@ Conviene un dueño único también aquí. La GPU tiene su propio SMMU en `0x059A
 1. **Mirar.** Hecha (medido).
 2. **Arrancar el firmware y pararlo.** Hecha (medido).
 3. **Hablar con él (HFI).** Hecha (medido): contesta en 94 ms. Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
-4. **Descodificar un H.264 de prueba.** Hecha (medido): 60 fotogramas de 640x360, todos idénticos a los de ffmpeg, a unos 44 por segundo con el reloj mínimo (19,2 MHz). Por esa cuenta, 1080p a 30 necesitaría unos 120 MHz: bastaría el primer escalón, 133 MHz (estimado). La prueba está en `deco.h`, dentro del driver.
+4. **Descodificar H.264.** Hecha (medido): 1080p con los 120 fotogramas idénticos a los de ffmpeg. Velocidad con un vídeo de prueba de 5 Mbps:
+
+   | Reloj de Venus | Bus con la RAM (`mmnrt`) | 1080p |
+   |---|---|---|
+   | 133 MHz | sin tocar | 18-19 fps |
+   | 133 MHz | 100 MHz | 57 fps |
+   | 133 MHz | 200 MHz | 57 fps |
+
+   133 MHz es el primer escalón y no hace falta pedir más tensión. El reloj sale de `GPLL11`, que solo usa Venus. El bus lo lleva el RPM: recurso `mmxi` 0, clave `KHz`. La prueba está en `deco.h`, dentro del driver.
 5. **Integrarlo en los programas** (ver más abajo).
 
 **Cuidado con las direcciones:** la zona no protegida empieza en `0x70800000` y Linux limita la memoria a menos de `0xE0000000`. Si se usa la dirección física tal cual, hay que reservar la memoria dentro de ese margen. TrustZone recibe esos límites con `0C.08`.
@@ -138,7 +146,7 @@ Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_medi
 - **A favor:** la pieza 1 es la misma que necesita la GPU real. Se podría empezar dibujando por CPU y pasar después el dibujado a la Adreno.
 - **En contra:** pasa a depender de este driver todo el escritorio, no solo el vídeo, y un fallo puede dejar la pantalla en negro. Además el escritorio puede ir más lento que con WARP, que está muy optimizado.
 
-Antes de todo esto conviene medir cuánta CPU gasta hoy un vídeo 1080p en el navegador: si ya va fluido, la ganancia sería sobre todo de batería.
+**Medido en Edge 159 (22-12-2026):** YouTube enseña unos 13 fps casi igual a 1080p que a 144p, así que ahí no frena la descodificación, sino el dibujado por CPU del navegador. Windows, sin navegador, llega a 53 fps a pantalla completa (2000x1200), aunque gastando casi 3 núcleos. Por eso el camino más prometedor es un reproductor propio.
 
 ## Sonido
 
