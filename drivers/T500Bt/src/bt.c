@@ -1242,6 +1242,7 @@ static VOID Bomba(VOID)
     BOOLEAN fino = FALSE;
     ULONGLONG ultimo = AhoraMs(), res = ultimo;
     InterlockedExchange(&g_Listo, 1);
+    if (g_SdHc) SdMarcarLista();            /* desde aqui se atienden los avisos de la controladora de la microSD */
     /* El hijo se crea cuando el chip ya responde: BthMini no espera a que se cargue el firmware. */
     if (!g_Parar) Log("BTHX: chip listo (dormir %u); se crea el hijo T500Bt\\UART_H4 -> %08X", g_Dormir, CrearHijo(g_Fdo));
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);   /* que el audio no espere a otros hilos */

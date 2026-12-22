@@ -224,6 +224,21 @@ static BOOLEAN SdSinUhs(SDC *s)
     return !(H32(0x44) & 7);
 }
 
+/* Avisa a la tarea de inicio (windows/t500-sd.ps1) de que ya puede reiniciar la ranura en Windows.  La clave es
+ * volatil: desaparece al apagar. */
+static VOID SdMarcarLista(VOID)
+{
+    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Bt\\Sesion");
+    UNICODE_STRING n = RTL_CONSTANT_STRING(L"SdLista");
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    ULONG v = 1;
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_SET_VALUE, &oa))) return;
+    ZwSetValueKey(h, &n, 0, REG_DWORD, &v, sizeof(v));
+    ZwClose(h);
+}
+
 static VOID SdPrueba(GLINK *g)
 {
     SDC sd = { 0 }, *s = &sd;
