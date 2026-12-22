@@ -118,6 +118,14 @@ Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_medi
 3. **Firefox con H.264:** registrar el MFT con el CLSID de Microsoft y forzar H.264 en YouTube con una extensión. Dudas: el proceso que descodifica está aislado y puede no poder abrir el driver, y Windows protege ese registro. La alternativa es compilar un Firefox modificado.
 4. **GPU por software con vídeo por Venus** (siguiente apartado): lo único que serviría para Chrome y Edge sin modificar.
 
+### Atajos sin driver de GPU
+
+**Ideas, sin probar.** Todas necesitan antes que Venus descodifique (fase 4).
+
+- **Redirigir el descodificador de Windows:** registrar nuestro MFT en lugar del de H.264 de Microsoft, cambiando el registro y no su DLL. Sirve para las aplicaciones de Media Foundation y quizá para Firefox. A Chrome y Edge no les afecta.
+- **Extensión con programa auxiliar:** la extensión captura los trozos de vídeo que recibe la página (MSE) y se los pasa a un programa local, que descodifica con Venus y dibuja encima del vídeo. Valdría para Chrome, Edge y Firefox. Dificultades: sincronizar con el sonido, pantalla completa y que el navegador no descodifique también por su cuenta. No vale para vídeo protegido.
+- **`d3d11.dll` intermedia:** envuelve el Direct3D por CPU de Windows (WARP) y le añade las funciones de vídeo. Ahorra las piezas 1 y 2 del apartado siguiente, pero no el traductor de DXVA a Venus. Hay que conseguir que el navegador la cargue y que su proceso aislado pueda abrir el driver, y puede romperse con cada actualización.
+
 ### GPU por software con vídeo por Venus
 
 **Idea, sin probar.** Un driver WDDM que dibuja con la CPU, como ahora, y descodifica con Venus. Hacen falta cuatro piezas:
