@@ -31,7 +31,7 @@ DriverEntry(
     // Initialize DDI function pointers and dxgkrnl
     KMDDOD_INITIALIZATION_DATA InitialData = {0};
 
-    InitialData.Version = DXGKDDI_INTERFACE_VERSION;
+    InitialData.Version = T5Prueba(L"Version", DXGKDDI_INTERFACE_VERSION);
 
     InitialData.DxgkDdiAddDevice                    = BddDdiAddDevice;
     InitialData.DxgkDdiStartDevice                  = BddDdiStartDevice;
@@ -105,6 +105,7 @@ BddDdiAddDevice(
         return STATUS_INVALID_PARAMETER;
     }
     *ppDeviceContext = NULL;
+    T5Log("AddDevice");
 
     BASIC_DISPLAY_DRIVER* pBDD = new(BDD_POOL_TYPE::NonPaged) BASIC_DISPLAY_DRIVER(pPhysicalDeviceObject);
     if (pBDD == NULL)

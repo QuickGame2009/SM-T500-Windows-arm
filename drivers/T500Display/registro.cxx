@@ -18,23 +18,22 @@ VOID T5Log(_In_ PCSTR Fmt, ...)
     Log("%s", b);
 }
 
-static HANDLE Abrir(ACCESS_MASK Acceso)
+static HANDLE Abrir(ACCESS_MASK Acceso, PCWSTR Clave = g_Clave)
 {
     UNICODE_STRING us;
     OBJECT_ATTRIBUTES oa;
     HANDLE h = NULL;
-    RtlInitUnicodeString(&us, g_Clave);
+    RtlInitUnicodeString(&us, Clave);
     InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     return NT_SUCCESS(ZwOpenKey(&h, Acceso, &oa)) ? h : NULL;
 }
 
-ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto)
+static ULONG Leer(HANDLE h, _In_ PCWSTR Nombre, _In_ ULONG Defecto)
 {
     UCHAR b[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
     KEY_VALUE_PARTIAL_INFORMATION* v = reinterpret_cast<KEY_VALUE_PARTIAL_INFORMATION*>(b);
     UNICODE_STRING us;
     ULONG n, r = Defecto;
-    HANDLE h = Abrir(KEY_READ);
     if (!h) return Defecto;
     RtlInitUnicodeString(&us, Nombre);
     if (NT_SUCCESS(ZwQueryValueKey(h, &us, KeyValuePartialInformation, v, sizeof(b), &n)) && v->Type == REG_DWORD && v->DataLength == 4)
@@ -42,6 +41,11 @@ ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto)
     ZwClose(h);
     return r;
 }
+
+ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ), Nombre, Defecto); }
+
+// Para las pruebas: HKLM\SOFTWARE\T500Display, que la instalacion no toca.
+ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ, L"\\Registry\\Machine\\SOFTWARE\\T500Display"), Nombre, Defecto); }
 
 BOOLEAN T5Paso(_In_ ULONG N)
 {

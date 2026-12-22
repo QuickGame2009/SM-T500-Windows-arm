@@ -292,7 +292,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
     {
         case DXGKQAITYPE_DRIVERCAPS:
         {
-            if (pQueryAdapterInfo->OutputDataSize < sizeof(DXGK_DRIVERCAPS))
+            // Con una version WDDM menor que la de compilar, Windows pasa una estructura mas corta
+            if (pQueryAdapterInfo->OutputDataSize < RTL_SIZEOF_THROUGH_FIELD(DXGK_DRIVERCAPS, SupportSmoothRotation))
             {
                 BDD_LOG_ERROR2("pQueryAdapterInfo->OutputDataSize (0x%I64x) is smaller than sizeof(DXGK_DRIVERCAPS) (0x%I64x)", pQueryAdapterInfo->OutputDataSize, sizeof(DXGK_DRIVERCAPS));
                 return STATUS_BUFFER_TOO_SMALL;
@@ -303,7 +304,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
             // Nearly all fields must be initialized to zero, so zero out to start and then change those that are non-zero.
             // Fields are zero since BDD is Display-Only and therefore does not support any of the render related fields.
             // It also doesn't support hardware interrupts, gamma ramps, etc.
-            RtlZeroMemory(pDriverCaps, sizeof(DXGK_DRIVERCAPS));
+            RtlZeroMemory(pDriverCaps, pQueryAdapterInfo->OutputDataSize);
 
             pDriverCaps->WDDMVersion = DXGKDDI_WDDMv1_2;
             pDriverCaps->HighestAcceptableAddress.QuadPart = -1;
