@@ -1294,6 +1294,7 @@ static VOID Hilo(PVOID Ctx)
         if (listo && g_Bthx) Bomba();
     }
     if (g_SdHc) { PUCHAR hc = g_SdHc; g_SdHc = NULL; MmUnmapIoSpace(hc, 0x1000); }
+    if (g_SdCd) { PUCHAR cd = g_SdCd; g_SdCd = NULL; MmUnmapIoSpace(cd, 0x1000); }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
