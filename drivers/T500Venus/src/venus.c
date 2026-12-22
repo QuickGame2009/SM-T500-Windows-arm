@@ -11,6 +11,9 @@
  *   2  ARRANCA EL FIRMWARE Y LO PARA: lee C:\Windows\T500Venus\venus.mdt y venus.bNN, enciende la alimentacion interna
  *      (GDSC) y los relojes de Venus a 19,2 MHz, da el firmware a TrustZone para que compruebe la firma y lo arranque,
  *      mira sus registros, lo para y lo deja todo apagado.  No toca el SMMU ni ninguna tension.
+ *   3  ADEMAS HABLA CON EL: le da paso en el SMMU (dos entradas libres hacia un contexto libre con la traduccion apagada:
+ *      direccion = fisica), prepara las colas HFI en RAM, inicia el firmware, pide su version y lo apaga.  Al acabar
+ *      deja el SMMU como estaba.  Las 5 entradas que ya habia no se tocan.
  * Parameters\Paso: guarda.  Se escribe (en disco) antes de cada paso y se pone a 0 al acabar; si al cargar no es 0,
  *   el arranque anterior se corto ahi y no se hace nada.
  *
@@ -60,24 +63,25 @@ static BOOLEAN Paso(ULONG N)
 
 static ULONG g_Conv = SCM_STD_SIP64;
 
-/* Llamada con hasta 3 argumentos; Info = cuantos son y de que tipo.  *Res = primer resultado.  Devuelve x0 (0 = bien,
+/* Llamada con hasta 4 argumentos; Info = cuantos son y de que tipo.  *Res = primer resultado.  Devuelve x0 (0 = bien,
  * negativo = error). */
-static LONG Scm(ULONG Conv, ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 *Res)
+static LONG Scm4(ULONG Conv, ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 D, ULONG64 *Res)
 {
     ULONG64 r[8] = { 0 };
     ULONG vueltas = 0;
     r[0] = Conv | Fn;
-    r[1] = Info; r[2] = A; r[3] = B; r[4] = C;
+    r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = D;
     for (;;) {
         T500Smc(r);
         if ((LONG)r[0] != 1) break;     /* 1 = interrumpida: hay que repetirla con x0 = 1 y el x6 devuelto */
         if (++vueltas > 100000) { Log("TZ: demasiadas interrupciones"); return -99; }
-        r[0] = 1; r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = r[7] = 0;
+        r[0] = 1; r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = D; r[7] = 0;
     }
     if (Res) *Res = r[1];
     return (LONG)r[0];
 }
 
+static LONG Scm(ULONG Conv, ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 *Res) { return Scm4(Conv, Fn, Info, A, B, C, 0, Res); }
 static LONG Scm1(ULONG Conv, ULONG Fn, ULONG64 Arg, ULONG64 *Res) { return Scm(Conv, Fn, 1, Arg, 0, 0, Res); }
 
 static BOOLEAN HayLlamada(ULONG Svc, ULONG Cmd)
@@ -264,7 +268,239 @@ static VOID MirarVenus(PCSTR Cuando)
     MmUnmapIoSpace(v, 0x20000);
 }
 
-static VOID ArrancarFw(VOID)
+/* ---------------- fase 3: SMMU ---------------- */
+#define SMMU_FIS   0x0C600000ull
+#define SMMU_TAM   0x80000u
+#define SMR(n)     (0x800 + 4 * (n))
+#define S2CR(n)    (0xC00 + 4 * (n))
+#define CBAR(n)    (0x1000 + 4 * (n))
+#define CB(n)      (0x40000 + 0x1000 * (n))      /* ID1: 64 paginas de 4 KB globales antes de los contextos */
+#define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
+#define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
+
+static PUCHAR g_Smmu;
+static ULONG g_Cb, g_Ent[2], g_NEnt, g_S2Antes[2];
+
+static VOID CerrarSmmu(VOID)
+{
+    if (!g_Smmu) return;
+    for (ULONG i = 0; i < g_NEnt; i++) { W32(g_Smmu, SMR(g_Ent[i]), 0); W32(g_Smmu, S2CR(g_Ent[i]), g_S2Antes[i]); }
+    if (g_NEnt) Log("SMMU: entradas de Venus quitadas");
+    g_NEnt = 0;
+    MmUnmapIoSpace(g_Smmu, SMMU_TAM);
+    g_Smmu = NULL;
+}
+
+static BOOLEAN AbrirSmmu(VOID)
+{
+    static const ULONG flujo[2] = { 0x860, 0x880 };
+    PHYSICAL_ADDRESS pa; ULONG id0, id1, n, ncb, libre[2], nl = 0; ULONG64 usados = 0;
+    pa.QuadPart = SMMU_FIS;
+    g_Smmu = (PUCHAR)MmMapIoSpaceEx(pa, SMMU_TAM, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!g_Smmu) { Log("SMMU: no se puede mapear"); return FALSE; }
+    id0 = R32(g_Smmu, 0x20); id1 = R32(g_Smmu, 0x24);
+    n = id0 & 0xFF; ncb = id1 & 0xFF;
+    /* el tamano medido: 2^(5+1) paginas de 4 KB; si no es ese, los contextos estarian en otro sitio */
+    if (n > 128 || ncb < 8 || ncb > 64 || (id1 >> 31) || ((id1 >> 28) & 7) != 5) { Log("SMMU: distinto del esperado (%08X %08X)", id0, id1); goto mal; }
+    for (ULONG i = 0; i < n; i++) {
+        ULONG smr = R32(g_Smmu, SMR(i)), s2 = R32(g_Smmu, S2CR(i));
+        if (!(smr & 0x80000000)) continue;
+        if (((s2 >> 16) & 3) == 0 && (s2 & 0xFF) < 64) usados |= 1ull << (s2 & 0xFF);
+        for (ULONG f = 0; f < 2; f++) if (((flujo[f] ^ smr) & 0x7FFF & ~(smr >> 16)) == 0) { Log("SMMU: el flujo %03X ya tiene entrada (%u)", flujo[f], i); goto mal; }
+    }
+    for (ULONG i = n; i-- > 0 && nl < 2; ) if (!(R32(g_Smmu, SMR(i)) & 0x80000000)) libre[nl++] = i;
+    if (nl < 2) { Log("SMMU: sin entradas libres"); goto mal; }
+    g_Cb = ncb - 1;                     /* el mismo que reserva Linux (arm-smmu-qcom.c, bypass_cbndx) */
+    if ((usados >> g_Cb) & 1 || R32(g_Smmu, CB(g_Cb))) { Log("SMMU: el contexto %u esta en uso", g_Cb); goto mal; }
+    W32(g_Smmu, CB(g_Cb), 0);           /* SCTLR = 0: sin traduccion */
+    W32(g_Smmu, CBAR(g_Cb), 1u << 16);  /* etapa 1, etapa 2 directa */
+    for (ULONG i = 0; i < 2; i++) {
+        ULONG e = libre[i];
+        g_S2Antes[i] = R32(g_Smmu, S2CR(e)); g_Ent[i] = e; g_NEnt = i + 1;
+        W32(g_Smmu, S2CR(e), g_Cb);
+        W32(g_Smmu, SMR(e), 0x80000000 | flujo[i]);
+        Log("SMMU: [%u] SMR=%08X S2CR=%08X", e, R32(g_Smmu, SMR(e)), R32(g_Smmu, S2CR(e)));
+        if (R32(g_Smmu, SMR(e)) != (0x80000000 | flujo[i]) || (R32(g_Smmu, S2CR(e)) & 0x300FF) != g_Cb) { Log("SMMU: no deja escribir la entrada"); goto mal; }
+    }
+    Log("SMMU: Venus pasa por el contexto %u (CBAR=%08X)", g_Cb, R32(g_Smmu, CBAR(g_Cb)));
+    return TRUE;
+mal:
+    CerrarSmmu();
+    return FALSE;
+}
+
+static VOID FallosSmmu(VOID)
+{
+    if (!g_Smmu) return;
+    Log("SMMU: fallos globales %08X (flujo %08X), contexto %08X en %08X", R32(g_Smmu, 0x48), R32(g_Smmu, 0x54),
+        R32(g_Smmu, CB(g_Cb) + 0x58), R32(g_Smmu, CB(g_Cb) + 0x60));
+}
+
+/* ---------------- fase 3: colas HFI (hfi_venus.c) ---------------- */
+#define COLA_TAM      (1024u * 50 * 16)
+#define TABLA_TAM     (24u + 56 * 3)
+#define ZONA_TAM      0x300000u         /* SHARED_QSIZE: colas + SFR + QDSS, a 1 MB */
+#define ZONA_RESERVA  0x400000u         /* de mas, para poder alinear a 1 MB */
+#define ORD 0
+#define MSJ 1
+#define DEP 2
+typedef struct { volatile ULONG Estado, Dir, Tipo, Tam, TamPkt, Perdidos, RxWm, TxWm, RxReq, TxReq, RxIrq, TxIrq, Lee, Escribe; } QHDR;
+C_ASSERT(sizeof(QHDR) == 56);
+
+static PUCHAR g_Reserva, g_Zona, g_V;   /* g_V: registros de Venus desde +0xA0000 */
+static ULONG g_ZonaFis;
+static ULONG g_Pkt[3072];
+#define SFR_OFF   (ZONA_TAM - 0x2000)
+#define V_CS(o)   (o)                   /* CPU */
+#define V_WR(o)   (0x10000 + (o))       /* envoltorio */
+#define V_TZ(o)   (0x20000 + (o))
+#define Dsb()     __dsb(_ARM64_BARRIER_SY)
+
+static QHDR *Qh(ULONG q) { return (QHDR *)(g_Zona + 24 + 56 * q); }
+static volatile ULONG *Qd(ULONG q) { return (volatile ULONG *)(g_Zona + TABLA_TAM + COLA_TAM * q); }
+
+static VOID LiberarColas(VOID)
+{
+    if (g_V) { MmUnmapIoSpace(g_V, 0x21000); g_V = NULL; }
+    if (g_Reserva) { MmFreeContiguousMemorySpecifyCache(g_Reserva, ZONA_RESERVA, MmWriteCombined); g_Reserva = NULL; }
+}
+
+static BOOLEAN PrepararColas(VOID)
+{
+    PHYSICAL_ADDRESS bajo, alto, cero; ULONG f; volatile ULONG *t;
+    cero.QuadPart = 0; bajo.QuadPart = 0x70800000; alto.QuadPart = 0xDFFFFFFF;      /* zona no protegida del firmware */
+    g_Reserva = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(ZONA_RESERVA, bajo, alto, cero, MmWriteCombined);
+    if (!g_Reserva) { Log("HFI: no hay 4 MB seguidos de RAM; prueba tras reiniciar"); return FALSE; }
+    f = (ULONG)MmGetPhysicalAddress(g_Reserva).QuadPart;
+    g_ZonaFis = (f + 0xFFFFF) & ~0xFFFFFu;
+    g_Zona = g_Reserva + (g_ZonaFis - f);
+    RtlZeroMemory(g_Zona, ZONA_TAM);
+    t = (volatile ULONG *)g_Zona;
+    t[0] = 0; t[1] = TABLA_TAM; t[2] = 24; t[3] = 56; t[4] = 3; t[5] = 3;
+    for (ULONG q = 0; q < 3; q++) {
+        QHDR *h = Qh(q);
+        h->Estado = 1; h->Dir = g_ZonaFis + TABLA_TAM + COLA_TAM * q; h->Tipo = 0x01010000 | q; h->Tam = COLA_TAM / 4;
+        h->RxWm = 1; h->TxWm = 1; h->RxReq = q == DEP ? 0 : 1;
+    }
+    *(volatile ULONG *)(g_Zona + SFR_OFF) = 0x1000;
+    Dsb();
+    Log("HFI: colas en %08X", g_ZonaFis);
+    return TRUE;
+}
+
+static BOOLEAN Mandar(const ULONG *P)
+{
+    QHDR *h = Qh(ORD); volatile ULONG *d = Qd(ORD);
+    ULONG n = P[0] / 4, tam = COLA_TAM / 4, w = h->Escribe, l = h->Lee, hueco;
+    if (w >= tam || l >= tam) { Log("HFI: indices rotos"); return FALSE; }
+    hueco = w >= l ? tam - (w - l) : l - w;
+    if (hueco <= n) { Log("HFI: cola de ordenes llena"); return FALSE; }
+    h->TxReq = 0;
+    for (ULONG i = 0; i < n; i++) d[(w + i) % tam] = P[i];
+    Dsb();
+    h->Escribe = (w + n) % tam;
+    Qh(MSJ)->RxReq = 1;
+    Dsb();
+    if (h->RxReq) W32(g_V, V_CS(0x150), 1);     /* aviso al procesador de Venus */
+    return TRUE;
+}
+
+/* Saca un paquete de la cola q a g_Pkt.  Devuelve cuantas palabras tiene; 0 = no hay. */
+static ULONG Sacar(ULONG q)
+{
+    QHDR *h = Qh(q); volatile ULONG *d = Qd(q);
+    ULONG tam = COLA_TAM / 4, w, l = h->Lee, n;
+    w = h->Escribe;
+    Dsb();
+    if (w >= tam || l >= tam || w == l) { if (q == MSJ) { h->RxReq = 1; Dsb(); } return 0; }
+    n = d[l] / 4;
+    if (n < 2 || n > ARRAYSIZE(g_Pkt)) { Log("HFI: paquete raro (%08X) en la cola %u", d[l], q); h->Lee = w; Dsb(); return 0; }
+    for (ULONG i = 0; i < n; i++) g_Pkt[i] = d[(l + i) % tam];
+    Dsb();
+    h->Lee = (l + n) % tam;
+    Dsb();
+    if (h->TxReq) W32(g_V, V_CS(0x150), 1);
+    return n;
+}
+
+/* Copia texto del firmware sin caracteres raros. */
+static VOID LogTexto(PCSTR Que, const UCHAR *T, ULONG N)
+{
+    CHAR b[161]; ULONG k = 0;
+    for (ULONG i = 0; i < N && k < sizeof(b) - 1; i++) {
+        if (T[i] >= 32 && T[i] < 127) b[k++] = (CHAR)T[i];
+        else if (k && b[k - 1] != ' ') b[k++] = ' ';
+    }
+    b[k] = 0;
+    Log("%s: %s", Que, b);
+}
+
+/* Lee mensajes hasta que llega el tipo Espero o pasan Ms milisegundos. */
+static BOOLEAN Esperar(ULONG Espero, ULONG Ms)
+{
+    BOOLEAN visto = FALSE; ULONG n, dep = 0;
+    for (ULONG t = 0; t <= Ms && !visto; t += 5) {
+        while (!visto && (n = Sacar(MSJ)) != 0) {
+            ULONG tipo = g_Pkt[1];
+            if (tipo == 0x20001) {
+                Log("HFI: SYS_INIT contestado, error %u, %u propiedades, %u bytes", n > 2 ? g_Pkt[2] : 99, n > 3 ? g_Pkt[3] : 0, n * 4);
+                for (ULONG i = 4; i + 1 < n && i < 36; i += 8)
+                    Log("HFI:   %08X %08X %08X %08X %08X %08X %08X %08X", g_Pkt[i], i + 1 < n ? g_Pkt[i + 1] : 0, i + 2 < n ? g_Pkt[i + 2] : 0, i + 3 < n ? g_Pkt[i + 3] : 0,
+                        i + 4 < n ? g_Pkt[i + 4] : 0, i + 5 < n ? g_Pkt[i + 5] : 0, i + 6 < n ? g_Pkt[i + 6] : 0, i + 7 < n ? g_Pkt[i + 7] : 0);
+            } else if (tipo == 0x2000A && n > 4 && g_Pkt[3] == 6) LogTexto("HFI: VERSION DEL FIRMWARE", (const UCHAR *)&g_Pkt[4], (n - 4) * 4);
+            else if (tipo == 0x21001) { Log("HFI: aviso del firmware %08X %08X %08X", n > 3 ? g_Pkt[3] : 0, n > 4 ? g_Pkt[4] : 0, n > 5 ? g_Pkt[5] : 0); }
+            else Log("HFI: mensaje %08X, %u bytes, %08X", tipo, n * 4, n > 2 ? g_Pkt[2] : 0);
+            if (tipo == Espero) visto = TRUE;
+        }
+        while ((n = Sacar(DEP)) != 0) if (g_Pkt[1] == 0x20004 && n > 6 && dep++ < 25) LogTexto("FW dice", (const UCHAR *)&g_Pkt[6], (n - 6) * 4);
+        W32(g_V, V_CS(0x1C), 1);        /* quitar el aviso de Venus (no usamos la interrupcion: se mira cada 5 ms) */
+        if (!visto) Espera(5);
+    }
+    return visto;
+}
+
+static VOID Hablar(VOID)
+{
+    static const ULONG init[] = { 12, 0x10001, 1 }, version[] = { 16, 0x10006, 1, 6 }, depura[] = { 24, 0x10005, 1, 1, 0x1C, 1 }, dormir[] = { 8, 0x10002 };
+    PHYSICAL_ADDRESS pa; ULONG64 res = 0; ULONG st = 0, ms; LONG e;
+    pa.QuadPart = VENUS_FIS + 0xA0000;
+    g_V = (PUCHAR)MmMapIoSpaceEx(pa, 0x21000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!g_V || !PrepararColas()) return;
+    if (!Paso(30)) return;
+    e = Scm4(g_Conv, SCM_FN(SVC_MP, 8), 4, 0, 0x70800000, 0x1000000, 0x24800000, &res);
+    Log("TZ: zonas de memoria de video -> %d, %d", e, (LONG)res);
+    if (e != 0 || res != 0) return;
+    if (!Paso(31) || !AbrirSmmu()) return;
+    if (!Paso(32)) return;
+    W32(g_V, V_CS(0x20), 1);            /* VCICMD_ARP_OFF, solo AR50_LITE */
+    W32(g_V, V_CS(0x64), g_ZonaFis);
+    W32(g_V, V_CS(0x68), ZONA_TAM);
+    W32(g_V, V_CS(0x54), g_ZonaFis);
+    W32(g_V, V_CS(0x50), 1);
+    W32(g_V, V_CS(0x5C), g_ZonaFis + SFR_OFF);
+    W32(g_V, V_WR(0x10), 8);
+    W32(g_V, V_CS(0x48), 1);            /* VIDC_CTRL_INIT */
+    for (ms = 0; ms < 2000 && !st; ms += 2) { st = R32(g_V, V_CS(0x4C)); if (!st) Espera(2); }
+    Log("HFI: estado %08X a los %u ms, CPU %08X  %s", st, ms, R32(g_V, V_TZ(0x10)), !st ? "NO CONTESTA" : (st & 0xFE) ? "ERROR" : "VENUS LISTO");
+    if (st && !(st & 0xFE)) {
+        W32(g_V, V_CS(0x148), 1);       /* H2XSOFTINTEN */
+        if (Paso(33) && Mandar(init) && Mandar(depura) && Mandar(version)) {
+            BOOLEAN ok = Esperar(0x2000A, 3000);
+            Log("HFI: %s", ok ? "VENUS HABLA CON WINDOWS" : "no ha llegado la version");
+        }
+        if (Paso(34) && Mandar(dormir)) {
+            Esperar(0x20002, 500);
+            Log("HFI: tras pedirle que duerma: estado %08X, CPU %08X", R32(g_V, V_CS(0x4C)), R32(g_V, V_TZ(0x10)));
+        }
+    }
+    if (*(volatile UCHAR *)(g_Zona + SFR_OFF + 4)) {
+        for (ULONG i = 0; i < 64; i++) g_Pkt[i] = ((volatile ULONG *)(g_Zona + SFR_OFF + 4))[i];
+        LogTexto("HFI: motivo de fallo del firmware", (const UCHAR *)g_Pkt, 256);
+    }
+    FallosSmmu();
+}
+
+static VOID ArrancarFw(ULONG Fase)
 {
     ULONG t, n, base = 0xFFFFFFFF, lcab, lhash = 0; PUCHAR mdt, Gcc = NULL, meta = NULL; const PHDR *ph;
     PHYSICAL_ADDRESS pa, alto, cero; ULONG64 res = 0; LONG e; BOOLEAN encendido = FALSE, pas = FALSE;
@@ -307,11 +543,13 @@ static VOID ArrancarFw(VOID)
     if (!Paso(25)) goto fin;
     e = Scm1(g_Conv, SCM_FN(SVC_PIL, 5), PAS_VENUS, &res);
     Log("TZ: comprobar y arrancar -> %d, %d  %s", e, (LONG)res, e == 0 && res == 0 ? "ARRANCADO" : "no arranca");
-    if (e == 0 && res == 0 && Paso(26)) { Espera(50); MirarVenus("arrancado"); }
+    if (e == 0 && res == 0 && Paso(26)) { Espera(50); MirarVenus("arrancado"); if (Fase >= 3) Hablar(); }
 fin:
     if (pas && Paso(27)) {
         e = Scm1(g_Conv, SCM_FN(SVC_PIL, 6), PAS_VENUS, &res);
         Log("TZ: parar -> %d, %d", e, (LONG)res);
+        /* si no se ha parado puede seguir usando su memoria: se deja reservada y con paso hasta reiniciar */
+        if (e == 0 && res == 0) { CerrarSmmu(); LiberarColas(); }
     }
     if (encendido && Gcc) Apagar(Gcc);
     if (Gcc) MmUnmapIoSpace(Gcc, 0x80000);
@@ -335,7 +573,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
         MirarTz();
         if (Paso(2)) { MirarGcc(); if (Paso(3)) { MirarSmmu(); Paso(0); } }
     }
-    if (fase == 2 && Paso(10)) { ArrancarFw(); Paso(0); }
+    if (fase >= 2 && Paso(10)) { ArrancarFw(fase); Paso(0); }
     KeRevertToUserGroupAffinityThread(&antes);
     Log("fin");
     return STATUS_SUCCESS;
