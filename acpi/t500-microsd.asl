@@ -1,10 +1,10 @@
 /*
- * t500-microsd.asl - tabla SSDT "T500SD" (20-dic; funciona desde el 22-dic): la ranura microSD (SDC2) con la misma
- * controladora que el eMMC (QCOM24BF, como SDC1).  Datos del DTB de Android (bengal): SDHC2 en 0x04784000,
- * interrupciones hc 382 / pwr 385 (GSIV), deteccion de tarjeta por GPIO 88 (aqui sin GPIO: no hay
- * controlador TLMM en el ACPI).  Ojo: la tarjeta necesita su alimentacion (LDO del PMIC) y los relojes de
- * SDC2; si la UEFI no los enciende, el driver puede no ver la tarjeta.  Solo va en la UEFI compilada con
- * microsd = si.
+ * t500-microsd.asl - tabla SSDT "T500SD": la ranura microSD.
+ *   SDC2  la controladora, igual que la del eMMC (QCOM24BF, como SDC1), para el driver SD de Windows.  Datos del DTB
+ *         de Android (bengal): SDHC2 en 0x04784000, interrupcion hc 382 (GSIV).  Solo existe cuando lo dice T500Sd.
+ *   TSDC  dispositivo de nuestro driver T500Sd (SMTA0006), con la interrupcion pwr 385.  Al meter o sacar la bandeja
+ *         llama a AVIS (1 / 0), que cambia el _STA de SDC2 y avisa a Windows para que lo anada o lo quite.
+ * Va en la UEFI compilada con microsd = si (por defecto).
  */
 DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
 {
@@ -12,6 +12,8 @@ DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
 
     Scope (\_SB)
     {
+        Name (SDON, 0)
+
         Device (SDC2)
         {
             Name (_HID, "QCOM24BF")
@@ -25,18 +27,9 @@ DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, ) { 382 }
             })
 
-            /* La ranura solo existe para Windows con la bandeja dentro (GPIO 88 = 1) y la corriente dada por T500Bt,
-             * que pone los pines sdc2 en modo activo (3 bits bajos del registro = 7, datos a 16 mA) al encenderla y
-             * en reposo al apagarla.  Asi, al sacar la bandeja y volver a buscar hardware, Windows ve que el
-             * dispositivo ya no esta y suelta el disco, como con un pendrive. */
-            OperationRegion (PADS, SystemMemory, 0x00973000, 0x04)
-            Field (PADS, DWordAcc, NoLock, Preserve) { PDRV, 3 }
-            OperationRegion (BAND, SystemMemory, 0x00D58004, 0x04)
-            Field (BAND, DWordAcc, NoLock, Preserve) { DENT, 1 }
-
             Method (_STA, 0, NotSerialized)
             {
-                If (LAnd (LEqual (PDRV, 7), LEqual (DENT, 1))) { Return (0x0F) }
+                If (SDON) { Return (0x0F) }
                 Return (0x00)
             }
 
@@ -49,6 +42,24 @@ DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
                 /* 22-dic: fijo.  PRESENT_STATE nunca dice "tarjeta dentro" (el aviso va por el GPIO 88, que aqui no
                  * se usa), asi que Windows no la veria como extraible. */
                 Name (_RMV, 0)
+            }
+        }
+
+        Device (TSDC)
+        {
+            Name (_HID, "SMTA0006")
+            Name (_UID, 0)
+            Name (_DDN, "Ranura microSD del SM-T500")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, ) { 385 }
+            })
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+
+            Method (AVIS, 1, Serialized)
+            {
+                Store (Arg0, SDON)
+                Notify (\_SB.SDC2, 1)       // Device Check: Windows vuelve a mirar el _STA
             }
         }
     }
