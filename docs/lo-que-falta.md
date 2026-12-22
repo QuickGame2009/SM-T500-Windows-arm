@@ -9,7 +9,7 @@ Investigación del 22-12-2026 para quien continúe con el hardware que aún no f
 
 | Parte | Depende de | Dificultad | Primer paso útil |
 |---|---|---|---|
-| Vídeo (Venus) | TrustZone, SMMU | Alta | Arrancar su firmware (driver ya escrito, rama `venus`) |
+| Vídeo (Venus) | TrustZone, SMMU | Alta | Hablar con su firmware, que ya arranca (rama `venus`) |
 | Sonido | ADSP | Muy alta | Arrancar el ADSP |
 | Giro automático y luz | ADSP | Alta, una vez arrancado el ADSP | Arrancar el ADSP |
 | Wi-Fi | Módem | Muy alta | Arrancar el módem y servirle sus ficheros |
@@ -28,7 +28,7 @@ Venus, ADSP, CDSP y módem arrancan igual. Referencias: `qcom_scm.c`, `mdt_loade
 4. Copiar los trozos `.bNN` a esa zona.
 5. Pedir que lo compruebe y lo arranque: `02.05`. Para pararlo: `02.06`.
 
-**Medido:** TrustZone contesta a Windows con llamadas SMC de 64 bits y tiene todas esas funciones, además de `0C.08` (memoria protegida de vídeo) y `0C.16` (asignar memoria a otro procesador). A la pregunta «¿admites este firmware?» (`02.07`) responde que no a los cinco. Probablemente no sea fiable, porque Android los arranca con la misma TrustZone. **Pendiente de probar con Venus.**
+**Medido:** TrustZone contesta a Windows con llamadas SMC de 64 bits y tiene todas esas funciones, además de `0C.08` (memoria protegida de vídeo) y `0C.16` (asignar memoria a otro procesador). A la pregunta «¿admites este firmware?» (`02.07`) responde que no a los cinco, pero **no hay que hacerle caso: Venus arranca con estos pasos** (22-12-2026: firma aceptada, arrancado y parado sin errores). El mismo método debería servir para el ADSP, el CDSP y el módem; con ellos no se ha probado.
 
 | Firmware | Id | Memoria reservada | Ficheros (partición) |
 |---|---|---|---|
@@ -91,8 +91,8 @@ Conviene un dueño único también aquí. La GPU tiene su propio SMMU en `0x059A
 **Fases**
 
 1. **Mirar.** Hecha (medido).
-2. **Arrancar el firmware y pararlo.** Escrita, sin probar.
-3. **Hablar con él (HFI).** Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
+2. **Arrancar el firmware y pararlo.** Hecha (medido).
+3. **Hablar con él (HFI).** Escrita, sin probar. Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
 4. **Descodificar un H.264 de prueba** desde un programa propio y comparar el resultado con ffmpeg.
 5. **Integrarlo en los programas** (ver más abajo).
 
@@ -116,7 +116,7 @@ Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_medi
 1. **Reproductor propio:** un ffmpeg o mpv que hable con `T500Venus`, y una extensión «abrir en el reproductor» para los vídeos web. No necesita GPU. No vale para vídeo protegido (Netflix y similares).
 2. **MFT** para las aplicaciones de Windows.
 3. **Firefox con H.264:** registrar el MFT con el CLSID de Microsoft y forzar H.264 en YouTube con una extensión. Dudas: el proceso que descodifica está aislado y puede no poder abrir el driver, y Windows protege ese registro. La alternativa es compilar un Firefox modificado.
-4. **GPU por software con vídeo por Venus** (siguiente apartado): lo único que serviría para Chrome y Edge sin modificar.
+4. **GPU por software con vídeo por Venus** (más abajo): lo único que daría vídeo nativo en Chrome y Edge. Con una extensión también se podría; ver los atajos.
 
 ### Atajos sin driver de GPU
 
@@ -211,7 +211,7 @@ abujcec tiene un primer driver (`T500Gpu`, rama `gpu-bringup` de su copia) que s
 
 ## Orden recomendado
 
-1. **Venus, fase 2.** Dice si TrustZone nos deja arrancar firmware. Si no deja, sonido, giro y Wi-Fi quedan descartados por esta vía.
+1. ~~Venus, fase 2~~: hecha. TrustZone deja arrancar firmware desde Windows.
 2. **ADSP con `T500Dsp`:** arrancarlo, SMEM, SMP2P y GLINK.
 3. **Sensores**, para comprobar QRTR y QMI con algo sencillo.
 4. **Sonido** por los altavoces.
