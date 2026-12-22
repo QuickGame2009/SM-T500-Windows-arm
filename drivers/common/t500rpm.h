@@ -11,7 +11,7 @@ typedef struct _T500RPM_LDO {
 } T500RPM_LDO;
 
 /* Forma general, para lo que no es un LDO (tensiones generales del chip, relojes).  T500Rpm solo acepta lo que este
- * ACTIVADO en su tabla g_Recursos; hoy no hay nada activado: todo contesta STATUS_ACCESS_DENIED. */
+ * ACTIVADO en su tabla g_Recursos (hoy, solo el reloj del bus multimedia); lo demas contesta STATUS_ACCESS_DENIED. */
 #define IOCTL_T500RPM_RECURSO CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
 typedef struct _T500RPM_RECURSO {
     ULONG Tipo;     /* cuatro letras del RPM: "rwcx", "rwmx"... */
@@ -21,7 +21,7 @@ typedef struct _T500RPM_RECURSO {
 } T500RPM_RECURSO;
 
 #ifndef T500RPM_SOLO_DEFINICIONES
-static NTSTATUS RpmLdo(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma)
+static NTSTATUS RpmEnviar(ULONG Codigo, PVOID Datos, ULONG Tam)
 {
     UNICODE_STRING n = RTL_CONSTANT_STRING(T500RPM_NOMBRE);
     PFILE_OBJECT fo;
@@ -29,12 +29,10 @@ static NTSTATUS RpmLdo(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma)
     IO_STATUS_BLOCK io;
     KEVENT ev;
     PIRP irp;
-    T500RPM_LDO p;
     NTSTATUS st = IoGetDeviceObjectPointer(&n, FILE_READ_DATA | FILE_WRITE_DATA, &fo, &dev);
     if (!NT_SUCCESS(st)) return STATUS_DEVICE_NOT_READY;
-    p.Id = Id; p.On = On; p.Uv = Uv; p.Ma = Ma;
     KeInitializeEvent(&ev, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(IOCTL_T500RPM_LDO, dev, &p, sizeof(p), NULL, 0, FALSE, &ev, &io);
+    irp = IoBuildDeviceIoControlRequest(Codigo, dev, Datos, Tam, NULL, 0, FALSE, &ev, &io);
     if (irp) {
         IoGetNextIrpStackLocation(irp)->FileObject = fo;
         st = IoCallDriver(dev, irp);
@@ -42,6 +40,23 @@ static NTSTATUS RpmLdo(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma)
     } else st = STATUS_INSUFFICIENT_RESOURCES;
     ObDereferenceObject(fo);
     return st;
+}
+
+#ifdef T500RPM_CON_RECURSOS
+static NTSTATUS RpmRecurso(ULONG Tipo, ULONG Id, ULONG Clave, ULONG Valor)
+{
+    T500RPM_RECURSO p;
+    p.Tipo = Tipo; p.Id = Id; p.Clave = Clave; p.Valor = Valor;
+    return RpmEnviar(IOCTL_T500RPM_RECURSO, &p, sizeof(p));
+}
+#endif
+
+#ifndef T500RPM_SIN_LDO
+static NTSTATUS RpmLdo(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma)
+{
+    T500RPM_LDO p;
+    p.Id = Id; p.On = On; p.Uv = Uv; p.Ma = Ma;
+    return RpmEnviar(IOCTL_T500RPM_LDO, &p, sizeof(p));
 }
 
 /* Como RpmLdo, pero esperando hasta Seg segundos a que T500Rpm este listo (al arrancar puede cargarse despues). */
@@ -57,4 +72,5 @@ static NTSTATUS RpmLdoEspera(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, ULONG Seg
     }
     return st;
 }
+#endif
 #endif

@@ -30,6 +30,9 @@
 #include <ntstrsafe.h>
 #define T500_LOG L"\\SystemRoot\\T500Venus.log"
 #include "../../common/t500log.h"
+#define T500RPM_CON_RECURSOS
+#define T500RPM_SIN_LDO
+#include "../../common/t500rpm.h"
 
 DRIVER_INITIALIZE DriverEntry;
 extern VOID T500Smc(ULONG64 *R);
@@ -579,7 +582,31 @@ static BOOLEAN Deprisa(PUCHAR Gcc, ULONG Mhz)
     return TRUE;
 }
 
-static ULONG g_Mhz;
+static ULONG g_Mhz, g_Prueba;
+
+/* Bus multimedia (mmnrt) por el que Venus llega a la RAM: 16 bytes por ciclo.  Lo lleva el RPM: se pide a T500Rpm. */
+static BOOLEAN Bus(ULONG Khz)
+{
+    NTSTATUS st = RpmRecurso(0x69786D6D /* mmxi */, 0, 0x007A484B /* KHz */, Khz);
+    Log("RPM: bus de Venus a %u kHz -> %s (%08X)", Khz, NT_SUCCESS(st) ? "aceptado" : st == STATUS_DEVICE_NOT_READY ? "T500Rpm no esta" : "NO", st);
+    return NT_SUCCESS(st);
+}
+
+/* Parameters\\Prueba: 0 = velocidad y comparar; 1 = velocidad con el bus como esta, a 100 y a 200 MHz. */
+static VOID Pruebas(VOID)
+{
+    static const ULONG khz[] = { 0, 100000, 200000 };
+    if (g_Prueba == 0) {
+        if (Descodificar(FALSE) && g_S.Fin) { LiberarBufs(); Descodificar(TRUE); }
+        return;
+    }
+    for (ULONG i = 0; i < ARRAYSIZE(khz); i++) {
+        if (khz[i] && (!Paso(50 + i) || !Bus(khz[i]))) break;
+        if (!Descodificar(FALSE) || !g_S.Fin) break;
+        LiberarBufs();
+    }
+    Bus(19200);
+}
 
 static VOID Hablar(ULONG Fase)
 {
@@ -610,7 +637,7 @@ static VOID Hablar(ULONG Fase)
             BOOLEAN ok = Esperar(0x2000A, 3000);
             Log("HFI: %s", ok ? "VENUS HABLA CON WINDOWS" : "no ha llegado la version");
             if (ok && Fase >= 4 && Paso(35) && EncenderNucleo(g_Gcc) && Paso(36) && Deprisa(g_Gcc, g_Mhz)) {
-                if (Descodificar(FALSE) && g_S.Fin) { LiberarBufs(); Descodificar(TRUE); }
+                Pruebas();
             }
         }
         if (Paso(34) && Mandar(dormir)) {
@@ -698,7 +725,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
         MirarTz();
         if (Paso(2)) { MirarGcc(); if (Paso(3)) { MirarSmmu(); Paso(0); } }
     }
-    { DECLARE_CONST_UNICODE_STRING(nMhz, L"Mhz"); g_Mhz = ParamLee(&nMhz, 0); }
+    { DECLARE_CONST_UNICODE_STRING(nMhz, L"Mhz"); DECLARE_CONST_UNICODE_STRING(nPr, L"Prueba"); g_Mhz = ParamLee(&nMhz, 0); g_Prueba = ParamLee(&nPr, 0); }
     if (fase >= 2 && Paso(10)) { ArrancarFw(fase); Paso(0); }
     KeRevertToUserGroupAffinityThread(&antes);
     Log("fin");

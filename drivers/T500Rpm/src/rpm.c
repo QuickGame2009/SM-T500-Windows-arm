@@ -308,6 +308,9 @@ static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
     { RPM4('r','w','m','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_MX: memorias internas */
     { RPM4('r','w','l','c'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_CX: ADSP */
     { RPM4('r','w','l','m'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_MX: ADSP */
+    /* ACTIVADO: reloj (kHz) del bus multimedia que lleva a la RAM a Venus y a las camaras (mmnrt, clk-smd-rpm.c).  La
+     * pantalla va por otro (mmrt).  No es una tension: la que haga falta la pone el RPM. */
+    { RPM4('m','m','x','i'), 0, RPM4('K','H','z',0), 19200, 200000 },
 };
 
 /* 0 = primera vez en este arranque; >0 = rcid del canal ya abierto; -1 = no se puede usar hasta reiniciar */
