@@ -57,6 +57,7 @@
 #define QCOM_SMD_RPM_LDOA        0x616f646c /* "ldoa" */
 #define RPM_KEY_SWEN             0x6e657773 /* "swen" */
 #define RPM_KEY_UV               0x00007675 /* "uv" */
+#define RPM_KEY_MA               0x0000616d /* "ma" */
 
 #define LCID 1
 
@@ -285,32 +286,43 @@ static BOOLEAN EsperaQue(GLINK *g, BOOLEAN *Flag, ULONG Ms)
     return *Flag;
 }
 
-/* Petición "ldoa" al RPM: encender el LDO n.º Id a Uv microvoltios. */
-static BOOLEAN PedirLdo(GLINK *g, ULONG Id, ULONG Uv, ULONG MsgId)
+/* Petición "ldoa" al RPM: encender o apagar el LDO n.º Id, a Uv microvoltios y (si Ma no es 0) con Ma mA de carga.
+ * Al apagar solo se manda "swen" = 0. */
+static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, ULONG MsgId)
 {
-    ULONG pkt[18];              /* cabecera glink 16 + req 8 + request 20 + 2 pares 24 = 68 -> 72 */
-    ULONG dlen = 8 + 20 + 24;
+    ULONG pkt[22];              /* cabecera glink 16 + req 8 + request 20 + hasta 3 pares de 12 = 80 */
+    ULONG k = 11, pares, dlen;
     RtlZeroMemory(pkt, sizeof(pkt));
+    pkt[k++] = RPM_KEY_SWEN; pkt[k++] = 4; pkt[k++] = On ? 1 : 0;
+    if (On) { pkt[k++] = RPM_KEY_UV; pkt[k++] = 4; pkt[k++] = Uv; }
+    if (On && Ma) { pkt[k++] = RPM_KEY_MA; pkt[k++] = 4; pkt[k++] = Ma; }
+    pares = 4 * (k - 11);
+    dlen = 8 + 20 + pares;
     pkt[0] = GLINK_CMD_TX_DATA | ((ULONG)LCID << 16);
     pkt[1] = 0;                 /* iid: sin intents */
     pkt[2] = dlen;              /* chunk_size */
     pkt[3] = 0;                 /* left_size */
     pkt[4] = RPM_SERVICE_TYPE_REQUEST;
-    pkt[5] = 20 + 24;
+    pkt[5] = 20 + pares;
     pkt[6] = MsgId;
     pkt[7] = 0;                 /* QCOM_SMD_RPM_ACTIVE_STATE */
     pkt[8] = QCOM_SMD_RPM_LDOA;
     pkt[9] = Id;
-    pkt[10] = 24;
-    pkt[11] = RPM_KEY_SWEN; pkt[12] = 4; pkt[13] = 1;
-    pkt[14] = RPM_KEY_UV;   pkt[15] = 4; pkt[16] = Uv;
+    pkt[10] = pares;
     g->RespOk = FALSE;
     g->RespStatus = -1;
     if (!TxWrite(g, pkt, (16 + dlen + 7) & ~7u)) return FALSE;
     if (!EsperaQue(g, &g->RespOk, 1000)) { Log("RPM: L%u sin respuesta", Id); return FALSE; }
-    Log("RPM: L%u a %u uV -> %s", Id, Uv, g->RespStatus == 0 ? "aceptado" : "RECHAZADO");
+    if (On) Log("RPM: L%u a %u uV -> %s", Id, Uv, g->RespStatus == 0 ? "aceptado" : "RECHAZADO");
+    else Log("RPM: L%u apagado -> %s", Id, g->RespStatus == 0 ? "aceptado" : "RECHAZADO");
     return g->RespStatus == 0;
 }
+
+static BOOLEAN PedirLdo(GLINK *g, ULONG Id, ULONG Uv, ULONG MsgId) { return PedirLdoMa(g, Id, TRUE, Uv, 0, MsgId); }
+
+static ULONG g_MicroSd = 0;
+static VOID GuardarParametro(PCWSTR Nombre, ULONG V);
+#include "sd.c"
 
 static VOID Fase1(ULONG Encender)
 {
@@ -367,6 +379,7 @@ static VOID Fase1(ULONG Encender)
     PedirLdo(&g, 16, 1800000, 1);   /* vdd-xtal */
     PedirLdo(&g, 17, 1304000, 2);   /* vdd-core */
     PedirLdo(&g, 23, 3304000, 3);   /* vdd-pa   */
+    if (g_MicroSd) { GuardarParametro(L"MicroSd", 0); SdPrueba(&g); }
 fin:
     if (g.Ram) MmUnmapIoSpace(g.Ram, RPM_MSG_RAM_SIZE);
     if (g.Apcs) MmUnmapIoSpace(g.Apcs, 0x1000);
@@ -749,6 +762,7 @@ static VOID GuardarParametro(PCWSTR Nombre, ULONG V)
     RtlInitUnicodeString(&n, Nombre);
     if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
         WdfRegistryAssignULong(k, &n, V);
+        ZwFlushKey(WdfRegistryWdmGetHandle(k));     /* que quede en el disco aunque la tablet se cuelgue */
         WdfRegistryClose(k);
     }
 }
@@ -1455,8 +1469,8 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
-    RTL_QUERY_REGISTRY_TABLE q[7];
-    ULONG def = 1, defDormir = 0;
+    RTL_QUERY_REGISTRY_TABLE q[8];
+    ULONG def = 1, cero = 0;
     WCHAR ruta[300];
     UNICODE_STRING us;
     RtlZeroMemory(q, sizeof(q));
@@ -1486,7 +1500,10 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[5].Name = L"Dormir";
     q[5].EntryContext = &g_Dormir;
     /* Apagado: con el in-band sleep la pila arranca, pero no se puede conectar ni quitar dispositivos (22-dic-2026). */
-    q[5].DefaultData = &defDormir;
+    q[5].DefaultData = &cero;
+    q[6] = q[5];
+    q[6].Name = L"MicroSd";                 /* prueba de la ranura microSD, una sola vez (sd.c) */
+    q[6].EntryContext = &g_MicroSd;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 

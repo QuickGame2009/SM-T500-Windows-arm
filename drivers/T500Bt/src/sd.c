@@ -1,0 +1,207 @@
+/* ---------------- Prueba de la ranura microSD (22-dic-2026) ----------------
+ * Se incluye desde bt.c, porque el canal con el RPM (GLINK) solo se puede abrir una vez por arranque.
+ * MicroSd = 1 la hace UNA vez: se vuelve a poner a 0 antes de empezar, por si la tablet se cuelga.
+ *   1. Alimentaciones del DT de Android: L7 1,256 V (io-bias), L22 2,96 V (tarjeta), L5 2,96 V (senales).
+ *   2. Relojes de gcc-sm6115.c (AHB y APPS a 400 kHz) y pines sdc2 del TLMM.
+ *   3. SDHCI v5 de Qualcomm (sdhci-msm.c) a mano, sin interrupciones: identifica la tarjeta y lee el sector 0.
+ * No escribe nunca en la tarjeta.  Si no hay tarjeta, lo deja todo apagado.  Si Windows ya usa SDC2 (UEFI con la
+ * microSD en el ACPI), solo se da corriente y reloj. */
+#define SDC2_BASE     0x04784000ull
+#define TLMM_SOUTH    0x00900000ull
+#define SDC2_PADS     0x73000
+#define SDC2_APPS     0x1E004
+#define SDC2_AHB      0x1E008
+#define SDC2_RCGR     0x1E00C
+
+typedef struct _SDC { PUCHAR Gcc, Tlmm, Cd, Hc; } SDC;
+
+#define H32(o)     READ_REGISTER_ULONG((PULONG)(s->Hc + (o)))
+#define HW32(o, v) WRITE_REGISTER_ULONG((PULONG)(s->Hc + (o)), (v))
+#define H16(o)     READ_REGISTER_USHORT((PUSHORT)(s->Hc + (o)))
+#define HW16(o, v) WRITE_REGISTER_USHORT((PUSHORT)(s->Hc + (o)), (USHORT)(v))
+#define H8(o)      READ_REGISTER_UCHAR((PUCHAR)(s->Hc + (o)))
+#define HW8(o, v)  WRITE_REGISTER_UCHAR((PUCHAR)(s->Hc + (o)), (UCHAR)(v))
+#define G32(o)     READ_REGISTER_ULONG((PULONG)(s->Gcc + (o)))
+#define GW32(o, v) WRITE_REGISTER_ULONG((PULONG)(s->Gcc + (o)), (v))
+
+static PUCHAR SdMapa(ULONGLONG Dir, SIZE_T Tam)
+{
+    PHYSICAL_ADDRESS pa;
+    pa.QuadPart = (LONGLONG)Dir;
+    return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | PAGE_NOCACHE);
+}
+
+static BOOLEAN SdRama(SDC *s, ULONG Cbcr, PCSTR Nom)
+{
+    GW32(Cbcr, G32(Cbcr) | 1);
+    for (ULONG i = 0; i < 200; i++) {
+        if (!(G32(Cbcr) & 0x80000000u)) return TRUE;
+        KeStallExecutionProcessor(5);
+    }
+    Log("SD: el reloj %s no se enciende (CBCR %08X)", Nom, G32(Cbcr));
+    return FALSE;
+}
+
+/* 400 kHz = 19,2 MHz / 12 * 1/4 (tabla de gcc-sm6115.c) */
+static BOOLEAN SdReloj400k(SDC *s)
+{
+    GW32(SDC2_RCGR + 8, 1);
+    GW32(SDC2_RCGR + 12, 0xFC);
+    GW32(SDC2_RCGR + 16, 0xFB);
+    GW32(SDC2_RCGR + 4, 23u | (2u << 12));
+    GW32(SDC2_RCGR, G32(SDC2_RCGR) | 1);
+    for (ULONG i = 0; i < 500 && (G32(SDC2_RCGR) & 1); i++) KeStallExecutionProcessor(1);
+    if (G32(SDC2_RCGR) & 1) { Log("SD: el RCG no acepta 400 kHz (CMD %08X)", G32(SDC2_RCGR)); return FALSE; }
+    return TRUE;
+}
+
+static BOOLEAN SdReset(SDC *s, UCHAR Bits)
+{
+    HW8(0x2F, Bits);
+    for (ULONG i = 0; i < 100; i++) { if (!(H8(0x2F) & Bits)) return TRUE; Espera(1); }
+    Log("SD: el reset %02X no termina", Bits);
+    return FALSE;
+}
+
+/* La controladora de Qualcomm avisa de cada cambio de alimentacion y espera el visto bueno (sdhci_msm_handle_pwr_irq). */
+static VOID SdVistoBueno(SDC *s)
+{
+    for (ULONG i = 0; i < 20; i++) {
+        ULONG st = H32(0x240) & 0xF;
+        if (st) {
+            HW32(0x248, st);
+            HW32(0x24C, ((st & 3) ? 1u : 0) | ((st & 0xC) ? 4u : 0));
+            Log("SD: aviso de alimentacion %X atendido", st);
+        }
+        Espera(1);
+    }
+}
+
+/* Flags: respuesta 1 = 136 bits, 2 = 48 bits; 8 = CRC; 0x10 = indice; 0x20 = con datos (lectura de 1 bloque). */
+static BOOLEAN SdOrden(SDC *s, ULONG Idx, ULONG Arg, ULONG Flags, PULONG Resp)
+{
+    ULONG st = 0;
+    for (ULONG i = 0; i < 100 && (H32(0x24) & ((Flags & 0x20) ? 3 : 1)); i++) Espera(1);
+    HW32(0x30, 0xFFFFFFFF);
+    HW32(0x08, Arg);
+    KeMemoryBarrier();
+    HW32(0x0C, (((Idx << 8) | Flags) << 16) | ((Flags & 0x20) ? 0x10 : 0));   /* modo + orden, en una escritura */
+    for (ULONG i = 0; i < 200; i++) {
+        st = H32(0x30);
+        if (st & 0x8001) break;
+        Espera(1);
+    }
+    if (!(st & 1) || (st & 0x8000)) {
+        Log("SD: CMD%u sin respuesta valida (INT %08X, PRESENT %08X)", Idx, st, H32(0x24));
+        SdReset(s, 2);
+        HW32(0x30, 0xFFFFFFFF);
+        return FALSE;
+    }
+    HW32(0x30, 1);
+    if (Resp) for (ULONG k = 0; k < 4; k++) Resp[k] = H32(0x10 + 4 * k);
+    return TRUE;
+}
+
+/* TRUE si contesta una tarjeta. */
+static BOOLEAN SdTarjeta(SDC *s)
+{
+    ULONG r[4] = { 0 }, rca, ocr = 0;
+    BOOLEAN v2, lista = FALSE;
+    if (!SdReset(s, 1)) return FALSE;
+    HW32(0x20C, 0xA9C);                         /* CORE_VENDOR_SPEC_POR_VAL */
+    HW32(0x34, 0xFFFFFFFF);                     /* estados si, interrupciones no */
+    HW32(0x38, 0);
+    HW8(0x29, 0x0F);                            /* 3,3 V, encendido */
+    SdVistoBueno(s);
+    HW8(0x28, 0);                               /* 1 bit, velocidad normal */
+    HW8(0x2E, 0x0E);
+    HW16(0x2C, 1);
+    for (ULONG i = 0; i < 100 && !(H16(0x2C) & 2); i++) Espera(1);
+    HW16(0x2C, H16(0x2C) | 4);
+    Espera(20);
+    Log("SD: controladora lista: CLOCK %04X POWER %02X PRESENT %08X", H16(0x2C), H8(0x29), H32(0x24));
+
+    SdOrden(s, 0, 0, 0, NULL);
+    Espera(5);
+    v2 = SdOrden(s, 8, 0x1AA, 2 | 8 | 0x10, r);
+    if (v2) Log("SD: CMD8 -> %08X (%s)", r[0], (r[0] & 0xFFF) == 0x1AA ? "bien" : "raro");
+    for (ULONG i = 0; i < 100; i++) {
+        if (!SdOrden(s, 55, 0, 2 | 8 | 0x10, r)) break;
+        if (!SdOrden(s, 41, 0x00FF8000 | (v2 ? 0x40000000 : 0), 2, r)) break;
+        ocr = r[0];
+        if (ocr & 0x80000000u) { lista = TRUE; break; }
+        Espera(10);
+    }
+    if (!lista) { Log("SD: no contesta ninguna tarjeta (OCR %08X)", ocr); return v2; }
+    Log("SD: TARJETA lista, OCR %08X (%s)", ocr, (ocr & 0x40000000) ? "SDHC/SDXC" : "SDSC");
+
+    if (!SdOrden(s, 2, 0, 1 | 8, r)) return TRUE;
+    Log("SD: modelo \"%c%c%c%c%c\"", (CHAR)(r[2] >> 24), (CHAR)(r[2] >> 16), (CHAR)(r[2] >> 8), (CHAR)r[2], (CHAR)(r[1] >> 24));
+    if (!SdOrden(s, 3, 0, 2 | 8 | 0x10, r)) return TRUE;
+    rca = r[0] & 0xFFFF0000;
+    if (SdOrden(s, 9, rca, 1 | 8, r) && ((r[3] >> 22) & 3) == 1)
+        Log("SD: capacidad %u MB", (((r[1] >> 8) & 0x3FFFFF) + 1) / 2);
+    if (!SdOrden(s, 7, rca, 2 | 8 | 0x10, r)) return TRUE;
+    SdOrden(s, 16, 512, 2 | 8 | 0x10, r);
+
+    HW32(0x04, 512 | (1u << 16));               /* 1 bloque de 512 bytes */
+    if (SdOrden(s, 17, 0, 2 | 8 | 0x10 | 0x20, r)) {
+        ULONG st = 0, w = 0;
+        for (ULONG i = 0; i < 500; i++) { st = H32(0x30); if (st & 0x8020) break; Espera(1); }
+        if ((st & 0x20) && !(st & 0x8000)) {
+            for (ULONG k = 0; k < 128; k++) w = H32(0x20);
+            Log("SD: SECTOR 0 LEIDO, firma %02X%02X (%s)", (w >> 16) & 0xFF, w >> 24, (w >> 16) == 0xAA55 ? "bien" : "sin tabla de particiones");
+        } else { Log("SD: el sector 0 no llega (INT %08X)", st); SdReset(s, 4); }
+    }
+    HW32(0x30, 0xFFFFFFFF);
+    return TRUE;
+}
+
+static VOID SdPrueba(GLINK *g)
+{
+    SDC sd = { 0 }, *s = &sd;
+    BOOLEAN usada, hay = FALSE;
+    Log("---- microSD: prueba (MicroSd vuelve a 0) ----");
+    s->Gcc = SdMapa(0x01400000ull, 0x001F0000);
+    s->Tlmm = SdMapa(TLMM_SOUTH + SDC2_PADS, 0x1000);
+    s->Cd = SdMapa(0x00D00000ull + 0x1000 * 88, 0x1000);
+    s->Hc = SdMapa(SDC2_BASE, 0x1000);
+    if (!s->Gcc || !s->Tlmm || !s->Cd || !s->Hc) { Log("SD: no se pudo mapear"); goto fin; }
+    Log("SD: antes: APPS %08X AHB %08X RCG %08X/%08X pines %08X, deteccion (GPIO 88) CTL %08X nivel %u",
+        G32(SDC2_APPS), G32(SDC2_AHB), G32(SDC2_RCGR), G32(SDC2_RCGR + 4), READ_REGISTER_ULONG((PULONG)s->Tlmm),
+        READ_REGISTER_ULONG((PULONG)s->Cd), READ_REGISTER_ULONG((PULONG)(s->Cd + 4)) & 1);
+
+    if (!PedirLdoMa(g, 7, TRUE, 1256000, 6, 10) || !PedirLdoMa(g, 22, TRUE, 2960000, 800, 11) ||
+        !PedirLdoMa(g, 5, TRUE, 2960000, 22, 12)) goto apagar;
+    Espera(20);
+    /* clk 16 mA sin pull; cmd 10 mA pull-up; datos 16 mA pull-up (DT de la tablet) */
+    WRITE_REGISTER_ULONG((PULONG)s->Tlmm, (READ_REGISTER_ULONG((PULONG)s->Tlmm) & ~0xFFFFu) |
+                         (7u << 6) | (3u << 11) | (4u << 3) | (3u << 9) | 7u);
+    /* Con el reloj apagado, tocar la controladora colgaria la tablet: primero los relojes */
+    if (!SdRama(s, SDC2_AHB, "AHB") || !SdRama(s, SDC2_APPS, "APPS")) goto apagar;
+    usada = H32(0x38) != 0;
+    Log("SD: controladora: version %08X/%04X CAPS %08X PRESENT %08X SIGNAL %08X", H32(0x318), H16(0xFE), H32(0x40), H32(0x24), H32(0x38));
+    if (usada) {
+        Log("SD: Windows ya usa SDC2: se deja con corriente y reloj, sin mas pruebas");
+        hay = TRUE;
+        goto fin;
+    }
+    if (!SdReloj400k(s)) goto apagar;
+    hay = SdTarjeta(s);
+    if (hay) Log("SD: hay tarjeta: se deja encendida");
+    else { HW16(0x2C, 0); HW8(0x29, 0); SdVistoBueno(s); }
+apagar:
+    if (!hay) {
+        GW32(SDC2_APPS, G32(SDC2_APPS) & ~1u);
+        PedirLdoMa(g, 5, FALSE, 0, 0, 13);
+        PedirLdoMa(g, 22, FALSE, 0, 0, 14);
+        PedirLdoMa(g, 7, FALSE, 0, 0, 15);
+        Log("SD: sin tarjeta: alimentaciones apagadas");
+    }
+fin:
+    Log("---- microSD: fin de la prueba ----");
+    if (s->Gcc) MmUnmapIoSpace(s->Gcc, 0x001F0000);
+    if (s->Tlmm) MmUnmapIoSpace(s->Tlmm, 0x1000);
+    if (s->Cd) MmUnmapIoSpace(s->Cd, 0x1000);
+    if (s->Hc) MmUnmapIoSpace(s->Hc, 0x1000);
+}
