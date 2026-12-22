@@ -34,10 +34,10 @@ T500Display.sys=0
 %ManufacturerName%=Standard,NTarm64
 
 ;
-;    Dispositivo propio.  NUNCA ROOT\BasicDisplay: es el de reserva de Windows, y sin el no hay pantalla si este falla.
+;    Dispositivo de la UEFI (uefi/acpi/t500-dispositivos.asl).  NUNCA ROOT\BasicDisplay: es el de reserva de Windows, y sin el no hay pantalla si este falla.
 ;
 [Standard.NTarm64]
-%SampleDeviceName% = T500Disp_Inst, ROOT\T500Display
+%SampleDeviceName% = T500Disp_Inst, ACPI\SMTA0007
 
 [T500Disp_Inst]
 FeatureScore=F9

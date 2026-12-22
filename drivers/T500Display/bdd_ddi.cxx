@@ -31,7 +31,9 @@ DriverEntry(
     // Initialize DDI function pointers and dxgkrnl
     KMDDOD_INITIALIZATION_DATA InitialData = {0};
 
-    InitialData.Version = T5Prueba(L"Version", DXGKDDI_INTERFACE_VERSION);
+    // Windows 8 (WDDM 1.2), lo mismo que se declara en las capacidades.  Con la de compilar (0x10004, WDDM 3.1)
+    // Windows no anade el dispositivo: 0xC0000182 (medido el 22-dic).
+    InitialData.Version = T5Prueba(L"Version", DXGKDDI_INTERFACE_VERSION_WIN8);
 
     InitialData.DxgkDdiAddDevice                    = BddDdiAddDevice;
     InitialData.DxgkDdiStartDevice                  = BddDdiStartDevice;
