@@ -15,10 +15,11 @@ Windows 11 Pro ARM64 (22631.7714) en la Samsung Galaxy Tab A7 Wi-Fi **SM-T500** 
 | Pantalla táctil (Himax HX83102E por SPI) | Sonido, cámaras |
 | USB host: teclado, ratón, hub, red USB, detección en caliente | GPU (sin aceleración) |
 | Batería con % real, carga rápida (USB-C 3 A y QC 9 V), carga con la tablet apagada | Giro automático |
-| Botones, hora, temperatura, brillo | Ranura microSD (experimental) |
+| Botones, hora, temperatura, brillo | |
 | 8 núcleos con gobernador propio y modos (ahorro … máximo), suspensión, apagado | |
 | Entorno de recuperación (WinRE) con táctil y USB | |
 | Bluetooth: teclado, ratón, altavoces, Internet desde el móvil (se instala aparte, ver la guía) | |
+| Ranura microSD (hasta ~22 MB/s, cambio de tarjeta en marcha; reciente, se instala con el Bluetooth) | |
 
 Sin Wi-Fi, para tener Internet vale un adaptador de red USB o compartir Internet desde el móvil por USB (ver la guía).
 Windows Update: la 23H2 ya no recibe actualizaciones acumulativas (solo las de Defender, que se pueden instalar); las versiones 24H2 y posteriores no funcionan en este procesador.

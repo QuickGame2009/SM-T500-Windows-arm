@@ -1,5 +1,5 @@
 /*
- * t500-microsd.asl - tabla SSDT "T500SD" (20-dic, EXPERIMENTAL): la ranura microSD (SDC2) con la misma
+ * t500-microsd.asl - tabla SSDT "T500SD" (20-dic; funciona desde el 22-dic): la ranura microSD (SDC2) con la misma
  * controladora que el eMMC (QCOM24BF, como SDC1).  Datos del DTB de Android (bengal): SDHC2 en 0x04784000,
  * interrupciones hc 382 / pwr 385 (GSIV), deteccion de tarjeta por GPIO 88 (aqui sin GPIO: no hay
  * controlador TLMM en el ACPI).  Ojo: la tarjeta necesita su alimentacion (LDO del PMIC) y los relojes de

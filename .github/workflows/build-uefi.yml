@@ -24,9 +24,9 @@ on:
         default: normal
         options: [normal, silencioso]
       microsd:
-        description: 'Ranura microSD (SDC2) en el ACPI, EXPERIMENTAL: no o si'
+        description: 'Ranura microSD (SDC2) en el ACPI (solo aparece si T500Bt le da corriente): si o no'
         type: choice
-        default: 'no'
+        default: 'si'
         options: ['no', 'si']
       halext:
         description: 'Tabla CSRT para la extension del HAL (drivers/T500HalExt), PRUEBA: no o si'
@@ -121,7 +121,7 @@ jobs:
           done
           grep -n "TimerFlags\|ALWAYS_ON" "$f"
 
-      - name: Ranura microSD (SDC2) en el ACPI (experimental)
+      - name: Ranura microSD (SDC2) en el ACPI
         if: ${{ inputs.microsd == 'si' }}
         run: |
           d=upstream/Silicium-ACPI/Platforms/Samsung/gta4lwifi
