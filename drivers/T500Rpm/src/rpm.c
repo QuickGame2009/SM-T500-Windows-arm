@@ -246,16 +246,14 @@ static BOOLEAN EsperaQue(GLINK *g, BOOLEAN *Flag, ULONG Ms)
     return *Flag;
 }
 
-/* Petición "ldoa" al RPM: encender o apagar el LDO n.º Id, a Uv microvoltios y (si Ma no es 0) con Ma mA de carga.
- * Al apagar solo se manda "swen" = 0. */
-static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, ULONG MsgId)
+/* Petición al RPM sobre un recurso (Tipo, Id) con N pares {clave, 4, valor} (hasta 3).  TRUE = aceptada. */
+static BOOLEAN PedirRpm(GLINK *g, ULONG Tipo, ULONG Id, const ULONG (*Par)[2], ULONG N, ULONG MsgId)
 {
     ULONG pkt[22];              /* cabecera glink 16 + req 8 + request 20 + hasta 3 pares de 12 = 80 */
     ULONG k = 11, pares, dlen;
+    if (N > 3) return FALSE;
     RtlZeroMemory(pkt, sizeof(pkt));
-    pkt[k++] = RPM_KEY_SWEN; pkt[k++] = 4; pkt[k++] = On ? 1 : 0;
-    if (On) { pkt[k++] = RPM_KEY_UV; pkt[k++] = 4; pkt[k++] = Uv; }
-    if (On && Ma) { pkt[k++] = RPM_KEY_MA; pkt[k++] = 4; pkt[k++] = Ma; }
+    for (ULONG i = 0; i < N; i++) { pkt[k++] = Par[i][0]; pkt[k++] = 4; pkt[k++] = Par[i][1]; }
     pares = 4 * (k - 11);
     dlen = 8 + 20 + pares;
     pkt[0] = GLINK_CMD_TX_DATA | ((ULONG)LCID << 16);
@@ -266,18 +264,25 @@ static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, UL
     pkt[5] = 20 + pares;
     pkt[6] = MsgId;
     pkt[7] = 0;                 /* QCOM_SMD_RPM_ACTIVE_STATE */
-    pkt[8] = QCOM_SMD_RPM_LDOA;
+    pkt[8] = Tipo;
     pkt[9] = Id;
     pkt[10] = pares;
     g->RespOk = FALSE;
     g->RespStatus = -1;
     if (!TxWrite(g, pkt, (16 + dlen + 7) & ~7u)) return FALSE;
-    if (!EsperaQue(g, &g->RespOk, 1000)) { Log("RPM: L%u sin respuesta", Id); return FALSE; }
-    if (On) Log("RPM: L%u a %u uV -> %s", Id, Uv, g->RespStatus == 0 ? "aceptado" : "RECHAZADO");
-    else Log("RPM: L%u apagado -> %s", Id, g->RespStatus == 0 ? "aceptado" : "RECHAZADO");
+    if (!EsperaQue(g, &g->RespOk, 1000)) { Log("RPM: %.4s %u sin respuesta", (PCSTR)&Tipo, Id); return FALSE; }
     return g->RespStatus == 0;
 }
 
+/* LDO n.º Id: encender a Uv microvoltios (y, si Ma no es 0, con Ma mA de carga) o apagar (solo "swen" = 0). */
+static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, ULONG MsgId)
+{
+    const ULONG par[3][2] = { { RPM_KEY_SWEN, On ? 1u : 0u }, { RPM_KEY_UV, Uv }, { RPM_KEY_MA, Ma } };
+    BOOLEAN ok = PedirRpm(g, QCOM_SMD_RPM_LDOA, Id, par, !On ? 1 : Ma ? 3 : 2, MsgId);
+    if (On) Log("RPM: L%u a %u uV -> %s", Id, Uv, ok ? "aceptado" : "RECHAZADO");
+    else Log("RPM: L%u apagado -> %s", Id, ok ? "aceptado" : "RECHAZADO");
+    return ok;
+}
 
 static GLINK g_Gl;
 static BOOLEAN g_Listo;
@@ -292,6 +297,17 @@ static const struct { ULONG Id, Min, Max; } g_Permitidos[] = {
     { 17, 1232000, 1304000 },   /* Bluetooth: nucleo */
     { 22, 2952000, 3304000 },   /* microSD: tarjeta */
     { 23, 3000000, 3400000 },   /* Bluetooth: radio */
+};
+
+/* Otros recursos del RPM (rpmpd.c, SM6115).  Max = 0: PREPARADO PERO SIN ACTIVAR, se rechaza siempre.  Para activar uno
+ * hay que poner su maximo (niveles: 64 bajo, 128 normal, 192, 256 nominal, 384 turbo) y probarlo: son tensiones de las
+ * que depende todo el chip y el RPM se queda con lo ultimo que pide cada procesador. */
+#define RPM4(a, b, c, d) ((ULONG)(a) | ((ULONG)(b) << 8) | ((ULONG)(c) << 16) | ((ULONG)(d) << 24))
+static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
+    { RPM4('r','w','c','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_CX: Venus, DSP, modem */
+    { RPM4('r','w','m','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_MX: memorias internas */
+    { RPM4('r','w','l','c'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_CX: ADSP */
+    { RPM4('r','w','l','m'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_MX: ADSP */
 };
 
 /* 0 = primera vez en este arranque; >0 = rcid del canal ya abierto; -1 = no se puede usar hasta reiniciar */
@@ -395,11 +411,33 @@ static VOID Cerrar(VOID)
     WdfWaitLockRelease(g_Cerrojo);
 }
 
+static NTSTATUS PedirRecurso(WDFREQUEST R)
+{
+    T500RPM_RECURSO *p;
+    NTSTATUS st = WdfRequestRetrieveInputBuffer(R, sizeof(*p), (PVOID *)&p, NULL);
+    BOOLEAN vale = FALSE;
+    if (!NT_SUCCESS(st)) return st;
+    for (ULONG i = 0; i < ARRAYSIZE(g_Recursos); i++)
+        if (g_Recursos[i].Max && p->Tipo == g_Recursos[i].Tipo && p->Id == g_Recursos[i].Id && p->Clave == g_Recursos[i].Clave &&
+            p->Valor >= g_Recursos[i].Min && p->Valor <= g_Recursos[i].Max) vale = TRUE;
+    if (!vale) { Log("recurso no activado: %.4s %u = %u", (PCSTR)&p->Tipo, p->Id, p->Valor); return STATUS_ACCESS_DENIED; }
+    WdfWaitLockAcquire(g_Cerrojo, NULL);
+    if (!g_Listo) st = STATUS_DEVICE_NOT_READY;
+    else {
+        const ULONG par[1][2] = { { p->Clave, p->Valor } };
+        st = PedirRpm(&g_Gl, p->Tipo, p->Id, par, 1, ++g_Msg) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        Log("RPM: %.4s %u = %u -> %s", (PCSTR)&p->Tipo, p->Id, p->Valor, NT_SUCCESS(st) ? "aceptado" : "RECHAZADO");
+    }
+    WdfWaitLockRelease(g_Cerrojo);
+    return st;
+}
+
 static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULONG Code)
 {
     T500RPM_LDO *p;
     NTSTATUS st;
     UNREFERENCED_PARAMETER(Q); UNREFERENCED_PARAMETER(OutLen); UNREFERENCED_PARAMETER(InLen);
+    if (Code == IOCTL_T500RPM_RECURSO) { WdfRequestComplete(R, PedirRecurso(R)); return; }
     if (Code != IOCTL_T500RPM_LDO) { WdfRequestComplete(R, STATUS_INVALID_DEVICE_REQUEST); return; }
     st = WdfRequestRetrieveInputBuffer(R, sizeof(*p), (PVOID *)&p, NULL);
     if (NT_SUCCESS(st)) {

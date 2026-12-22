@@ -10,6 +10,16 @@ typedef struct _T500RPM_LDO {
     ULONG Ma;       /* carga prevista en mA; 0 = no decir nada */
 } T500RPM_LDO;
 
+/* Forma general, para lo que no es un LDO (tensiones generales del chip, relojes).  T500Rpm solo acepta lo que este
+ * ACTIVADO en su tabla g_Recursos; hoy no hay nada activado: todo contesta STATUS_ACCESS_DENIED. */
+#define IOCTL_T500RPM_RECURSO CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
+typedef struct _T500RPM_RECURSO {
+    ULONG Tipo;     /* cuatro letras del RPM: "rwcx", "rwmx"... */
+    ULONG Id;
+    ULONG Clave;    /* "vlvl" = nivel de tension; "swen" = encendido */
+    ULONG Valor;
+} T500RPM_RECURSO;
+
 #ifndef T500RPM_SOLO_DEFINICIONES
 static NTSTATUS RpmLdo(ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma)
 {
