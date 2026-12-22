@@ -279,7 +279,8 @@ static VOID MirarVenus(PCSTR Cuando)
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
 
 static PUCHAR g_Smmu;
-static ULONG g_Cb, g_Ent[2], g_NEnt, g_S2Antes[2];
+static ULONG g_Cb, g_Ent[2], g_NEnt, g_S2Antes[2], g_SctlrAntes, g_CbarAntes;
+static BOOLEAN g_CbNuestro;
 
 static VOID CerrarSmmu(VOID)
 {
@@ -287,6 +288,7 @@ static VOID CerrarSmmu(VOID)
     for (ULONG i = 0; i < g_NEnt; i++) { W32(g_Smmu, SMR(g_Ent[i]), 0); W32(g_Smmu, S2CR(g_Ent[i]), g_S2Antes[i]); }
     if (g_NEnt) Log("SMMU: entradas de Venus quitadas");
     g_NEnt = 0;
+    if (g_CbNuestro) { W32(g_Smmu, CBAR(g_Cb), g_CbarAntes); W32(g_Smmu, CB(g_Cb), g_SctlrAntes); g_CbNuestro = FALSE; }
     MmUnmapIoSpace(g_Smmu, SMMU_TAM);
     g_Smmu = NULL;
 }
@@ -294,7 +296,7 @@ static VOID CerrarSmmu(VOID)
 static BOOLEAN AbrirSmmu(VOID)
 {
     static const ULONG flujo[2] = { 0x860, 0x880 };
-    PHYSICAL_ADDRESS pa; ULONG id0, id1, n, ncb, libre[2], nl = 0; ULONG64 usados = 0;
+    PHYSICAL_ADDRESS pa; ULONG id0, id1, n, ncb, libre[2], nl = 0; ULONG64 usados = 0, encendidos = 0;
     pa.QuadPart = SMMU_FIS;
     g_Smmu = (PUCHAR)MmMapIoSpaceEx(pa, SMMU_TAM, PAGE_READWRITE | PAGE_NOCACHE);
     if (!g_Smmu) { Log("SMMU: no se puede mapear"); return FALSE; }
@@ -310,10 +312,22 @@ static BOOLEAN AbrirSmmu(VOID)
     }
     for (ULONG i = n; i-- > 0 && nl < 2; ) if (!(R32(g_Smmu, SMR(i)) & 0x80000000)) libre[nl++] = i;
     if (nl < 2) { Log("SMMU: sin entradas libres"); goto mal; }
-    g_Cb = ncb - 1;                     /* el mismo que reserva Linux (arm-smmu-qcom.c, bypass_cbndx) */
-    if ((usados >> g_Cb) & 1 || R32(g_Smmu, CB(g_Cb))) { Log("SMMU: el contexto %u esta en uso", g_Cb); goto mal; }
+    /* Libre = ninguna entrada apunta a el y tiene la traduccion apagada (SCTLR bit 0).  Los demas bits de SCTLR no
+     * valen para saberlo: tras un reset no son cero (medido en el contexto 47).  Se empieza por el ultimo, como Linux. */
+    g_Cb = ncb;
+    for (ULONG i = ncb; i-- > 0; ) {
+        ULONG c = R32(g_Smmu, CB(i));
+        if (c & 1) encendidos |= 1ull << i;
+        else if (g_Cb == ncb && !((usados >> i) & 1)) g_Cb = i;
+    }
+    Log("SMMU: contextos con entrada %08X%08X, con traduccion %08X%08X, ultimo: SCTLR=%08X CBAR=%08X", (ULONG)(usados >> 32), (ULONG)usados,
+        (ULONG)(encendidos >> 32), (ULONG)encendidos, R32(g_Smmu, CB(ncb - 1)), R32(g_Smmu, CBAR(ncb - 1)));
+    if (g_Cb == ncb) { Log("SMMU: ningun contexto libre"); goto mal; }
+    g_SctlrAntes = R32(g_Smmu, CB(g_Cb)); g_CbarAntes = R32(g_Smmu, CBAR(g_Cb)); g_CbNuestro = TRUE;
     W32(g_Smmu, CB(g_Cb), 0);           /* SCTLR = 0: sin traduccion */
     W32(g_Smmu, CBAR(g_Cb), 1u << 16);  /* etapa 1, etapa 2 directa */
+    Log("SMMU: contexto %u: SCTLR %08X -> %08X, CBAR %08X -> %08X", g_Cb, g_SctlrAntes, R32(g_Smmu, CB(g_Cb)), g_CbarAntes, R32(g_Smmu, CBAR(g_Cb)));
+    if (R32(g_Smmu, CB(g_Cb)) & 1) { Log("SMMU: no deja apagar la traduccion"); goto mal; }
     for (ULONG i = 0; i < 2; i++) {
         ULONG e = libre[i];
         g_S2Antes[i] = R32(g_Smmu, S2CR(e)); g_Ent[i] = e; g_NEnt = i + 1;
