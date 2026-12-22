@@ -120,9 +120,8 @@ try {
     $i = Find-Entrada $dir $f
     if (-not $i) { throw "No encuentro $f en vendor/firmware." }
     $b = Get-Contenido $i
-    # Cabecera TLV: byte 0 = tipo (1 parche, 2 NVM), bytes 1-3 = longitud
-    $tipo = 1; if ($f -like '*.bin') { $tipo = 2 }
-    if ($b.Length -lt 1000 -or $b[0] -ne $tipo) { throw "$f no tiene el formato esperado." }
+    # Cabecera TLV: byte 0 = tipo, bytes 1-3 = longitud de lo que sigue a los 4 primeros bytes
+    if ($b.Length -lt 1000 -or ([int]$b[1] + 256 * [int]$b[2] + 65536 * [int]$b[3]) -ne $b.Length - 4) { throw "$f no tiene el formato esperado." }
     $dest = Join-Path $Out $f
     [IO.File]::WriteAllBytes($dest, $b)
     Write-Host ("  {0}  {1} bytes  sha256 {2}" -f $f, $b.Length, (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash.ToLower())

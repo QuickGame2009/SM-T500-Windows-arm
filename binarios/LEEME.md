@@ -13,6 +13,7 @@ SHA256:
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 - `Mu-gta4lwifi-SM-T500-2026-12-20-microsd-experimental.img` `b8e2ae499e8ef94fe9440dd6fd4bae4cbb434c916948b6f783a78834fce0968f`
 - `SM-T500-drivers-2026-12-20.zip` `cdc5f64de0fb0b5d24f3cac6e65f80125bdc28c7f9823a3d3bb01f954909a7ca`
+- `SM-T500-bluetooth-2026-12-22.zip` `6aff139f0051554e88264b0aeebf6c533eabff8d7360ed60de1c30d52d6139b3` (driver del Bluetooth e instalador; sin el firmware, que se saca de cada tablet)
 
 Flashear desde TWRP (haz antes la copia de seguridad del paso 2 de la guía):
 

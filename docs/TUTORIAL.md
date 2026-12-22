@@ -162,8 +162,8 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
 - **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
 - **Bluetooth** (teclado, ratón, altavoces, Internet compartido desde el móvil). Se instala aparte porque necesita el firmware de tu propia tablet, que no se puede publicar:
-  1. En el PC, con la tablet en TWRP: `6-bluetooth.cmd`. Solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth\firmware`.
-  2. Copia a la carpeta `bluetooth` los ficheros de `drivers\T500Bt` del paquete de drivers y `T500Instalar.exe`.
+  1. Descomprime en el PC `binarios\SM-T500-bluetooth-2026-12-22.zip`.
+  2. Con la tablet en TWRP, ejecuta su `6-bluetooth.cmd`. En la tablet solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth\firmware`.
   3. Pasa la carpeta `bluetooth` a la tablet y, en Windows, ejecuta `instalar-bt.cmd` como administrador. Reinicia.
 
   Cada tablet se crea su propia dirección Bluetooth la primera vez. Al reinstalar Windows cambia, y hay que volver a emparejar.
@@ -224,4 +224,4 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
 9. First boot takes ~10 min. If "Windows could not update the boot configuration" appears (it should not), rebuild the image with `-QuitarSpecializeBcd`, or: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
-10. Bluetooth (optional): in TWRP run `6-bluetooth.cmd` (read-only; extracts the firmware from your own tablet into `bluetooth\firmware`), add the `T500Bt` driver files and `T500Instalar.exe` to `bluetooth\`, copy that folder to the tablet, run `instalar-bt.cmd` as administrator and reboot.
+10. Bluetooth (optional): unzip `binarios\SM-T500-bluetooth-2026-12-22.zip`; in TWRP run its `6-bluetooth.cmd` (read-only; extracts the firmware from your own tablet into `bluetooth\firmware`), copy the `bluetooth` folder to the tablet, run `instalar-bt.cmd` as administrator and reboot.
