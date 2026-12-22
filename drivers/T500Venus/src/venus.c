@@ -8,6 +8,9 @@
  * Parameters\Fase:
  *   1  SOLO MIRA: pregunta a TrustZone que admite, lee los relojes de Venus en el GCC y como esta el SMMU de las
  *      aplicaciones (Venus sale a la RAM por el: flujos 0x860 y 0x880).  No escribe en ningun registro del chip.
+ *   2  ARRANCA EL FIRMWARE Y LO PARA: lee C:\Windows\T500Venus\venus.mdt y venus.bNN, enciende la alimentacion interna
+ *      (GDSC) y los relojes de Venus a 19,2 MHz, da el firmware a TrustZone para que compruebe la firma y lo arranque,
+ *      mira sus registros, lo para y lo deja todo apagado.  No toca el SMMU ni ninguna tension.
  * Parameters\Paso: guarda.  Se escribe (en disco) antes de cada paso y se pone a 0 al acabar; si al cargar no es 0,
  *   el arranque anterior se corto ahi y no se hace nada.
  *
@@ -53,27 +56,29 @@ static BOOLEAN Paso(ULONG N)
 #define SCM_FN(s, c)   ((((ULONG)(s) & 0xFF) << 8) | ((c) & 0xFF))
 #define SVC_PIL   0x02
 #define SVC_INFO  0x06
-#define SVC_MP    0x0C
+#define SVC_MP    0x0C      /* id de TrustZone para cada firmware (PAS): Venus 9, ADSP 1, CDSP 18, modem 4, GPU 13 */
 
 static ULONG g_Conv = SCM_STD_SIP64;
 
-/* Llamada con un solo argumento por valor.  *Res = primer resultado.  Devuelve x0 (0 = bien, negativo = error). */
-static LONG Scm1(ULONG Conv, ULONG Fn, ULONG64 Arg, ULONG64 *Res)
+/* Llamada con hasta 3 argumentos; Info = cuantos son y de que tipo.  *Res = primer resultado.  Devuelve x0 (0 = bien,
+ * negativo = error). */
+static LONG Scm(ULONG Conv, ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 *Res)
 {
     ULONG64 r[8] = { 0 };
     ULONG vueltas = 0;
     r[0] = Conv | Fn;
-    r[1] = 1;                           /* arginfo: 1 argumento, por valor */
-    r[2] = Arg;
+    r[1] = Info; r[2] = A; r[3] = B; r[4] = C;
     for (;;) {
         T500Smc(r);
         if ((LONG)r[0] != 1) break;     /* 1 = interrumpida: hay que repetirla con x0 = 1 y el x6 devuelto */
         if (++vueltas > 100000) { Log("TZ: demasiadas interrupciones"); return -99; }
-        r[0] = 1; r[1] = 1; r[2] = Arg; r[3] = r[4] = r[5] = r[7] = 0;
+        r[0] = 1; r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = r[7] = 0;
     }
     if (Res) *Res = r[1];
     return (LONG)r[0];
 }
+
+static LONG Scm1(ULONG Conv, ULONG Fn, ULONG64 Arg, ULONG64 *Res) { return Scm(Conv, Fn, 1, Arg, 0, 0, Res); }
 
 static BOOLEAN HayLlamada(ULONG Svc, ULONG Cmd)
 {
@@ -153,6 +158,164 @@ static VOID MirarSmmu(VOID)
     MmUnmapIoSpace(s, 0x1000);
 }
 
+/* ---------------- fase 2: arrancar el firmware ---------------- */
+#define PAS_VENUS     9
+#define FW_FIS        0x51400000ull     /* pil_video_region del DT; reservada en el mapa de memoria de la UEFI */
+#define FW_TAM        0x500000u
+#define VENUS_FIS     0x05A00000ull
+#define ETIQ          'suV5'
+
+static PUCHAR Leer(PCWSTR Nombre, ULONG *Tam)
+{
+    WCHAR ruta[80]; UNICODE_STRING us; OBJECT_ATTRIBUTES oa; IO_STATUS_BLOCK io; HANDLE h;
+    FILE_STANDARD_INFORMATION fi; PUCHAR b = NULL;
+    *Tam = 0;
+    if (!NT_SUCCESS(RtlStringCbPrintfW(ruta, sizeof(ruta), L"\\SystemRoot\\T500Venus\\%ws", Nombre))) return NULL;
+    RtlInitUnicodeString(&us, ruta);
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
+                                 FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) { Log("FW: no encuentro %ws", Nombre); return NULL; }
+    if (NT_SUCCESS(ZwQueryInformationFile(h, &io, &fi, sizeof(fi), FileStandardInformation)) && fi.EndOfFile.QuadPart > 0 && fi.EndOfFile.QuadPart <= FW_TAM) {
+        ULONG n = (ULONG)fi.EndOfFile.QuadPart;
+        b = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, n, ETIQ);
+        if (b && (!NT_SUCCESS(ZwReadFile(h, NULL, NULL, NULL, &io, b, n, NULL, NULL)) || io.Information != n)) { ExFreePoolWithTag(b, ETIQ); b = NULL; }
+        if (b) *Tam = n;
+    }
+    ZwClose(h);
+    if (!b) Log("FW: no puedo leer %ws", Nombre);
+    return b;
+}
+
+typedef struct { ULONG Tipo, Off, Vir, Fis, TamF, TamM, Flags, Alin; } PHDR;
+
+/* Copia los segmentos a la zona reservada.  Comprueba que cada uno cabe. */
+static BOOLEAN CargarSegmentos(const PHDR *ph, ULONG n, ULONG base)
+{
+    PHYSICAL_ADDRESS pa; PUCHAR m; BOOLEAN ok = TRUE; ULONG total = 0;
+    pa.QuadPart = FW_FIS;
+    m = (PUCHAR)MmMapIoSpaceEx(pa, FW_TAM, PAGE_READWRITE | PAGE_WRITECOMBINE);
+    if (!m) { Log("FW: no se puede mapear la zona de Venus"); return FALSE; }
+    RtlZeroMemory(m, FW_TAM);
+    for (ULONG i = 0; i < n && ok; i++) {
+        WCHAR nom[16]; PUCHAR d; ULONG t, off;
+        if (ph[i].Tipo != 1 || ((ph[i].Flags >> 24) & 7) == 2 || !ph[i].TamM) continue;
+        off = ph[i].Fis - base;
+        if (off >= FW_TAM || ph[i].TamM > FW_TAM - off || ph[i].TamF > ph[i].TamM) { Log("FW: el segmento %u no cabe", i); ok = FALSE; break; }
+        if (!ph[i].TamF) continue;
+        RtlStringCbPrintfW(nom, sizeof(nom), L"venus.b%02u", i);
+        d = Leer(nom, &t);
+        if (!d) { ok = FALSE; break; }
+        if (t != ph[i].TamF) { Log("FW: venus.b%02u mide %u y deberia medir %u", i, t, ph[i].TamF); ok = FALSE; }
+        else { RtlCopyMemory(m + off, d, t); total += t; }
+        ExFreePoolWithTag(d, ETIQ);
+    }
+    KeMemoryBarrier();
+    MmUnmapIoSpace(m, FW_TAM);
+    if (ok) Log("FW: %u bytes copiados a %08X", total, (ULONG)FW_FIS);
+    return ok;
+}
+
+#define G(o) ((volatile ULONG *)(Gcc + (o)))
+static BOOLEAN EsperaBit31(PUCHAR Gcc, ULONG Off, BOOLEAN Puesto)
+{
+    for (ULONG i = 0; i < 2000; i++) {
+        if (((READ_REGISTER_ULONG(G(Off)) >> 31) != 0) == (Puesto != FALSE)) return TRUE;
+        KeStallExecutionProcessor(5);
+    }
+    return FALSE;
+}
+
+static const struct { ULONG Hab, Bit, Est; PCSTR Que; } g_Rel[] = {
+    { 0x5808C, 0, 0x5808C, "venus_ctl" }, { 0x6E004, 0, 0x6E004, "venus_ctl_axi" },
+    { 0x17004, 0, 0x17004, "video_ahb" }, { 0x79004, 28, 0x17068, "throttle_core" },
+};
+
+static VOID Apagar(PUCHAR Gcc)
+{
+    for (int i = ARRAYSIZE(g_Rel) - 1; i >= 0; i--) WRITE_REGISTER_ULONG(G(g_Rel[i].Hab), READ_REGISTER_ULONG(G(g_Rel[i].Hab)) & ~(1u << g_Rel[i].Bit));
+    WRITE_REGISTER_ULONG(G(0x5807C), READ_REGISTER_ULONG(G(0x5807C)) | 1);
+    Log("GCC: Venus apagado %s", EsperaBit31(Gcc, 0x5807C, FALSE) ? "bien" : "(el GDSC no lo confirma)");
+}
+
+static BOOLEAN Encender(PUCHAR Gcc)
+{
+    WRITE_REGISTER_ULONG(G(0x5807C), READ_REGISTER_ULONG(G(0x5807C)) & ~1u);
+    if (!EsperaBit31(Gcc, 0x5807C, TRUE)) { Log("GCC: el GDSC de Venus no enciende (%08X)", READ_REGISTER_ULONG(G(0x5807C))); return FALSE; }
+    for (ULONG i = 0; i < ARRAYSIZE(g_Rel); i++) {
+        WRITE_REGISTER_ULONG(G(g_Rel[i].Hab), READ_REGISTER_ULONG(G(g_Rel[i].Hab)) | (1u << g_Rel[i].Bit));
+        if (!EsperaBit31(Gcc, g_Rel[i].Est, FALSE)) { Log("GCC: el reloj %s no arranca (%08X)", g_Rel[i].Que, READ_REGISTER_ULONG(G(g_Rel[i].Est))); return FALSE; }
+    }
+    Log("GCC: Venus encendido (GDSC y 4 relojes, a 19,2 MHz)");
+    return TRUE;
+}
+
+static VOID MirarVenus(PCSTR Cuando)
+{
+    /* AR50_LITE: CPU en 0xA0000, envoltorio en 0xB0000 (core.c, hfi_venus_io.h) */
+    PHYSICAL_ADDRESS pa; PUCHAR v;
+    pa.QuadPart = VENUS_FIS + 0xA0000;
+    v = (PUCHAR)MmMapIoSpaceEx(pa, 0x20000, PAGE_READONLY | PAGE_NOCACHE);
+    if (!v) return;
+    Log("VENUS %s: version %08X, estado %08X, init %08X, int %08X", Cuando, READ_REGISTER_ULONG((volatile ULONG *)(v + 0x10000)),
+        READ_REGISTER_ULONG((volatile ULONG *)(v + 0x4C)), READ_REGISTER_ULONG((volatile ULONG *)(v + 0x48)), READ_REGISTER_ULONG((volatile ULONG *)(v + 0x1000C)));
+    MmUnmapIoSpace(v, 0x20000);
+}
+
+static VOID ArrancarFw(VOID)
+{
+    ULONG t, n, base = 0xFFFFFFFF, lcab, lhash = 0; PUCHAR mdt, Gcc = NULL, meta = NULL; const PHDR *ph;
+    PHYSICAL_ADDRESS pa, alto, cero; ULONG64 res = 0; LONG e; BOOLEAN encendido = FALSE, pas = FALSE;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
+    mdt = Leer(L"venus.mdt", &t);
+    if (!mdt) return;
+    n = t >= 52 ? *(USHORT *)(mdt + 44) : 0;
+    ph = (const PHDR *)(mdt + 52);
+    if (t < 52 || *(ULONG *)mdt != 0x464C457F || mdt[4] != 1 || *(ULONG *)(mdt + 28) != 52 || n < 3 || 52 + n * sizeof(PHDR) > t) { Log("FW: venus.mdt no vale"); goto fin; }
+    lcab = ph[0].TamF;
+    for (ULONG i = 1; i < n; i++) {
+        if (((ph[i].Flags >> 24) & 7) == 2) { lhash = ph[i].TamF; continue; }
+        if (ph[i].Tipo == 1 && ph[i].TamM && ph[i].Fis < base) base = ph[i].Fis;
+    }
+    if (!lhash || lcab > t || lhash > t || lcab + lhash != t) { Log("FW: cabeceras de venus.mdt no esperadas (%u + %u, %u)", lcab, lhash, t); goto fin; }
+    Log("FW: venus.mdt: %u segmentos, base %08X, firma %u bytes", n, base, lhash);
+    meta = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(ROUND_TO_PAGES(t), cero, alto, cero, MmWriteCombined);
+    pa.QuadPart = 0x01400000;
+    Gcc = (PUCHAR)MmMapIoSpaceEx(pa, 0x80000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!meta || !Gcc) { Log("FW: sin memoria"); goto fin; }
+    RtlCopyMemory(meta, mdt, t);
+    KeMemoryBarrier();
+
+    if (!Paso(20)) goto fin;
+    encendido = TRUE;
+    if (!Encender(Gcc)) goto fin;
+    if (!Paso(21)) goto fin;
+    MirarVenus("antes");
+    if (!Paso(22)) goto fin;
+    e = Scm(g_Conv, SCM_FN(SVC_PIL, 1), 0x82, PAS_VENUS, (ULONG64)MmGetPhysicalAddress(meta).QuadPart, 0, &res);   /* 2 arg.: valor, memoria */
+    Log("TZ: cabecera y firma -> %d, %d  %s", e, (LONG)res, e == 0 && res == 0 ? "ACEPTADA" : "RECHAZADA");
+    if (e != 0 || res != 0) goto fin;
+    pas = TRUE;
+    if (!Paso(23)) goto fin;
+    e = Scm(g_Conv, SCM_FN(SVC_PIL, 2), 3, PAS_VENUS, FW_FIS, FW_TAM, &res);
+    Log("TZ: preparar memoria -> %d, %d", e, (LONG)res);
+    if (e != 0 || res != 0) goto fin;
+    if (!Paso(24)) goto fin;
+    if (!CargarSegmentos(ph, n, base)) goto fin;
+    if (!Paso(25)) goto fin;
+    e = Scm1(g_Conv, SCM_FN(SVC_PIL, 5), PAS_VENUS, &res);
+    Log("TZ: comprobar y arrancar -> %d, %d  %s", e, (LONG)res, e == 0 && res == 0 ? "ARRANCADO" : "no arranca");
+    if (e == 0 && res == 0 && Paso(26)) { Espera(50); MirarVenus("arrancado"); }
+fin:
+    if (pas && Paso(27)) {
+        e = Scm1(g_Conv, SCM_FN(SVC_PIL, 6), PAS_VENUS, &res);
+        Log("TZ: parar -> %d, %d", e, (LONG)res);
+    }
+    if (encendido && Gcc) Apagar(Gcc);
+    if (Gcc) MmUnmapIoSpace(Gcc, 0x80000);
+    if (meta) MmFreeContiguousMemorySpecifyCache(meta, ROUND_TO_PAGES(t), MmWriteCombined);
+    ExFreePoolWithTag(mdt, ETIQ);
+}
+
 static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
 {
     DECLARE_CONST_UNICODE_STRING(nFase, L"Fase");
@@ -165,10 +328,11 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
     if (fase < 1) return STATUS_SUCCESS;
     una.Mask = 1;                       /* siempre el mismo nucleo mientras se habla con TrustZone */
     KeSetSystemGroupAffinityThread(&una, &antes);
-    if (Paso(1)) {
+    if (fase == 1 && Paso(1)) {
         MirarTz();
         if (Paso(2)) { MirarGcc(); if (Paso(3)) { MirarSmmu(); Paso(0); } }
     }
+    if (fase == 2 && Paso(10)) { ArrancarFw(); Paso(0); }
     KeRevertToUserGroupAffinityThread(&antes);
     Log("fin");
     return STATUS_SUCCESS;
