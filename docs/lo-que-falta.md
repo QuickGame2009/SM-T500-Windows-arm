@@ -94,16 +94,43 @@ Conviene un dueño único también aquí. La GPU tiene su propio SMMU en `0x059A
 2. **Arrancar el firmware y pararlo.** Escrita, sin probar.
 3. **Hablar con él (HFI).** Reservar memoria con las tres colas (órdenes, mensajes, depuración), escribir su dirección en `UC_REGION_ADDR` y `SCIACMDARG2`, poner `VIDC_CTRL_INIT` y esperar `SCIACMDARG0`. Después, `SYS_INIT` y leer la versión. Ver `venus_run()`, `venus_boot_core()` y `venus_interface_queues_init()`.
 4. **Descodificar un H.264 de prueba** desde un programa propio y comparar el resultado con ffmpeg.
-5. **Integrarlo en Windows** con un MFT.
+5. **Integrarlo en los programas** (ver más abajo).
 
 **Cuidado con las direcciones:** la zona no protegida empieza en `0x70800000` y Linux limita la memoria a menos de `0xE0000000`. Si se usa la dirección física tal cual, hay que reservar la memoria dentro de ese margen. TrustZone recibe esos límites con `0C.08`.
 
-**La integración limita la utilidad:**
+### Que lo usen los programas
 
-- Un descodificador por hardware en Windows es un [MFT asíncrono](https://learn.microsoft.com/windows/win32/medfound/hardware-mfts) que hace de intermediario con el driver. Valdría para las aplicaciones que usan Media Foundation.
-- **Firefox** usa MFT para el vídeo por hardware; **Chrome y Edge no**: van directos a Direct3D ([explicación de Mozilla](https://bugzilla.mozilla.org/show_bug.cgi?id=1893427)). Sin driver de GPU, no aprovecharían Venus.
-- Queda por comprobar si Firefox acepta un MFT sin GPU.
-- Antes de la fase 5 conviene medir cuánta CPU gasta hoy un vídeo 1080p: si ya va fluido, la ganancia sería sobre todo de batería.
+Un MFT es el descodificador que Windows ofrece a los programas. Hecho para hardware, es [asíncrono](https://learn.microsoft.com/windows/win32/medfound/hardware-mfts) y hace de intermediario con el driver. Lo que se ha visto en el código de los navegadores (22-12-2026):
+
+| Programa | Cómo descodifica | Con un MFT de Venus |
+|---|---|---|
+| Aplicaciones de Media Foundation | `MFTEnumEx` | Debería funcionar |
+| Firefox, H.264 | Crea **por su CLSID** el descodificador de Microsoft (`CLSID_CMSH264DecoderMFT`), también sin GPU | Solo si el nuestro ocupa ese CLSID |
+| Firefox, VP9, AV1 y HEVC | MFT, pero **exige DXVA** (GPU) | No |
+| Chrome y Edge | `D3DVideoDecoder`, con el dispositivo D3D11 o D3D12 de la GPU. No usa MFT | No |
+
+Referencias: `WMFDecoderModule.cpp` y `MFTDecoder.cpp` (Firefox), `gpu_mojo_media_client_win.cc` (Chromium). El dibujado por software de Windows (WARP) no ofrece vídeo: `ID3D11VideoDevice` devuelve `E_NOINTERFACE`.
+
+**Caminos, de menos a más trabajo**
+
+1. **Reproductor propio:** un ffmpeg o mpv que hable con `T500Venus`, y una extensión «abrir en el reproductor» para los vídeos web. No necesita GPU. No vale para vídeo protegido (Netflix y similares).
+2. **MFT** para las aplicaciones de Windows.
+3. **Firefox con H.264:** registrar el MFT con el CLSID de Microsoft y forzar H.264 en YouTube con una extensión. Dudas: el proceso que descodifica está aislado y puede no poder abrir el driver, y Windows protege ese registro. La alternativa es compilar un Firefox modificado.
+4. **GPU por software con vídeo por Venus** (siguiente apartado): lo único que serviría para Chrome y Edge sin modificar.
+
+### GPU por software con vídeo por Venus
+
+**Idea, sin probar.** Un driver WDDM que dibuja con la CPU, como ahora, y descodifica con Venus. Hacen falta cuatro piezas:
+
+1. **Driver de kernel WDDM** completo: memoria, colas y pantalla. El de prueba (`experimental/T500Display`) solo es de pantalla. Modelo abierto: [viogpu3d](https://github.com/virtio-win/kvm-guest-drivers-windows/pull/943), que es de máquinas virtuales y sigue sin integrarse oficialmente.
+2. **Driver de Direct3D en modo usuario** que dibuje con la CPU. Mesa tuvo uno, `d3d10umd` con `llvmpipe`, [retirado en octubre de 2026](https://www.phoronix.com/news/Mesa-Drops-Direct3D-10-UMD); habría que partir de una versión anterior a la 26.3. Es de Direct3D 10 y las funciones de vídeo son de la 11.1.
+3. **Las funciones de vídeo de Direct3D 11** (`D3D11_1DDI_VIDEODEVICEFUNCS`).
+4. **Traductor de DXVA a Venus.** DXVA entrega cada imagen ya analizada (parámetros y trozos) y decide qué imágenes se guardan. Venus espera el vídeo original y lo gestiona él. Habría que reconstruir las cabeceras (SPS/PPS) y pedirle las imágenes en orden de descodificación.
+
+- **A favor:** la pieza 1 es la misma que necesita la GPU real. Se podría empezar dibujando por CPU y pasar después el dibujado a la Adreno.
+- **En contra:** pasa a depender de este driver todo el escritorio, no solo el vídeo, y un fallo puede dejar la pantalla en negro. Además el escritorio puede ir más lento que con WARP, que está muy optimizado.
+
+Antes de todo esto conviene medir cuánta CPU gasta hoy un vídeo 1080p en el navegador: si ya va fluido, la ganancia sería sobre todo de batería.
 
 ## Sonido
 
