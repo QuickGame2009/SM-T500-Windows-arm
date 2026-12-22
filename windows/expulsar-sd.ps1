@@ -1,9 +1,12 @@
-﻿# Guarda lo pendiente y suelta la microSD para poder sacarla.  Nunca toca el disco del sistema.
+﻿# Suelta la microSD para poder sacarla con la tablet encendida.  Solo toca la ranura; nunca el disco interno.
+$disp = 'ACPI\QCOM24BF\1'
 $d = Get-Disk | Where-Object { $_.BusType -eq 'SD' -and -not $_.IsBoot -and -not $_.IsSystem } | Select-Object -First 1
 if (-not $d) { Write-Host 'No hay ninguna tarjeta puesta.'; exit 0 }
-foreach ($l in (Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter).DriveLetter) {
-  try { Write-VolumeCache -DriveLetter $l -ErrorAction Stop } catch { Write-Host "No se pudo guardar ${l}: NO saques la tarjeta. $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
-  fsutil.exe volume dismount "${l}:" | Out-Null
-  if ($LASTEXITCODE) { Write-Host "No se pudo soltar ${l}: NO saques la tarjeta." -ForegroundColor Red; exit 1 }
+foreach ($l in (Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter).DriveLetter) { Write-VolumeCache -DriveLetter $l -ErrorAction SilentlyContinue }
+pnputil.exe /disable-device $disp | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  Write-Host 'Ya puedes sacar la tarjeta.  Al volver a meter la bandeja aparecera sola.' -ForegroundColor Green
+} else {
+  if ($LASTEXITCODE -eq 3010) { pnputil.exe /enable-device $disp | Out-Null }
+  Write-Host 'La tarjeta esta en uso: NO la saques.  Cierra lo que tengas abierto de ella y repitelo.' -ForegroundColor Red
 }
-Write-Host 'Ya puedes sacar la tarjeta.' -ForegroundColor Green

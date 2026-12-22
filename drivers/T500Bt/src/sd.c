@@ -103,7 +103,15 @@ static BOOLEAN SdReset(SDC *s, UCHAR Bits)
 }
 
 /* Mientras Windows usa la tarjeta, el hilo del Bluetooth atiende los avisos (en Android es la interrupcion pwr_irq). */
-static PUCHAR g_SdHc, g_SdCd;
+/* Pines sdc2 (DT de la tablet).  Activos: clk 16 mA sin pull, cmd 10 mA y datos 16 mA con pull-up.  En reposo: 2, 2 y
+ * 4 mA.  El _STA de SDC2 en el ACPI (acpi/t500-microsd.asl) mira los 3 bits bajos: con 7 la ranura existe. */
+static VOID SdPines(PUCHAR Reg, BOOLEAN On)
+{
+    ULONG v = (3u << 11) | (3u << 9) | (On ? ((7u << 6) | (4u << 3) | 7u) : 1u);
+    WRITE_REGISTER_ULONG((PULONG)Reg, (READ_REGISTER_ULONG((PULONG)Reg) & ~0xFFFFu) | v);
+}
+
+static PUCHAR g_SdHc, g_SdCd, g_SdPads;
 static BOOLEAN g_SdPuesta;                  /* bandeja dentro y con corriente */
 /* Avisa a la tarea T500-microSD (windows/t500-sd.ps1): deja SdLista = 1 (hay bandeja con corriente) o 0 en una clave
  * volatil y, si Evento, apunta un suceso de "T500Bt" en el registro Sistema (100 = metida, 101 = sacada), que es lo que
@@ -158,6 +166,7 @@ static VOID SdAtender(VOID)
         if (!v && g_SdPuesta && iguales >= 1) {
             g_SdPuesta = FALSE;
             Log("SD: bandeja fuera");
+            SdPines(g_SdPads, FALSE);
             PedirLdoMa(&g_Gl, 5, FALSE, 0, 0, 20);
             PedirLdoMa(&g_Gl, 22, FALSE, 0, 0, 21);
             SdMarcar(0, TRUE);
@@ -167,6 +176,7 @@ static VOID SdAtender(VOID)
         } else if (v && !g_SdPuesta && encendida && iguales == 5) {
             g_SdPuesta = TRUE;
             encendida = FALSE;
+            SdPines(g_SdPads, TRUE);
             SdMarcar(1, TRUE);
         }
         if (!v) encendida = FALSE;
@@ -292,9 +302,7 @@ static VOID SdPrueba(GLINK *g)
     if (!PedirLdoMa(g, 7, TRUE, 1256000, 6, 10) || !PedirLdoMa(g, 22, TRUE, 2960000, 800, 11) ||
         !PedirLdoMa(g, 5, TRUE, 2960000, 22, 12)) goto apagar;
     Espera(20);
-    /* clk 16 mA sin pull; cmd 10 mA pull-up; datos 16 mA pull-up (DT de la tablet) */
-    WRITE_REGISTER_ULONG((PULONG)s->Tlmm, (READ_REGISTER_ULONG((PULONG)s->Tlmm) & ~0xFFFFu) |
-                         (7u << 6) | (3u << 11) | (4u << 3) | (3u << 9) | 7u);
+    SdPines(s->Tlmm, TRUE);
     /* Con el reloj apagado, tocar la controladora colgaria la tablet: primero los relojes */
     if (!SdRama(s, SDC2_AHB, "AHB") || !SdRama(s, SDC2_APPS, "APPS")) goto apagar;
     senal = H32(0x38); estado = H32(0x34);
@@ -327,7 +335,10 @@ apagar:
 fin:
     Log("---- microSD: fin de la prueba ----");
     if (s->Gcc) MmUnmapIoSpace(s->Gcc, 0x001F0000);
-    if (s->Tlmm) MmUnmapIoSpace(s->Tlmm, 0x1000);
+    if (s->Tlmm) {
+        if (!hay) SdPines(s->Tlmm, FALSE);
+        if (s->Hc && segura && g_MicroSd == 2) g_SdPads = s->Tlmm; else MmUnmapIoSpace(s->Tlmm, 0x1000);
+    }
     if (s->Hc && segura && g_MicroSd == 2) {                /* lo sigue usando SdAtender */
         g_SdHc = s->Hc;
         g_SdPuesta = hay;

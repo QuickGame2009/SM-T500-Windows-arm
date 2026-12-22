@@ -1298,6 +1298,7 @@ static VOID Hilo(PVOID Ctx)
     }
     if (g_SdHc) { PUCHAR hc = g_SdHc; g_SdHc = NULL; MmUnmapIoSpace(hc, 0x1000); }
     if (g_SdCd) { PUCHAR cd = g_SdCd; g_SdCd = NULL; MmUnmapIoSpace(cd, 0x1000); }
+    if (g_SdPads) { PUCHAR pd = g_SdPads; g_SdPads = NULL; MmUnmapIoSpace(pd, 0x1000); }
     if (g_GlOk) {
         g_GlOk = FALSE;
         MmUnmapIoSpace(g_Gl.Ram, RPM_MSG_RAM_SIZE);

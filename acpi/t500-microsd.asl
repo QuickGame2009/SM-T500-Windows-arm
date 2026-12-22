@@ -25,6 +25,21 @@ DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, ) { 382 }
             })
 
+            /* La ranura solo existe para Windows con la bandeja dentro (GPIO 88 = 1) y la corriente dada por T500Bt,
+             * que pone los pines sdc2 en modo activo (3 bits bajos del registro = 7, datos a 16 mA) al encenderla y
+             * en reposo al apagarla.  Asi, al sacar la bandeja y volver a buscar hardware, Windows ve que el
+             * dispositivo ya no esta y suelta el disco, como con un pendrive. */
+            OperationRegion (PADS, SystemMemory, 0x00973000, 0x04)
+            Field (PADS, DWordAcc, NoLock, Preserve) { PDRV, 3 }
+            OperationRegion (BAND, SystemMemory, 0x00D58004, 0x04)
+            Field (BAND, DWordAcc, NoLock, Preserve) { DENT, 1 }
+
+            Method (_STA, 0, NotSerialized)
+            {
+                If (LAnd (LEqual (PDRV, 7), LEqual (DENT, 1))) { Return (0x0F) }
+                Return (0x00)
+            }
+
             Method (_DIS, 0, NotSerialized) {}
             Method (_SUB, 0, NotSerialized) { Return (\_SB.PSUB) }
 
