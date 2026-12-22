@@ -104,19 +104,6 @@ static BOOLEAN SdReset(SDC *s, UCHAR Bits)
 
 /* Mientras Windows usa la tarjeta, el hilo del Bluetooth atiende los avisos (en Android es la interrupcion pwr_irq). */
 static PUCHAR g_SdHc;
-static VOID SdAtender(VOID)
-{
-    static ULONG n;
-    ULONG st;
-    if (!g_SdHc) return;
-    st = SdAviso(g_SdHc);
-    if (st && n < 40) {
-        n++;
-        Log("SD: Windows: aviso %X atendido (CLOCK %04X HOST/POWER %08X HOST2 %04X)", st, READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x2C)),
-            READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x28)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x3E)));
-    }
-}
-
 static VOID SdResumen(VOID)
 {
     if (!g_SdHc) return;
@@ -125,6 +112,22 @@ static VOID SdResumen(VOID)
         READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x2C)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x3E)),
         READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x30)), READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x38)),
         READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x44)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x0E)));
+}
+
+static VOID SdAtender(VOID)
+{
+    static ULONG n, veces;
+    static ULONGLONG ultimo;
+    ULONGLONG ahora = KeQueryInterruptTime() / 10000;
+    ULONG st;
+    if (!g_SdHc) return;
+    if (veces < 40 && ahora - ultimo >= 15000) { ultimo = ahora; veces++; SdResumen(); }    /* los primeros 10 min */
+    st = SdAviso(g_SdHc);
+    if (st && n < 40) {
+        n++;
+        Log("SD: Windows: aviso %X atendido (CLOCK %04X HOST/POWER %08X HOST2 %04X)", st, READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x2C)),
+            READ_REGISTER_ULONG((PULONG)(g_SdHc + 0x28)), READ_REGISTER_USHORT((PUSHORT)(g_SdHc + 0x3E)));
+    }
 }
 
 /* Flags: respuesta 1 = 136 bits, 2 = 48 bits; 8 = CRC; 0x10 = indice; 0x20 = con datos (lectura de 1 bloque). */
