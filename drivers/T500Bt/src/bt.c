@@ -379,7 +379,7 @@ static VOID Fase1(ULONG Encender)
     PedirLdo(&g, 16, 1800000, 1);   /* vdd-xtal */
     PedirLdo(&g, 17, 1304000, 2);   /* vdd-core */
     PedirLdo(&g, 23, 3304000, 3);   /* vdd-pa   */
-    if (g_MicroSd) { GuardarParametro(L"MicroSd", 0); SdPrueba(&g); }
+    if (g_MicroSd) { if (g_MicroSd != 2) GuardarParametro(L"MicroSd", 0); SdPrueba(&g); }
 fin:
     if (g.Ram) MmUnmapIoSpace(g.Ram, RPM_MSG_RAM_SIZE);
     if (g.Apcs) MmUnmapIoSpace(g.Apcs, 0x1000);

@@ -4,6 +4,9 @@
  *   1. Alimentaciones del DT de Android: L7 1,256 V (io-bias), L22 2,96 V (tarjeta), L5 2,96 V (senales).
  *   2. Relojes de gcc-sm6115.c (AHB y APPS a 400 kHz) y pines sdc2 del TLMM.
  *   3. SDHCI v5 de Qualcomm (sdhci-msm.c) a mano, sin interrupciones: identifica la tarjeta y lee el sector 0.
+ * MicroSd = 2 lo hace en CADA arranque y deja la tarjeta lista para el driver SD de Windows (SDC2 en el ACPI): le
+ * quita a la controladora los modos de 1,8 V (UHS), porque nadie bajaria L5 a 1,8 V y la tarjeta recibiria 2,96 V.
+ * Si esos modos no se pueden quitar, apaga la tarjeta en vez de dejarsela a Windows.
  * No escribe nunca en la tarjeta.  Si no hay tarjeta, lo deja todo apagado.  Si Windows ya tiene abierta SDC2 (UEFI
  * con la microSD en el ACPI), se callan sus interrupciones durante la prueba y luego se le devuelven.
  * Primera prueba (22-dic, tablet con la ranura rota, sin tarjeta): L5/L7/L22 aceptados, controladora 10000072 lista,
@@ -159,12 +162,26 @@ static BOOLEAN SdTarjeta(SDC *s)
     return TRUE;
 }
 
+/* Quita de las capacidades 1,8 V (CAPS bit 26) y SDR50/SDR104/DDR50 (CAPS1 bits 0-2), con los registros de
+ * Qualcomm 0x21C/0x220, y comprueba que siguen quitados despues de un reset como el que hara Windows. */
+static BOOLEAN SdSinUhs(SDC *s)
+{
+    ULONG c0 = H32(0x40), c1 = H32(0x44);
+    HW32(0x21C, c0 & ~(1u << 26));
+    HW32(0x220, c1 & ~7u);
+    KeMemoryBarrier();
+    Log("SD: CAPS %08X/%08X -> %08X/%08X", c0, c1, H32(0x40), H32(0x44));
+    if (!SdReset(s, 1)) return FALSE;
+    Log("SD: CAPS despues de un reset %08X/%08X", H32(0x40), H32(0x44));
+    return !(H32(0x44) & 7);
+}
+
 static VOID SdPrueba(GLINK *g)
 {
     SDC sd = { 0 }, *s = &sd;
     ULONG rcg[4] = { 0 }, senal = 0, estado = 0;
     BOOLEAN hay = FALSE;
-    Log("---- microSD: prueba (MicroSd vuelve a 0) ----");
+    Log("---- microSD: %s ----", g_MicroSd == 2 ? "encendido para Windows (MicroSd = 2)" : "prueba (MicroSd vuelve a 0)");
     s->Gcc = SdMapa(0x01400000ull, 0x001F0000);
     s->Tlmm = SdMapa(TLMM_SOUTH + SDC2_PADS, 0x1000);
     s->Cd = SdMapa(0x00D00000ull + 0x1000 * 88, 0x1000);
@@ -187,6 +204,10 @@ static VOID SdPrueba(GLINK *g)
     if (senal) { Log("SD: Windows ya tiene abierta SDC2; se le quitan las interrupciones durante la prueba"); HW32(0x38, 0); }
     for (ULONG k = 0; k < 4; k++) rcg[k] = G32(SDC2_RCGR + 4 + 4 * k);
     if (SdReloj400k(s)) hay = SdTarjeta(s);
+    if (hay && !SdSinUhs(s)) {
+        Log("SD: no se pueden quitar los modos de 1,8 V: por seguridad se apaga la tarjeta");
+        hay = FALSE;
+    }
     if (hay) Log("SD: hay tarjeta: se deja encendida");
     else { HW16(0x2C, 0); HW8(0x29, 0); SdVistoBueno(s); }
     /* el reloj, como estaba (la UEFI lo deja a 100 MHz) */

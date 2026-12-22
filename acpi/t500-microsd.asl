@@ -31,7 +31,9 @@ DefinitionBlock ("T500Sd.aml", "SSDT", 2, "SAMSNG", "T500SD", 1)
             Device (SDCD)
             {
                 Name (_ADR, 8)
-                Name (_RMV, 1)
+                /* 22-dic: fijo.  PRESENT_STATE nunca dice "tarjeta dentro" (el aviso va por el GPIO 88, que aqui no
+                 * se usa), asi que Windows no la veria como extraible. */
+                Name (_RMV, 0)
             }
         }
     }
