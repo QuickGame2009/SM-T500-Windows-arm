@@ -685,7 +685,7 @@ static PUCHAR LeerFichero(PCWSTR Ruta, PULONG Len)
  * manera de tener una, se deja la de la NVM. */
 static UCHAR g_Dir[6];                /* en orden de lectura: g_Dir[0] es el primer byte escrito */
 static BOOLEAN g_DirOk;
-static ULONG g_Dormir = 1;
+static ULONG g_Dormir = 0;
 
 static LONG Hex(WCHAR c)
 {
@@ -1456,7 +1456,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 static VOID LeerParametros(PUNICODE_STRING RegPath)
 {
     RTL_QUERY_REGISTRY_TABLE q[7];
-    ULONG def = 1;
+    ULONG def = 1, defDormir = 0;
     WCHAR ruta[300];
     UNICODE_STRING us;
     RtlZeroMemory(q, sizeof(q));
@@ -1485,6 +1485,8 @@ static VOID LeerParametros(PUNICODE_STRING RegPath)
     q[5] = q[0];
     q[5].Name = L"Dormir";
     q[5].EntryContext = &g_Dormir;
+    /* Apagado: con el in-band sleep la pila arranca, pero no se puede conectar ni quitar dispositivos (22-dic-2026). */
+    q[5].DefaultData = &defDormir;
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ruta, q, NULL, NULL);
 }
 
