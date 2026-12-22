@@ -6,7 +6,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %Prov%
 CatalogFile = T500Venus.cat
-DriverVer   = 12/22/2026,0.0.5.0
+DriverVer   = 12/22/2026,0.0.6.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -42,7 +42,7 @@ ServiceBinary = %13%\T500Venus.sys
 AddReg        = Venus_Params
 
 [Venus_Params]
-HKR,Parameters,"Fase",0x00010001,3
+HKR,Parameters,"Fase",0x00010001,4
 
 [Venus_Inst.NT.Wdf]
 KmdfService = T500Venus, Venus_wdfsect

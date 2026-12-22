@@ -14,6 +14,8 @@
  *   3  ADEMAS HABLA CON EL: le da paso en el SMMU (dos entradas libres hacia un contexto libre con la traduccion apagada:
  *      direccion = fisica), prepara las colas HFI en RAM, inicia el firmware, pide su version y lo apaga.  Al acabar
  *      deja el SMMU como estaba.  Las 5 entradas que ya habia no se tocan.
+ *   4  ADEMAS DESCODIFICA un video H.264 de prueba y compara cada fotograma con el de ffmpeg (deco.h).  Enciende tambien el
+ *      nucleo de video (GDSC vcodec0 y sus dos relojes), a la misma velocidad: 19,2 MHz.
  * Parameters\Paso: guarda.  Se escribe (en disco) antes de cada paso y se pone a 0 al acabar; si al cargar no es 0,
  *   el arranque anterior se corto ahi y no se hace nada.
  *
@@ -361,9 +363,11 @@ static VOID FallosSmmu(VOID)
 typedef struct { volatile ULONG Estado, Dir, Tipo, Tam, TamPkt, Perdidos, RxWm, TxWm, RxReq, TxReq, RxIrq, TxIrq, Lee, Escribe; } QHDR;
 C_ASSERT(sizeof(QHDR) == 56);
 
-static PUCHAR g_Reserva, g_Zona, g_V;   /* g_V: registros de Venus desde +0xA0000 */
+static VOID LiberarBufs(VOID);
+static PUCHAR g_Reserva, g_Zona, g_V, g_Gcc;   /* g_V: registros de Venus desde +0xA0000 */
 static ULONG g_ZonaFis;
 static ULONG g_Pkt[3072];
+static BOOLEAN g_Detalle;
 #define SFR_OFF   (ZONA_TAM - 0x2000)
 #define V_CS(o)   (o)                   /* CPU */
 #define V_WR(o)   (0x10000 + (o))       /* envoltorio */
@@ -375,6 +379,7 @@ static volatile ULONG *Qd(ULONG q) { return (volatile ULONG *)(g_Zona + TABLA_TA
 
 static VOID LiberarColas(VOID)
 {
+    LiberarBufs();
     if (g_V) { MmUnmapIoSpace(g_V, 0x21000); g_V = NULL; }
     if (g_Reserva) { MmFreeContiguousMemorySpecifyCache(g_Reserva, ZONA_RESERVA, MmWriteCombined); g_Reserva = NULL; }
 }
@@ -458,7 +463,7 @@ static BOOLEAN Esperar(ULONG Espero, ULONG Ms)
             ULONG tipo = g_Pkt[1];
             if (tipo == 0x20001) {
                 Log("HFI: SYS_INIT contestado, error %u, %u propiedades, %u bytes", n > 2 ? g_Pkt[2] : 99, n > 3 ? g_Pkt[3] : 0, n * 4);
-                for (ULONG i = 4; i + 1 < n && i < 36; i += 8)
+                for (ULONG i = 4; g_Detalle && i + 1 < n && i < 36; i += 8)
                     Log("HFI:   %08X %08X %08X %08X %08X %08X %08X %08X", g_Pkt[i], i + 1 < n ? g_Pkt[i + 1] : 0, i + 2 < n ? g_Pkt[i + 2] : 0, i + 3 < n ? g_Pkt[i + 3] : 0,
                         i + 4 < n ? g_Pkt[i + 4] : 0, i + 5 < n ? g_Pkt[i + 5] : 0, i + 6 < n ? g_Pkt[i + 6] : 0, i + 7 < n ? g_Pkt[i + 7] : 0);
             } else if (tipo == 0x2000A && n > 4 && g_Pkt[3] == 6) LogTexto("HFI: VERSION DEL FIRMWARE", (const UCHAR *)&g_Pkt[4], (n - 4) * 4);
@@ -473,7 +478,38 @@ static BOOLEAN Esperar(ULONG Espero, ULONG Ms)
     return visto;
 }
 
-static VOID Hablar(VOID)
+#include "deco.h"
+
+/* Nucleo de video: lo enciende el driver y se queda encendido (no se le da al firmware el control de su alimentacion). */
+static ULONG g_GdscAntes; static BOOLEAN g_Nucleo;
+static const ULONG g_RelN[2] = { 0x580A4, 0x6E008 };
+static VOID ApagarNucleo(PUCHAR Gcc)
+{
+    if (!g_Nucleo) return;
+    for (ULONG i = 0; i < 2; i++) WRITE_REGISTER_ULONG(G(g_RelN[i]), READ_REGISTER_ULONG(G(g_RelN[i])) & ~1u);
+    WRITE_REGISTER_ULONG(G(0x58098), READ_REGISTER_ULONG(G(0x58098)) | 1);
+    Log("GCC: nucleo de video apagado %s", EsperaBit31(Gcc, 0x58098, FALSE) ? "bien" : "(no lo confirma)");
+    WRITE_REGISTER_ULONG(G(0x58098), g_GdscAntes | 1);
+    g_Nucleo = FALSE;
+}
+
+static BOOLEAN EncenderNucleo(PUCHAR Gcc)
+{
+    g_GdscAntes = READ_REGISTER_ULONG(G(0x58098)) & 0x7FFFFFFF;
+    g_Nucleo = TRUE;
+    WRITE_REGISTER_ULONG(G(0x58098), g_GdscAntes & ~3u);        /* bit 0: apagar; bit 1: que mande el hardware */
+    if (!EsperaBit31(Gcc, 0x58098, TRUE)) { Log("GCC: el nucleo de video no enciende (%08X)", READ_REGISTER_ULONG(G(0x58098))); return FALSE; }
+    for (ULONG i = 0; i < 2; i++) {
+        WRITE_REGISTER_ULONG(G(g_RelN[i]), READ_REGISTER_ULONG(G(g_RelN[i])) | 1);
+        if (READ_REGISTER_ULONG(G(g_RelN[i])) & 2) { KeStallExecutionProcessor(10); continue; }
+        if (!EsperaBit31(Gcc, g_RelN[i], FALSE)) { Log("GCC: el reloj %05X no arranca (%08X)", g_RelN[i], READ_REGISTER_ULONG(G(g_RelN[i]))); return FALSE; }
+    }
+    Log("GCC: nucleo de video encendido: gdsc %08X -> %08X, sys %08X, axi %08X, control %08X %08X", g_GdscAntes, READ_REGISTER_ULONG(G(0x58098)),
+        READ_REGISTER_ULONG(G(0x580A4)), READ_REGISTER_ULONG(G(0x6E008)), R32(g_V, V_WR(0x90)), R32(g_V, V_WR(0x94)));
+    return TRUE;
+}
+
+static VOID Hablar(ULONG Fase)
 {
     static const ULONG init[] = { 12, 0x10001, 1 }, version[] = { 16, 0x10006, 1, 6 }, depura[] = { 24, 0x10005, 1, 1, 0x1C, 1 }, dormir[] = { 8, 0x10002 };
     PHYSICAL_ADDRESS pa; ULONG64 res = 0; ULONG st = 0, ms; LONG e;
@@ -501,6 +537,7 @@ static VOID Hablar(VOID)
         if (Paso(33) && Mandar(init) && Mandar(depura) && Mandar(version)) {
             BOOLEAN ok = Esperar(0x2000A, 3000);
             Log("HFI: %s", ok ? "VENUS HABLA CON WINDOWS" : "no ha llegado la version");
+            if (ok && Fase >= 4 && Paso(35) && EncenderNucleo(g_Gcc)) Descodificar();
         }
         if (Paso(34) && Mandar(dormir)) {
             Esperar(0x20002, 500);
@@ -509,7 +546,7 @@ static VOID Hablar(VOID)
     }
     if (*(volatile UCHAR *)(g_Zona + SFR_OFF + 4)) {
         for (ULONG i = 0; i < 64; i++) g_Pkt[i] = ((volatile ULONG *)(g_Zona + SFR_OFF + 4))[i];
-        LogTexto("HFI: motivo de fallo del firmware", (const UCHAR *)g_Pkt, 256);
+        LogTexto("HFI: ultimas palabras del firmware", (const UCHAR *)g_Pkt, 256);
     }
     FallosSmmu();
 }
@@ -557,7 +594,7 @@ static VOID ArrancarFw(ULONG Fase)
     if (!Paso(25)) goto fin;
     e = Scm1(g_Conv, SCM_FN(SVC_PIL, 5), PAS_VENUS, &res);
     Log("TZ: comprobar y arrancar -> %d, %d  %s", e, (LONG)res, e == 0 && res == 0 ? "ARRANCADO" : "no arranca");
-    if (e == 0 && res == 0 && Paso(26)) { Espera(50); MirarVenus("arrancado"); if (Fase >= 3) Hablar(); }
+    if (e == 0 && res == 0 && Paso(26)) { Espera(50); MirarVenus("arrancado"); g_Gcc = Gcc; g_Detalle = Fase == 3; if (Fase >= 3) Hablar(Fase); }
 fin:
     if (pas && Paso(27)) {
         e = Scm1(g_Conv, SCM_FN(SVC_PIL, 6), PAS_VENUS, &res);
@@ -565,7 +602,7 @@ fin:
         /* si no se ha parado puede seguir usando su memoria: se deja reservada y con paso hasta reiniciar */
         if (e == 0 && res == 0) { CerrarSmmu(); LiberarColas(); }
     }
-    if (encendido && Gcc) Apagar(Gcc);
+    if (encendido && Gcc) { ApagarNucleo(Gcc); Apagar(Gcc); }
     if (Gcc) MmUnmapIoSpace(Gcc, 0x80000);
     if (meta) MmFreeContiguousMemorySpecifyCache(meta, ROUND_TO_PAGES(t), MmWriteCombined);
     ExFreePoolWithTag(mdt, ETIQ);
