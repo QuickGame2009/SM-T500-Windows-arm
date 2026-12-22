@@ -179,7 +179,7 @@ static BOOLEAN Cambiar(PUCHAR B, ULONG Dir)
     return R32(B, VIG + 0xA4) == Dir;
 }
 
-static ULONG Pos(ULONG N)               /* va y vuelve */
+static ULONG Donde(ULONG N)               /* va y vuelve */
 {
     ULONG m = (ANCHO - BARRA) / SALTO, k = N % (2 * m);
     return SALTO * (k < m ? k : 2 * m - k);
@@ -238,7 +238,7 @@ static VOID ProbarCambio(VOID)
     /* 1) como ahora: cada 15,625 ms se escribe encima de lo que se esta viendo */
     t0 = KeQueryPerformanceCounter(NULL);
     for (n = 0; n < 384; n++) {
-        Barra(img[0], fondo, &antes[0], Pos(n));
+        Barra(img[0], fondo, &antes[0], Donde(n));
         while (KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart < (LONGLONG)(n + 1) * fr.QuadPart / 64) KeStallExecutionProcessor(20);
     }
     Log("CAMBIO: hecho sin sincronizar (6 s)");
@@ -251,7 +251,7 @@ static VOID ProbarCambio(VOID)
     for (n = 0; n < 360; n++) {
         ULONG o = (n + 1) & 1, f = Fot(B), d;
         t = KeQueryPerformanceCounter(NULL);
-        Barra(img[o], fondo, &antes[o], Pos(n));
+        Barra(img[o], fondo, &antes[o], Donde(n));
         d = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t.QuadPart) * 1000000 / fr.QuadPart);
         dib += d; peor = max(peor, d);
         if (Fot(B) != f) lento++;
