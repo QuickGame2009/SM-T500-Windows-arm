@@ -161,6 +161,12 @@ Cuando termine, en TWRP pulsa **Reiniciar → Sistema** (o mantén Encendido par
   Si algún día una actualización cambiara `partmgr.sys`/`volmgr.sys`, Windows dejaría de arrancar (pantalla azul `INACCESSIBLE_BOOT_DEVICE`): ver *Problemas frecuentes*.
 - **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
 - Si los drivers del paso 9 no se instalaron, ejecuta `C:\T500\primer-inicio.cmd` como administrador.
+- **Bluetooth** (teclado, ratón, altavoces, Internet compartido desde el móvil). Se instala aparte porque necesita el firmware de tu propia tablet, que no se puede publicar:
+  1. En el PC, con la tablet en TWRP: `6-bluetooth.cmd`. Solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth\firmware`.
+  2. Copia a la carpeta `bluetooth` los ficheros de `drivers\T500Bt` del paquete de drivers y `T500Instalar.exe`.
+  3. Pasa la carpeta `bluetooth` a la tablet y, en Windows, ejecuta `instalar-bt.cmd` como administrador. Reinicia.
+
+  Cada tablet se crea su propia dirección Bluetooth la primera vez. Al reinstalar Windows cambia, y hay que volver a emparejar.
 - **Los primeros minutos (hasta una hora) tras instalar Windows va lento**: está terminando tareas en segundo plano (aplicaciones de la Store, indexado, primer análisis de Defender). Es normal; después va fluido.
 - **Brillo:** icono del sol junto al reloj (puede estar en la flecha de iconos ocultos): clic = barra de brillo, clic derecho = niveles; también Ctrl+Alt+Flecha arriba/abajo. El brillo cambia con el modo de la CPU (30 % en ahorro, 50 % normal, 70 % rendimiento, 80 % máximo); si lo cambias tú, se recuerda para ese modo. (`BrilloPorModo` = 0 en `T500Plataforma\Parameters` lo desactiva.)
 - **Velocidad del procesador (modos).** El driver `T500Plataforma` decide a qué velocidad van los núcleos. Hay 5 modos:
@@ -218,3 +224,4 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
 9. First boot takes ~10 min. If "Windows could not update the boot configuration" appears (it should not), rebuild the image with `-QuitarSpecializeBcd`, or: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
+10. Bluetooth (optional): in TWRP run `6-bluetooth.cmd` (read-only; extracts the firmware from your own tablet into `bluetooth\firmware`), add the `T500Bt` driver files and `T500Instalar.exe` to `bluetooth\`, copy that folder to the tablet, run `instalar-bt.cmd` as administrator and reboot.
