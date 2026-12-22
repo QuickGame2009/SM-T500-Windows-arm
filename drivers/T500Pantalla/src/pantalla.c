@@ -4,6 +4,9 @@
  * Parameters\Fase = 1: SOLO MIRA.  Lee como dejo la UEFI la pantalla (relojes, capa, mezclador, tiempos del panel) y mide
  *   a cuantos Hz va.  La unica escritura posible es encender el contador de fotogramas del panel si estaba apagado, y se
  *   deja como estaba al acabar.  No cambia lo que se ve.
+ * Parameters\Fase = 2: CAMBIO DE IMAGEN.  Reserva dos imagenes en RAM, copia en ellas lo que se ve y mueve una barra: primero
+ *   como ahora (escribiendo en la imagen que se esta viendo) y luego con dos imagenes, cambiando de una a otra en el
+ *   refresco del panel (direccion de la capa + CTL_FLUSH).  Al acabar vuelve a la imagen de Windows.
  * Parameters\Paso: guarda.  Si el arranque anterior se corto a medias, no se hace nada.
  *
  * Referencias (Linux): drivers/gpu/drm/msm/disp/dpu1 (catalog/dpu_6_3_sm6115.h, dpu_hw_*.c), dispcc-sm6115.c, sm6115.dtsi.
@@ -146,6 +149,135 @@ fin:
     MmUnmapIoSpace(m, 0x72000);
 }
 
+/* ---------------- fase 2: cambiar de imagen en el refresco ---------------- */
+#define ANCHO  1200
+#define ALTO   2000
+#define PASO_B (ANCHO * 4)
+#define TAM_B  (PASO_B * ALTO)
+#define BARRA  120
+#define SALTO  12
+#define ETIQ   'aP5T'
+
+static ULONG Fot(PUCHAR B) { return R32(B, INTF + 0xAC); }
+
+/* Espera al siguiente fotograma del panel (como mucho 100 ms). */
+static BOOLEAN OtroFot(PUCHAR B)
+{
+    ULONG f = Fot(B);
+    for (ULONG i = 0; i < 5000; i++) { if (Fot(B) != f) return TRUE; KeStallExecutionProcessor(20); }
+    return FALSE;
+}
+
+/* Pone la capa a leer de Dir.  El hardware lo hace en el siguiente refresco; devuelve si se ha hecho en ese. */
+static BOOLEAN Cambiar(PUCHAR B, ULONG Dir)
+{
+    W32(B, VIG + 0x14, Dir);
+    KeMemoryBarrier();
+    W32(B, CTL + 0x18, 1);              /* solo la capa VIG0 */
+    if (!OtroFot(B)) return FALSE;
+    for (ULONG i = 0; i < 50 && R32(B, VIG + 0xA4) != Dir; i++) KeStallExecutionProcessor(10);
+    return R32(B, VIG + 0xA4) == Dir;
+}
+
+static ULONG Pos(ULONG N)               /* va y vuelve */
+{
+    ULONG m = (ANCHO - BARRA) / SALTO, k = N % (2 * m);
+    return SALTO * (k < m ? k : 2 * m - k);
+}
+
+/* Quita la barra de donde estaba en esta imagen y la pone en X. */
+static VOID Barra(PUCHAR Img, const UCHAR *Fondo, ULONG *Antes, ULONG X)
+{
+    static ULONG blanco[BARRA];
+    if (!blanco[0]) for (ULONG i = 0; i < BARRA; i++) blanco[i] = i < 8 || i >= BARRA - 8 ? 0xFF000000 : 0xFFFFA000;
+    for (ULONG y = 0; y < ALTO; y++) {
+        PUCHAR l = Img + PASO_B * y;
+        if (*Antes != MAXULONG) RtlCopyMemory(l + 4 * *Antes, Fondo + PASO_B * y + 4 * *Antes, 4 * BARRA);
+        RtlCopyMemory(l + 4 * X, blanco, sizeof(blanco));
+    }
+    *Antes = X;
+    KeMemoryBarrier();
+}
+
+static VOID ProbarCambio(VOID)
+{
+    PUCHAR m = Mapa(0x05E00000, 0x72000), B, orig = NULL, fondo = NULL, img[2] = { 0 }; ULONG fis[2] = { 0 }, antes[2] = { MAXULONG, MAXULONG }, win, en;
+    PHYSICAL_ADDRESS cero, alto, pa; LARGE_INTEGER fr, t, t0, t1; ULONG malos = 0, n, lento = 0, peor = 0, dib = 0; BOOLEAN vuelto = TRUE, tocado = FALSE;
+    if (!m) return;
+    B = m + 0x1000;
+    KeQueryPerformanceCounter(&fr);
+    win = R32(B, VIG + 0x14); en = R32(B, INTF + 0xA8);
+    if (R32(B, VIG) != ((ALTO << 16) | ANCHO) || (R32(B, VIG + 0x24) & 0xFFFF) != PASO_B || R32(B, VIG + 0x30) != 0x000237FF || !win || R32(B, VIG + 0xA4) != win) {
+        Log("CAMBIO: la capa no esta como se esperaba; no se toca"); goto fin;
+    }
+    fondo = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, TAM_B, ETIQ);
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
+    for (ULONG i = 0; i < 2; i++) {
+        img[i] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TAM_B, cero, alto, cero, MmWriteCombined);
+        if (img[i]) fis[i] = (ULONG)MmGetPhysicalAddress(img[i]).QuadPart;
+    }
+    pa.QuadPart = win;
+    orig = (PUCHAR)MmMapIoSpaceEx(pa, TAM_B, PAGE_READWRITE | PAGE_WRITECOMBINE);
+    if (!fondo || !img[0] || !img[1] || !orig) { Log("CAMBIO: no hay RAM seguida: reinicia y prueba otra vez"); goto fin; }
+    t0 = KeQueryPerformanceCounter(NULL);
+    RtlCopyMemory(fondo, orig, TAM_B);
+    t1 = KeQueryPerformanceCounter(NULL);
+    RtlCopyMemory(img[0], fondo, TAM_B); RtlCopyMemory(img[1], fondo, TAM_B);
+    t = KeQueryPerformanceCounter(NULL);
+    KeMemoryBarrier();
+    Log("CAMBIO: imagen de Windows en %08X, las nuestras en %08X y %08X; leer una %u ms, escribirla %u ms", win, fis[0], fis[1],
+        (ULONG)((t1.QuadPart - t0.QuadPart) * 1000 / fr.QuadPart), (ULONG)((t.QuadPart - t1.QuadPart) * 500 / fr.QuadPart));
+    if (!Paso(6)) goto fin;
+    if (en != 3) { W32(B, INTF + 0xA8, 3); Espera(50); }
+    if (!OtroFot(B)) { Log("CAMBIO: el panel no cuenta fotogramas"); goto fin; }
+
+    tocado = TRUE; vuelto = FALSE;
+    if (!Cambiar(B, fis[0])) { Log("CAMBIO: la capa no cambia (%08X, flush %08X)", R32(B, VIG + 0xA4), R32(B, CTL + 0x18)); goto volver; }
+    Log("CAMBIO: LA PANTALLA YA ENSENA NUESTRA IMAGEN");
+
+    /* 1) como ahora: cada 15,625 ms se escribe encima de lo que se esta viendo */
+    t0 = KeQueryPerformanceCounter(NULL);
+    for (n = 0; n < 384; n++) {
+        Barra(img[0], fondo, &antes[0], Pos(n));
+        while (KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart < (LONGLONG)(n + 1) * fr.QuadPart / 64) KeStallExecutionProcessor(20);
+    }
+    Log("CAMBIO: hecho sin sincronizar (6 s)");
+    Barra(img[0], fondo, &antes[0], 0);
+    Espera(1000);
+    if (!Paso(7)) goto volver;
+
+    /* 2) dos imagenes y cambio en el refresco */
+    t0 = KeQueryPerformanceCounter(NULL);
+    for (n = 0; n < 360; n++) {
+        ULONG o = (n + 1) & 1, f = Fot(B), d;
+        t = KeQueryPerformanceCounter(NULL);
+        Barra(img[o], fondo, &antes[o], Pos(n));
+        d = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t.QuadPart) * 1000000 / fr.QuadPart);
+        dib += d; peor = max(peor, d);
+        if (Fot(B) != f) lento++;
+        if (!Cambiar(B, fis[o]) && ++malos > 20) { Log("CAMBIO: demasiados fallos"); break; }
+    }
+    t1 = KeQueryPerformanceCounter(NULL);
+    if (n) {
+        ULONG ms = (ULONG)((t1.QuadPart - t0.QuadPart) * 1000 / fr.QuadPart);
+        Log("CAMBIO: %u cambios en %u ms = %u,%u por segundo; fuera de su refresco %u; dibujo tarde %u", n, ms, n * 1000 / max(ms, 1), n * 10000 / max(ms, 1) % 10, malos, lento);
+        Log("CAMBIO: dibujar la barra %u us de media, %u la peor", dib / n, peor);
+        if (n == 360 && !malos) Log("CAMBIO: VSYNC FUNCIONA");
+    }
+    Espera(500);
+volver:
+    for (ULONG i = 0; i < 5 && !vuelto; i++) vuelto = Cambiar(B, win);
+    Log("CAMBIO: vuelta a la imagen de Windows: %s (%08X)", vuelto ? "bien" : "NO", R32(B, VIG + 0xA4));
+    for (ULONG i = 0; i < 3; i++) OtroFot(B);
+fin:
+    if (en != 3) W32(B, INTF + 0xA8, en);
+    if (orig) MmUnmapIoSpace(orig, TAM_B);
+    if (fondo) ExFreePoolWithTag(fondo, ETIQ);
+    /* si la pantalla sigue leyendo de las nuestras, no se sueltan */
+    for (ULONG i = 0; i < 2; i++) if (img[i] && (!tocado || vuelto)) MmFreeContiguousMemorySpecifyCache(img[i], TAM_B, MmWriteCombined);
+    MmUnmapIoSpace(m, 0x72000);
+}
+
 static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
 {
     DECLARE_CONST_UNICODE_STRING(nFase, L"Fase");
@@ -155,7 +287,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST Raw, WDFCMRESLIST Tr)
     Log("---- T500Pantalla: fase %u ----", fase);
     if (paso) { Log("la vez anterior se corto en el paso %u; no se hace nada (para repetir: Parameters\\Paso = 0)", paso); return STATUS_SUCCESS; }
     if (fase >= 1 && Paso(1)) {
-        if (HayRelojes() && Paso(2)) MirarDpu();
+        if (HayRelojes() && Paso(2)) { if (fase == 1) MirarDpu(); else ProbarCambio(); }
         Paso(0);
     }
     Log("fin");
