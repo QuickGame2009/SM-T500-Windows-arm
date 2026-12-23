@@ -57,6 +57,7 @@ VOID T5Log(_In_ PCSTR Fmt, ...);
 ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 BOOLEAN T5Paso(_In_ ULONG N);
+VOID T5Estable(VOID);
 BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
 
 // SM-T500 (dpu.cxx)

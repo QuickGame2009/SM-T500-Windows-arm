@@ -10,6 +10,9 @@
 
 #include "BDD.hxx"
 
+static BOOLEAN g_Estable;      // ya se ha apuntado que va bien (T5Estable)
+
+
 #pragma code_seg("PAGE")
 
 
@@ -95,6 +98,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
         return STATUS_UNSUCCESSFUL;
     }
     m_Flags.DriverStarted = TRUE;
+    g_Estable = FALSE;
     DpuAbrir(&m_DxgkInterface, &m_CurrentModes[0].DispInfo);
     DpuTumbar(&m_CurrentModes[0].DispInfo);
     *pNumberOfViews = MAX_VIEWS;
@@ -524,7 +528,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
             if (!m_Presentes++) { m_PresenteT0 = KeQueryInterruptTime(); T5Log("primera imagen: %08X, %u us, giro %u", StPres, Us, (ULONG)RotationNeededByFb); }
             m_PresenteUs += Us;
             if (Us > m_PresentePeor) m_PresentePeor = Us;
-            if (m_Presentes == 120) { T5Paso(0); T5Log("120 imagenes pintadas: va bien"); }
+            if (m_Presentes == 120) T5Log("120 imagenes pintadas");
+            if (!g_Estable && m_Presentes > 120 && KeQueryInterruptTime() - m_PresenteT0 > 90ULL * 10000000) { g_Estable = TRUE; T5Estable(); }
             return StPres;
     }
 

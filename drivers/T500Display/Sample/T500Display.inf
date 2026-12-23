@@ -56,9 +56,10 @@ ErrorControl = %SERVICE_ERROR_IGNORE%
 ServiceBinary = %13%\T500Display.sys
 AddReg = T500Disp_Params
 
-;   Paso: 0 = la ultima vez acabo bien.  EsperaMin: segundos desde el encendido antes de los que no se carga (pruebas)
+;   Ver T5Permiso (registro.cxx).  "Arranque" (0 a mano, 1 probar una vez al encender, 2 siempre) no se pone aqui para no perderlo al actualizar.
 [T500Disp_Params]
 HKR,Parameters,"Paso",%REG_DWORD%,0
+HKR,Parameters,"Fallos",%REG_DWORD%,0
 HKR,Parameters,"EsperaMin",%REG_DWORD%,120
 
 ;
