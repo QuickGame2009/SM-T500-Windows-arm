@@ -238,6 +238,44 @@ static int Rotador()
     return 0;
 }
 
+// ---- codecs: archivo .t5v = 'T5V1', codec, ancho, alto, imagenes, CRC de todas en NV12; y por paquete: tamano, marca de tiempo (us), datos
+static int Codec(const wchar_t *ruta)
+{
+    const std::string f = Lee(ruta); const BYTE *p = (const BYTE *)f.data(); const ULONG *c = (const ULONG *)p; static const char *const nom[] = { "?", "H.264", "HEVC", "VP9" };
+    static ULONG tab[256]; ULONG malas = 0;
+    for (ULONG i = 0; i < 256; i++) { ULONG x = i; for (int k = 0; k < 8; k++) x = x >> 1 ^ (0xEDB88320 & (0 - (x & 1))); tab[i] = x; }
+    if (f.size() < 24 || memcmp(p, "T5V1", 4) || c[1] > 3) { Di("  %ls no vale", ruta); return 1; }
+    const ULONG an = c[2], al = c[3], tam = an * al * 3 / 2;
+    for (int pasada = 0; pasada < 2; pasada++) {            // la primera, velocidad; la segunda, comprobar punto a punto
+        Venus v; size_t i = 24; bool fin = false; ULONG n = 0, crc = ~0u; ULONG64 ult = 0; std::vector<BYTE> b, im(tam); LARGE_INTEGER q, a, z; DWORD e = v.Abrir(c[1], an, al); int nada = 0;
+        if (e) { Di("  %s: no se abre (error %u)", nom[c[1]], (unsigned)e); return 1; }
+        QueryPerformanceFrequency(&q); QueryPerformanceCounter(&a);
+        for (;;) {
+            while (!fin) {
+                VENUS_DATOS d = { 0, VENUS_FIN, 0 };
+                if (i + 12 <= f.size()) { d.Flags = 0; memcpy(&d.Tam, p + i, 4); memcpy(&d.Ts, p + i + 4, 8); }
+                b.resize(sizeof(d) + d.Tam); memcpy(b.data(), &d, sizeof(d)); if (d.Tam) memcpy(b.data() + sizeof(d), p + i + 12, d.Tam);
+                if ((e = v.Datos(b.data(), (ULONG)b.size())) != 0) break;
+                if (d.Flags) fin = true; else i += 12 + d.Tam;
+            }
+            if (e && e != ERROR_BUSY) { Di("  %s: error %u al dar datos, tras %u imagenes", nom[c[1]], (unsigned)e, (unsigned)n); return 1; }
+            VENUS_AVISO s; e = v.Esperar(100, &s);
+            if (e) { Di("  %s: error %u tras %u imagenes", nom[c[1]], (unsigned)e, (unsigned)n); return 1; }
+            if (s.Que == VENUS_ACABADO) break;
+            if (s.Que != VENUS_LISTA) { if (++nada > 50) { Di("  %s: Venus no contesta tras %u imagenes", nom[c[1]], (unsigned)n); return 1; } continue; }
+            nada = 0;
+            if (n && s.Ts <= ult) malas++;
+            ult = s.Ts;
+            if (pasada) { if (v.Imagen(s.Indice, an, im.data(), tam)) break; for (BYTE k : im) crc = tab[(crc ^ k) & 255] ^ crc >> 8; } else v.Imagen(s.Indice, 0, nullptr, 0);
+            n++;
+        }
+        QueryPerformanceCounter(&z); const double seg = (double)(z.QuadPart - a.QuadPart) / q.QuadPart;
+        if (!pasada) Di("  %s %ux%u: %u imagenes de %u en %.2f s = %.0f por segundo", nom[c[1]], (unsigned)an, (unsigned)al, (unsigned)n, (unsigned)c[4], seg, n / seg);
+        else Di("  %s: %s (%u imagenes, %08X, %u fuera de orden)", nom[c[1]], ~crc == c[5] && n == c[4] ? "IDENTICAS A LAS DE FFMPEG" : "DISTINTAS DE LAS DE FFMPEG", (unsigned)n, (unsigned)~crc, (unsigned)malas);
+    }
+    return 0;
+}
+
 static void Juntar()
 {
     for (auto n : { L"T500Display.log", L"T500Venus.log" }) {
@@ -262,6 +300,7 @@ int wmain(int c, wchar_t **v)
     else if (q == L"imagen") { Di("== FASE 1: imagen fija, girada por la CPU"); if (Estado(&e)) DiEstado(e); r = !Fija(L"FASE 1\ngirada por la CPU", VID_CPU, 6); }
     else if (q == L"rotador") r = Rotador();
     else if (q == L"anotar" && c > 2) { char b[500]; WideCharToMultiByte(CP_UTF8, 0, v[2], -1, b, 500, nullptr, nullptr); Di("%s", b); }
+    else if (q == L"codec" && c > 2) r = Codec(v[2]);
     else if (q == L"juntar") Juntar();
     else puts("prueba cargar | volver | imagen | rotador | anotar texto | juntar");
     return r;

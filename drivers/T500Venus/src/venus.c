@@ -225,6 +225,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     WDF_OBJECT_ATTRIBUTES_INIT(&at);
     at.ExecutionLevel = WdfExecutionLevelPassive;
     at.SynchronizationScope = WdfSynchronizationScopeNone;
+    at.EvtCleanupCallback = EvtAdios;
     st = WdfDeviceCreate(&Init, &at, &dev);
     if (!NT_SUCCESS(st)) return st;
     WDF_OBJECT_ATTRIBUTES_INIT(&at);

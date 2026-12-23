@@ -1,5 +1,8 @@
 /* t500log.h - registro en un fichero de C:\Windows.  Antes de incluirlo: #define T500_LOG L"\\SystemRoot\\X.log" */
 #pragma once
+#ifndef T500_LOG_OPC
+#define T500_LOG_OPC 0          /* FILE_WRITE_THROUGH: que cada linea llegue al disco antes de seguir (por si se cuelga) */
+#endif
 static VOID Log(PCSTR Fmt, ...)
 {
     CHAR b[300];
@@ -24,7 +27,7 @@ static VOID Log(PCSTR Fmt, ...)
     RtlStringCbLengthA(b, sizeof(b), &n);
     InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (NT_SUCCESS(ZwCreateFile(&h, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
-                                FILE_SHARE_READ, FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) {
+                                FILE_SHARE_READ, FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT | T500_LOG_OPC, NULL, 0))) {
         ZwWriteFile(h, NULL, NULL, NULL, &io, b, (ULONG)n, NULL, NULL);
         ZwClose(h);
     }

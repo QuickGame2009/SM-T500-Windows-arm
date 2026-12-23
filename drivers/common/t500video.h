@@ -60,6 +60,7 @@ typedef struct {
 #define PED_QUITAR  3
 #define PED_ESTADO  4
 #define PED_ROTADOR 5
+#define PED_APAGAR  6                       /* Windows se apaga o se reinicia con normalidad */
 typedef struct {
     ULONG Tam, Que;
     NTSTATUS St;

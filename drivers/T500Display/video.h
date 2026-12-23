@@ -271,6 +271,12 @@ static VOID VidLlamada(PVOID Ctx, PVOID A1, PVOID A2)
         KeReleaseMutex(&g_Cerrojo, FALSE);
         p->St = STATUS_SUCCESS;
         break;
+    case PED_APAGAR:
+        // sin esto, reiniciar antes de los 90 s de prueba parecia un cuelgue y el siguiente arranque iba sin el driver
+        T5Log("Windows se apaga con normalidad");
+        T5Paso(0);
+        p->St = STATUS_SUCCESS;
+        break;
     case PED_ESTADO: {
         VIDEO_ESTADO* e = &p->E;
         const BOOLEAN lado = DeLado(g_EscGiro);

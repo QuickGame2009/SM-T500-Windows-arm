@@ -25,7 +25,7 @@ static const wchar_t CLASE[] = L"T500Video";
 static const wchar_t *const EXT[] = { L".mp4", L".m4v", L".mov", L".mkv", L".webm", L".avi", L".wmv", L".ts", L".3gp" };
 
 struct Opciones {
-    std::wstring abrir, sub, registro; double t = 0, vel = 0, prueba = 0, ir = -1; bool pantalla = false, repetir = false, cerrar = false, pausa = false, seguir = false, cpu = false, sinCapa = false, sinVenus = false, mueve = false, solo = false, mal = false;
+    std::wstring abrir, sub, registro; double t = 0, vel = 0, prueba = 0, ir = -1; bool pantalla = false, repetir = false, cerrar = false, pausa = false, seguir = false, cpu = false, sinCapa = false, sinVenus = false, codecs = false, mueve = false, solo = false, mal = false;
     bool lugar = false; int lx = 0, ly = 0, la = 0, ll = 0; wchar_t accion = 0;
 };
 
@@ -51,7 +51,7 @@ static Opciones Lee(int n, wchar_t **a)
         else if (k == L"/cerrar") o.cerrar = true; else if (k == L"/pausa") o.pausa = true; else if (k == L"/seguir") o.seguir = true;
         else if (k == L"/ir") o.ir = _wtof(x.c_str());
         else if (k == L"/prueba") o.prueba = _wtof(x.c_str()); else if (k == L"/registro") o.registro = x;
-        else if (k == L"/cpu") o.cpu = true; else if (k == L"/sincapa") o.sinCapa = true; else if (k == L"/sinvenus") o.sinVenus = true; else if (k == L"/mueve") o.mueve = true;
+        else if (k == L"/cpu") o.cpu = true; else if (k == L"/sincapa") o.sinCapa = true; else if (k == L"/sinvenus") o.sinVenus = true; else if (k == L"/codecs") o.codecs = true; else if (k == L"/mueve") o.mueve = true;
         else if (k == L"/registrar") o.accion = 'r'; else if (k == L"/borrar") o.accion = 'b';
     }
     return o;
@@ -81,7 +81,7 @@ static int Registrar(bool si)
 }
 
 // ---- la ventana ----
-enum Boton { B_NADA, B_ABRIR, B_PAUSA, B_LINEA, B_VOL, B_VEL, B_SUB, B_REP, B_PANT };
+enum Boton { B_NADA, B_ABRIR, B_PAUSA, B_LINEA, B_ATRAS, B_ALANTE, B_VOL, B_VEL, B_SUB, B_REP, B_PANT };
 struct Zona { Boton b; RECT r; };
 
 static HWND g_w; static Motor g_m; static Opciones g_o; static Motor::Vista g_v;
@@ -185,7 +185,7 @@ static void Menu(Boton b, const RECT &r)
 }
 
 static void Vol(double v) { g_vol = std::max(0.0, std::min(1.0, v)); g_mudo = false; g_m.Volumen((float)(g_vol * g_vol)); wchar_t b[40]; swprintf(b, 40, L"Volumen %d %%", (int)(g_vol * 100 + .5)); Avisa(b); }
-static void Salta(double s) { if (g_v.abierto) { g_m.Manda(Orden::Ir, g_v.pos + s); Avisa((s > 0 ? L"+" : L"") + std::to_wstring((int)s) + L" s"); } }
+static void Salta(double s) { if (g_v.abierto) { g_v.pos = std::max(0.0, std::min(g_v.dur, g_v.pos + s)); g_m.Manda(Orden::Ir, g_v.pos); Avisa((s > 0 ? L"+" : L"") + std::to_wstring((int)s) + L" s"); } }
 static void Pausa() { if (g_v.abierto) { g_m.Manda(Orden::Pausa, !g_v.pausa); g_v.pausa = !g_v.pausa; Despierta(); InvalidateRect(g_w, nullptr, FALSE); } }
 
 static void Hace(Boton b, const RECT &r, int x)
@@ -193,6 +193,8 @@ static void Hace(Boton b, const RECT &r, int x)
     switch (b) {
     case B_ABRIR: { std::wstring f = Elige(L"Abrir v\u00eddeo", L"V\u00eddeos\0*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.ts;*.3gp\0Todos\0*.*\0"); if (!f.empty()) Abre(f); break; }
     case B_PAUSA: Pausa(); break;
+    case B_ATRAS: Salta(-10); break;
+    case B_ALANTE: Salta(10); break;
     case B_VOL: Vol((x - r.left - (r.right - r.left) * .25) / ((r.right - r.left) * .72)); break;
     case B_VEL: case B_SUB: Menu(b, r); break;
     case B_REP: g_m.Manda(Orden::Repetir, !g_v.repetir); Avisa(g_v.repetir ? L"Repetir: no" : L"Repetir: s\u00ed"); break;
@@ -230,11 +232,13 @@ static void Barra(Graphics &g, const RECT &r)
     g.FillRectangle(&gris, lx, ly - 2 * e, lw, 4 * e); g.FillRectangle(&azul, lx, ly - 2 * e, (float)(lw * fr), 4 * e); g.FillEllipse(&blanco, (float)(lx + lw * fr - 8 * e), ly - 8 * e, 16 * e, 16 * e);
     g_z.push_back({ B_LINEA, { (LONG)(lx - 10 * e), r.top, (LONG)(lx + lw + 10 * e), (LONG)(y0 + 42 * e) } });
     // botones
-    float x = 8 * e; const float by = y0 + 42 * e, bh = 46 * e, bw = std::min(54 * e, (w - 130 * e) / 6);
+    float x = 8 * e; const float by = y0 + 42 * e, bh = 46 * e, bw = std::min(54 * e, (w - 20 * e) / 8);
     auto Boton_ = [&](Boton b, const wchar_t *t, float an, Color c, bool letra = false) { Letras(g, t, (letra ? 16 : 20) * e, RectF(x, by, an, bh), c, letra ? L"Segoe UI" : ico); g_z.push_back({ b, { (LONG)x, (LONG)by, (LONG)(x + an), (LONG)(by + bh) } }); x += an; };
     Boton_(B_PAUSA, g_v.pausa || !g_v.abierto ? L"\uE768" : L"\uE769", bw, ct);
+    Boton_(B_ATRAS, L"\u221210", bw, ct, true);
+    Boton_(B_ALANTE, L"+10", bw, ct, true);
     Boton_(B_ABRIR, L"\uE8E5", bw, ct);
-    if (w > 420 * e) {
+    if (w > 8 * bw + 140 * e) {
         const float an = 118 * e, vx = x + an * .25f, vw = an * .72f; const double vv = g_mudo ? 0 : g_vol;
         Letras(g, vv > 0 ? L"\uE767" : L"\uE74F", 18 * e, RectF(x, by, an * .25f, bh), ct, ico);
         g.FillRectangle(&gris, vx, by + bh / 2 - 2 * e, vw, 4 * e); g.FillRectangle(&azul, vx, by + bh / 2 - 2 * e, (float)(vw * vv), 4 * e); g.FillEllipse(&blanco, (float)(vx + vw * vv - 6 * e), by + bh / 2 - 6 * e, 12 * e, 12 * e);
@@ -377,7 +381,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         else if (habia && !g_v.pausa && g_v.abierto) { g_barra = false; InvalidateRect(h, nullptr, FALSE); DiSitio(); }      // tocar fuera los quita
         return 0;
     }
-    case WM_LBUTTONUP: if (g_arrastra) { g_arrastra = false; ReleaseCapture(); if (g_linea >= 0) g_m.Manda(Orden::Ir, g_linea); g_v.pos = std::max(0.0, g_linea); g_linea = -1; InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_LBUTTONUP: if (g_arrastra) { const double a = g_linea; g_arrastra = false; g_linea = -1; ReleaseCapture(); if (a >= 0) { g_m.Manda(Orden::Ir, a); g_v.pos = a; } InvalidateRect(h, nullptr, FALSE); } return 0;     // ReleaseCapture llama a WM_CAPTURECHANGED
     case WM_CAPTURECHANGED: g_arrastra = false; g_linea = -1; return 0;
     case WM_LBUTTONDBLCLK: { for (auto &z : g_z) if (Dentro(z.r, x, y)) { SendMessageW(h, WM_LBUTTONDOWN, w, l); return 0; } if (ConBarra() && y >= RBarra().top) return 0; Pantalla(!g_pant); return 0; }
     case WM_MOUSEWHEEL: Vol(g_vol + (GET_WHEEL_DELTA_WPARAM(w) > 0 ? .05 : -.05)); return 0;
@@ -429,7 +433,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int)
     g_w = CreateWindowExW(WS_EX_ACCEPTFILES, CLASE, L"T500 Video", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, sw / 8, sh / 10, sw * 3 / 4, sh * 3 / 4, nullptr, nullptr, hi, nullptr);
     if (!g_w) return 1;
     g_iniPrueba = Ahora(); g_vistaBarra = Ahora();
-    g_m.cpuGira = g_o.cpu; g_m.sinCapa = g_o.sinCapa; g_m.sinVenus = g_o.sinVenus;
+    g_m.cpuGira = g_o.cpu; g_m.sinCapa = g_o.sinCapa; g_m.sinVenus = g_o.sinVenus; g_m.codecsNuevos = g_o.codecs;
     g_m.Empezar(g_w);
     ShowWindow(g_w, SW_SHOWNORMAL);
     Aplica(g_o);

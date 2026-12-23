@@ -118,6 +118,22 @@ fin:
     WdfRequestCompleteWithInformation(R, st, hecho);
 }
 
+/* Para saber que Windows se apaga hace falta un dispositivo de control (el de T500Display lo maneja dxgkrnl y no avisa). */
+static WDFDEVICE g_Control;
+static VOID EvtApagado(WDFDEVICE D) { VIDEO_PEDIDO p = { 0 }; UNREFERENCED_PARAMETER(D); PantPedir(&p, PED_APAGAR); }
+
+static VOID ControlPoner(WDFDEVICE Dev)
+{
+    DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)");
+    PWDFDEVICE_INIT i = WdfControlDeviceInitAllocate(WdfDeviceGetDriver(Dev), &sddl);
+    if (!i) return;
+    WdfControlDeviceInitSetShutdownNotification(i, EvtApagado, WdfDeviceShutdown);
+    if (!NT_SUCCESS(WdfDeviceCreate(&i, WDF_NO_OBJECT_ATTRIBUTES, &g_Control))) { WdfDeviceInitFree(i); g_Control = NULL; return; }
+    WdfControlFinishInitializing(g_Control);
+}
+/* Al irse el dispositivo; si no, el driver no se puede descargar */
+static VOID EvtAdios(WDFOBJECT D) { UNREFERENCED_PARAMETER(D); if (g_Control) { WdfObjectDelete(g_Control); g_Control = NULL; } }
+
 static NTSTATUS PantPreparar(WDFDEVICE Dev)
 {
     UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Callback\\T500Video");
@@ -135,5 +151,6 @@ static NTSTATUS PantPreparar(WDFDEVICE Dev)
     WDF_OBJECT_ATTRIBUTES_INIT(&at);
     at.ParentObject = Dev;
     at.ExecutionLevel = WdfExecutionLevelPassive;
+    ControlPoner(Dev);
     return WdfTimerCreate(&tc, &at, &g_RelojPant);
 }

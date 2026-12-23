@@ -119,6 +119,7 @@ static VOID Cambio(ULONG N)
         if (id == 0x202001) g_S.MinDpb = d[3];
         i += t;
     }
+    if (g_S.Codec == VENUS_VP9 && g_S.MinDpb < 11) g_S.MinDpb = 11;     /* el firmware pide de menos (vdec.c de Linux) */
 }
 
 static VOID Mensaje(ULONG n)

@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 #include "util.h"
-#include "../../drivers/T500Venus/mft/h264.h"
+#include "../../drivers/T500Venus/mft/hevc.h"
 #ifdef VENUS_FALSO
 #include VENUS_FALSO
 #else
@@ -90,7 +90,7 @@ class Motor {
     HANDLE m_hilo = nullptr, m_hay = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::mutex m_mx; std::deque<Orden> m_ord;       // m_mx: m_ord y todo lo publico
     // el archivo
-    Com<IMFSourceReader> m_l; bool m_esH264 = false, m_conVenus = false, m_finV = false, m_finA = false, m_hayA = false;
+    Com<IMFSourceReader> m_l; ULONG m_codec = 0; bool m_conVenus = false, m_finV = false, m_finA = false, m_hayA = false;
     std::vector<uint8_t> m_cab; Sps m_sps; int m_canales = 2, m_hzA = 48000; UINT32 m_colorFl = 0;
     LONG m_paso = 0; UINT32 m_alMem = 0;
     // Venus
@@ -112,7 +112,7 @@ public:
         std::wstring error, nombre; ULONG vistas = 0, perdidas = 0; double hueco = 0; ULONG cambioTam = 0; DWORD errCapa = 0; HRESULT errSonido = 0;
     } v;
     std::vector<uint32_t> dib; int dibAn = 0, dibAl = 0; HWND ventana = nullptr;       // sin capa: la imagen ya en RGB
-    bool cpuGira = false, sinCapa = false, sinVenus = false;
+    bool cpuGira = false, sinCapa = false, sinVenus = false, codecsNuevos = false;       // HEVC y VP9 por Venus: aun sin probar en la tablet
 
     void Empezar(HWND h) { ventana = h; m_hilo = CreateThread(nullptr, 0, [](void *p) -> DWORD { static_cast<Motor *>(p)->Bucle(); return 0; }, this, 0, nullptr); }
     void Manda(Orden::Q q, double x = 0, const std::wstring &t = L"") { { std::lock_guard<std::mutex> g(m_mx); Orden o; o.q = q; o.v = x; o.t = t; m_ord.push_back(o); } SetEvent(m_hay); }
@@ -173,16 +173,23 @@ private:
         n->GetGUID(MF_MT_SUBTYPE, &g);
         MFGetAttributeSize(n.p, MF_MT_FRAME_SIZE, &an, &al);
         MFGetAttributeRatio(n.p, MF_MT_PIXEL_ASPECT_RATIO, &pn, &pd);
-        m_esH264 = false; m_cab.clear(); m_sps = Sps();
+        m_codec = 0; m_cab.clear(); m_sps = Sps();
         if (g == MFVideoFormat_H264 && SUCCEEDED(n->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &x)) && x) {
             m_cab.resize(x); n->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, m_cab.data(), x, nullptr);
             CadaNal(m_cab.data(), x, [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7 && !m_sps.codAn) m_sps = LeeSps(a + 3, b); });
-            m_esH264 = m_sps.vale;
+            if (m_sps.vale) m_codec = VENUS_H264;
+        } else if (g == MFVideoFormat_HEVC || g == MFVideoFormat_HEVC_ES || g.Data1 == MAKEFOURCC('h', 'v', 'c', '1') || g.Data1 == MAKEFOURCC('h', 'e', 'v', '1')) {
+            if (SUCCEEDED(n->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &x)) && x) { m_cab.resize(x); n->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, m_cab.data(), x, nullptr); m_sps = SpsHevcDe(m_cab.data(), x); }
+            if (!m_sps.codAn) { m_cab.clear(); DelTipo(an, al); }      // sin cabeceras aparte: van dentro del video
+            if (m_sps.vale) m_codec = VENUS_HEVC;
+        } else if (g.Data1 == MAKEFOURCC('V', 'P', '9', '0')) {
+            DelTipo(an, al);
+            if (m_sps.vale) m_codec = VENUS_VP9;
         }
 #ifdef PRUEBA_CAB
-        if (!m_esH264) { FILE *f = _wfopen(L"cab.bin", L"rb"); m_cab.resize(4096); m_cab.resize(fread(m_cab.data(), 1, 4096, f)); fclose(f); CadaNal(m_cab.data(), m_cab.size(), [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7) m_sps = LeeSps(a + 3, b); }); m_esH264 = m_sps.vale; }
+        if (!m_codec) { FILE *f = _wfopen(L"cab.bin", L"rb"); m_cab.resize(4096); m_cab.resize(fread(m_cab.data(), 1, 4096, f)); fclose(f); CadaNal(m_cab.data(), m_cab.size(), [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7) m_sps = LeeSps(a + 3, b); }); m_codec = m_sps.vale ? VENUS_H264 : 0; }
 #endif
-        m_conVenus = m_esH264 && !sinVenus && !m_sinVenus;
+        m_conVenus = m_codec && (m_codec == VENUS_H264 || codecsNuevos) && !sinVenus && !m_sinVenus;
         if (m_conVenus && !AbrirVenus()) m_conVenus = false;
         if (m_conVenus) { hr = m_l->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, n.p); if (FAILED(hr)) m_conVenus = false; else { an = m_sps.an & ~1u; al = m_sps.al & ~1u; } }
         if (!m_conVenus) {
@@ -217,10 +224,16 @@ private:
         return a >= 16 && b >= 16 && m_paso >= (LONG)a;
     }
 
+    void DelTipo(UINT32 an, UINT32 al)
+    {
+        m_sps.an = m_sps.codAn = an; m_sps.al = m_sps.codAl = al;
+        m_sps.vale = an >= 128 && al >= 128 && an <= 1920 && al <= 1920 && (an + 15) / 16 * ((al + 15) / 16) <= 8160;
+    }
+
     bool AbrirVenus()
     {
         DWORD e = ERROR_BUSY;
-        for (int i = 0; i < 12 && e == ERROR_BUSY; i++) { if (i) Sleep(25); e = m_v.Abrir(VENUS_H264, m_sps.an & ~1u, m_sps.al & ~1u); }
+        for (int i = 0; i < 12 && e == ERROR_BUSY; i++) { if (i) Sleep(25); e = m_v.Abrir(m_codec, m_sps.an & ~1u, m_sps.al & ~1u); }
         return m_venusAbierta = !e;
     }
 
@@ -366,7 +379,8 @@ private:
     // Desde que instante se ensena tras un salto: lo pedido si el punto de entrada (kt) queda cerca; si no, el propio punto de entrada
     double Desde() const { return m_exacto || m_objetivo - m_kt <= 2.5 || (m_objetivo > m_antes && m_kt <= m_antes) ? m_objetivo - 0.001 : m_kt; }
 
-    bool LeerPaquete()                  // H.264 tal cual
+    int m_paqs = 0; double m_tPaq = 0;
+    bool LeerPaquete()                  // comprimido, tal cual
     {
         DWORD fl = 0; LONGLONG ts = 0; Com<IMFSample> s; Com<IMFMediaBuffer> b; BYTE *p; DWORD n;
         const HRESULT hr = m_l->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &fl, &ts, &s);
@@ -378,8 +392,11 @@ private:
         d.Tam = (ULONG)(c + n);
         m_paq.resize(sizeof(d) + d.Tam);
         memcpy(m_paq.data(), &d, sizeof(d)); if (c) memcpy(m_paq.data() + sizeof(d), m_cab.data(), c); memcpy(m_paq.data() + sizeof(d) + c, p, n);
+        const bool raro = m_codec == VENUS_VP9 && m_primerPaq && !Vp9Vale(p, n);
         b->Unlock();
-        m_primerPaq = false; m_hayPaq = true;
+        if (raro) { VenusFalla(); return false; }
+        if (m_primerPaq) { m_paqs = 0; m_tPaq = Ahora(); }
+        m_primerPaq = false; m_hayPaq = true; m_paqs++;
         return true;
     }
 
@@ -388,7 +405,7 @@ private:
         const double t = m_primera ? m_objetivo : Hora();
         m_v.Cerrar(); m_venusAbierta = false; m_sinVenus = true;
         const HRESULT hr = TipoVideo();
-        if (FAILED(hr)) { Cerrar(); Error(L"El video no se puede descodificar"); return; }
+        if (FAILED(hr)) { Cerrar(); Error(m_codec == VENUS_HEVC ? L"Venus no puede con este HEVC (10 bits o demasiado grande)\ny Windows no trae descodificador" : L"El video no se puede descodificar"); return; }
         Ir(t, true);
     }
 
@@ -399,12 +416,13 @@ private:
         if (!m_venusAbierta && !AbrirVenus()) { VenusFalla(); return false; }
         for (int i = 0; i < 8 && !m_finMandado; i++) {
             if (!m_hayPaq && !m_finV) LeerPaquete();
+            if (!m_abierto || !m_conVenus) return false;
             if (m_hayPaq) { e = m_v.Datos(m_paq.data(), (ULONG)m_paq.size()); if (e == ERROR_BUSY) break; if (e) { VenusFalla(); return false; } m_hayPaq = false; }
             else if (m_finV) { VENUS_DATOS f = { 0, VENUS_FIN, 0 }; e = m_v.Datos(&f, sizeof(f)); if (e == ERROR_BUSY) break; if (e) { VenusFalla(); return false; } m_finMandado = true; }
             else break;
         }
         e = m_v.Esperar(ms, a);
-        if (e) { VenusFalla(); return false; }
+        if (e || (a->Que == VENUS_NADA && m_primera && m_paqs >= 4 && Ahora() - m_tPaq > 5 && !a->Huecos)) { VenusFalla(); return false; }       // o no da ni una imagen
         return a->Que == VENUS_LISTA;
     }
 

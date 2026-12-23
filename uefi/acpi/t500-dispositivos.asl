@@ -8,6 +8,7 @@
  *   SMTA0004  T500Rpm         alimentaciones por el RPM (para T500Bt y T500Sd)
  *   SMTA0005  T500Bt          Bluetooth
  *   SMTA0007  T500Display     pantalla (DPU 6.3): este si lleva recursos, los registros y la interrupcion del refresco
+ *   T5000610  T500Gpu         GPU Adreno 610, con sus registros y su interrupcion (nombre elegido por abujcec)
  *   (SMTA0006, T500Sd, la ranura microSD, va en t500-microsd.asl)
  * Compilar:  iasl -p T500Dev uefi/acpi/t500-dispositivos.asl  (el .aml va en uefi/overlay/.../gta4lwifi/T500Dev.aml)
  */
@@ -66,6 +67,23 @@ DefinitionBlock ("T500Dev.aml", "SSDT", 2, "SAMSNG", "T500DEV", 1)
             {
                 Memory32Fixed (ReadWrite, 0x05E00000, 0x00090000)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, ) { 218 }
+            })
+            Method (_STA, 0, NotSerialized) { Return (0x0F) }
+        }
+
+        // GPU del DTB de Android: nucleo, controlador de relojes y SMMU propio; interrupcion SPI 177 = GSIV 209
+        Device (TGPU)
+        {
+            Name (_HID, "T5000610")
+            Name (_UID, 0)
+            Name (_DDN, "GPU Adreno 610 del SM-T500")
+            Name (_CCA, 0)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x05900000, 0x00090000)
+                Memory32Fixed (ReadWrite, 0x05990000, 0x00009000)
+                Memory32Fixed (ReadWrite, 0x059A0000, 0x00010000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, ) { 209 }
             })
             Method (_STA, 0, NotSerialized) { Return (0x0F) }
         }
