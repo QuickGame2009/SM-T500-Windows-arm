@@ -25,19 +25,33 @@ static VOID Bloque16(PUCHAR D, LONG64 PasoD, const UCHAR* const* F, LONG X0, LON
     }
 }
 
-static VOID Copiar(PUCHAR Dst, LONG PasoD, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh, LONG Mw, LONG Mh)
+// Forma: 0 = punto a punto; 1 = NEON de 16 en 16 filas; 2 = NEON de 64 en 64 (escrituras de 256 bytes seguidos).
+static VOID Copiar(ULONG Forma, PUCHAR Dst, LONG PasoD, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh, LONG Mw, LONG Mh)
 {
     LONG x0 = max(R->left, 0), y0 = max(R->top, 0), x1 = min(R->right, Sw), y1 = min(R->bottom, Sh);
     if (x0 >= x1 || y0 >= y1) return;
     if (Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270) {
         const BOOLEAN g270 = Giro == D3DKMDT_VPPR_ROTATE270;
         const LONG64 paso = g270 ? PasoD : -(LONG64)PasoD;
-        for (LONG y = y0; y < y1; ) {
+        LONG y = y0;
+        if (Forma == 2 && !(y & 15)) {
+            for (; y + 64 <= y1; y += 64) {
+                const UCHAR* f[4][16];
+                LONG xf = x0 + ((x1 - x0) & ~3);
+                PUCHAR d = g270 ? Dst + (LONG64)x0 * PasoD + (LONG64)(Mw - y - 64) * 4 : Dst + (LONG64)(Mh - 1 - x0) * PasoD + (LONG64)y * 4;
+                for (LONG k = 0; k < 64; k++) f[k >> 4][k & 15] = Src + (LONG64)(g270 ? y + 63 - k : y + k) * Paso;
+                for (LONG x = x0; x < xf; x += 4, d += 4 * paso)
+                    for (LONG b = 0; b < 4; b++) Bloque16(d + b * 64, paso, f[b], x, x + 4);
+                for (LONG x = xf; x < x1; x++, d += paso)
+                    for (LONG k = 0; k < 64; k++) ((ULONG32*)d)[k] = ((const ULONG32*)f[k >> 4][k & 15])[x];
+            }
+        }
+        while (y < y1) {
             LONG yf = min((y & ~15) + 16, y1), n = yf - y, x = x0;
             const UCHAR* f[16];
             PUCHAR d = g270 ? Dst + (LONG64)x0 * PasoD + (LONG64)(Mw - yf) * 4 : Dst + (LONG64)(Mh - 1 - x0) * PasoD + (LONG64)y * 4;
             for (LONG k = 0; k < n; k++) f[k] = Src + (LONG64)(g270 ? yf - 1 - k : y + k) * Paso;
-            if (n == 16) {
+            if (n == 16 && Forma) {
                 LONG xf = x0 + ((x1 - x0) & ~3);
                 Bloque16(d, paso, f, x0, xf);
                 d += (xf - x0) * paso;
@@ -74,7 +88,7 @@ static ULONG Juntar(RECT* R, ULONG N)
     return N;
 }
 
-// Parte los N trozos en tiras de 48 filas (de 16 en 16) para repartirlas.  Las agranda hasta multiplos de 16 filas y 4 columnas, sin salir del origen.
+// Parte los N trozos en tiras de 64 filas (de 16 en 16) para repartirlas.  Las agranda hasta multiplos de 16 filas y 4 columnas, sin salir del origen.
 static ULONG Tiras(const RECT* R, ULONG N, RECT* T, ULONG Max, LONG Sw, LONG Sh)
 {
     ULONG t = 0;
@@ -82,7 +96,7 @@ static ULONG Tiras(const RECT* R, ULONG N, RECT* T, ULONG Max, LONG Sw, LONG Sh)
         RECT r = { max(R[i].left, 0) & ~3, max(R[i].top, 0) & ~15, min((R[i].right + 3) & ~3, Sw), min((R[i].bottom + 15) & ~15, Sh) };
         while (r.top < r.bottom && r.left < r.right) {
             T[t] = r;
-            if (t + (N - i) < Max) T[t].bottom = min(r.top + 48, r.bottom);
+            if (t + (N - i) < Max) T[t].bottom = min(r.top + 64, r.bottom);
             r.top = T[t++].bottom;
         }
     }

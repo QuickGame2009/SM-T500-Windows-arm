@@ -9,7 +9,7 @@ static WCHAR g_Clave[260];
 // Solo escribe a PASSIVE_LEVEL; en cualquier otro nivel no hace nada.  Como mucho 500 lineas por carga.
 VOID T5Log(_In_ PCSTR Fmt, ...)
 {
-    CHAR b[260];
+    CHAR b[400];
     va_list a;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL || InterlockedIncrement(&g_Lineas) > 500) return;
     va_start(a, Fmt);

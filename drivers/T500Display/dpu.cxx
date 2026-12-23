@@ -68,8 +68,9 @@ static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh; ULONG G
 static RECT     g_Tira[MAX_TIRAS];
 static KEVENT   g_Ve[AYUDANTES], g_Listo[AYUDANTES];
 static PVOID    g_Hilo[AYUDANTES];
-static ULONG    g_NumHilos;
+static ULONG    g_NumHilos, g_Forma, g_Reparto;    // cuantos ayudantes hay; forma de copiar y cuantos se usan (Calibrar)
 static VOID HilosPoner(VOID);
+static VOID Calibrar(VOID);
 static VOID HilosParar(VOID);
 static volatile BOOLEAN g_FinHilos;
 static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) y al tactil de que Windows pinta: 1 = panel vertical, 2 = horizontal nativo
@@ -199,6 +200,7 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     }
     g_Horizontal = g_Modo == 3;
     HilosPoner();
+    Calibrar();
     g_Activo = TRUE;
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
 }
@@ -292,7 +294,7 @@ static VOID Trabajar(VOID)
 {
     ULONG i;
     while ((i = (ULONG)InterlockedIncrement(&g_Tr.Sig) - 1) < g_Tr.N)
-        Copiar(g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
+        Copiar(g_Forma, g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
     __dsb(_ARM64_BARRIER_SY);           // que lo escrito por este nucleo haya llegado a la RAM
 }
 
@@ -339,7 +341,7 @@ static VOID HilosParar(VOID)
 
 static VOID HilosPoner(VOID)
 {
-    ULONG n = min(T5Prueba(L"Hilos", AYUDANTES), (ULONG)AYUDANTES);
+    ULONG n = AYUDANTES;
     g_FinHilos = FALSE;
     for (g_NumHilos = 0; g_NumHilos < n; g_NumHilos++) {
         HANDLE h;
@@ -369,7 +371,7 @@ static NTSTATUS CopiarTodo(ULONG64 Puntos)
 {
     NTSTATUS st = STATUS_SUCCESS;
     PVOID ev[AYUDANTES];
-    ULONG h = Puntos >= 60000 ? g_NumHilos : 0;
+    ULONG h = Puntos >= 60000 ? min(g_Reparto, g_NumHilos) : 0;
     g_Tr.Sig = 0; g_Tr.Mal = 0; g_Tr.Proc = PsGetCurrentProcess();
     KeMemoryBarrier();
     for (ULONG i = 0; i < h; i++) { ev[i] = &g_Listo[i]; KeSetEvent(&g_Ve[i], IO_NO_INCREMENT, FALSE); }
@@ -382,6 +384,41 @@ static NTSTATUS CopiarTodo(ULONG64 Puntos)
         __try { Trabajar(); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
     }
     return st;
+}
+
+// Que forma de copiar y cuantos nucleos van mejor no se puede saber sin medirlo: el 23-dic, repartir entre cuatro tardo el doble que uno solo.
+// Se prueba al abrir, girando una zona como la de una ventana hacia una imagen que aun no se ve.
+static VOID Calibrar(VOID)
+{
+    const LONG w = 1024, h = 832, paso = 2000 * 4;
+    PUCHAR s = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, (SIZE_T)paso * h, 'pC5T');
+    ULONG us[3][3], mejor = MAXULONG, fijaF = T5Prueba(L"Forma", 99), fijaH = T5Prueba(L"Hilos", 99);
+    RECT z = { 0, 0, w, h };
+    static const ULONG hilos[3] = { 0, 1, 3 };
+    g_Forma = 0; g_Reparto = 0;
+    if (!s) { T5Log("DPU: sin memoria para medir la copia: un nucleo"); return; }
+    g_Tr.Dst = g_Img[0]; g_Tr.Src = s; g_Tr.Paso = paso; g_Tr.Giro = D3DKMDT_VPPR_ROTATE270; g_Tr.Sw = 2000; g_Tr.Sh = h; g_Tr.Mw = 1200; g_Tr.Mh = 2000;
+    g_Tr.N = Tiras(&z, 1, g_Tira, MAX_TIRAS, 2000, h);
+    if (g_Ancho == 1200 && g_Alto == 2000) {
+        ULONG bf = 0, bh = 0;
+        for (ULONG f = 0; f < 3; f++)
+            for (ULONG k = 0; k < 3; k++) {
+                g_Forma = f; g_Reparto = hilos[k]; us[f][k] = MAXULONG;
+                for (ULONG i = 0; i < 4; i++) {
+                    RtlFillMemory(s, (SIZE_T)paso * h, (UCHAR)i);       // como si dwm lo acabara de pintar
+                    LARGE_INTEGER t = KeQueryPerformanceCounter(NULL);
+                    CopiarTodo((ULONG64)w * h);
+                    ULONG u = Us(t);
+                    if (u < us[f][k]) us[f][k] = u;
+                }
+                if (us[f][k] < mejor) { mejor = us[f][k]; bf = f; bh = hilos[k]; }
+            }
+        g_Forma = fijaF < 3 ? fijaF : bf; g_Reparto = fijaH <= AYUDANTES ? fijaH : bh;
+        T5Log("DPU: copiar %dx%d girando con 1, 2 y 4 nucleos (us): punto a punto %u %u %u; NEON 16 %u %u %u; NEON 64 %u %u %u -> forma %u, %u ayudantes",
+              w, h, us[0][0], us[0][1], us[0][2], us[1][0], us[1][1], us[1][2], us[2][0], us[2][1], us[2][2], g_Forma, g_Reparto);
+    }
+    ExFreePoolWithTag(s, 'pC5T');
+    for (ULONG i = 0; i < 2; i++) RtlZeroMemory(g_Img[i], g_Tam);
 }
 
 static VOID Cambiar(ULONG o)
