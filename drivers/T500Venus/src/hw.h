@@ -205,7 +205,7 @@ static BOOLEAN MemNueva(MEM *m, ULONG Tam, BOOLEAN Cache)
     Tam = (Tam + 0xFFFF) & ~0xFFFFu;
     bajo.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll; salto.QuadPart = 0x10000;
     /* de 64 en 64 KB va mas rapido; si no se puede, pagina a pagina */
-    m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_CONTIGUOUS_CHUNKS);
+    m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS);
     if (!m->Mdl) { salto.QuadPart = 0; m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED); }
     if (!m->Mdl || MmGetMdlByteCount(m->Mdl) < Tam) goto mal;
     m->Va = (PUCHAR)MmMapLockedPagesSpecifyCache(m->Mdl, KernelMode, c, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
@@ -325,7 +325,7 @@ static BOOLEAN AbrirSmmu(VOID)
         Olvidar();
         W32(g_Smmu, c, (1u << 12) | (1u << 5) | 7);         /* encender la traduccion */
         Dsb();
-        LogD("SMMU: contexto %u: SCTLR %08X, CBAR %08X, CBA2R %08X, TCR %08X %08X, TTBR0 %08X%08X, ID2 %08X", g_Cb, R32(g_Smmu, c), R32(g_Smmu, CBAR(g_Cb)),
+        Log("SMMU: contexto %u: SCTLR %08X, CBAR %08X, CBA2R %08X, TCR %08X %08X, TTBR0 %08X%08X, ID2 %08X", g_Cb, R32(g_Smmu, c), R32(g_Smmu, CBAR(g_Cb)),
             R32(g_Smmu, CBA2R(g_Cb)), R32(g_Smmu, c + 0x30), R32(g_Smmu, c + 0x10), R32(g_Smmu, c + 0x24), R32(g_Smmu, c + 0x20), id2);
         if (!(R32(g_Smmu, c) & 1) || !(R32(g_Smmu, CBA2R(g_Cb)) & 1) || R32(g_Smmu, c + 0x20) != (ULONG)t) { Log("SMMU: no deja traducir"); goto mal; }
     }
