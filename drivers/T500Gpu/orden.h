@@ -26,7 +26,7 @@
 #define SW(o, v)  W32(g_Smmu, o, v)
 #define CTX(o)    (0x8000 + (o))        /* contexto 0: 8 paginas globales antes (ID1 = 20000005; el DTB dice 0xA8000 desde la GPU) */
 
-typedef struct { PUCHAR Va; ULONG Tam; } TROZO;
+typedef struct { PUCHAR Va; ULONG Tam; PMDL Mdl; } TROZO;       /* Mdl: hecho de paginas sueltas */
 static TROZO g_T[8];                    /* tablas L1, L2 y L3 (una por cada 2 MB); microcodigo, anillo, notas y dos imagenes */
 #define N_L3 12u
 static ULONG g_Wptr;
@@ -62,12 +62,29 @@ static BOOLEAN Trozo(ULONG I, ULONG Tam)
     RtlZeroMemory(g_T[I].Va, Tam);
     return TRUE;
 }
+/* Para lo grande: paginas sueltas, que el SMMU de la GPU ve seguidas (9 MB seguidos no los hay siempre) */
+static BOOLEAN TrozoSuelto(ULONG I, ULONG Tam)
+{
+    PHYSICAL_ADDRESS cero, alto; PMDL m;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
+    Tam = (ULONG)ROUND_TO_PAGES(Tam);
+    m = MmAllocatePagesForMdlEx(cero, alto, cero, Tam, MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);
+    if (!m) { Log("  sin memoria (%u KB, paginas sueltas)", Tam >> 10); return FALSE; }
+    g_T[I].Va = (PUCHAR)MmMapLockedPagesSpecifyCache(m, KernelMode, MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    if (!g_T[I].Va) { Log("  no puedo mapear %u KB", Tam >> 10); MmFreePagesFromMdl(m); ExFreePool(m); return FALSE; }
+    g_T[I].Mdl = m; g_T[I].Tam = Tam;
+    return TRUE;
+}
 static ULONG64 Fis(PVOID P) { return (ULONG64)MmGetPhysicalAddress(P).QuadPart; }
 
 /* Con la GPU ya sin corriente */
 static VOID OrdenesSoltar(VOID)
 {
-    for (ULONG i = 0; i < ARRAYSIZE(g_T); i++) if (g_T[i].Va) { MmFreeContiguousMemorySpecifyCache(g_T[i].Va, g_T[i].Tam, MmWriteCombined); g_T[i].Va = NULL; }
+    for (ULONG i = 0; i < ARRAYSIZE(g_T); i++) {
+        if (g_T[i].Mdl) { MmUnmapLockedPages(g_T[i].Va, g_T[i].Mdl); MmFreePagesFromMdl(g_T[i].Mdl); ExFreePool(g_T[i].Mdl); }
+        else if (g_T[i].Va) MmFreeContiguousMemorySpecifyCache(g_T[i].Va, g_T[i].Tam, MmWriteCombined);
+        g_T[i].Va = NULL; g_T[i].Mdl = NULL;
+    }
     g_Marcha = g_SmmuPuesto = FALSE; g_Wptr = 0;
 }
 
@@ -206,7 +223,7 @@ static BOOLEAN Ordenes(ULONG Hasta)
     f = Leer(L"a630_sqe.fw", &t);
     if (!f) return FALSE;
     bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
-    if (bien && Hasta >= 7) bien = Trozo(6, GRANDE) && Trozo(7, GRANDE);
+    if (bien && Hasta >= 7) bien = TrozoSuelto(6, GRANDE) && TrozoSuelto(7, GRANDE);
     if (bien) { RtlCopyMemory(g_T[3].Va, f + 4, t - 4); Log("  microcodigo SQE: %u bytes, version %03X", t, ((ULONG *)f)[1] & 0xFFF); }     /* la primera palabra no se carga */
     ExFreePoolWithTag(f, ETIQ);
     if (!bien) return FALSE;
