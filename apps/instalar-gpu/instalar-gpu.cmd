@@ -12,29 +12,31 @@ T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
 del "%SystemRoot%\T500Gpu.log" 2>nul
 mkdir "%SystemRoot%\T500Gpu" 2>nul
 copy /y firmware\*.* "%SystemRoot%\T500Gpu" >nul
+xcopy /e /i /y /q opengl "%SystemRoot%\T500Gpu\opengl" >nul
 T500Instalar.exe instalar T500Gpu\T500Gpu.inf ROOT\T500Gpu || (echo El driver no se ha instalado.  Mandame una foto. & pause & exit /b 1)
 timeout /t 2 /nobreak >nul
-cd T500Cubo
-del prueba*.* 2>nul
-call :prueba 1 sysmem,nobin,notile,noubwc 3
-call :prueba 2 sysmem,nobin 3
-call :prueba 3 perf_nada 3
-call :prueba 4 perf_nada 100
-cd ..
+for %%a in (arm64 x64 x86) do (
+    del opengl\%%a\prueba*.* 2>nul
+)
+set N=0
+call :prueba arm64 3
+call :prueba arm64 400
+call :prueba x64 3
+call :prueba x86 3
 echo T500Gpu.log: > resultado-gpu.txt
 type "%SystemRoot%\T500Gpu.log" >> resultado-gpu.txt
-for %%i in (1 2 3 4) do (echo ---- prueba %%i >> resultado-gpu.txt & type T500Cubo\prueba%%i.txt >> resultado-gpu.txt 2>nul & type T500Cubo\errores%%i.txt >> resultado-gpu.txt 2>nul)
+for %%a in (arm64 x64 x86) do (echo ---- %%a >> resultado-gpu.txt & type opengl\%%a\prueba.txt >> resultado-gpu.txt 2>nul & type opengl\%%a\errores.txt >> resultado-gpu.txt 2>nul)
 echo.
 type resultado-gpu.txt
 echo.
 echo HECHO.  Mandame resultado-gpu.txt.  Ahora se abre T500Cubo (teclas + y - para mas o menos cubos, F11 pantalla completa, Esc salir).
-start "" /d T500Cubo T500Cubo\T500Cubo.exe
+start "" /d opengl\arm64 opengl\arm64\T500Cubo.exe
 pause
 exit /b
 :prueba
-echo Prueba %1 de 4...
-set FD_MESA_DEBUG=%2
-if "%2"=="perf_nada" set FD_MESA_DEBUG=
-start "" /wait cmd /c "T500Cubo.exe %3 /prueba prueba%1.txt 2> errores%1.txt"
-set FD_MESA_DEBUG=
+set /a N+=1
+echo Prueba %N% de 4: programa %1...
+pushd opengl\%1
+start "" /wait cmd /c "T500Cubo.exe %2 /prueba prueba.txt 2>> errores.txt"
+popd
 exit /b

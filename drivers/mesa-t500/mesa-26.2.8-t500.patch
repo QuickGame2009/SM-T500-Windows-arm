@@ -100,10 +100,10 @@ index d2baf58..805f959 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..79e3f31
+index 0000000..ab4c1e8
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,211 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -227,7 +227,8 @@ index 0000000..79e3f31
 +   case DRM_MSM_GEM_NEW: {
 +      struct drm_msm_gem_new *n = arg;
 +      T500GPU_MEM m = { .Tam = (uint32_t)((n->size + 4095) & ~4095ull) };
-+      if ((n->flags & MSM_BO_CACHE_MASK) == MSM_BO_CACHED_COHERENT) return -EINVAL;       /* la A610 no ve la cache del procesador */
++      /* la A610 no ve la cache del procesador: solo se usa para leer resultados (fd_alloc_staging), y las ordenes van sin ella */
++      if ((n->flags & MSM_BO_CACHE_MASK) == MSM_BO_CACHED_COHERENT && !(n->flags & MSM_BO_GPU_READONLY)) m.Marcas = T500GPU_CON_CACHE;
 +      if (!pide(IOCTL_T500GPU_NUEVA, &m, sizeof(m), &m, sizeof(m)) || m.Id >= MAX_BO) return -ENOMEM;
 +      bos[m.Id].dir = (void *)(uintptr_t)m.Dir; bos[m.Id].va = m.Va; bos[m.Id].tam = m.Tam;
 +      n->handle = m.Id;
@@ -307,27 +308,33 @@ index 0000000..79e3f31
 +int drmSyncobjReset(int fd, const uint32_t *h, uint32_t n) { errno = ENOSYS; return -1; }
 +int drmSyncobjWait(int fd, uint32_t *h, unsigned n, int64_t t, unsigned f, uint32_t *p) { errno = ENOSYS; return -1; }
 +
++/* antes de que el procesador lea lo que la GPU ha escrito en memoria con cache */
++void t500_lee(uint32_t id);
++void t500_lee(uint32_t id) { DWORD i = id; pide(IOCTL_T500GPU_CACHE, &i, sizeof(i), NULL, 0); }
++
 +/* la memoria ya esta puesta en el programa desde que se pide: "mapearla" es solo decir donde esta */
 +void *t500_mapa(uint64_t offset);
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
 diff --git a/src/freedreno/drm/t500/t500gpu.h b/src/freedreno/drm/t500/t500gpu.h
 new file mode 100644
-index 0000000..aa13b03
+index 0000000..5bd6601
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500gpu.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,17 @@
 +/* t500gpu.h - lo que un programa le pide a T500Gpu (\\.\T500Gpu).  Lo usan el driver y nuestro Mesa (freedreno). */
 +#pragma once
-+#define T500GPU_VERSION 1u
++#define T500GPU_VERSION 2u
 +#define T500GPU_IOCTL(n) CTL_CODE(FILE_DEVICE_UNKNOWN, 0x920 + (n), METHOD_BUFFERED, FILE_ANY_ACCESS)
 +#define IOCTL_T500GPU_INFO    T500GPU_IOCTL(0)      /* sale T500GPU_INFO */
 +#define IOCTL_T500GPU_NUEVA   T500GPU_IOCTL(1)      /* entra y sale T500GPU_MEM: pedir memoria que ven el programa y la GPU */
 +#define IOCTL_T500GPU_SUELTA  T500GPU_IOCTL(2)      /* entra ULONG (id); se libera de verdad cuando la GPU acabe con lo ya mandado */
 +#define IOCTL_T500GPU_MANDA   T500GPU_IOCTL(3)      /* entra T500GPU_TRABAJO, sale ULONG (numero de trabajo) */
 +#define IOCTL_T500GPU_ESPERA  T500GPU_IOCTL(4)      /* entra T500GPU_ESPERA; STATUS_TIMEOUT -> ERROR_TIMEOUT */
++#define IOCTL_T500GPU_CACHE   T500GPU_IOCTL(5)      /* entra ULONG (id): antes de leer con el procesador lo que haya escrito la GPU en memoria con cache */
 +
 +typedef struct { unsigned int Version, Gpu, Chip, Gmem, GmemBase, MHz, Trabajo, Cuelgues; } T500GPU_INFO;     /* Trabajo: el ultimo acabado */
-+typedef struct { unsigned long long Dir; unsigned int Tam, Marcas, Id, Va; } T500GPU_MEM;     /* Dir: en el programa; Va: en la GPU.  Marcas: 0 */
++#define T500GPU_CON_CACHE 1u           /* para leer el resultado con el procesador; no vale para escribir en ella */
++typedef struct { unsigned long long Dir; unsigned int Tam, Marcas, Id, Va; } T500GPU_MEM;     /* Dir: en el programa; Va: en la GPU.  Marcas: 0 o T500GPU_CON_CACHE */
 +#define T500GPU_MAX_IB 64
 +typedef struct { unsigned int N, Nada; struct { unsigned int Va, Bytes; } Ib[T500GPU_MAX_IB]; } T500GPU_TRABAJO;
 +typedef struct { unsigned int Trabajo, Ms; } T500GPU_ESPERA;
@@ -454,10 +461,47 @@ index de22b37..ae787e2 100644
  
     return true;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..231d8ca 100644
+index ee7b54e..3e55eab 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
-@@ -1470,7 +1470,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+@@ -192,7 +192,11 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
+       ((prsc->target == PIPE_BUFFER) ? FD_BO_HINT_BUFFER : FD_BO_HINT_IMAGE) |
+       COND(rsc->layout.tile_mode, FD_BO_NOMAP) |
+       COND((prsc->usage == PIPE_USAGE_STAGING) &&
+-           (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
++           (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT)
++#ifdef _WIN32
++           && prsc->target != PIPE_BUFFER
++#endif
++           ,
+            FD_BO_CACHED_COHERENT) |
+       COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
+       COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
+@@ -600,7 +604,11 @@ fd_alloc_staging(struct fd_context *ctx, struct fd_resource *rsc,
+    tmpl.last_level = 0;
+    tmpl.bind |= PIPE_BIND_LINEAR;
+    tmpl.usage = PIPE_USAGE_STAGING;
++#ifdef _WIN32
++   tmpl.flags = (usage & (PIPE_MAP_READ | PIPE_MAP_WRITE)) == PIPE_MAP_READ ? PIPE_RESOURCE_FLAG_MAP_COHERENT : 0;       /* sin coherencia de verdad: solo para leer */
++#else
+    tmpl.flags = (usage & PIPE_MAP_READ) ? PIPE_RESOURCE_FLAG_MAP_COHERENT : 0;
++#endif
+ 
+    struct pipe_resource *pstaging =
+       pctx->screen->resource_create(pctx->screen, &tmpl);
+@@ -783,6 +791,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
+       fd_blit_to_staging(ctx, trans);
+ 
+       fd_resource_wait(ctx, staging_rsc, FD_BO_PREP_READ);
++#ifdef _WIN32
++      extern void t500_lee(uint32_t id);
++      if (fd_bo_is_cached(staging_rsc->bo))
++         t500_lee(fd_bo_handle(staging_rsc->bo));
++#endif
+    }
+ 
+    ctx->stats.staging_uploads++;
+@@ -1470,7 +1483,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
        assert(handle.type == WINSYS_HANDLE_TYPE_FD);
        rsc = fd_resource(pscreen->resource_from_handle(
           pscreen, tmpl, &handle, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE));
@@ -538,6 +582,23 @@ index b04379b..15a8cbe 100644
    install : false,
  )
 +endif
+diff --git a/src/gallium/frontends/wgl/stw_framebuffer.c b/src/gallium/frontends/wgl/stw_framebuffer.c
+index 79f4705..a9529bd 100644
+--- a/src/gallium/frontends/wgl/stw_framebuffer.c
++++ b/src/gallium/frontends/wgl/stw_framebuffer.c
+@@ -721,9 +721,9 @@ wait_swap_interval(struct stw_framebuffer *fb, int interval)
+        * rollover.  See https://bugs.freedesktop.org/show_bug.cgi?id=102241
+        */
+       if ((delta >= 0) && (delta < min_swap_period)) {
+-         float fudge = 1.75f;  /* emperical fudge factor */
+-         int64_t wait = (min_swap_period - delta) * fudge;
+-         os_time_sleep(wait);
++         /* SM-T500: esperar justo lo que falta y contar desde la hora prevista, para que salgan los fotogramas de la pantalla */
++         os_time_sleep(min_swap_period - delta);
++         cur_time = fb->prev_swap_time + min_swap_period;
+       }
+    }
+ 
 diff --git a/src/gallium/targets/wgl/meson.build b/src/gallium/targets/wgl/meson.build
 index 3a194b3..0ebdecb 100644
 --- a/src/gallium/targets/wgl/meson.build
@@ -667,3 +728,24 @@ index 1567ee7..24cddce 100644
  
     return munmap(addr, length);
  }
+diff --git a/src/util/os_time.c b/src/util/os_time.c
+index 71fc7e3..8b81d16 100644
+--- a/src/util/os_time.c
++++ b/src/util/os_time.c
+@@ -90,6 +90,16 @@ os_time_sleep(int64_t usecs)
+    usleep(usecs);
+ 
+ #elif DETECT_OS_WINDOWS
++   /* SM-T500: Sleep() puede tardar 15 ms de mas */
++   HANDLE h = CreateWaitableTimerExW(NULL, NULL, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
++   if (h && usecs > 0) {
++      LARGE_INTEGER d = { .QuadPart = -usecs * 10 };
++      const bool ok = SetWaitableTimer(h, &d, 0, NULL, NULL, FALSE) && WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0;
++      CloseHandle(h);
++      if (ok)
++         return;
++   } else if (h)
++      CloseHandle(h);
+    DWORD dwMilliseconds = (DWORD) ((usecs + 999) / 1000);
+    /* Avoid Sleep(O) as that would cause to sleep for an undetermined duration */
+    if (dwMilliseconds) {
