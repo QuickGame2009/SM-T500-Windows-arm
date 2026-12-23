@@ -990,12 +990,20 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleTargetMode(_In_ CONST DXGK_VIDPNTARGETMO
     pVidPnTargetModeInfo->VideoSignalInfo.HSyncFreq.Numerator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pVidPnTargetModeInfo->VideoSignalInfo.HSyncFreq.Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pVidPnTargetModeInfo->VideoSignalInfo.PixelRate = D3DKMDT_FREQUENCY_NOTSPECIFIED;
-    T5Tiempos(&pVidPnTargetModeInfo->VideoSignalInfo);
+    T5Tiempos(&pVidPnTargetModeInfo->VideoSignalInfo, g_TiemposPanel);
     pVidPnTargetModeInfo->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     // We add this as PREFERRED since it is the only supported target
     pVidPnTargetModeInfo->Preference = D3DKMDT_MP_PREFERRED;
 
     Status = pVidPnTargetModeSetInterface->pfnAddMode(hVidPnTargetModeSet, pVidPnTargetModeInfo);
+    static ULONG Dichos;
+    if (!(Dichos & (1u << g_TiemposPanel))) { Dichos |= 1u << g_TiemposPanel; T5Log("tiempos %u del panel: %08X", g_TiemposPanel, Status); }
+    if (!NT_SUCCESS(Status) && Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET && g_Modo && g_TiemposPanel < T5_TIEMPOS - 1)
+    {
+        pVidPnTargetModeSetInterface->pfnReleaseModeInfo(hVidPnTargetModeSet, pVidPnTargetModeInfo);
+        g_TiemposPanel++;
+        return AddSingleTargetMode(pVidPnTargetModeSetInterface, hVidPnTargetModeSet, pVidPnPinnedSourceModeInfo, SourceId);
+    }
     if (!NT_SUCCESS(Status))
     {
         if (Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)
@@ -1046,7 +1054,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleMonitorMode(_In_ CONST DXGKARG_RECOMMEND
     pMonitorSourceMode->VideoSignalInfo.HSyncFreq.Numerator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pMonitorSourceMode->VideoSignalInfo.HSyncFreq.Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pMonitorSourceMode->VideoSignalInfo.PixelRate = D3DKMDT_FREQUENCY_NOTSPECIFIED;
-    T5Tiempos(&pMonitorSourceMode->VideoSignalInfo);
+    T5Tiempos(&pMonitorSourceMode->VideoSignalInfo, g_TiemposMonitor);
     pMonitorSourceMode->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
 
     // We set the preference to PREFERRED since this is the only supported mode
@@ -1058,7 +1066,21 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleMonitorMode(_In_ CONST DXGKARG_RECOMMEND
     pMonitorSourceMode->ColorCoeffDynamicRanges.ThirdChannel = 8;
     pMonitorSourceMode->ColorCoeffDynamicRanges.FourthChannel = 8;
 
+    if (g_TiemposMonitor) pMonitorSourceMode->Preference = D3DKMDT_MP_NOTPREFERRED;
     Status = pRecommendMonitorModes->pMonitorSourceModeSetInterface->pfnAddMode(pRecommendMonitorModes->hMonitorSourceModeSet, pMonitorSourceMode);
+    if (g_Modo)
+    {
+        // Al monitor se le ponen todos los que admita, para que case el que admita el panel
+        T5Log("tiempos %u del monitor: %08X", g_TiemposMonitor, Status);
+        if (!NT_SUCCESS(Status)) pRecommendMonitorModes->pMonitorSourceModeSetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, pMonitorSourceMode);
+        if (g_TiemposMonitor < T5_TIEMPOS - 1)
+        {
+            g_TiemposMonitor++;
+            return AddSingleMonitorMode(pRecommendMonitorModes);
+        }
+        g_TiemposMonitor = 0;
+        return STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
     {
         if (Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)

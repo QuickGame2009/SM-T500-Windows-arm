@@ -65,7 +65,12 @@ DriverEntry(
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
 
     g_Modo = T5Prueba(L"Modo", 2);
-    if (g_Modo >= 2) InitialData.DxgkDdiControlInterrupt = BddDdiControlInterrupt;
+    if (g_Modo >= 2)
+    {
+        // Las dos y VSyncPowerSaveAware van juntas: solo con la primera Windows para el driver (problema 43, medido el 23-dic)
+        InitialData.DxgkDdiControlInterrupt = BddDdiControlInterrupt;
+        InitialData.DxgkDdiGetScanLine = BddDdiGetScanLine;
+    }
 
     NTSTATUS Status = DxgkInitializeDisplayOnlyDriver(pDriverObject, pRegistryPath, &InitialData);
     T5Log("registro en dxgkrnl, version %X: %08X", (ULONG)InitialData.Version, Status);
@@ -524,6 +529,17 @@ BddDdiControlInterrupt(
     UNREFERENCED_PARAMETER(hAdapter);
     if (InterruptType != DXGK_INTERRUPT_DISPLAYONLY_VSYNC) return STATUS_NOT_IMPLEMENTED;
     DpuAvisar(EnableInterrupt);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+BddDdiGetScanLine(
+    _In_ CONST HANDLE            hAdapter,
+    _Inout_ DXGKARG_GETSCANLINE* pGetScanLine)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    DpuLinea(pGetScanLine);
     return STATUS_SUCCESS;
 }
 

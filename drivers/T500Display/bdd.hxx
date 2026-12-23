@@ -71,14 +71,19 @@ VOID DpuAvisar(_In_ BOOLEAN Si);
 VOID DpuNegro(VOID);
 NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera);
 
-// Tiempos del panel, medidos: 1272 x 2242 puntos, 1200 x 2000 visibles, 60 Hz
-inline VOID T5Tiempos(_Inout_ D3DKMDT_VIDEO_SIGNAL_INFO* V)
+VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P);
+
+// Refresco que se le dice a Windows.  El panel es de 1272 x 2242 puntos a 60 Hz, pero con esos tamanos Windows no admite el modo
+// (medido el 23-dic): solo se declara lo visible.  Se prueban por orden hasta que Windows admita uno; el 3 es el de la muestra.
+#define T5_TIEMPOS 4
+extern ULONG g_TiemposPanel, g_TiemposMonitor;
+inline VOID T5Tiempos(_Inout_ D3DKMDT_VIDEO_SIGNAL_INFO* V, _In_ ULONG N)
 {
-    if (!g_Modo) return;
-    V->TotalSize.cx = 1272; V->TotalSize.cy = 2242;
+    if (!g_Modo || N >= T5_TIEMPOS - 1) return;
     V->VSyncFreq.Numerator = 60; V->VSyncFreq.Denominator = 1;
-    V->HSyncFreq.Numerator = 2242 * 60; V->HSyncFreq.Denominator = 1;
-    V->PixelRate = 1272 * 2242 * 60;
+    if (N == 2) return;
+    V->PixelRate = (SIZE_T)60 * V->TotalSize.cx * V->TotalSize.cy;
+    V->HSyncFreq.Numerator = 60 * (N ? V->TotalSize.cx : V->TotalSize.cy); V->HSyncFreq.Denominator = 1;
 }
 
 // Sin depurador un NT_ASSERT es un pantallazo azul: se cambian por una linea en el registro.
@@ -520,6 +525,12 @@ BddDdiQueryDeviceDescriptor(
     _Inout_ DXGK_DEVICE_DESCRIPTOR* pDeviceDescriptor);
 
 // Must be Non-Paged
+NTSTATUS
+APIENTRY
+BddDdiGetScanLine(
+    _In_ CONST HANDLE            hAdapter,
+    _Inout_ DXGKARG_GETSCANLINE* pGetScanLine);
+
 NTSTATUS
 APIENTRY
 BddDdiControlInterrupt(

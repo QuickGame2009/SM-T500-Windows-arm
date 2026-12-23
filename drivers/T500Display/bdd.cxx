@@ -312,6 +312,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
             pDriverCaps->WDDMVersion = DXGKDDI_WDDMv1_2;
             pDriverCaps->HighestAcceptableAddress.QuadPart = -1;
 
+            pDriverCaps->SchedulingCaps.VSyncPowerSaveAware = g_Modo >= 2;
             pDriverCaps->SupportNonVGA = TRUE;
             pDriverCaps->SupportSmoothRotation = TRUE;
 
@@ -346,6 +347,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
         {
             // BDD does not need to support any other adapter information types
             BDD_LOG_WARNING1("Unknown QueryAdapterInfo Type (0x%I64x) requested", pQueryAdapterInfo->Type);
+            T5Log("Windows pregunta el dato %u: no se sabe", (ULONG)pQueryAdapterInfo->Type);
             return STATUS_NOT_SUPPORTED;
         }
     }

@@ -25,15 +25,18 @@
 #define VIG_DIR    (VIG + 0x14)
 #define VIG_AHORA  (VIG + 0xA4)         // la que se esta leyendo de verdad
 
+#define INTF_CUENTA 0x6A8A8             // contador de fotogramas y lineas de INTF1: 3 = encendido
+#define INTF_LINEA  0x6A8B0
+
 #define ZONA_IMG   0x51A00000
 #define ENTRE_IMG  0xA00000
 #define MAX_RECT   64
 
-ULONG g_Modo;
+ULONG g_Modo, g_TiemposPanel, g_TiemposMonitor;
 
 static PUCHAR   g_Mdss, g_Img[2];
 static volatile PUCHAR g_B;
-static ULONG    g_Fis[2], g_Win, g_Pedida, g_EnAntes, g_Ancho, g_Alto, g_Paso, g_Tam, g_Ult;
+static ULONG    g_Fis[2], g_Win, g_Pedida, g_EnAntes, g_CuentaAntes, g_Ancho, g_Alto, g_Paso, g_Tam, g_Ult;
 static BOOLEAN  g_Activo, g_SinIrq, g_Hecho;
 static KMUTEX   g_Cerrojo;
 static KEVENT   g_Refresco;
@@ -139,6 +142,8 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     }
     g_Pedida = g_Win;
     g_EnAntes = R32(b, INTR_EN);
+    g_CuentaAntes = R32(b, INTF_CUENTA);
+    W32(b, INTF_CUENTA, 3);
     W32(b, INTR_EN, 0);
     W32(b, INTR_CLR, MAXULONG);
     g_B = b;
@@ -158,6 +163,7 @@ VOID DpuCerrar(VOID)
     g_Activo = FALSE; g_Avisar = FALSE;
     W32(g_B, INTR_EN, 0);
     W32(g_B, INTR_CLR, MAXULONG);
+    W32(g_B, INTF_CUENTA, g_CuentaAntes);
     KeReleaseMutex(&g_Cerrojo, FALSE);
     T5Log("DPU: vuelta a la imagen de Windows: %s", vuelto ? "bien" : "NO");
     if (g_T0) {
@@ -201,6 +207,14 @@ BOOLEAN DpuInterrupcion(VOID)
         g_Dxgk->DxgkCbQueueDpc(g_Dxgk->DeviceHandle);
     }
     return TRUE;
+}
+
+VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P)
+{
+    PUCHAR b = g_B;
+    ULONG l = b ? R32(b, INTF_LINEA) & 0xFFFF : 0;
+    P->InVerticalBlank = l >= g_Alto;
+    P->ScanLine = l >= g_Alto ? MAXULONG : l;
 }
 
 VOID DpuDpc(VOID) { if (g_Hecho) KeSetEvent(&g_Refresco, IO_VIDEO_INCREMENT, FALSE); }
