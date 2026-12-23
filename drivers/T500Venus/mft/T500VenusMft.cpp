@@ -1,12 +1,15 @@
 // T500VenusMft.dll - descodificador de H.264 de Windows (MFT de Media Foundation) que usa Venus por el driver T500Venus.
 //
-// Lo usan los programas de Media Foundation: el Reproductor multimedia, Fotos, las miniaturas del Explorador...
-// Si Venus no puede con un video (10 bits, entrelazado, mas de 1080p) o lo esta usando otro programa, no lo acepta y
-// Windows usa el descodificador de Microsoft, como antes.
+// Windows y Firefox piden siempre el descodificador de Microsoft por su nombre (CLSID_CMSH264DecoderMFT) y no hacen caso de
+// otro registrado aparte.  Por eso esta DLL se registra en ese CLSID (solo cambia el registro; msmpeg2vdec.dll no se toca) y
+// crea un objeto doble: si Venus puede con el video, lo hace Venus; si no puede (10 bits, entrelazado, mas de 1080p), lo
+// esta usando otro programa o falla, lo hace el de Microsoft, como antes.
+//   Mft    el de Venus        Doble   el que elige
 //
-// Es un MFT sincrono: ProcessInput manda la imagen comprimida y vuelve; ProcessOutput recoge las que Venus haya acabado.
+// Mft es sincrono: ProcessInput manda la imagen comprimida y vuelve; ProcessOutput recoge las que Venus haya acabado.
 // Saltar a otro punto o vaciar = cerrar la sesion y abrir otra con la siguiente imagen.
 //
+// Hay que compilarla como ARM64X: los programas x64 emulados leen el mismo registro.
 // Instalar: regsvr32 T500VenusMft.dll (como administrador).  Quitar: regsvr32 /u
 #include <windows.h>
 #include <mfapi.h>
@@ -36,7 +39,7 @@ static const GUID *const SALIDAS[] = { &MFVideoFormat_NV12, &MFVideoFormat_YV12,
 template <class T> void Suelta(T *&p) { if (p) { p->Release(); p = nullptr; } }
 struct Cerrojo { CRITICAL_SECTION &c; explicit Cerrojo(CRITICAL_SECTION &x) : c(x) { EnterCriticalSection(&c); } ~Cerrojo() { LeaveCriticalSection(&c); } };
 
-class Mft : public IMFTransform {
+class Mft final : public IMFTransform {
     volatile LONG m_ref = 1;
     CRITICAL_SECTION m_cs;
     IMFAttributes *m_attr = nullptr, *m_attrSal = nullptr;
@@ -448,6 +451,161 @@ public:
     }
 };
 
+// {62CE7E72-4C71-4D20-B15D-452831A87D9D}
+static const GUID CLSID_Microsoft = { 0x62CE7E72, 0x4C71, 0x4D20, { 0xB1, 0x5D, 0x45, 0x28, 0x31, 0xA8, 0x7D, 0x9D } };
+
+#ifdef VENUS_FALSO
+static HRESULT CrearMicrosoft(IMFTransform **p);
+#else
+static HRESULT CrearMicrosoft(IMFTransform **p)
+{
+    typedef HRESULT(STDAPICALLTYPE *DGCO)(REFCLSID, REFIID, void **);
+    wchar_t ruta[MAX_PATH]; IClassFactory *f = nullptr;
+    UINT n = GetSystemDirectoryW(ruta, MAX_PATH - 20);
+    if (!n || n > MAX_PATH - 20) return E_FAIL;
+    wcscat(ruta, L"\\msmpeg2vdec.dll");
+    HMODULE h = LoadLibraryW(ruta);                 // se queda cargada: hay objetos suyos vivos
+    DGCO d = h ? (DGCO)(void *)GetProcAddress(h, "DllGetClassObject") : nullptr;
+    if (!d) return HRESULT_FROM_WIN32(GetLastError());
+    HRESULT hr = d(CLSID_Microsoft, IID_IClassFactory, (void **)&f);
+    if (SUCCEEDED(hr)) { hr = f->CreateInstance(nullptr, __uuidof(IMFTransform), (void **)p); f->Release(); }
+    return hr;
+}
+#endif
+
+class Doble final : public IMFTransform {
+    volatile LONG m_ref = 1;
+    CRITICAL_SECTION m_cs;
+    IMFTransform *m_ms = nullptr, *m_venus = nullptr, *m_act = nullptr;
+    IMFMediaType *m_ent = nullptr;
+    GUID m_subSal = GUID_NULL;
+    bool m_avisar = false;                  // se ha pasado al de Microsoft a mitad: que pidan otra vez el tipo de salida
+
+    ~Doble() { Suelta(m_venus); Suelta(m_ms); Suelta(m_ent); DeleteCriticalSection(&m_cs); InterlockedDecrement(&g_Vivos); }
+
+    bool ConVenus() const { return m_act == m_venus && m_venus; }
+
+    static bool Fatal(HRESULT h) { return h == MF_E_HW_MFT_FAILED_START_STREAMING || h == MF_E_UNSUPPORTED_FORMAT; }
+
+    // Venus se ha quedado sin poder seguir: el resto del video, con la CPU.
+    HRESULT PasarAMicrosoft()
+    {
+        IMFMediaType *t = nullptr; GUID g;
+        m_venus->SetInputType(0, nullptr, 0);
+        m_act = m_ms;
+        HRESULT hr = m_ms->SetInputType(0, m_ent, 0);
+        if (FAILED(hr)) return hr;
+        hr = MF_E_INVALIDMEDIATYPE;
+        for (DWORD i = 0; FAILED(hr) && SUCCEEDED(m_ms->GetOutputAvailableType(0, i, &t)); i++) {
+            if (SUCCEEDED(t->GetGUID(MF_MT_SUBTYPE, &g)) && g == m_subSal) hr = m_ms->SetOutputType(0, t, 0);
+            t->Release();
+        }
+        m_avisar = true;
+        return hr;
+    }
+
+public:
+    Doble() { InterlockedIncrement(&g_Vivos); InitializeCriticalSection(&m_cs); }
+
+    HRESULT Preparar()
+    {
+        IMFAttributes *a = nullptr;
+        HRESULT hr = CrearMicrosoft(&m_ms);
+        if (FAILED(hr)) return hr;
+        m_act = m_ms;
+        m_venus = new (std::nothrow) Mft();
+        // Las imagenes van siempre por memoria normal: que nadie le ofrezca Direct3D
+        if (SUCCEEDED(m_ms->GetAttributes(&a)) && a) { a->DeleteItem(MF_SA_D3D_AWARE); a->DeleteItem(MF_SA_D3D11_AWARE); a->Release(); }
+        return S_OK;
+    }
+
+    STDMETHODIMP QueryInterface(REFIID r, void **p) override
+    {
+        if (!p) return E_POINTER;
+        *p = nullptr;
+        if (r == IID_IUnknown || r == __uuidof(IMFTransform) || (r == CLSID_T500Venus && ConVenus())) {     // lo ultimo, para probar-video
+            *p = static_cast<IMFTransform *>(this); AddRef();
+            return S_OK;
+        }
+        return m_ms->QueryInterface(r, p);          // ICodecAPI y demas ajustes: los del de Microsoft
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_ref); }
+    STDMETHODIMP_(ULONG) Release() override { LONG n = InterlockedDecrement(&m_ref); if (!n) delete this; return n; }
+
+    STDMETHODIMP GetStreamLimits(DWORD *a, DWORD *b, DWORD *c, DWORD *d) override { return m_act->GetStreamLimits(a, b, c, d); }
+    STDMETHODIMP GetStreamCount(DWORD *a, DWORD *b) override { return m_act->GetStreamCount(a, b); }
+    STDMETHODIMP GetStreamIDs(DWORD a, DWORD *b, DWORD c, DWORD *d) override { return m_act->GetStreamIDs(a, b, c, d); }
+    STDMETHODIMP GetInputStreamInfo(DWORD i, MFT_INPUT_STREAM_INFO *p) override { return m_act->GetInputStreamInfo(i, p); }
+    STDMETHODIMP GetOutputStreamInfo(DWORD i, MFT_OUTPUT_STREAM_INFO *p) override { return m_act->GetOutputStreamInfo(i, p); }
+    STDMETHODIMP GetAttributes(IMFAttributes **p) override { return m_ms->GetAttributes(p); }
+    STDMETHODIMP GetInputStreamAttributes(DWORD i, IMFAttributes **p) override { return m_ms->GetInputStreamAttributes(i, p); }
+    STDMETHODIMP GetOutputStreamAttributes(DWORD i, IMFAttributes **p) override { return m_ms->GetOutputStreamAttributes(i, p); }
+    STDMETHODIMP DeleteInputStream(DWORD i) override { return m_ms->DeleteInputStream(i); }
+    STDMETHODIMP AddInputStreams(DWORD n, DWORD *p) override { return m_ms->AddInputStreams(n, p); }
+    STDMETHODIMP GetInputAvailableType(DWORD i, DWORD n, IMFMediaType **p) override { return m_ms->GetInputAvailableType(i, n, p); }
+    STDMETHODIMP GetOutputAvailableType(DWORD i, DWORD n, IMFMediaType **p) override { Cerrojo c(m_cs); return m_act->GetOutputAvailableType(i, n, p); }
+
+    STDMETHODIMP SetInputType(DWORD i, IMFMediaType *t, DWORD fl) override
+    {
+        Cerrojo c(m_cs);
+        if (fl & MFT_SET_TYPE_TEST_ONLY) return m_ms->SetInputType(i, t, fl);
+        m_avisar = false;
+        if (!t) {
+            if (m_venus) m_venus->SetInputType(0, nullptr, 0);
+            m_act = m_ms; Suelta(m_ent);
+            return m_ms->SetInputType(i, nullptr, fl);
+        }
+        HRESULT hr = E_FAIL; wchar_t x[4];
+        if (m_venus && !i && !GetEnvironmentVariableW(L"T500VENUS_NO", x, 4)) hr = m_venus->SetInputType(0, t, 0);
+        if (SUCCEEDED(hr)) m_act = m_venus;
+        else {
+            if (m_venus) m_venus->SetInputType(0, nullptr, 0);
+            m_act = m_ms;
+            hr = m_ms->SetInputType(i, t, fl);
+        }
+        if (SUCCEEDED(hr)) { t->AddRef(); Suelta(m_ent); m_ent = t; }
+        return hr;
+    }
+    STDMETHODIMP SetOutputType(DWORD i, IMFMediaType *t, DWORD fl) override
+    {
+        Cerrojo c(m_cs);
+        HRESULT hr = m_act->SetOutputType(i, t, fl);
+        if (SUCCEEDED(hr) && t && !(fl & MFT_SET_TYPE_TEST_ONLY)) t->GetGUID(MF_MT_SUBTYPE, &m_subSal);
+        return hr;
+    }
+    STDMETHODIMP GetInputCurrentType(DWORD i, IMFMediaType **p) override { Cerrojo c(m_cs); return m_act->GetInputCurrentType(i, p); }
+    STDMETHODIMP GetOutputCurrentType(DWORD i, IMFMediaType **p) override { Cerrojo c(m_cs); return m_act->GetOutputCurrentType(i, p); }
+    STDMETHODIMP GetInputStatus(DWORD i, DWORD *f) override { Cerrojo c(m_cs); return m_act->GetInputStatus(i, f); }
+    STDMETHODIMP GetOutputStatus(DWORD *f) override { Cerrojo c(m_cs); return m_act->GetOutputStatus(f); }
+    STDMETHODIMP SetOutputBounds(LONGLONG a, LONGLONG b) override { return m_act->SetOutputBounds(a, b); }
+    STDMETHODIMP ProcessEvent(DWORD i, IMFMediaEvent *e) override { Cerrojo c(m_cs); return m_act->ProcessEvent(i, e); }
+    STDMETHODIMP ProcessMessage(MFT_MESSAGE_TYPE m, ULONG_PTR p) override
+    {
+        if (m == MFT_MESSAGE_SET_D3D_MANAGER && p) return E_NOTIMPL;
+        Cerrojo c(m_cs);
+        return m_act->ProcessMessage(m, p);
+    }
+    STDMETHODIMP ProcessInput(DWORD i, IMFSample *s, DWORD fl) override
+    {
+        Cerrojo c(m_cs);
+        HRESULT hr = m_act->ProcessInput(i, s, fl);
+        return ConVenus() && Fatal(hr) ? PasarAMicrosoft() : hr;        // esa imagen se pierde; el resto sigue
+    }
+    STDMETHODIMP ProcessOutput(DWORD fl, DWORD n, MFT_OUTPUT_DATA_BUFFER *o, DWORD *est) override
+    {
+        Cerrojo c(m_cs);
+        if (!m_avisar) {
+            HRESULT hr = m_act->ProcessOutput(fl, n, o, est);
+            if (!ConVenus() || !Fatal(hr)) return hr;
+            hr = PasarAMicrosoft();
+            if (FAILED(hr)) return hr;
+        }
+        if (n != 1 || !o || !est) return E_INVALIDARG;
+        m_avisar = false; *est = 0; o->dwStatus = MFT_OUTPUT_DATA_BUFFER_FORMAT_CHANGE;
+        return MF_E_TRANSFORM_STREAM_CHANGE;
+    }
+};
+
 // ---------------- COM ----------------
 class Fabrica : public IClassFactory {
 public:
@@ -460,32 +618,30 @@ public:
         if (!p) return E_POINTER;
         *p = nullptr;
         if (ext) return CLASS_E_NOAGGREGATION;
-        Mft *m = new (std::nothrow) Mft();
+        Doble *m = new (std::nothrow) Doble();
         if (!m) return E_OUTOFMEMORY;
-        HRESULT hr = m->QueryInterface(r, p);
+        HRESULT hr = m->Preparar();
+        if (SUCCEEDED(hr)) hr = m->QueryInterface(r, p);
         m->Release();
         return hr;
     }
 };
 static Fabrica g_Fabrica;
 
-STDAPI DllGetClassObject(REFCLSID c, REFIID r, void **p) { return c == CLSID_T500Venus ? g_Fabrica.QueryInterface(r, p) : CLASS_E_CLASSNOTAVAILABLE; }
+STDAPI DllGetClassObject(REFCLSID c, REFIID r, void **p) { return c == CLSID_Microsoft ? g_Fabrica.QueryInterface(r, p) : CLASS_E_CLASSNOTAVAILABLE; }
 STDAPI DllCanUnloadNow() { return g_Vivos ? S_FALSE : S_OK; }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *) { if (r == DLL_PROCESS_ATTACH) { g_Dll = h; DisableThreadLibraryCalls(h); } return TRUE; }
 
 // ---------------- instalar ----------------
-static const wchar_t K_CLSID[] = L"SOFTWARE\\Classes\\CLSID\\{7B0D7A52-5500-4E1B-9A3E-54353056454E}";
+static const wchar_t K_NUESTRA[] = L"SOFTWARE\\Classes\\CLSID\\{7B0D7A52-5500-4E1B-9A3E-54353056454E}";     // de la primera version
+static const wchar_t K_MS[] = L"SOFTWARE\\Classes\\CLSID\\{62CE7E72-4C71-4D20-B15D-452831A87D9D}\\InprocServer32";
 static const wchar_t K_PREF[] = L"SOFTWARE\\Classes\\MediaFoundation\\Transforms\\Preferred";
+static const wchar_t DLL_MS[] = L"%SystemRoot%\\System32\\msmpeg2vdec.dll";
 
-static LONG Pon(const wchar_t *clave, const wchar_t *nombre, const wchar_t *v)
+// Esas claves son de TrustedInstaller: se abren con el privilegio de restaurar copias, sin cambiarles los permisos
+static LONG Abre(const wchar_t *clave, HKEY *k)
 {
-    return RegSetKeyValueW(HKEY_LOCAL_MACHINE, clave, nombre, REG_SZ, v, (DWORD)(wcslen(v) + 1) * sizeof(wchar_t));
-}
-
-// La lista de preferidos es de TrustedInstaller: se abre con el privilegio de restaurar copias, sin cambiarle los permisos
-static HKEY AbrePreferidos()
-{
-    HANDLE t; HKEY k = nullptr;
+    HANDLE t; DWORD que = 0;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &t)) {
         for (auto n : { L"SeRestorePrivilege", L"SeBackupPrivilege" }) {
             TOKEN_PRIVILEGES p = { 1 };
@@ -494,39 +650,46 @@ static HKEY AbrePreferidos()
         }
         CloseHandle(t);
     }
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, K_PREF, 0, nullptr, REG_OPTION_BACKUP_RESTORE, KEY_READ | KEY_WRITE, nullptr, &k, nullptr)) return nullptr;
-    return k;
+    LONG e = RegCreateKeyExW(HKEY_LOCAL_MACHINE, clave, 0, nullptr, REG_OPTION_BACKUP_RESTORE, KEY_READ | KEY_WRITE, nullptr, k, &que);
+    return e;
+}
+
+// La primera version se ponia en la lista de preferidos y se registraba aparte: quitarlo
+static void QuitarVersion1()
+{
+    wchar_t ant[64] = L"", v[64] = L""; DWORD n = sizeof(ant), m = sizeof(v); HKEY k;
+    if (!Abre(K_PREF, &k)) {
+        if (!RegGetValueW(k, nullptr, TXT_H264, RRF_RT_REG_SZ, nullptr, v, &m) && !_wcsicmp(v, TXT_CLSID)) {
+            if (!RegGetValueW(HKEY_LOCAL_MACHINE, K_NUESTRA, L"Anterior", RRF_RT_REG_SZ, nullptr, ant, &n) && ant[0])
+                RegSetValueExW(k, TXT_H264, 0, REG_SZ, (const BYTE *)ant, (DWORD)(wcslen(ant) + 1) * sizeof(wchar_t));
+            else RegDeleteValueW(k, TXT_H264);
+        }
+        RegCloseKey(k);
+    }
+    MFTUnregister(CLSID_T500Venus);
+}
+
+static LONG PonMs(const wchar_t *v)
+{
+    HKEY k; LONG e = Abre(K_MS, &k);
+    if (e) return e;
+    e = RegSetValueExW(k, nullptr, 0, REG_EXPAND_SZ, (const BYTE *)v, (DWORD)(wcslen(v) + 1) * sizeof(wchar_t));
+    RegCloseKey(k);
+    return e;
 }
 
 STDAPI DllRegisterServer()
 {
-    wchar_t ruta[MAX_PATH], sub[200], ant[64] = L""; DWORD n = sizeof(ant); LONG e; HKEY k;
-    MFT_REGISTER_TYPE_INFO ent = { MFMediaType_Video, MFVideoFormat_H264 }, sal[ARRAYSIZE(SALIDAS)];
+    wchar_t ruta[MAX_PATH];
     if (!GetModuleFileNameW(g_Dll, ruta, MAX_PATH)) return HRESULT_FROM_WIN32(GetLastError());
-    wcscpy(sub, K_CLSID); wcscat(sub, L"\\InprocServer32");
-    if ((e = Pon(K_CLSID, nullptr, NOMBRE)) || (e = Pon(sub, nullptr, ruta)) || (e = Pon(sub, L"ThreadingModel", L"Both"))) return HRESULT_FROM_WIN32(e);
-    for (size_t i = 0; i < ARRAYSIZE(SALIDAS); i++) { sal[i].guidMajorType = MFMediaType_Video; sal[i].guidSubtype = *SALIDAS[i]; }
-    HRESULT hr = MFTRegister(CLSID_T500Venus, MFT_CATEGORY_VIDEO_DECODER, const_cast<LPWSTR>(NOMBRE), MFT_ENUM_FLAG_SYNCMFT, 1, &ent, ARRAYSIZE(SALIDAS), sal, nullptr);
-    if (FAILED(hr)) return hr;
-    k = AbrePreferidos();
-    if (!k) return E_ACCESSDENIED;
-    if (!RegGetValueW(k, nullptr, TXT_H264, RRF_RT_REG_SZ, nullptr, ant, &n) && _wcsicmp(ant, TXT_CLSID)) Pon(K_CLSID, L"Anterior", ant);
-    e = RegSetValueExW(k, TXT_H264, 0, REG_SZ, (const BYTE *)TXT_CLSID, sizeof(TXT_CLSID));
-    RegCloseKey(k);
-    return HRESULT_FROM_WIN32(e);
+    QuitarVersion1();
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, K_NUESTRA);
+    return HRESULT_FROM_WIN32(PonMs(ruta));
 }
 
 STDAPI DllUnregisterServer()
 {
-    wchar_t ant[64] = L""; DWORD n = sizeof(ant);
-    HKEY k = AbrePreferidos();
-    if (k) {
-        if (!RegGetValueW(HKEY_LOCAL_MACHINE, K_CLSID, L"Anterior", RRF_RT_REG_SZ, nullptr, ant, &n) && ant[0])
-            RegSetValueExW(k, TXT_H264, 0, REG_SZ, (const BYTE *)ant, (DWORD)(wcslen(ant) + 1) * sizeof(wchar_t));
-        else RegDeleteValueW(k, TXT_H264);
-        RegCloseKey(k);
-    }
-    MFTUnregister(CLSID_T500Venus);
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, K_CLSID);
-    return S_OK;
+    QuitarVersion1();
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, K_NUESTRA);
+    return HRESULT_FROM_WIN32(PonMs(DLL_MS));
 }

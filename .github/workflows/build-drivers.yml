@@ -123,8 +123,11 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsamd64_arm64.bat" 10.0.22621.0 || exit /b 1
           cd drivers\T500Venus\mft
-          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /LD T500VenusMft.cpp /link /DEF:T500VenusMft.def /OUT:T500VenusMft.dll mfplat.lib mfuuid.lib ole32.lib advapi32.lib || exit /b 1
-          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE probar-video.cpp /link /OUT:probar-video.exe mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib ole32.lib || exit /b 1
+          rem ARM64X: vale para los programas ARM64 y para los x64 emulados
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /c /Fonativo.obj T500VenusMft.cpp || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /arm64EC /c /Foec.obj T500VenusMft.cpp || exit /b 1
+          link /nologo /DLL /MACHINE:ARM64X /DEF:T500VenusMft.def /DEFARM64NATIVE:T500VenusMft.def /OUT:T500VenusMft.dll nativo.obj ec.obj mfplat.lib mfuuid.lib ole32.lib advapi32.lib uuid.lib kernel32.lib softintrin.lib || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE probar-video.cpp /link /OUT:probar-video.exe mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib ole32.lib advapi32.lib || exit /b 1
 
       # drivers\<nombre>\ con .sys, .inf, .cat y .cer, mas instalar.cmd: es lo que usa windows\preparar-imagen
       - name: Preparar el paquete

@@ -42,10 +42,10 @@ static double Cpu()
 
 static HRESULT Pasada(const wchar_t *video, bool venus, bool sumar, uint32_t espera, bool hayEspera)
 {
-    IMFSourceReader *r = nullptr; IMFSourceReaderEx *rx = nullptr; IMFMediaType *t = nullptr; IMFPluginControl *pc = nullptr;
-    HRESULT hr; UINT32 w = 0, h = 0, crc = ~0u, n = 0; const char *quien = "desconocido"; LARGE_INTEGER f, t0, t1; double c0;
+    IMFSourceReader *r = nullptr; IMFSourceReaderEx *rx = nullptr; IMFMediaType *t = nullptr;
+    HRESULT hr; UINT32 w = 0, h = 0, vis = 0, crc = ~0u, n = 0; const char *quien = "desconocido"; LARGE_INTEGER f, t0, t1; double c0;
     const DWORD V = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-    if (SUCCEEDED(MFGetPluginControl(&pc))) { pc->SetDisabled(MF_Plugin_Type_MFT, CLSID_T500Venus, !venus); pc->Release(); }
+    SetEnvironmentVariableW(L"T500VENUS_NO", venus ? nullptr : L"1");       // lo mira T500VenusMft.dll
     hr = MFCreateSourceReaderFromURL(video, nullptr, &r);
     if (FAILED(hr)) { Di("No puedo abrir el video (%08lX)\n", (unsigned long)hr); return hr; }
     r->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE); r->SetStreamSelection(V, TRUE);
@@ -53,11 +53,11 @@ static HRESULT Pasada(const wchar_t *video, bool venus, bool sumar, uint32_t esp
     hr = r->SetCurrentMediaType(V, nullptr, t); t->Release(); t = nullptr;
     if (FAILED(hr)) { Di("Ningun descodificador lo acepta (%08lX)\n", (unsigned long)hr); r->Release(); return hr; }
     if (SUCCEEDED(r->QueryInterface(__uuidof(IMFSourceReaderEx), (void **)&rx))) {
-        IMFTransform *m = nullptr; GUID cat, id = GUID_NULL; IMFAttributes *at = nullptr;
+        IMFTransform *m = nullptr; GUID cat; IUnknown *u = nullptr;
         for (DWORD i = 0; SUCCEEDED(rx->GetTransformForStream(V, i, &cat, &m)); i++) {
             if (cat == MFT_CATEGORY_VIDEO_DECODER) {
                 quien = "Microsoft (CPU)";
-                if (SUCCEEDED(m->GetAttributes(&at)) && at) { if (SUCCEEDED(at->GetGUID(MFT_TRANSFORM_CLSID_Attribute, &id)) && id == CLSID_T500Venus) quien = "VENUS"; at->Release(); at = nullptr; }
+                if (SUCCEEDED(m->QueryInterface(CLSID_T500Venus, (void **)&u))) { quien = "VENUS"; u->Release(); u = nullptr; }
             }
             m->Release(); m = nullptr;
         }
@@ -68,12 +68,12 @@ static HRESULT Pasada(const wchar_t *video, bool venus, bool sumar, uint32_t esp
         DWORD fl = 0; LONGLONG ts; IMFSample *s = nullptr;
         hr = r->ReadSample(V, 0, nullptr, &fl, &ts, &s);
         if (FAILED(hr)) { Di("Error a las %u imagenes: %08lX\n", n, (unsigned long)hr); break; }
-        if (!w || (fl & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) { r->GetCurrentMediaType(V, &t); MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &w, &h); t->Release(); t = nullptr; }
+        if (!w || (fl & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) { r->GetCurrentMediaType(V, &t); MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &w, &h); vis = h; MFVideoArea ar; if (SUCCEEDED(t->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&ar, sizeof(ar), nullptr)) && (UINT32)ar.Area.cy <= h) vis = ar.Area.cy; t->Release(); t = nullptr; }
         if (s) {
             n++;
             if (sumar) {
                 IMFMediaBuffer *b; BYTE *p; DWORD tam;
-                if (SUCCEEDED(s->ConvertToContiguousBuffer(&b))) { if (SUCCEEDED(b->Lock(&p, nullptr, &tam))) { crc = Crc(crc, p, (size_t)w * h * 3 / 2 <= tam ? (size_t)w * h * 3 / 2 : 0); b->Unlock(); } b->Release(); }
+                if (SUCCEEDED(s->ConvertToContiguousBuffer(&b))) { if (SUCCEEDED(b->Lock(&p, nullptr, &tam))) { if ((size_t)w * h * 3 / 2 <= tam) { crc = Crc(crc, p, (size_t)w * vis); crc = Crc(crc, p + (size_t)w * h, (size_t)w * vis / 2); } b->Unlock(); } b->Release(); }
             }
             s->Release();
         }
@@ -96,7 +96,10 @@ int wmain(int c, wchar_t **v)
     g_Res = _wfopen(L"resultado.txt", L"w");
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     MFStartup(MF_VERSION);
-    Di("Descodificadores de H.264 de Windows, por orden:\n");
+    { wchar_t d[MAX_PATH] = L"?"; DWORD z = sizeof(d);
+      RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes\\CLSID\\{62CE7E72-4C71-4D20-B15D-452831A87D9D}\\InprocServer32", nullptr, RRF_RT_ANY, nullptr, d, &z);
+      Di("El descodificador de H.264 de Windows es: %ls\n", d); }
+    Di("Descodificadores, por orden:\n");
     if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &e, nullptr, &l, &n))) {
         for (UINT32 i = 0; i < n; i++) { wchar_t *s = nullptr; UINT32 q; if (SUCCEEDED(l[i]->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &s, &q))) { Di("  %u. %ls\n", i + 1, s); CoTaskMemFree(s); } l[i]->Release(); }
         CoTaskMemFree(l);
