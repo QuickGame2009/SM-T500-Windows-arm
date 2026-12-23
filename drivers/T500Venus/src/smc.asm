@@ -16,4 +16,18 @@ T500Smc PROC
     ldp     x19, x30, [sp], #16
     ret
     ENDP
+
+; T500Limpiar(void *p, size_t n): escribe en la RAM y olvida lo que haya en la cache de [p, p+n)
+    EXPORT T500Limpiar
+T500Limpiar PROC
+    add     x1, x0, x1
+    bic     x0, x0, #63
+otra
+    dc      civac, x0
+    add     x0, x0, #64
+    cmp     x0, x1
+    blo     otra
+    dsb     sy
+    ret
+    ENDP
     END
