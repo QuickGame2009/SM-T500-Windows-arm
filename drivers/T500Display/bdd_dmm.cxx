@@ -907,9 +907,9 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
     UINT WidthMax = m_CurrentModes[SourceId].DispInfo.Width;
     UINT HeightMax = m_CurrentModes[SourceId].DispInfo.Height;
 
-    // SM-T500: ademas de la del panel, una con 4/5 de los puntos por lado (1600x960), que amplia el escalador de la DPU sin gastar procesador:
-    // Windows dibuja un 36 % menos.  Las de la muestra (800x600...) no tienen la forma del panel.
-    const SampleSourceMode Menor[] = {{WidthMax / 5 * 4, HeightMax / 5 * 4}};
+    // SM-T500: ademas de la del panel (25/25), otras con 22, 20, 18 y 16 partes de 25 por lado (1760x1056, 1600x960, 1440x864 y 1280x768), que amplia el escalador de la DPU sin gastar procesador:
+    // Windows dibuja un 23, 36, 48 y 59 % menos.  Todas con la forma del panel y multiplos de 16, que es como mejor va la copia.
+    const SampleSourceMode Menor[] = {{WidthMax / 25 * 16, HeightMax / 25 * 16}, {WidthMax / 25 * 18, HeightMax / 25 * 18}, {WidthMax / 25 * 20, HeightMax / 25 * 20}, {WidthMax / 25 * 22, HeightMax / 25 * 22}};
     const SampleSourceMode* Modos = g_Modo ? Menor : C_SampleSourceMode;
     const UINT NumModos = g_Modo ? ARRAYSIZE(Menor) : C_SampleSourceModeMax;
     // Add all predefined modes that fit within the bounds of the required (POST) mode
