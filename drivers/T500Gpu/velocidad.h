@@ -41,7 +41,7 @@ static BOOLEAN PllPon(ULONG N, ULONG MHz, ULONG Vco)
 static ULONG MedirMHz(VOID)
 {
     ULONG64 c0, c1, t0, t1;
-    GW(0x8D0, 0);
+    GW(0x8D0, 0); Espera(1);                                            /* al elegirlo se pone a cero, y no al momento */
     t0 = GR(0x980) | ((ULONG64)GR(0x981) << 32); c0 = GR(0x400) | ((ULONG64)GR(0x401) << 32);
     Espera(20);
     t1 = GR(0x980) | ((ULONG64)GR(0x981) << 32); c1 = GR(0x400) | ((ULONG64)GR(0x401) << 32);

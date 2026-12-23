@@ -13,7 +13,8 @@
 #define MAX_MEM  (900u << 20)
 #define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
 
-typedef struct { PMDL Mdl; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Va, Tam, Hasta; BOOLEAN Suelta; } BO;
+typedef struct { PMDL Mdl; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Va, Tam, Hasta; BOOLEAN Suelta, Cache; } BO;
+VOID T500Olvidar(PVOID P, SIZE_T N);     /* T500Display/limpiar.asm */
 static BO **g_Bo;                       /* por numero; el 0 no se usa */
 static ULONG g_BoPista = 1, g_Mem;
 static RTL_BITMAP g_Mapa;               /* direcciones de la GPU, por paginas */
@@ -107,14 +108,16 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *M)      /* en el proceso del
 {
     PHYSICAL_ADDRESS cero, alto; BO *b; ULONG id = 0; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
-    if (!M->Tam || (M->Tam & 0xFFF) || M->Tam > (256u << 20) || M->Marcas) return STATUS_INVALID_PARAMETER;
+    if (!M->Tam || (M->Tam & 0xFFF) || M->Tam > (256u << 20) || (M->Marcas & ~T500GPU_CON_CACHE)) return STATUS_INVALID_PARAMETER;
     b = (BO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*b), ETIQ);
     if (!b) return st;
-    b->Tam = M->Tam; b->Dueno = F;
-    b->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, M->Tam, MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
+    b->Tam = M->Tam; b->Dueno = F; b->Cache = M->Marcas != 0;
+    b->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, M->Tam, M->Marcas ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
     if (!b->Mdl) { ExFreePoolWithTag(b, ETIQ); return st; }
-    __try { b->User = MmMapLockedPagesSpecifyCache(b->Mdl, UserMode, MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { b->User = NULL; }
+    __try {
+        b->User = MmMapLockedPagesSpecifyCache(b->Mdl, UserMode, M->Marcas ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+        if (b->User && M->Marcas) T500Olvidar(b->User, b->Tam);     /* los ceros, a la RAM ya: que no caigan luego encima de lo que escriba la GPU */
+    } __except (EXCEPTION_EXECUTE_HANDLER) { if (b->User) MmUnmapLockedPages(b->User, b->Mdl); b->User = NULL; }
     WdfWaitLockAcquire(g_Candado, NULL);
     if (b->User && g_Mem + M->Tam <= MAX_MEM) {
         for (ULONG i = g_BoPista; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
@@ -281,6 +284,15 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             const ULONG id = *(ULONG *)e;
             WdfWaitLockAcquire(g_Candado, NULL);
             if (!id || id >= MAX_BO || !g_Bo[id] || g_Bo[id]->Suelta || g_Bo[id]->Dueno != f) st = STATUS_INVALID_HANDLE; else Soltar(id);
+            WdfWaitLockRelease(g_Candado);
+        }
+        break;
+    case IOCTL_T500GPU_CACHE:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL))) {
+            const ULONG id = *(ULONG *)e;
+            WdfWaitLockAcquire(g_Candado, NULL);
+            if (!id || id >= MAX_BO || !g_Bo[id] || !g_Bo[id]->Cache || !g_Bo[id]->User || g_Bo[id]->Dueno != f || g_Bo[id]->Proc != PsGetCurrentProcess()) st = STATUS_INVALID_HANDLE;
+            else { __try { T500Olvidar(g_Bo[id]->User, g_Bo[id]->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); } }
             WdfWaitLockRelease(g_Candado);
         }
         break;
