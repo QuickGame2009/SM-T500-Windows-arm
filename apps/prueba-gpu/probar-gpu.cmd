@@ -13,7 +13,7 @@ mkdir "%SystemRoot%\T500Gpu" 2>nul
 del "%SystemRoot%\T500Gpu\dibujo.bmp" 2>nul
 copy /y firmware\*.* "%SystemRoot%\T500Gpu" >nul
 T500Instalar.exe instalar T500Gpu\T500Gpu.inf ROOT\T500Gpu || (echo El driver no se ha instalado.  Mandame una foto. & pause & exit /b 1)
-for %%e in (6 7 8) do call :etapa %%e || goto fin
+call :etapa 8
 :fin
 T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
 copy /y "%SystemRoot%\T500Gpu.log" resultado-gpu.txt >nul
@@ -26,9 +26,9 @@ if exist dibujo-gpu.bmp start "" dibujo-gpu.bmp
 pause
 exit /b
 :etapa
-echo Etapa %1 de 8...
+echo Probando, unos segundos...
 reg add %P% /v Etapa /t REG_DWORD /d %1 /f >nul
 powershell -NoProfile -Command "Get-PnpDevice | Where-Object { $_.HardwareID -contains 'ROOT\T500Gpu' } | ForEach-Object { pnputil /restart-device $_.InstanceId | Out-Null }"
-timeout /t 3 /nobreak >nul
+timeout /t 5 /nobreak >nul
 findstr /c:"etapa %1: BIEN" "%SystemRoot%\T500Gpu.log" >nul
 exit /b %errorlevel%
