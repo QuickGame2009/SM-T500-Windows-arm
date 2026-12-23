@@ -1,7 +1,6 @@
-// medir-video.exe video.mp4 [segundos] - abre el video en el reproductor de Windows y apunta, cada segundo, quien gasta CPU, cuantas
-// imagenes dibuja Windows y (lo cuenta T500VenusMft.dll) quien descodifica.  Todo va a medida.txt.  Como administrador.
+// medir-video.exe video.mp4 [segundos] - abre el video en el reproductor de Windows y apunta, cada segundo, quien gasta CPU, y
+// (lo cuenta T500VenusMft.dll) quien descodifica.  Todo va a medida.txt.  Como administrador.
 #include <windows.h>
-#include <dwmapi.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 #include <algorithm>
@@ -38,12 +37,10 @@ int wmain(int c, wchar_t **v)
     Notas(1);
     printf("Se abre el video: no toques nada durante %d segundos.\n", seg);
     auto a = Foto(); LARGE_INTEGER q0, q1, fr; QueryPerformanceFrequency(&fr); QueryPerformanceCounter(&q0);
-    DWM_TIMING_INFO d0 = { sizeof(d0) }, d1 = { sizeof(d1) };
-    HRESULT hd = DwmGetCompositionTimingInfo(nullptr, &d0);
     ShellExecuteW(nullptr, L"open", ruta, nullptr, nullptr, SW_SHOWMAXIMIZED);
     for (int i = 0; i < seg; i++) {
         Sleep(1000);
-        auto z = Foto(); QueryPerformanceCounter(&q1); d1.cbSize = sizeof(d1); hd = DwmGetCompositionTimingInfo(nullptr, &d1);
+        auto z = Foto(); QueryPerformanceCounter(&q1);
         double s = (double)(q1.QuadPart - q0.QuadPart) / fr.QuadPart, total = 0; std::map<std::wstring, double> g;
         for (auto &p : z) { auto x = a.find(p.first); double k = (p.second.t - (x != a.end() && x->second.t <= p.second.t ? x->second.t : 0)) / 1e7 / s * 100; g[p.second.n] += k; total += k; }
         std::vector<std::pair<double, std::wstring>> o; for (auto &p : g) o.push_back({ p.second, p.first });
@@ -51,9 +48,8 @@ int wmain(int c, wchar_t **v)
         GetLocalTime(&t);
         int n = snprintf(b, sizeof(b), "%02d:%02d:%02d   CPU %3.0f %% de 800;", t.wHour, t.wMinute, t.wSecond, total);
         for (size_t k = 0; k < o.size() && k < 5 && o[k].first >= 3; k++) n += snprintf(b + n, sizeof(b) - n, " %ls %.0f", o[k].second.c_str(), o[k].first);
-        if (SUCCEEDED(hd)) snprintf(b + n, sizeof(b) - n, "; Windows dibuja %.0f imagenes por segundo", (double)(d1.cFrame - d0.cFrame) / s);
         lin.push_back(b); puts(b);
-        a = z; q0 = q1; d0 = d1;
+        a = z; q0 = q1;
     }
     Notas(0);
     f = _wfopen(L"medida.txt", L"w");

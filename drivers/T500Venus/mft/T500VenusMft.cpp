@@ -79,7 +79,7 @@ class Mft final : public IMFTransform {
     {
         DWORD e = ERROR_BUSY;
         CerrarSesion();
-        for (int i = 0; i < 40 && e == ERROR_BUSY; i++) { if (i) Sleep(25); e = m_v.Abrir(VENUS_H264, an, al); }
+        for (int i = 0; i < 12 && e == ERROR_BUSY; i++) { if (i) Sleep(25); e = m_v.Abrir(VENUS_H264, an, al); }
         m_abierta = !e;
         return e;
     }
@@ -140,7 +140,7 @@ class Mft final : public IMFTransform {
         if (m_pendSps) m_sps = m_spsNuevo;
         if (!m_abierta) {
             UINT32 an = m_sps.codAn ? m_sps.an : m_an, al = m_sps.codAn ? m_sps.al : m_al;
-            if (Abrir(an, al)) return MF_E_HW_MFT_FAILED_START_STREAMING;
+            if ((m_error = Abrir(an, al)) != 0) return MF_E_HW_MFT_FAILED_START_STREAMING;
             if (an != m_an || al != m_al) { m_an = an; m_al = al; m_cambio = true; }
         }
         if (!m_dados && !m_pendSps && !m_cab.empty()) {
@@ -150,6 +150,7 @@ class Mft final : public IMFTransform {
         }
         DWORD e = m_v.Datos(m_pend.data(), (ULONG)m_pend.size());
         if (e == ERROR_BUSY) return S_OK;
+        m_error = e;
         if (e) return Fallo();
         m_hayPend = false; m_dados++;
         return S_OK;
@@ -196,15 +197,15 @@ class Mft final : public IMFTransform {
     {
         GUID g; UINT32 n = 0;
         if (FAILED(t->GetGUID(MF_MT_MAJOR_TYPE, &g)) || g != MFMediaType_Video || FAILED(t->GetGUID(MF_MT_SUBTYPE, &g)) || g != MFVideoFormat_H264) return MF_E_INVALIDMEDIATYPE;
-        if (SUCCEEDED(t->GetUINT32(MF_MT_INTERLACE_MODE, &n)) && n != MFVideoInterlace_Unknown && n != MFVideoInterlace_Progressive && n != MFVideoInterlace_MixedInterlaceOrProgressive) return MF_E_INVALIDMEDIATYPE;
+        if (SUCCEEDED(t->GetUINT32(MF_MT_INTERLACE_MODE, &n)) && n != MFVideoInterlace_Unknown && n != MFVideoInterlace_Progressive && n != MFVideoInterlace_MixedInterlaceOrProgressive) { m_error = 100000 + n; return MF_E_INVALIDMEDIATYPE; }
         if (FAILED(MFGetAttributeSize(t, MF_MT_FRAME_SIZE, an, al))) *an = *al = 0;
-        if (*an && (*an < 128 || *al < 128 || *an > 1920 || *al > 1920 || (*an + 15) / 16 * ((*al + 15) / 16) > 8160)) return MF_E_INVALIDMEDIATYPE;
+        if (*an && (*an < 128 || *al < 128 || *an > 1920 || *al > 1920 || (*an + 15) / 16 * ((*al + 15) / 16) > 8160)) { m_error = *an * 10000 + *al; return MF_E_INVALIDMEDIATYPE; }
         if (SUCCEEDED(t->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &n)) && n) {
             Sps s;
             cab->resize(n);
             t->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, cab->data(), n, nullptr);
             CadaNal(cab->data(), n, [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7 && !s.codAn) s = LeeSps(a + 3, b); });
-            if (s.codAn) { if (!s.vale) return MF_E_INVALIDMEDIATYPE; *an = s.an; *al = s.al; }
+            if (s.codAn) { if (!s.vale) { m_error = 200000 + s.perfil; return MF_E_INVALIDMEDIATYPE; } *an = s.an; *al = s.al; }
         }
         *an &= ~1u; *al &= ~1u;
         return S_OK;
@@ -243,6 +244,8 @@ class Mft final : public IMFTransform {
     }
 
 public:
+    DWORD m_error = 0;                      // el ultimo del driver, para el registro
+
     Mft()
     {
         InterlockedIncrement(&g_Vivos);
@@ -322,10 +325,9 @@ public:
         Vaciar(); m_fallos = 0; m_cambio = m_sale = false;
         m_sps = Sps(); m_cab.clear();
         if (!cab.empty()) Mirar(cab.data(), cab.size(), true);
-        // Se abre ya: si Venus no puede o esta ocupado, Windows aun esta a tiempo de elegir otro descodificador
+        // No se abre aun: el Reproductor multimedia crea dos descodificadores y solo usa el segundo.  Venus se coge con la primera
+        // imagen; si entonces no se puede, Doble se la repite al de Microsoft.
         CerrarSesion();
-        if (m_v.Abrir(VENUS_H264, an, al)) return MF_E_INVALIDMEDIATYPE;
-        m_abierta = true;
         t->AddRef(); Suelta(m_ent); m_ent = t;
         if (an != m_an || al != m_al) Suelta(m_sal);
         m_an = an; m_al = al;
@@ -480,7 +482,8 @@ static HRESULT CrearMicrosoft(IMFTransform **p)
 class Doble final : public IMFTransform {
     volatile LONG m_ref = 1;
     CRITICAL_SECTION m_cs;
-    IMFTransform *m_ms = nullptr, *m_venus = nullptr, *m_act = nullptr;
+    IMFTransform *m_ms = nullptr, *m_act = nullptr;
+    Mft *m_venus = nullptr;
     IMFMediaType *m_ent = nullptr;
     GUID m_subSal = GUID_NULL;
     std::vector<IMFSample *> m_dados;       // lo que se ha dado a Venus antes de su primera imagen: si falla, se repite con Microsoft
@@ -516,7 +519,7 @@ class Doble final : public IMFTransform {
         m_quien[i] = 0;
         QueryPerformanceFrequency(&f); m_f = f.QuadPart; m_t0 = m_ult = 0; m_dentro = m_hueco = 0; m_n = 0;
         m_notas = true;
-        if (ConVenus()) Nota("video nuevo: lo descodifica VENUS"); else Nota("video nuevo: lo descodifica MICROSOFT, con la CPU (Venus dijo %08lX)", (unsigned long)porque);
+        if (ConVenus()) Nota("video nuevo: para VENUS"); else Nota("video nuevo: lo descodifica MICROSOFT, con la CPU (Venus dijo %08lX, %lu)", (unsigned long)porque, (unsigned long)(m_venus ? m_venus->m_error : 0));
     }
 
     // Tras cada imagen; una linea por segundo
@@ -535,7 +538,7 @@ class Doble final : public IMFTransform {
         m_t0 = t; m_n = 0; m_hueco = m_dentro = 0;
     }
 
-    bool ConVenus() const { return m_act == m_venus && m_venus; }
+    bool ConVenus() const { return m_venus && m_act == m_venus; }
 
     static bool Fatal(HRESULT h) { return h == MF_E_HW_MFT_FAILED_START_STREAMING || h == MF_E_UNSUPPORTED_FORMAT; }
 
@@ -545,7 +548,7 @@ class Doble final : public IMFTransform {
         IMFMediaType *t = nullptr; GUID g;
         m_venus->SetInputType(0, nullptr, 0);
         m_act = m_ms;
-        Nota("VENUS HA FALLADO: sigue MICROSOFT, con la CPU");
+        Nota("VENUS no puede (error %lu): sigue MICROSOFT, con la CPU", (unsigned long)m_venus->m_error);
         HRESULT hr = m_ms->SetInputType(0, m_ent, 0);
         if (FAILED(hr)) return hr;
         hr = MF_E_INVALIDMEDIATYPE;
