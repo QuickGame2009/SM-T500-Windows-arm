@@ -1,0 +1,532 @@
+// T500VenusMft.dll - descodificador de H.264 de Windows (MFT de Media Foundation) que usa Venus por el driver T500Venus.
+//
+// Lo usan los programas de Media Foundation: el Reproductor multimedia, Fotos, las miniaturas del Explorador...
+// Si Venus no puede con un video (10 bits, entrelazado, mas de 1080p) o lo esta usando otro programa, no lo acepta y
+// Windows usa el descodificador de Microsoft, como antes.
+//
+// Es un MFT sincrono: ProcessInput manda la imagen comprimida y vuelve; ProcessOutput recoge las que Venus haya acabado.
+// Saltar a otro punto o vaciar = cerrar la sesion y abrir otra con la siguiente imagen.
+//
+// Instalar: regsvr32 T500VenusMft.dll (como administrador).  Quitar: regsvr32 /u
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mferror.h>
+#include <mftransform.h>
+#include <new>
+#include <vector>
+#include "h264.h"
+#ifdef VENUS_FALSO
+#include VENUS_FALSO
+#else
+#include "venus_cliente.h"
+#endif
+
+// {7B0D7A52-5500-4E1B-9A3E-54353056454E}
+static const GUID CLSID_T500Venus = { 0x7B0D7A52, 0x5500, 0x4E1B, { 0x9A, 0x3E, 0x54, 0x35, 0x30, 0x56, 0x45, 0x4E } };
+static const wchar_t TXT_CLSID[] = L"{7B0D7A52-5500-4E1B-9A3E-54353056454E}";
+static const wchar_t TXT_H264[] = L"{34363248-0000-0010-8000-00AA00389B71}";
+static const wchar_t NOMBRE[] = L"Venus H.264 (SM-T500)";
+
+static HMODULE g_Dll;
+static volatile LONG g_Vivos;
+
+static const GUID *const SALIDAS[] = { &MFVideoFormat_NV12, &MFVideoFormat_YV12, &MFVideoFormat_IYUV, &MFVideoFormat_I420 };
+
+template <class T> void Suelta(T *&p) { if (p) { p->Release(); p = nullptr; } }
+struct Cerrojo { CRITICAL_SECTION &c; explicit Cerrojo(CRITICAL_SECTION &x) : c(x) { EnterCriticalSection(&c); } ~Cerrojo() { LeaveCriticalSection(&c); } };
+
+class Mft : public IMFTransform {
+    volatile LONG m_ref = 1;
+    CRITICAL_SECTION m_cs;
+    IMFAttributes *m_attr = nullptr, *m_attrSal = nullptr;
+    IMFMediaType *m_ent = nullptr, *m_sal = nullptr;
+    UINT32 m_an = 0, m_al = 0;              // lo que se ve
+
+    Venus m_v;
+    bool m_abierta = false, m_finMandado = false;
+    ULONG m_dados = 0;                      // paquetes en esta sesion
+    Sps m_sps, m_spsNuevo;                  // el de la sesion y el del paquete que espera
+    std::vector<uint8_t> m_cab;             // SPS + PPS, para empezar otra sesion en cualquier punto
+    std::vector<uint8_t> m_pend;            // VENUS_DATOS + paquete que aun no ha cabido
+    bool m_hayPend = false, m_pendIdr = false, m_pendSps = false;
+    bool m_drenar = false, m_cambio = false, m_saltar = false;
+    int m_fallos = 0;
+    struct Hora { ULONG64 us; LONGLONG t, dur; bool hay; };
+    std::vector<Hora> m_horas;
+    std::vector<uint8_t> m_tmp;
+
+    void CerrarSesion()
+    {
+        if (m_abierta) m_v.Cerrar();
+        m_abierta = m_finMandado = false; m_dados = 0;
+    }
+
+    void Vaciar()
+    {
+        if (m_dados) CerrarSesion();        // sin datos, la sesion recien abierta sigue valiendo
+        m_hayPend = m_drenar = m_saltar = false;
+        m_horas.clear();
+    }
+
+    DWORD Abrir(UINT32 an, UINT32 al)
+    {
+        DWORD e = ERROR_BUSY;
+        CerrarSesion();
+        for (int i = 0; i < 40 && e == ERROR_BUSY; i++) { if (i) Sleep(25); e = m_v.Abrir(VENUS_H264, an, al); }
+        m_abierta = !e;
+        return e;
+    }
+
+    // Mira los trozos del paquete: guarda las cabeceras y dice si es un buen punto para empezar
+    void Mirar(const uint8_t *d, size_t n, bool deCabecera)
+    {
+        std::vector<uint8_t> cab; bool idr = false; Sps s;
+        CadaNal(d, n, [&](int tipo, const uint8_t *a, const uint8_t *b) {
+            if (tipo == 7) { Sps x = LeeSps(a + 3, b); if (!s.codAn) s = x; }
+            if (tipo == 5) idr = true;
+            if (tipo == 7 || tipo == 8) { cab.push_back(0); cab.insert(cab.end(), a, b); while (cab.size() && !cab.back()) cab.pop_back(); }
+        });
+        if (s.codAn) m_cab = cab;
+        if (deCabecera) { if (s.codAn) m_sps = s; return; }
+        m_pendIdr = idr; m_pendSps = s.codAn != 0; m_spsNuevo = s;
+    }
+
+    bool OtroFormato() const
+    {
+        return m_pendSps && (m_spsNuevo.codAn != m_sps.codAn || m_spsNuevo.codAl != m_sps.codAl || m_spsNuevo.an != m_sps.an ||
+                             m_spsNuevo.al != m_sps.al || m_spsNuevo.refs > m_sps.refs || m_spsNuevo.nivel > m_sps.nivel);
+    }
+
+    HRESULT Fallo()
+    {
+        // Venus se ha atascado: empezar de nuevo en la proxima imagen completa.  Si se repite, rendirse.
+        CerrarSesion();
+        m_horas.clear(); m_hayPend = false; m_saltar = true;
+        return ++m_fallos > 3 ? MF_E_HW_MFT_FAILED_START_STREAMING : S_OK;
+    }
+
+    HRESULT MandarFin()
+    {
+        VENUS_DATOS f = { 0, VENUS_FIN, 0 };
+        if (m_finMandado) return S_OK;
+        DWORD e = m_v.Datos(&f, sizeof(f));
+        if (e == ERROR_BUSY) return S_OK;
+        if (e) return Fallo();
+        m_finMandado = true;
+        return S_OK;
+    }
+
+    // Manda a Venus lo que haya pendiente, si cabe.
+    HRESULT Empujar()
+    {
+        if (m_finMandado) return S_OK;
+        if (!m_hayPend) return m_drenar && m_dados ? MandarFin() : S_OK;
+        if (m_saltar) {
+            if (!m_pendIdr) { m_hayPend = false; return S_OK; }
+            m_saltar = false;
+        }
+        if (OtroFormato()) {
+            if (!m_spsNuevo.vale) return MF_E_UNSUPPORTED_FORMAT;
+            if (m_dados) return MandarFin();            // primero, que salga lo anterior
+            CerrarSesion();
+        }
+        if (m_pendSps) m_sps = m_spsNuevo;
+        if (!m_abierta) {
+            UINT32 an = m_sps.codAn ? m_sps.an : m_an, al = m_sps.codAn ? m_sps.al : m_al;
+            if (Abrir(an, al)) return MF_E_HW_MFT_FAILED_START_STREAMING;
+            if (an != m_an || al != m_al) { m_an = an; m_al = al; m_cambio = true; }
+        }
+        if (!m_dados && !m_pendSps && !m_cab.empty()) {
+            m_pend.insert(m_pend.begin() + sizeof(VENUS_DATOS), m_cab.begin(), m_cab.end());
+            reinterpret_cast<VENUS_DATOS *>(m_pend.data())->Tam += (ULONG)m_cab.size();
+            m_pendSps = true; m_spsNuevo = m_sps;       // ya las lleva: si no cabe, que no se pongan dos veces
+        }
+        DWORD e = m_v.Datos(m_pend.data(), (ULONG)m_pend.size());
+        if (e == ERROR_BUSY) return S_OK;
+        if (e) return Fallo();
+        m_hayPend = false; m_dados++;
+        return S_OK;
+    }
+
+    HRESULT Copiar(const VENUS_AVISO &a, IMFSample *s)
+    {
+        IMFMediaBuffer *b = nullptr; BYTE *p; DWORD cabe, tam = m_an * m_al * 3 / 2; GUID st = GUID_NULL; DWORD e;
+        HRESULT hr = s->GetBufferByIndex(0, &b);
+        if (FAILED(hr)) return hr;
+        m_sal->GetGUID(MF_MT_SUBTYPE, &st);
+        hr = b->Lock(&p, &cabe, nullptr);
+        if (SUCCEEDED(hr)) {
+            if (cabe < tam) hr = MF_E_BUFFERTOOSMALL;
+            else if (st == MFVideoFormat_NV12) e = m_v.Imagen(a.Indice, m_an, p, tam), hr = e ? HRESULT_FROM_WIN32(e) : S_OK;
+            else {
+                m_tmp.resize(tam);
+                e = m_v.Imagen(a.Indice, m_an, m_tmp.data(), tam);
+                if (e) hr = HRESULT_FROM_WIN32(e);
+                else {
+                    size_t y = (size_t)m_an * m_al, c = y / 4; const uint8_t *uv = m_tmp.data() + y;
+                    uint8_t *u = p + y, *v = u + c;
+                    if (st == MFVideoFormat_YV12) { uint8_t *t = u; u = v; v = t; }
+                    memcpy(p, m_tmp.data(), y);
+                    for (size_t i = 0; i < c; i++) { u[i] = uv[2 * i]; v[i] = uv[2 * i + 1]; }
+                }
+            }
+            b->Unlock();
+            if (SUCCEEDED(hr)) hr = b->SetCurrentLength(tam);
+        }
+        b->Release();
+        if (FAILED(hr)) return hr;
+        for (size_t i = 0; i < m_horas.size(); i++) if (m_horas[i].us == a.Ts) {
+            if (m_horas[i].hay) { s->SetSampleTime(m_horas[i].t); if (m_horas[i].dur > 0) s->SetSampleDuration(m_horas[i].dur); }
+            m_horas.erase(m_horas.begin() + i);
+            break;
+        }
+        s->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
+        return S_OK;
+    }
+
+    HRESULT MiraEntrada(IMFMediaType *t, UINT32 *an, UINT32 *al, std::vector<uint8_t> *cab)
+    {
+        GUID g; UINT32 n = 0;
+        if (FAILED(t->GetGUID(MF_MT_MAJOR_TYPE, &g)) || g != MFMediaType_Video || FAILED(t->GetGUID(MF_MT_SUBTYPE, &g)) || g != MFVideoFormat_H264) return MF_E_INVALIDMEDIATYPE;
+        if (SUCCEEDED(t->GetUINT32(MF_MT_INTERLACE_MODE, &n)) && n != MFVideoInterlace_Unknown && n != MFVideoInterlace_Progressive && n != MFVideoInterlace_MixedInterlaceOrProgressive) return MF_E_INVALIDMEDIATYPE;
+        if (FAILED(MFGetAttributeSize(t, MF_MT_FRAME_SIZE, an, al))) *an = *al = 0;
+        if (*an && (*an < 128 || *al < 128 || *an > 1920 || *al > 1920 || (*an + 15) / 16 * ((*al + 15) / 16) > 8160)) return MF_E_INVALIDMEDIATYPE;
+        if (SUCCEEDED(t->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &n)) && n) {
+            Sps s;
+            cab->resize(n);
+            t->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, cab->data(), n, nullptr);
+            CadaNal(cab->data(), n, [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7 && !s.codAn) s = LeeSps(a + 3, b); });
+            if (s.codAn) { if (!s.vale) return MF_E_INVALIDMEDIATYPE; *an = s.an; *al = s.al; }
+        }
+        *an &= ~1u; *al &= ~1u;
+        return S_OK;
+    }
+
+    HRESULT TipoSalida(DWORD i, IMFMediaType **pp)
+    {
+        IMFMediaType *t = nullptr; HRESULT hr; PROPVARIANT v;
+        static const GUID *const copiar[] = { &MF_MT_FRAME_RATE, &MF_MT_YUV_MATRIX, &MF_MT_VIDEO_PRIMARIES, &MF_MT_TRANSFER_FUNCTION,
+                                              &MF_MT_VIDEO_NOMINAL_RANGE, &MF_MT_VIDEO_CHROMA_SITING, &MF_MT_VIDEO_ROTATION };
+        if (i >= ARRAYSIZE(SALIDAS)) return MF_E_NO_MORE_TYPES;
+        hr = MFCreateMediaType(&t);
+        if (FAILED(hr)) return hr;
+        t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        t->SetGUID(MF_MT_SUBTYPE, *SALIDAS[i]);
+        MFSetAttributeSize(t, MF_MT_FRAME_SIZE, m_an, m_al);
+        MFSetAttributeRatio(t, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        PropVariantInit(&v);
+        if (SUCCEEDED(m_ent->GetItem(MF_MT_PIXEL_ASPECT_RATIO, &v))) { t->SetItem(MF_MT_PIXEL_ASPECT_RATIO, v); PropVariantClear(&v); }
+        for (auto g : copiar) if (SUCCEEDED(m_ent->GetItem(*g, &v))) { t->SetItem(*g, v); PropVariantClear(&v); }
+        t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        t->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+        t->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
+        t->SetUINT32(MF_MT_SAMPLE_SIZE, m_an * m_al * 3 / 2);
+        t->SetUINT32(MF_MT_DEFAULT_STRIDE, m_an);
+        *pp = t;
+        return S_OK;
+    }
+
+    ~Mft()
+    {
+        CerrarSesion();
+        Suelta(m_ent); Suelta(m_sal); Suelta(m_attr); Suelta(m_attrSal);
+        DeleteCriticalSection(&m_cs);
+        InterlockedDecrement(&g_Vivos);
+    }
+
+public:
+    Mft()
+    {
+        InterlockedIncrement(&g_Vivos);
+        InitializeCriticalSection(&m_cs);
+        if (SUCCEEDED(MFCreateAttributes(&m_attr, 4))) {
+            m_attr->SetGUID(MFT_TRANSFORM_CLSID_Attribute, CLSID_T500Venus);
+            m_attr->SetString(MFT_FRIENDLY_NAME_Attribute, NOMBRE);
+        }
+        MFCreateAttributes(&m_attrSal, 1);
+    }
+
+    STDMETHODIMP QueryInterface(REFIID r, void **p) override
+    {
+        if (!p) return E_POINTER;
+        *p = nullptr;
+        if (r != IID_IUnknown && r != __uuidof(IMFTransform)) return E_NOINTERFACE;
+        *p = static_cast<IMFTransform *>(this); AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_ref); }
+    STDMETHODIMP_(ULONG) Release() override { LONG n = InterlockedDecrement(&m_ref); if (!n) delete this; return n; }
+
+    STDMETHODIMP GetStreamLimits(DWORD *a, DWORD *b, DWORD *c, DWORD *d) override { if (!a || !b || !c || !d) return E_POINTER; *a = *b = *c = *d = 1; return S_OK; }
+    STDMETHODIMP GetStreamCount(DWORD *a, DWORD *b) override { if (!a || !b) return E_POINTER; *a = *b = 1; return S_OK; }
+    STDMETHODIMP GetStreamIDs(DWORD, DWORD *, DWORD, DWORD *) override { return E_NOTIMPL; }
+    STDMETHODIMP GetInputStreamInfo(DWORD id, MFT_INPUT_STREAM_INFO *i) override
+    {
+        if (!i) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        ZeroMemory(i, sizeof(*i));
+        i->dwFlags = MFT_INPUT_STREAM_WHOLE_SAMPLES | MFT_INPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER;
+        return S_OK;
+    }
+    STDMETHODIMP GetOutputStreamInfo(DWORD id, MFT_OUTPUT_STREAM_INFO *i) override
+    {
+        if (!i) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        Cerrojo c(m_cs);
+        i->dwFlags = MFT_OUTPUT_STREAM_WHOLE_SAMPLES | MFT_OUTPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER | MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE;
+        i->cbSize = m_an * m_al * 3 / 2;
+        i->cbAlignment = 0;
+        return S_OK;
+    }
+    STDMETHODIMP GetAttributes(IMFAttributes **p) override { if (!p) return E_POINTER; if (!m_attr) return E_NOTIMPL; (*p = m_attr)->AddRef(); return S_OK; }
+    STDMETHODIMP GetInputStreamAttributes(DWORD, IMFAttributes **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetOutputStreamAttributes(DWORD id, IMFAttributes **p) override { if (!p) return E_POINTER; if (id) return MF_E_INVALIDSTREAMNUMBER; if (!m_attrSal) return E_NOTIMPL; (*p = m_attrSal)->AddRef(); return S_OK; }
+    STDMETHODIMP DeleteInputStream(DWORD) override { return E_NOTIMPL; }
+    STDMETHODIMP AddInputStreams(DWORD, DWORD *) override { return E_NOTIMPL; }
+
+    STDMETHODIMP GetInputAvailableType(DWORD id, DWORD i, IMFMediaType **pp) override
+    {
+        if (!pp) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        if (i) return MF_E_NO_MORE_TYPES;
+        HRESULT hr = MFCreateMediaType(pp);
+        if (SUCCEEDED(hr)) { (*pp)->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); (*pp)->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264); }
+        return hr;
+    }
+    STDMETHODIMP GetOutputAvailableType(DWORD id, DWORD i, IMFMediaType **pp) override
+    {
+        if (!pp) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        Cerrojo c(m_cs);
+        return m_ent ? TipoSalida(i, pp) : MF_E_TRANSFORM_TYPE_NOT_SET;
+    }
+
+    STDMETHODIMP SetInputType(DWORD id, IMFMediaType *t, DWORD fl) override
+    {
+        UINT32 an = 0, al = 0; std::vector<uint8_t> cab;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        if (fl & ~MFT_SET_TYPE_TEST_ONLY) return E_INVALIDARG;
+        Cerrojo c(m_cs);
+        if (!t) { if (!(fl & MFT_SET_TYPE_TEST_ONLY)) { Vaciar(); CerrarSesion(); Suelta(m_ent); Suelta(m_sal); } return S_OK; }
+        HRESULT hr = MiraEntrada(t, &an, &al, &cab);
+        if (FAILED(hr) || (fl & MFT_SET_TYPE_TEST_ONLY)) return hr;
+        if (!an) { an = 1920; al = 1080; }
+        Vaciar(); m_fallos = 0; m_cambio = false;
+        m_sps = Sps(); m_cab.clear();
+        if (!cab.empty()) Mirar(cab.data(), cab.size(), true);
+        // Se abre ya: si Venus no puede o esta ocupado, Windows aun esta a tiempo de elegir otro descodificador
+        CerrarSesion();
+        if (m_v.Abrir(VENUS_H264, an, al)) return MF_E_INVALIDMEDIATYPE;
+        m_abierta = true;
+        t->AddRef(); Suelta(m_ent); m_ent = t;
+        if (an != m_an || al != m_al) Suelta(m_sal);
+        m_an = an; m_al = al;
+        return S_OK;
+    }
+    STDMETHODIMP SetOutputType(DWORD id, IMFMediaType *t, DWORD fl) override
+    {
+        GUID g; UINT32 an, al; bool ok = false;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        if (fl & ~MFT_SET_TYPE_TEST_ONLY) return E_INVALIDARG;
+        Cerrojo c(m_cs);
+        if (!t) { if (!(fl & MFT_SET_TYPE_TEST_ONLY)) Suelta(m_sal); return S_OK; }
+        if (!m_ent) return MF_E_TRANSFORM_TYPE_NOT_SET;
+        if (FAILED(t->GetGUID(MF_MT_MAJOR_TYPE, &g)) || g != MFMediaType_Video || FAILED(t->GetGUID(MF_MT_SUBTYPE, &g))) return MF_E_INVALIDMEDIATYPE;
+        for (auto s : SALIDAS) if (g == *s) ok = true;
+        if (!ok || (SUCCEEDED(MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &an, &al)) && (an != m_an || al != m_al))) return MF_E_INVALIDMEDIATYPE;
+        if (fl & MFT_SET_TYPE_TEST_ONLY) return S_OK;
+        t->AddRef(); Suelta(m_sal); m_sal = t;
+        return S_OK;
+    }
+    STDMETHODIMP GetInputCurrentType(DWORD id, IMFMediaType **p) override { return Actual(id, m_ent, p); }
+    STDMETHODIMP GetOutputCurrentType(DWORD id, IMFMediaType **p) override { return Actual(id, m_sal, p); }
+    HRESULT Actual(DWORD id, IMFMediaType *&t, IMFMediaType **p)
+    {
+        if (!p) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        Cerrojo c(m_cs);
+        if (!t) return MF_E_TRANSFORM_TYPE_NOT_SET;
+        HRESULT hr = MFCreateMediaType(p);
+        return FAILED(hr) ? hr : t->CopyAllItems(*p);
+    }
+
+    STDMETHODIMP GetInputStatus(DWORD id, DWORD *f) override
+    {
+        if (!f) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        Cerrojo c(m_cs);
+        *f = m_hayPend || m_drenar ? 0 : MFT_INPUT_STATUS_ACCEPT_DATA;
+        return S_OK;
+    }
+    STDMETHODIMP GetOutputStatus(DWORD *) override { return E_NOTIMPL; }
+    STDMETHODIMP SetOutputBounds(LONGLONG, LONGLONG) override { return E_NOTIMPL; }
+    STDMETHODIMP ProcessEvent(DWORD, IMFMediaEvent *) override { return E_NOTIMPL; }
+
+    STDMETHODIMP ProcessMessage(MFT_MESSAGE_TYPE m, ULONG_PTR p) override
+    {
+        Cerrojo c(m_cs);
+        switch (m) {
+        case MFT_MESSAGE_COMMAND_FLUSH: Vaciar(); return S_OK;
+        case MFT_MESSAGE_COMMAND_DRAIN: m_drenar = m_hayPend || m_dados; return S_OK;
+        case MFT_MESSAGE_NOTIFY_END_STREAMING: Vaciar(); CerrarSesion(); return S_OK;
+        case MFT_MESSAGE_SET_D3D_MANAGER: return p ? E_NOTIMPL : S_OK;
+        default: return S_OK;
+        }
+    }
+
+    STDMETHODIMP ProcessInput(DWORD id, IMFSample *s, DWORD fl) override
+    {
+        IMFMediaBuffer *b = nullptr; BYTE *p; DWORD n = 0; LONGLONG t = 0, dur = 0;
+        if (!s) return E_POINTER;
+        if (id) return MF_E_INVALIDSTREAMNUMBER;
+        if (fl) return E_INVALIDARG;
+        Cerrojo c(m_cs);
+        if (!m_ent || !m_sal) return MF_E_TRANSFORM_TYPE_NOT_SET;
+        if (m_hayPend || m_drenar) return MF_E_NOTACCEPTING;
+        HRESULT hr = s->ConvertToContiguousBuffer(&b);
+        if (FAILED(hr)) return hr;
+        hr = b->Lock(&p, nullptr, &n);
+        if (SUCCEEDED(hr)) {
+            if (n) {
+                Hora h;
+                h.hay = SUCCEEDED(s->GetSampleTime(&t));
+                if (FAILED(s->GetSampleDuration(&dur))) dur = 0;
+                h.t = t; h.dur = dur; h.us = h.hay ? (ULONG64)t / 10 : m_horas.empty() ? 0 : m_horas.back().us + 1;
+                m_horas.push_back(h);
+                if (m_horas.size() > 200) m_horas.erase(m_horas.begin());
+                VENUS_DATOS d = { h.us, 0, n };
+                m_pend.resize(sizeof(d) + n);
+                memcpy(m_pend.data(), &d, sizeof(d));
+                memcpy(m_pend.data() + sizeof(d), p, n);
+                Mirar(p, n, false);
+                m_hayPend = true;
+            }
+            b->Unlock();
+        }
+        b->Release();
+        return FAILED(hr) ? hr : Empujar();
+    }
+
+    STDMETHODIMP ProcessOutput(DWORD fl, DWORD n, MFT_OUTPUT_DATA_BUFFER *o, DWORD *est) override
+    {
+        if (!o || !est) return E_POINTER;
+        if (n != 1 || (fl & ~MFT_PROCESS_OUTPUT_DISCARD_WHEN_NO_BUFFER)) return E_INVALIDARG;
+        *est = 0; o->dwStatus = 0;
+        Cerrojo c(m_cs);
+        if (!m_ent || (!m_sal && !m_cambio)) return MF_E_TRANSFORM_TYPE_NOT_SET;
+        ULONGLONG t0 = GetTickCount64();
+        for (;;) {
+            HRESULT hr = Empujar();
+            if (FAILED(hr)) return hr;
+            if (m_cambio) {             // el video mide otra cosa: que pidan otra vez el tipo de salida
+                m_cambio = false; Suelta(m_sal);
+                o->dwStatus = MFT_OUTPUT_DATA_BUFFER_FORMAT_CHANGE;
+                return MF_E_TRANSFORM_STREAM_CHANGE;
+            }
+            if (!m_abierta || !m_dados) {
+                if (m_hayPend) { if (GetTickCount64() - t0 > 3000) return MF_E_HW_MFT_FAILED_START_STREAMING; Sleep(2); continue; }
+                m_drenar = false;
+                return MF_E_TRANSFORM_NEED_MORE_INPUT;
+            }
+            VENUS_AVISO a;
+            bool esperar = m_hayPend || m_drenar;
+            DWORD e = m_v.Esperar(esperar ? 20 : 0, &a);
+            if (!e && a.Que == VENUS_LISTA) {
+                if (!o->pSample) return E_INVALIDARG;
+                m_fallos = 0;
+                return Copiar(a, o->pSample);
+            }
+            if (!e && a.Que == VENUS_ACABADO) {
+                CerrarSesion();
+                m_horas.erase(m_horas.begin(), m_horas.end() - (m_hayPend ? 1 : 0));
+                continue;
+            }
+            if (!e && !esperar) return MF_E_TRANSFORM_NEED_MORE_INPUT;
+            if (e || GetTickCount64() - t0 > 3000) { hr = Fallo(); if (FAILED(hr)) return hr; }
+        }
+    }
+};
+
+// ---------------- COM ----------------
+class Fabrica : public IClassFactory {
+public:
+    STDMETHODIMP QueryInterface(REFIID r, void **p) override { if (!p) return E_POINTER; if (r == IID_IUnknown || r == IID_IClassFactory) { *p = this; return S_OK; } *p = nullptr; return E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP LockServer(BOOL b) override { if (b) InterlockedIncrement(&g_Vivos); else InterlockedDecrement(&g_Vivos); return S_OK; }
+    STDMETHODIMP CreateInstance(IUnknown *ext, REFIID r, void **p) override
+    {
+        if (!p) return E_POINTER;
+        *p = nullptr;
+        if (ext) return CLASS_E_NOAGGREGATION;
+        Mft *m = new (std::nothrow) Mft();
+        if (!m) return E_OUTOFMEMORY;
+        HRESULT hr = m->QueryInterface(r, p);
+        m->Release();
+        return hr;
+    }
+};
+static Fabrica g_Fabrica;
+
+STDAPI DllGetClassObject(REFCLSID c, REFIID r, void **p) { return c == CLSID_T500Venus ? g_Fabrica.QueryInterface(r, p) : CLASS_E_CLASSNOTAVAILABLE; }
+STDAPI DllCanUnloadNow() { return g_Vivos ? S_FALSE : S_OK; }
+BOOL WINAPI DllMain(HINSTANCE h, DWORD r, void *) { if (r == DLL_PROCESS_ATTACH) { g_Dll = h; DisableThreadLibraryCalls(h); } return TRUE; }
+
+// ---------------- instalar ----------------
+static const wchar_t K_CLSID[] = L"SOFTWARE\\Classes\\CLSID\\{7B0D7A52-5500-4E1B-9A3E-54353056454E}";
+static const wchar_t K_PREF[] = L"SOFTWARE\\Classes\\MediaFoundation\\Transforms\\Preferred";
+
+static LONG Pon(const wchar_t *clave, const wchar_t *nombre, const wchar_t *v)
+{
+    return RegSetKeyValueW(HKEY_LOCAL_MACHINE, clave, nombre, REG_SZ, v, (DWORD)(wcslen(v) + 1) * sizeof(wchar_t));
+}
+
+// La lista de preferidos es de TrustedInstaller: se abre con el privilegio de restaurar copias, sin cambiarle los permisos
+static HKEY AbrePreferidos()
+{
+    HANDLE t; HKEY k = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &t)) {
+        for (auto n : { L"SeRestorePrivilege", L"SeBackupPrivilege" }) {
+            TOKEN_PRIVILEGES p = { 1 };
+            p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if (LookupPrivilegeValueW(nullptr, n, &p.Privileges[0].Luid)) AdjustTokenPrivileges(t, FALSE, &p, 0, nullptr, nullptr);
+        }
+        CloseHandle(t);
+    }
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, K_PREF, 0, nullptr, REG_OPTION_BACKUP_RESTORE, KEY_READ | KEY_WRITE, nullptr, &k, nullptr)) return nullptr;
+    return k;
+}
+
+STDAPI DllRegisterServer()
+{
+    wchar_t ruta[MAX_PATH], sub[200], ant[64] = L""; DWORD n = sizeof(ant); LONG e; HKEY k;
+    MFT_REGISTER_TYPE_INFO ent = { MFMediaType_Video, MFVideoFormat_H264 }, sal[ARRAYSIZE(SALIDAS)];
+    if (!GetModuleFileNameW(g_Dll, ruta, MAX_PATH)) return HRESULT_FROM_WIN32(GetLastError());
+    wcscpy(sub, K_CLSID); wcscat(sub, L"\\InprocServer32");
+    if ((e = Pon(K_CLSID, nullptr, NOMBRE)) || (e = Pon(sub, nullptr, ruta)) || (e = Pon(sub, L"ThreadingModel", L"Both"))) return HRESULT_FROM_WIN32(e);
+    for (size_t i = 0; i < ARRAYSIZE(SALIDAS); i++) { sal[i].guidMajorType = MFMediaType_Video; sal[i].guidSubtype = *SALIDAS[i]; }
+    HRESULT hr = MFTRegister(CLSID_T500Venus, MFT_CATEGORY_VIDEO_DECODER, const_cast<LPWSTR>(NOMBRE), MFT_ENUM_FLAG_SYNCMFT, 1, &ent, ARRAYSIZE(SALIDAS), sal, nullptr);
+    if (FAILED(hr)) return hr;
+    k = AbrePreferidos();
+    if (!k) return E_ACCESSDENIED;
+    if (!RegGetValueW(k, nullptr, TXT_H264, RRF_RT_REG_SZ, nullptr, ant, &n) && _wcsicmp(ant, TXT_CLSID)) Pon(K_CLSID, L"Anterior", ant);
+    e = RegSetValueExW(k, TXT_H264, 0, REG_SZ, (const BYTE *)TXT_CLSID, sizeof(TXT_CLSID));
+    RegCloseKey(k);
+    return HRESULT_FROM_WIN32(e);
+}
+
+STDAPI DllUnregisterServer()
+{
+    wchar_t ant[64] = L""; DWORD n = sizeof(ant);
+    HKEY k = AbrePreferidos();
+    if (k) {
+        if (!RegGetValueW(HKEY_LOCAL_MACHINE, K_CLSID, L"Anterior", RRF_RT_REG_SZ, nullptr, ant, &n) && ant[0])
+            RegSetValueExW(k, TXT_H264, 0, REG_SZ, (const BYTE *)ant, (DWORD)(wcslen(ant) + 1) * sizeof(wchar_t));
+        else RegDeleteValueW(k, TXT_H264);
+        RegCloseKey(k);
+    }
+    MFTUnregister(CLSID_T500Venus);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, K_CLSID);
+    return S_OK;
+}

@@ -118,6 +118,14 @@ jobs:
           & $csc /nologo /target:winexe /platform:anycpu /optimize+ "/out:tools\T500Brillo\T500Brillo.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "tools\T500Brillo\T500Brillo.cs"
           if ($LASTEXITCODE) { throw "T500Brillo no compila" }
 
+      - name: Compilar el descodificador de video de Windows (T500VenusMft.dll)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsamd64_arm64.bat" 10.0.22621.0 || exit /b 1
+          cd drivers\T500Venus\mft
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /LD T500VenusMft.cpp /link /DEF:T500VenusMft.def /OUT:T500VenusMft.dll mfplat.lib mfuuid.lib ole32.lib advapi32.lib || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE probar-video.cpp /link /OUT:probar-video.exe mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib ole32.lib || exit /b 1
+
       # drivers\<nombre>\ con .sys, .inf, .cat y .cer, mas instalar.cmd: es lo que usa windows\preparar-imagen
       - name: Preparar el paquete
         shell: pwsh
@@ -131,6 +139,7 @@ jobs:
             $sal | Where-Object { $_.Name -eq "$n.pdb" } | ForEach-Object { Copy-Item $_.FullName $pdb -Force }
             if (-not (Test-Path "$d\$n\$n.sys")) { throw "Falta $n.sys" }
           }
+          Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe "$d\T500Venus\"
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
           Copy-Item tools/T500Instalar/T500Instalar.exe, tools/T500Brillo/T500Brillo.exe, drivers/instalar.cmd $d
