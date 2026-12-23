@@ -357,6 +357,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::EnumVidPnCofuncModality(_In_ CONST DXGKARG_ENUMVI
                 LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Centered = 1;
                 if (g_Modo)
                 {
+                    // Centrada no: Windows cuenta con bordes negros alrededor y el tactil se desvia hacia fuera (visto el 23-dic)
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Centered = 0;
                     LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Stretched = 1;
                     LocalVidPnPresentPath.ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
                 }
