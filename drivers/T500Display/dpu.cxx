@@ -69,8 +69,10 @@ static ULONG    g_Fase[2][18], g_FaseN; // en que ms del refresco empieza y acab
 static LONGLONG g_T0;
 #define AYUDANTES  3
 #define MAX_TIRAS  256
-static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh; ULONG Giro, N; volatile LONG Sig, Mal; PEPROCESS Proc; } g_Tr;
+static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh, Nitidez; ULONG Giro, N; volatile LONG Sig, Mal; PEPROCESS Proc; } g_Tr;
 static RECT     g_Tira[MAX_TIRAS];
+static ULONG    g_Nitidez = 5, g_NitidezEsc;      // Nitidez: 0-15 al copiar; 101-103 = 0 y realce del propio escalador (pruebas)
+static ULONGLONG g_NitidezT;
 static KEVENT   g_Ve[AYUDANTES], g_Listo[AYUDANTES];
 static PVOID    g_Hilo[AYUDANTES];
 static ULONG    g_NumHilos, g_Forma, g_Reparto;    // cuantos ayudantes hay; forma de copiar y cuantos se usan (Calibrar)
@@ -114,14 +116,15 @@ VOID DpuTumbar(_Inout_ DXGK_DISPLAY_INFORMATION* I)
 // Lo que cambia Escala, para dejarlo luego como estaba.
 static const USHORT g_RegEsc[] = {
     0x00, 0x38, 0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128,
-    0xA10, 0xA14, 0xA18, 0xA1C, 0xA20, 0xA40, 0xA44, 0xA48, 0xA60, 0xA90, 0xA94, 0xA98, 0xA9C, 0xA04 };
+    0xA10, 0xA14, 0xA18, 0xA1C, 0xA20, 0xA24, 0xA28, 0xA2C, 0xA30, 0xA34, 0xA38, 0xA3C, 0xA40, 0xA44, 0xA48, 0xA60, 0xA90, 0xA94, 0xA98, 0xA9C, 0xA04 };
 static ULONG g_AntesEsc[ARRAYSIZE(g_RegEsc)], g_EscAncho, g_EscAlto;
 
 // La capa lee W x H puntos y los amplia a toda la pantalla.  No se nota hasta el siguiente CTL_FLUSH, junto con la direccion.
 static VOID Escala(ULONG W, ULONG H)
 {
     PUCHAR b = g_B;
-    if (!b || (W == g_EscAncho && H == g_EscAlto)) return;
+    const ULONG realce = g_Nitidez > 100 ? g_Nitidez - 100 : 0;
+    if (!b || (W == g_EscAncho && H == g_EscAlto && realce == g_NitidezEsc)) return;
     if (W == g_Ancho && H == g_Alto) for (ULONG i = 0; i < ARRAYSIZE(g_RegEsc); i++) W32(b, VIG + g_RegEsc[i], g_AntesEsc[i]);
     else {
         const ULONG px = (ULONG)(((ULONG64)W << 21) / g_Ancho), py = (ULONG)(((ULONG64)H << 21) / g_Alto), t = (H << 16) | W;
@@ -133,9 +136,19 @@ static VOID Escala(ULONG W, ULONG H)
         W32(b, ESC + 0x10, px); W32(b, ESC + 0x14, py); W32(b, ESC + 0x18, px); W32(b, ESC + 0x1C, py);
         W32(b, ESC + 0x20, 0x02040204);                                 // precarga: 4 puntos y 2 lineas
         W32(b, ESC + 0x40, t); W32(b, ESC + 0x44, t); W32(b, ESC + 0x48, (g_Alto << 16) | g_Ancho);
-        W32(b, ESC + 0x04, 1 | (3u << 16) | (1u << 10) | (1u << 14) | (1u << 29) | (1u << 31));    // encendido, bilineal, con alfa, 8 bits
+        if (realce) {                   // detail enhancer: los valores son una suposicion, sin documentar (curva recta y = x)
+            const ULONG uno = 1u << 7, fuerza = realce == 1 ? 32 : realce == 2 ? 96 : 224;
+            W32(b, ESC + 0x24, fuerza << 16);                       // solo al contenido, no al ruido
+            W32(b, ESC + 0x28, (4u << 9) | (7u << 13) | (7u << 16));
+            W32(b, ESC + 0x2C, 1023u << 16);
+            W32(b, ESC + 0x30, 1023u << 16);
+            W32(b, ESC + 0x34, 0);
+            W32(b, ESC + 0x38, uno | (uno << 10) | (uno << 20));
+            W32(b, ESC + 0x3C, 0);
+        }
+        W32(b, ESC + 0x04, 1 | (realce ? 1u << 8 : 0) | (3u << 16) | (1u << 10) | (1u << 14) | (1u << 29) | (1u << 31));    // encendido, bilineal, con alfa, 8 bits
     }
-    g_EscAncho = W; g_EscAlto = H;
+    g_EscAncho = W; g_EscAlto = H; g_NitidezEsc = realce;
     T5Log("DPU: la capa lee %ux%u para una pantalla de %ux%u", W, H, g_Ancho, g_Alto);
 }
 
@@ -332,7 +345,8 @@ static VOID Trabajar(VOID)
 {
     ULONG i;
     while ((i = (ULONG)InterlockedIncrement(&g_Tr.Sig) - 1) < g_Tr.N)
-        Copiar(g_Forma, g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
+        if (g_Tr.Nitidez) CopiarN(g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro == D3DKMDT_VPPR_ROTATE270, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh, g_Tr.Nitidez);
+        else Copiar(g_Forma, g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
     __dsb(_ARM64_BARRIER_SY);           // que lo escrito por este nucleo haya llegado a la RAM
 }
 
@@ -433,10 +447,10 @@ static VOID Calibrar(VOID)
     ULONG us[3][3], mejor = MAXULONG, fijaF = T5Prueba(L"Forma", 99), fijaH = T5Prueba(L"Hilos", 99);
     RECT z = { 0, 0, w, h };
     static const ULONG hilos[3] = { 0, 1, 3 };
-    g_Forma = 0; g_Reparto = 0;
+    g_Forma = 0; g_Reparto = 0; g_Tr.Nitidez = 0;
     if (!s) { T5Log("DPU: sin memoria para medir la copia: un nucleo"); return; }
     g_Tr.Dst = g_Img[0]; g_Tr.Src = s; g_Tr.Paso = paso; g_Tr.Giro = D3DKMDT_VPPR_ROTATE270; g_Tr.Sw = 2000; g_Tr.Sh = h; g_Tr.Mw = 1200; g_Tr.Mh = 2000;
-    g_Tr.N = Tiras(&z, 1, g_Tira, MAX_TIRAS, 2000, h);
+    g_Tr.N = Tiras(&z, 1, g_Tira, MAX_TIRAS, 2000, h, 0);
     if (g_Ancho == 1200 && g_Alto == 2000) {
         ULONG bf = 0, bh = 0;
         for (ULONG f = 0; f < 3; f++)
@@ -479,6 +493,7 @@ static VOID Fase(ULONG Cual)
 static VOID FaseApuntar(VOID)
 {
     if (++g_FaseN < 300) return;
+    if (!T5Prueba(L"Medir", 0)) { RtlZeroMemory(g_Fase, sizeof(g_Fase)); g_FaseN = 0; return; }
     for (ULONG c = 0; c < 2; c++) {
         const ULONG* f = g_Fase[c];
         T5Log("DPU: 300 imagenes, %s en el ms 0..17: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", c ? "acaba  " : "empieza",
@@ -522,6 +537,11 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
     if (!g_T0) g_T0 = KeQueryInterruptTime();
     if (Entera) g_Todo = 2;
+    if (KeQueryInterruptTime() - g_NitidezT > 5000000) {        // cada medio segundo como mucho, por si se cambia en el registro
+        ULONG v = T5Prueba(L"Nitidez", 5);
+        g_NitidezT = KeQueryInterruptTime();
+        if (v != g_Nitidez) { g_Nitidez = v; g_Todo = 2; T5Log("nitidez %u", v); }
+    }
     Fase(0);
     t = KeQueryPerformanceCounter(NULL);
     EsperarCambio();
@@ -541,8 +561,9 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
             n = Juntar(g_Junta, n);
         }
         for (ULONG i = 0; i < n; i++) puntos += Area(g_Junta[i]);
+        g_Tr.Nitidez = lado && ((ULONG)mw != g_Ancho || (ULONG)mh != g_Alto) && g_Nitidez <= 15 ? (LONG)g_Nitidez : 0;
         g_Tr.Dst = dst; g_Tr.Src = src; g_Tr.Paso = P->Pitch; g_Tr.Giro = Giro; g_Tr.Sw = sw; g_Tr.Sh = sh; g_Tr.Mw = mw; g_Tr.Mh = mh;
-        g_Tr.N = Tiras(g_Junta, n, g_Tira, MAX_TIRAS, sw, sh);
+        g_Tr.N = Tiras(g_Junta, n, g_Tira, MAX_TIRAS, sw, sh, g_Tr.Nitidez ? 1 : 0);
         st = CopiarTodo(puntos);
         if (!NT_SUCCESS(st)) g_Todo = 3;        // la siguiente, entera
         if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
