@@ -65,7 +65,7 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
     ULONG s = (ULONG)(KeQueryInterruptTime() / 10000000), min, paso;
     if (!NT_SUCCESS(RtlStringCbPrintfW(g_Clave, sizeof(g_Clave), L"%wZ\\Parameters", Servicio))) return FALSE;
     T5Log("---- T500Display: carga a los %u s de encender ----", s);
-    min = T5Param(L"EsperaMin", 180);
+    min = T5Param(L"EsperaMin", 120);
     paso = T5Param(L"Paso", 0);
     if (paso) { T5Log("la vez anterior no acabo bien (paso %u): no se carga", paso); return FALSE; }
     if (s < min) { T5Log("en pruebas no se carga hasta los %u s: Windows sigue con BasicDisplay", min); return FALSE; }

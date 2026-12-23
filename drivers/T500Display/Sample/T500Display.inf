@@ -59,7 +59,7 @@ AddReg = T500Disp_Params
 ;   Paso: 0 = la ultima vez acabo bien.  EsperaMin: segundos desde el encendido antes de los que no se carga (pruebas)
 [T500Disp_Params]
 HKR,Parameters,"Paso",%REG_DWORD%,0
-HKR,Parameters,"EsperaMin",%REG_DWORD%,180
+HKR,Parameters,"EsperaMin",%REG_DWORD%,120
 
 ;
 ;   Display Adapter Specific Settings

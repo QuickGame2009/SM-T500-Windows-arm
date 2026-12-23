@@ -223,7 +223,7 @@ VOID DpuAvisar(_In_ BOOLEAN Si)
 {
     static LONG n;
     g_Avisar = Si;
-    if (n < 12) { n++; T5Log("Windows %s avisos de refresco", Si ? "pide" : "deja de pedir"); }
+    if (n < 2) { n++; T5Log("Windows %s avisos de refresco", Si ? "pide" : "deja de pedir"); }
 }
 
 // Se compila en Debug: aqui si hace falta que el compilador optimice.
