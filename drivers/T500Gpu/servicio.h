@@ -1,0 +1,343 @@
+/*
+ * servicio.h - T500Gpu para los programas: memoria, trabajos y esperas (drivers/common/t500gpu.h).  Lo incluye T500Gpu.c.
+ *
+ * La GPU se enciende con el primer trabajo, baja a 19,2 MHz tras 100 ms sin nada que hacer y se apaga a los 2 s.  Al arrancar Windows no se
+ * toca.  Un hilo vigila: si un trabajo no avanza en 3 s, se apaga la GPU y se dan por acabados los pendientes.  Se mira si ha acabado
+ * leyendo la RAM, sin interrupcion.  Limitacion de esta version: todos los programas comparten las tablas de memoria de la GPU.
+ */
+#pragma once
+#include "../common/t500gpu.h"
+#define VA_INI   0x40000000u
+#define VA_PAGS  ((0x100000000ull - VA_INI) >> 12)
+#define MAX_BO   65536u
+#define MAX_MEM  (900u << 20)
+#define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
+
+typedef struct { PMDL Mdl; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Va, Tam, Hasta; BOOLEAN Suelta; } BO;
+static BO **g_Bo;                       /* por numero; el 0 no se usa */
+static ULONG g_BoPista = 1, g_Mem;
+static RTL_BITMAP g_Mapa;               /* direcciones de la GPU, por paginas */
+static ULONG g_MapaPista;
+static ULONG64 *g_L3[VA_PAGS / 512];
+static ULONG g_Mandado, g_Cuelgues;
+static ULONG64 g_UltimoMs, g_AvanceMs;  /* ultimo trabajo mandado; ultima vez que avanzo */
+static ULONG g_AvanceN;
+static BOOLEAN g_Encendida, g_Lenta, g_Alta;
+static LONG g_Abiertos;
+static WDFWAITLOCK g_Candado;
+static KEVENT g_HayTrabajo;
+static volatile LONG g_Fin;
+static PVOID g_Hilo;
+
+static ULONG64 Ahora(VOID) { return KeQueryInterruptTime() / 10000; }
+static ULONG Hecho(VOID) { return g_T[5].Va ? *(volatile ULONG *)(g_T[5].Va + 0x200) : g_Mandado; }
+static BOOLEAN Acabado(ULONG N) { return (LONG)(Hecho() - N) >= 0; }
+
+/* ---------------- memoria ---------------- */
+static BOOLEAN TablasServicio(VOID)
+{
+    ULONG64 *l1 = (ULONG64 *)g_T[0].Va;
+    for (ULONG g = 1; g < 4; g++) l1[g] = Fis(g_T[1].Va + g * PAGE_SIZE) | 3;
+    for (ULONG i = 0; i < ARRAYSIZE(g_L3); i++) if (g_L3[i]) ((ULONG64 *)(g_T[1].Va + PAGE_SIZE))[i] = Fis(g_L3[i]) | 3;
+    __dsb(_ARM64_BARRIER_SY);
+    return TRUE;
+}
+static VOID OlvidaTraducciones(VOID)
+{
+    if (!g_Encendida) return;
+    __dsb(_ARM64_BARRIER_SY);
+    SW(CTX(0x618), 0); SW(CTX(0x7F0), 0);
+    for (ULONG i = 0; i < 1000 && (SR(CTX(0x7F4)) & 1); i++) KeStallExecutionProcessor(1);
+}
+static BOOLEAN PonerEnGpu(BO *B)
+{
+    const PFN_NUMBER *pfn = MmGetMdlPfnArray(B->Mdl);
+    const ULONG n = B->Tam >> 12;
+    PHYSICAL_ADDRESS cero, alto;
+    ULONG p;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
+    p = RtlFindClearBitsAndSet(&g_Mapa, n + 1, g_MapaPista);       /* una pagina de mas, sin poner: si la GPU se pasa, falla en vez de estropear otra cosa */
+    if (p == MAXULONG) return FALSE;
+    g_MapaPista = p + n + 1 < VA_PAGS ? p + n + 1 : 0;
+    for (ULONG i = p >> 9; i <= (p + n - 1) >> 9; i++) {
+        if (g_L3[i]) continue;
+        g_L3[i] = (ULONG64 *)MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, cero, alto, cero, MmWriteCombined);
+        if (!g_L3[i]) { RtlClearBits(&g_Mapa, p, n + 1); return FALSE; }
+        RtlZeroMemory(g_L3[i], PAGE_SIZE);
+        if (g_T[1].Va) ((ULONG64 *)(g_T[1].Va + PAGE_SIZE))[i] = Fis(g_L3[i]) | 3;
+    }
+    for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = ((ULONG64)pfn[i] << 12) | 0x443;
+    __dsb(_ARM64_BARRIER_SY);
+    B->Va = VA_INI + (p << 12);
+    return TRUE;
+}
+/* Con el candado y la GPU acabada con ella */
+static VOID Destruir(ULONG Id)
+{
+    BO *b = g_Bo[Id];
+    if (b->Va) {
+        const ULONG p = (b->Va - VA_INI) >> 12, n = b->Tam >> 12;
+        for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = 0;
+        OlvidaTraducciones();
+        RtlClearBits(&g_Mapa, p, n + 1);
+    }
+    MmFreePagesFromMdl(b->Mdl); ExFreePool(b->Mdl);
+    g_Mem -= b->Tam;
+    g_Bo[Id] = NULL;
+    if (Id < g_BoPista) g_BoPista = Id;
+    ExFreePoolWithTag(b, ETIQ);
+}
+static VOID Soltar(ULONG Id)            /* con el candado */
+{
+    BO *b = g_Bo[Id];
+    if (b->User) {
+        KAPC_STATE a;
+        KeStackAttachProcess(b->Proc, &a);
+        MmUnmapLockedPages(b->User, b->Mdl);
+        KeUnstackDetachProcess(&a);
+        b->User = NULL;
+    }
+    if (b->Proc) { ObDereferenceObject(b->Proc); b->Proc = NULL; }
+    b->Suelta = TRUE; b->Dueno = NULL; b->Hasta = g_Mandado;
+    if (Acabado(b->Hasta)) Destruir(Id);
+}
+static VOID Limpiar(VOID) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->Suelta && Acabado(g_Bo[i]->Hasta)) Destruir(i); }      /* con el candado */
+
+static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *M)      /* en el proceso del programa */
+{
+    PHYSICAL_ADDRESS cero, alto; BO *b; ULONG id = 0; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
+    if (!M->Tam || (M->Tam & 0xFFF) || M->Tam > (256u << 20) || M->Marcas) return STATUS_INVALID_PARAMETER;
+    b = (BO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*b), ETIQ);
+    if (!b) return st;
+    b->Tam = M->Tam; b->Dueno = F;
+    b->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, M->Tam, MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
+    if (!b->Mdl) { ExFreePoolWithTag(b, ETIQ); return st; }
+    __try { b->User = MmMapLockedPagesSpecifyCache(b->Mdl, UserMode, MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { b->User = NULL; }
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (b->User && g_Mem + M->Tam <= MAX_MEM) {
+        for (ULONG i = g_BoPista; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
+        if (!id) for (ULONG i = 1; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
+        if (id && PonerEnGpu(b)) {
+            b->Proc = PsGetCurrentProcess(); ObReferenceObject(b->Proc);
+            g_Bo[id] = b; g_BoPista = id + 1; g_Mem += b->Tam;
+            M->Dir = (ULONG64)(ULONG_PTR)b->User; M->Id = id; M->Va = b->Va;
+            st = STATUS_SUCCESS;
+        }
+    }
+    WdfWaitLockRelease(g_Candado);
+    if (!NT_SUCCESS(st)) { if (b->User) MmUnmapLockedPages(b->User, b->Mdl); MmFreePagesFromMdl(b->Mdl); ExFreePool(b->Mdl); ExFreePoolWithTag(b, ETIQ); }
+    return st;
+}
+
+/* ---------------- encender y apagar ---------------- */
+static VOID ApagarGpu(VOID)             /* con el candado */
+{
+    if (!g_Encendida) return;
+    OrdenesParar(); Apagar(); Desmapear();
+    g_Encendida = FALSE;
+}
+static BOOLEAN EncenderGpu(VOID)        /* con el candado */
+{
+    static BOOLEAN primera = TRUE;
+    GROUP_AFFINITY una = { 0 }, vieja;
+    ULONG hecho = Hecho();
+    BOOLEAN ok;
+    if (g_Encendida) return TRUE;
+    una.Mask = 1;
+    KeSetSystemGroupAffinityThread(&una, &vieja);
+    g_Servicio = TRUE; g_Callado = !primera;
+    if (primera) Log("---- encender la GPU para los programas ----");
+    ok = Etapas(6);
+    if (ok) {
+        *(volatile ULONG *)(g_T[5].Va + 0x200) = hecho;
+        g_Encendida = TRUE;
+        g_Alta = Velocidad(&g_Vel[VEL_ALTA]);
+        if (!g_Alta) { VelocidadQuita(); ok = Velocidad(&g_Vel[0]); }
+        g_Lenta = FALSE;
+    }
+    if (!ok) { g_Callado = FALSE; Log("la GPU no se ha podido encender"); g_Encendida = TRUE; ApagarGpu(); }
+    else if (primera) { DECLARE_CONST_UNICODE_STRING(nP, L"Paso"); primera = FALSE; ParamPon(&nP, 0); Log("---- GPU lista para los programas ----"); }
+    g_Callado = FALSE;
+    KeRevertToUserGroupAffinityThread(&vieja);
+    return ok;
+}
+static VOID Marcha(BOOLEAN Lenta)       /* cambiar entre 19,2 MHz y la PLL, que sigue encendida */
+{
+    if (g_Lenta == Lenta) return;
+    Rcg(0x101C, Lenta ? 0 : ((g_Vel[g_Alta ? VEL_ALTA : 0].Pll ? 3u : 2u) << 8) | 3);
+    g_Lenta = Lenta;
+}
+static VOID Colgada(PCSTR Por)          /* con el candado */
+{
+    Log("LA GPU SE HA PARADO (%s): trabajo %u de %u; anillo %u de %u, estado %08X %08X, avisos %08X, CP %08X, fallo %08X, protegido %08X", Por, Hecho(), g_Mandado, GR(0x806), g_Wptr, GR(0x210), GR(0x213), GR(0x201), GR(0x823), GR(0x821), GR(0x824));
+    Log("  IB1 %08X faltan %X; IB2 %08X faltan %X; SMMU %08X en %08X (%08X)", GR(0x928), GR(0x92A), GR(0x92B), GR(0x92D), SR(CTX(0x58)), SR(CTX(0x60)), SR(CTX(0x68)));
+    g_Cuelgues++;
+    ApagarGpu();
+    *(volatile ULONG *)(g_T[5].Va + 0x200) = g_Mandado;
+}
+
+/* ---------------- trabajos ---------------- */
+static NTSTATUS Manda(const T500GPU_TRABAJO *T, ULONG *Num)
+{
+    const ULONG hacen = T->N * 4 + 16;
+    ULONG libres = 0;
+    NTSTATUS st = STATUS_SUCCESS;
+    if (!T->N || T->N > T500GPU_MAX_IB) return STATUS_INVALID_PARAMETER;
+    for (ULONG i = 0; i < T->N; i++) if (T->Ib[i].Va < VA_INI || (T->Ib[i].Va & 3) || !T->Ib[i].Bytes || (T->Ib[i].Bytes & 3) || T->Ib[i].Bytes > 0x3FFFFC) return STATUS_INVALID_PARAMETER;
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (!EncenderGpu()) { WdfWaitLockRelease(g_Candado); return STATUS_DEVICE_NOT_READY; }
+    Marcha(FALSE);
+    for (ULONG i = 0; i < 3000; i++) {
+        libres = (GR(0x806) + ANILLO / 4 - g_Wptr - 1) % (ANILLO / 4);
+        if (libres >= hacen) break;
+        Espera(1);
+    }
+    if (libres < hacen) { Colgada("el anillo no se vacia"); st = STATUS_IO_DEVICE_ERROR; }
+    else {
+        if (Hecho() == g_Mandado) { g_AvanceMs = Ahora(); g_AvanceN = g_Mandado; }
+        Suceso(0x18, FALSE); Suceso(0x19, FALSE);
+        for (ULONG i = 0; i < T->N; i++) { Orden(0x3F, 3); Pon(T->Ib[i].Va); Pon(0); Pon(T->Ib[i].Bytes / 4); }
+        g_Mandado++;
+        Orden(0x46, 4); Pon(0x04); Pon(VA_NOTAS + 0x200); Pon(0); Pon(g_Mandado);       /* al acabar y vaciar sus caches, apuntar el numero */
+        __dsb(_ARM64_BARRIER_SY);
+        GW(0x807, g_Wptr);
+        g_UltimoMs = Ahora();
+        *Num = g_Mandado;
+        KeSetEvent(&g_HayTrabajo, 0, FALSE);
+    }
+    WdfWaitLockRelease(g_Candado);
+    return st;
+}
+static NTSTATUS EsperaTrabajo(ULONG N, ULONG Ms)
+{
+    const ULONG64 fin = Ahora() + min(Ms, 10000u);
+    LARGE_INTEGER d;
+    if (!N) N = g_Mandado;
+    if ((LONG)(g_Mandado - N) < 0) return STATUS_INVALID_PARAMETER;
+    for (ULONG i = 0; i < 10 && Ms; i++) { if (Acabado(N)) return STATUS_SUCCESS; KeStallExecutionProcessor(10); }
+    d.QuadPart = -5000;                 /* 0,5 ms */
+    for (;;) {
+        if (Acabado(N)) return STATUS_SUCCESS;
+        if (Ahora() >= fin) return STATUS_IO_TIMEOUT;
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+    }
+}
+
+static VOID Vigila(PVOID C)
+{
+    UNREFERENCED_PARAMETER(C);
+    while (!g_Fin) {
+        KeWaitForSingleObject(&g_HayTrabajo, Executive, KernelMode, FALSE, NULL);
+        while (!g_Fin) {
+            BOOLEAN sigue;
+            Espera(50);
+            WdfWaitLockAcquire(g_Candado, NULL);
+            Limpiar();
+            if (g_Encendida) {
+                const ULONG h = Hecho();
+                const ULONG64 t = Ahora();
+                if (h != g_AvanceN) { g_AvanceN = h; g_AvanceMs = t; }
+                if (h != g_Mandado) { if (t - g_AvanceMs > 3000) Colgada("un trabajo no acaba"); }
+                else if (t - g_UltimoMs > 2000) ApagarGpu();
+                else if (t - g_UltimoMs > 100) Marcha(TRUE);
+            }
+            sigue = g_Encendida;
+            if (!sigue) KeClearEvent(&g_HayTrabajo);
+            WdfWaitLockRelease(g_Candado);
+            if (!sigue) break;
+        }
+    }
+    PsTerminateSystemThread(0);
+}
+
+/* ---------------- lo que piden los programas ---------------- */
+static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui mismo: la memoria hay que ponerla en su proceso */
+{
+    WDF_REQUEST_PARAMETERS p; PVOID e = NULL, s = NULL; ULONG_PTR sale = 0; NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+    WDFFILEOBJECT f = WdfRequestGetFileObject(R);
+    UNREFERENCED_PARAMETER(D);
+    WDF_REQUEST_PARAMETERS_INIT(&p);
+    WdfRequestGetParameters(R, &p);
+    if (p.Type != WdfRequestTypeDeviceControl) { WdfRequestComplete(R, st); return; }
+    switch (p.Parameters.DeviceIoControl.IoControlCode) {
+    case IOCTL_T500GPU_INFO:
+        if (NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_INFO), &s, NULL))) {
+            T500GPU_INFO *i = (T500GPU_INFO *)s;
+            i->Version = T500GPU_VERSION; i->Gpu = 610; i->Chip = 0x06010000; i->Gmem = 0x21000; i->GmemBase = 0x100000; i->MHz = g_Vel[VEL_ALTA].MHz; i->Trabajo = Hecho(); i->Cuelgues = g_Cuelgues;
+            sale = sizeof(*i);
+        }
+        break;
+    case IOCTL_T500GPU_NUEVA:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_MEM), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_MEM), &s, NULL))) {
+            T500GPU_MEM m = *(T500GPU_MEM *)e;
+            st = Nueva(f, &m);
+            if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
+        }
+        break;
+    case IOCTL_T500GPU_SUELTA:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL))) {
+            const ULONG id = *(ULONG *)e;
+            WdfWaitLockAcquire(g_Candado, NULL);
+            if (!id || id >= MAX_BO || !g_Bo[id] || g_Bo[id]->Suelta || g_Bo[id]->Dueno != f) st = STATUS_INVALID_HANDLE; else Soltar(id);
+            WdfWaitLockRelease(g_Candado);
+        }
+        break;
+    case IOCTL_T500GPU_MANDA:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_TRABAJO), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(ULONG), &s, NULL))) {
+            ULONG n = 0;
+            st = Manda((const T500GPU_TRABAJO *)e, &n);
+            if (NT_SUCCESS(st)) { *(ULONG *)s = n; sale = sizeof(n); }
+        }
+        break;
+    case IOCTL_T500GPU_ESPERA:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_ESPERA), &e, NULL))) st = EsperaTrabajo(((T500GPU_ESPERA *)e)->Trabajo, ((T500GPU_ESPERA *)e)->Ms);
+        break;
+    }
+    WdfRequestCompleteWithInformation(R, st, sale);
+}
+static VOID EvtAbrir(WDFDEVICE D, WDFREQUEST R, WDFFILEOBJECT F)
+{
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(F);
+    if (InterlockedIncrement(&g_Abiertos) == 1) ExSetTimerResolution(5000, TRUE);
+    WdfRequestComplete(R, STATUS_SUCCESS);
+}
+static VOID EvtCerrar(WDFFILEOBJECT F)      /* tambien si el programa se cierra de golpe */
+{
+    WdfWaitLockAcquire(g_Candado, NULL);
+    for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->Dueno == F) Soltar(i);
+    KeSetEvent(&g_HayTrabajo, 0, FALSE);
+    WdfWaitLockRelease(g_Candado);
+    if (InterlockedDecrement(&g_Abiertos) == 0) ExSetTimerResolution(0, FALSE);
+}
+
+static VOID ServicioFin(WDFOBJECT O)
+{
+    UNREFERENCED_PARAMETER(O);
+    g_Fin = TRUE;
+    if (g_Hilo) { KeSetEvent(&g_HayTrabajo, 0, FALSE); KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL); ObDereferenceObject(g_Hilo); g_Hilo = NULL; }
+    ApagarGpu();
+    OrdenesSoltar();
+    if (g_Bo) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i]) Destruir(i); ExFreePoolWithTag(g_Bo, ETIQ); g_Bo = NULL; }
+    for (ULONG i = 0; i < ARRAYSIZE(g_L3); i++) if (g_L3[i]) { MmFreeContiguousMemorySpecifyCache(g_L3[i], PAGE_SIZE, MmWriteCombined); g_L3[i] = NULL; }
+    if (g_Mapa.Buffer) { ExFreePoolWithTag(g_Mapa.Buffer, ETIQ); g_Mapa.Buffer = NULL; }
+}
+static NTSTATUS ServicioInicio(WDFDEVICE Dev)
+{
+    HANDLE h; PULONG bits; NTSTATUS st;
+    WDF_OBJECT_ATTRIBUTES a;
+    DECLARE_CONST_UNICODE_STRING(enlace, L"\\DosDevices\\Global\\T500Gpu");
+    g_Fin = FALSE;
+    KeInitializeEvent(&g_HayTrabajo, NotificationEvent, FALSE);
+    WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = WdfGetDriver();
+    if (!g_Candado && !NT_SUCCESS(st = WdfWaitLockCreate(&a, &g_Candado))) return st;
+    g_Bo = (BO **)ExAllocatePool2(POOL_FLAG_NON_PAGED, MAX_BO * sizeof(*g_Bo), ETIQ);
+    bits = (PULONG)ExAllocatePool2(POOL_FLAG_NON_PAGED, (SIZE_T)(VA_PAGS / 8), ETIQ);
+    if (!g_Bo || !bits) { if (bits) ExFreePoolWithTag(bits, ETIQ); return STATUS_INSUFFICIENT_RESOURCES; }
+    RtlInitializeBitMap(&g_Mapa, bits, (ULONG)VA_PAGS);
+    if (!NT_SUCCESS(st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Vigila, NULL))) return st;
+    ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, &g_Hilo, NULL);
+    ZwClose(h);
+    return WdfDeviceCreateSymbolicLink(Dev, &enlace);
+}

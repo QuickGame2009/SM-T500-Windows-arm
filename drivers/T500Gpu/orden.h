@@ -151,6 +151,23 @@ static BOOLEAN Ejecutar(PCSTR Que)
     return FALSE;
 }
 
+/* Solo para los programas: relojes que se paran solos (a612_hwcg) y registros que sus ordenes no pueden tocar (a630_protect), entre ellos el SMMU */
+static const struct { USHORT R; ULONG V; } g_Hwcg[] = {
+    { 0x0B0, 0x22222222 }, { 0x0B4, 0x02222220 }, { 0x0B8, 0x00000081 }, { 0x0BC, 0x0000F3CF }, { 0x0C0, 0x22222222 }, { 0x0C4, 0x22222222 }, { 0x0C8,
+    0x22222222 }, { 0x0CC, 0x00022222 }, { 0x0D0, 0x11111111 }, { 0x0D4, 0x11111111 }, { 0x0D8, 0x11111111 }, { 0x0DC, 0x00011111 }, { 0x0E0,
+    0x77777777 }, { 0x0E4, 0x77777777 }, { 0x0E8, 0x77777777 }, { 0x0EC, 0x00077777 }, { 0x0F0, 0x22222222 }, { 0x0F4, 0x01202222 }, { 0x0F8,
+    0x00002220 }, { 0x100, 0x00040F00 }, { 0x104, 0x05522022 }, { 0x105, 0x00005555 }, { 0x106, 0x00000011 }, { 0x107, 0x00445044 }, { 0x108,
+    0x04222222 }, { 0x111, 0x00002222 }, { 0x114, 0x02222222 }, { 0x117, 0x00000002 }, { 0x11B, 0x00002222 }, { 0x109, 0x00004000 }, { 0x112,
+    0x00002222 }, { 0x115, 0x00000200 }, { 0x11C, 0x00000000 }, { 0x10A, 0x00000000 }, { 0x113, 0x00000000 }, { 0x116, 0x04104004 }, { 0x11D,
+    0x00000000 }, { 0x10B, 0x22222222 }, { 0x110, 0x00000004 }, { 0x10F, 0x00000002 }, { 0x533, 0x00000182 }, { 0x044, 0x00000000 }, { 0x042,
+    0x00000000 }, { 0x118, 0x00000222 }, { 0x119, 0x00000111 }, { 0x11A, 0x00000555 }
+};
+static const ULONG g_Protegidos[32] = {
+    0x13FC0000, 0x00140501, 0x0BD0050B, 0x8000050E, 0x80000510, 0x80000534, 0x82080800, 0x802008A0, 0x809008AB, 0x02B808DE, 0x81340900, 0x89C8098D,
+    0x80040E00, 0x80300E03, 0x830C3C00, 0x7FFC3CC4, 0x873C8630, 0x80008E00, 0x80008E08, 0x807C8E50, 0x876C9624, 0x80049E70, 0x861C9E78, 0x873CA630,
+    0x8000AE02, 0x8CBCAE50, 0x8000B604, 0x8004BE02, 0xDF7CBE20, 0xAFFCF000, 0x7FFCFC00, 0x80011C00
+};
+
 /* Lo que Linux pone antes de arrancar el CP y hace falta para esto */
 static VOID Preparar(VOID)
 {
@@ -159,7 +176,12 @@ static VOID Preparar(VOID)
     GW(0xF803, 0); GW64(0xF800, 0); GW(0xF802, 0);                      /* sin zona de confianza */
     for (ULONG i = 0; i < ARRAYSIZE(modo64); i++) GW(modo64[i], 1);
     GW(0xF810, 1);
-    GW(0xAE, 0);                                                        /* relojes siempre andando */
+    if (g_Servicio) {
+        for (ULONG i = 0; i < ARRAYSIZE(g_Hwcg); i++) GW(g_Hwcg[i].R, g_Hwcg[i].V);
+        GW(0x84F, 0xB);                                                 /* CP_PROTECT_CNTL */
+        for (ULONG i = 0; i < 32; i++) GW(0x850 + i, g_Protegidos[i]);
+    }
+    GW(0xAE, g_Servicio ? 0xAAA8AA82 : 0);                              /* en las pruebas, relojes siempre andando */
     for (ULONG i = 0; i < 4; i++) GW(0x3C03 + i, 0x00071620);
     GW(0x11, 3);
     GW64(0xE05, 0x1FFFFFFFFF000ull + 0xFC0); GW64(0xE09, 0x1FFFFFFFFF000ull); GW64(0xE07, 0x1FFFFFFFFF000ull);
@@ -232,20 +254,24 @@ static VOID Hora(ULONG I) { Quieta(); Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (
 #include "tresd.h"
 #include "dosd.h"
 #include "velocidad.h"
+static BOOLEAN TablasServicio(VOID);
 
 static BOOLEAN Ordenes(ULONG Hasta)
 {
     ULONG t; PUCHAR f; volatile ULONG *notas; BOOLEAN bien;
     Paso(51, "memoria para la GPU");
+    if (g_T[0].Va) { g_Wptr = 0; RtlZeroMemory(g_T[4].Va, ANILLO); goto listo; }       /* ya se encendio antes: la RAM sigue puesta */
     f = Leer(L"a630_sqe.fw", &t);
     if (!f) return FALSE;
-    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, 2 * PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
+    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, 4 * PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
     if (bien && Hasta >= 7) bien = TrozoSuelto(6, GRANDE) && TrozoSuelto(7, GRANDE);
     if (bien) { RtlCopyMemory(g_T[3].Va, f + 4, t - 4); Log("  microcodigo SQE: %u bytes, version %03X", t, ((ULONG *)f)[1] & 0xFFF); }     /* la primera palabra no se carga */
     ExFreePoolWithTag(f, ETIQ);
-    if (!bien) return FALSE;
+    if (!bien) { OrdenesSoltar(); return FALSE; }
     Mapear(VA_SQE, &g_T[3]); Mapear(VA_ANILLO, &g_T[4]); Mapear(VA_NOTAS, &g_T[5]);
     if (Hasta >= 7) { Mapear(VA_A, &g_T[6]); Mapear(VA_B, &g_T[7]); }
+listo:
+    if (g_Servicio) TablasServicio();
     Paso(52, "SMMU de la GPU");
     if (!g_Smmu || !SmmuPoner()) return FALSE;
     Paso(53, "preparar la GPU");

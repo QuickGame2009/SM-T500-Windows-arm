@@ -26,6 +26,8 @@
 #define T500_LOG L"\\SystemRoot\\T500Gpu.log"
 #define T500_LOG_OPC FILE_WRITE_THROUGH
 #include "../common/t500log.h"
+static BOOLEAN g_Servicio, g_Callado;       /* para los programas (servicio.h); ya encendida antes en este arranque: sin registro */
+#define Log(...) do { if (!g_Callado) (Log)(__VA_ARGS__); } while (0)
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -58,6 +60,7 @@ static BOOLEAN ParamPon(PCUNICODE_STRING N, ULONG V)
 static VOID Paso(ULONG N, PCSTR Que)
 {
     DECLARE_CONST_UNICODE_STRING(n, L"Paso");
+    if (g_Callado) return;
     ParamPon(&n, N);
     Log("[%u] %s", N, Que);
 }
@@ -193,6 +196,26 @@ static BOOLEAN Etapas(ULONG Hasta)
     return Ordenes(Hasta);
 }
 
+static VOID Desmapear(VOID)
+{
+    if (g_Gpu) { MmUnmapIoSpace(g_Gpu, 0x40000); g_Gpu = NULL; }
+    if (g_Smmu) { MmUnmapIoSpace(g_Smmu, 0x10000); g_Smmu = NULL; }
+    if (g_Cc) { MmUnmapIoSpace(g_Cc, 0x9000); g_Cc = NULL; }
+    if (g_Gcc) { MmUnmapIoSpace(g_Gcc, 0x80000); g_Gcc = NULL; }
+}
+
+#include "servicio.h"
+
+/* La tablet se duerme o se apaga */
+static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
+{
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (g_Encendida) { if (Hecho() != g_Mandado) Colgada("la tablet se duerme"); else ApagarGpu(); }
+    WdfWaitLockRelease(g_Candado);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
 {
     GROUP_AFFINITY una = { 0 }, vieja;
@@ -206,15 +229,13 @@ static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     if (!ParamPon(&nE, 0)) { Log("no puedo apuntar que ya esta hecho: no hago nada"); return STATUS_SUCCESS; }
     Log("---- hasta la etapa %u ----", hasta);
     una.Mask = 1;
+    g_Servicio = g_Callado = FALSE;
     KeSetSystemGroupAffinityThread(&una, &vieja);       /* con TrustZone, siempre desde el mismo nucleo */
     ok = Etapas(min(hasta, 10u));
     Paso(90, "apagar");
     OrdenesParar();
     if (g_Gcc && g_Cc) Apagar();
-    if (g_Gpu) { MmUnmapIoSpace(g_Gpu, 0x40000); g_Gpu = NULL; }
-    if (g_Smmu) { MmUnmapIoSpace(g_Smmu, 0x10000); g_Smmu = NULL; }
-    if (g_Cc) { MmUnmapIoSpace(g_Cc, 0x9000); g_Cc = NULL; }
-    if (g_Gcc) { MmUnmapIoSpace(g_Gcc, 0x80000); g_Gcc = NULL; }
+    Desmapear();
     OrdenesSoltar();
     KeRevertToUserGroupAffinityThread(&vieja);
     ParamPon(&nP, 0);
@@ -224,12 +245,23 @@ static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
 
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 {
-    WDF_PNPPOWER_EVENT_CALLBACKS pp; WDFDEVICE dev;
+    WDF_PNPPOWER_EVENT_CALLBACKS pp; WDFDEVICE dev; WDF_FILEOBJECT_CONFIG fc; WDF_OBJECT_ATTRIBUTES at; NTSTATUS st;
+    DECLARE_CONST_UNICODE_STRING(nombre, L"\\Device\\T500Gpu");
+    DECLARE_CONST_UNICODE_STRING(quien, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;BU)");        /* el sistema, administradores y usuarios */
     UNREFERENCED_PARAMETER(Driver);
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
     pp.EvtDeviceD0Entry = EvtD0Entry;
+    pp.EvtDeviceD0Exit = EvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
-    return WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    WDF_FILEOBJECT_CONFIG_INIT(&fc, EvtAbrir, WDF_NO_EVENT_CALLBACK, EvtCerrar);
+    WdfDeviceInitSetFileObjectConfig(Init, &fc, WDF_NO_OBJECT_ATTRIBUTES);
+    WdfDeviceInitSetIoInCallerContextCallback(Init, EvtEnElPrograma);
+    if (!NT_SUCCESS(st = WdfDeviceInitAssignName(Init, &nombre)) || !NT_SUCCESS(st = WdfDeviceInitAssignSDDLString(Init, &quien))) return st;
+    WDF_OBJECT_ATTRIBUTES_INIT(&at);
+    at.EvtCleanupCallback = ServicioFin;
+    at.ExecutionLevel = WdfExecutionLevelPassive;
+    if (!NT_SUCCESS(st = WdfDeviceCreate(&Init, &at, &dev))) return st;
+    return ServicioInicio(dev);
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
