@@ -26,7 +26,8 @@ static struct {
     ULONG Estado, Quiere;
     ULONG Buf;                          // la ultima pedida
     PUCHAR Va[N_VID];
-    ULONG W, H, Paso, Giro;             // de la imagen ya girada
+    ULONG W, H, Paso;                   // de la imagen ya girada
+    ULONG Giro;                         // del escritorio cuando se giro
     VIDEO_MOSTRAR M;
     BOOLEAN Hay, Oculto;
     ULONG N, Us, Peor, Total;
@@ -188,7 +189,8 @@ static VOID VidQuitar(VOID)
 static NTSTATUS VidMostrar(VIDEO_PEDIDO* P)
 {
     const VIDEO_MOSTRAR* m = &P->M;
-    const ULONG w = m->Ancho, h = m->Alto, giro = g_EscGiro, s = P->Desde;
+    const ULONG w = m->Ancho, h = m->Alto, esc = g_EscGiro, s = P->Desde;
+    const ULONG giro = (esc - 1 + 4 - ((m->Flags >> 8) & 3)) % 4 + 1;       // el del escritorio mas el que pida el programa
     const BOOLEAN lado = DeLado(giro);
     const ULONG gw = lado ? h : w, gh = lado ? w : h, paso = ALIN(gw, 64);
     ULONG i;
@@ -229,7 +231,7 @@ static NTSTATUS VidMostrar(VIDEO_PEDIDO* P)
     g_Vid.Us = Us(t); g_Vid.Total += g_Vid.Us; g_Vid.Peor = max(g_Vid.Peor, g_Vid.Us);
     KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
     if (g_Vid.Quiere == VIDEO_NADA) T5Log("VID: video de %ux%u, giro %u, %s, en %d,%d %dx%d", w, h, giro, hecho ? "rotador" : "CPU", m->X, m->Y, m->An, m->Al);
-    g_Vid.Buf = i; g_Vid.W = gw; g_Vid.H = gh; g_Vid.Paso = paso; g_Vid.Giro = giro; g_Vid.M = *m; g_Vid.Hay = TRUE;
+    g_Vid.Buf = i; g_Vid.W = gw; g_Vid.H = gh; g_Vid.Paso = paso; g_Vid.Giro = esc; g_Vid.M = *m; g_Vid.Hay = TRUE;
     g_Vid.Quiere = m->Flags & VID_SOLO ? VIDEO_SOLO : VIDEO_VENTANA;
     if (g_Activo) VidDecidir();
     g_Vid.N++;

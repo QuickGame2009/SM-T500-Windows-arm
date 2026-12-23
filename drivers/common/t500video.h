@@ -23,6 +23,7 @@
 #define VID_CPU      0x04                   /* que gire la CPU aunque haya rotador (pruebas) */
 #define VID_BT601    0x08                   /* colores BT.601; si no, BT.709 */
 #define VID_COMPLETO 0x10                   /* niveles 0-255; si no, 16-235 */
+#define VID_GIRO(n)  (((n) & 3) << 8)       /* girar antes la imagen n cuartos de vuelta a la derecha (videos de movil) */
 
 typedef struct {
     ULONG Version, Flags, Indice;

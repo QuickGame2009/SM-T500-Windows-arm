@@ -2,7 +2,7 @@ name: Compilar drivers (ARM64)
 
 on:
   push:
-    paths: ["drivers/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
+    paths: ["drivers/**", "apps/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -130,6 +130,16 @@ jobs:
           cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE probar-video.cpp /link /OUT:probar-video.exe mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib ole32.lib advapi32.lib || exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE medir-video.cpp /link /OUT:medir-video.exe dwmapi.lib shell32.lib advapi32.lib user32.lib || exit /b 1
 
+      - name: Compilar el reproductor (T500Video.exe) y las pruebas de la capa de video (prueba.exe)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsamd64_arm64.bat" 10.0.22621.0 || exit /b 1
+          cd apps\T500Video
+          rc /nologo T500Video.rc || exit /b 1
+          cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE T500Video.cpp T500Video.res /link /SUBSYSTEM:WINDOWS mfplat.lib mfreadwrite.lib mfuuid.lib ole32.lib uuid.lib gdiplus.lib comdlg32.lib shell32.lib winmm.lib advapi32.lib gdi32.lib user32.lib || exit /b 1
+          cd ..\prueba-dpu
+          cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE prueba.cpp /link setupapi.lib dwmapi.lib gdiplus.lib gdi32.lib user32.lib advapi32.lib || exit /b 1
+
       # drivers\<nombre>\ con .sys, .inf, .cat y .cer, mas instalar.cmd: es lo que usa windows\preparar-imagen
       - name: Preparar el paquete
         shell: pwsh
@@ -146,6 +156,8 @@ jobs:
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
+          New-Item -ItemType Directory -Force "$p\apps" | Out-Null
+          Copy-Item apps/T500Video/T500Video.exe, apps/prueba-dpu/prueba.exe "$p\apps\"
           Copy-Item tools/T500Instalar/T500Instalar.exe, tools/T500Brillo/T500Brillo.exe, drivers/instalar.cmd $d
           "Drivers del SM-T500 compilados por GitHub Actions desde el commit $env:GITHUB_SHA ($env:GITHUB_REF_NAME)." | Set-Content "$p\LEEME.txt"
           Get-ChildItem $p -Recurse -File | ForEach-Object { "{0}  {1}" -f $_.FullName.Substring($p.Length), $_.Length }

@@ -4,6 +4,7 @@
 #include <winioctl.h>
 #include <cstring>
 #include "../../common/t500venus.h"
+#include "../../common/t500video.h"
 
 class Venus {
     HANDLE m_h = INVALID_HANDLE_VALUE;
@@ -39,5 +40,10 @@ public:
     }
     // Texto para el registro del driver; error si no se esta midiendo
     DWORD Nota(const char *t) { DWORD e = Conectar(); return e ? e : Pide(IOCTL_VENUS_NOTA, t, (DWORD)strlen(t) + 1, nullptr, 0); }
+    // El video en su capa de la pantalla (t500video.h).  datos: la NV12 si no es una imagen de Venus
+    DWORD Mostrar(const VIDEO_MOSTRAR &m, void *datos = nullptr, ULONG tam = 0) { DWORD e = Conectar(); return e ? e : Pide(IOCTL_VIDEO_MOSTRAR, &m, sizeof(m), datos, tam); }
+    DWORD Sitio(const VIDEO_MOSTRAR &m) { return Pide(IOCTL_VIDEO_SITIO, &m, sizeof(m), nullptr, 0); }
+    DWORD Quitar() { return m_h == INVALID_HANDLE_VALUE ? 0 : Pide(IOCTL_VIDEO_QUITAR, nullptr, 0, nullptr, 0); }
+    DWORD Estado(VIDEO_ESTADO *v) { DWORD e = Conectar(); return e ? e : Pide(IOCTL_VIDEO_ESTADO, nullptr, 0, v, sizeof(*v)); }
     void Cerrar() { if (m_h != INVALID_HANDLE_VALUE) Pide(IOCTL_VENUS_CERRAR, nullptr, 0, nullptr, 0); }
 };
