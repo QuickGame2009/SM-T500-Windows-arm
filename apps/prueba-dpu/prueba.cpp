@@ -79,13 +79,33 @@ static bool Cambia(const wchar_t *serv, const wchar_t *id)
     return ok;
 }
 
+static std::string Lee(const std::wstring &n)
+{
+    std::string s; char b[65536]; size_t k; FILE *f = _wfopen(n.c_str(), L"rb");
+    if (f) { while ((k = fread(b, 1, sizeof(b), f)) > 0) s.append(b, k); fclose(f); }
+    return s;
+}
+
+// Los cargados son los de esta carpeta?  Al cargar se borran las copias viejas: la que no se puede borrar es la que esta en uso.
+static bool Mismos()
+{
+    wchar_t d[MAX_PATH]; GetWindowsDirectoryW(d, MAX_PATH - 80); wcscat(d, L"\\T500Prueba\\");
+    for (auto s : { L"T500Venus", L"T500Display" }) {
+        const std::string mio = Lee(std::wstring(s) + L".sys"); bool hay = false; WIN32_FIND_DATAW w;
+        HANDLE f = FindFirstFileW((std::wstring(d) + s + L"-*.sys").c_str(), &w);
+        if (f != INVALID_HANDLE_VALUE) { do hay |= !mio.empty() && Lee(std::wstring(d) + w.cFileName) == mio; while (FindNextFileW(f, &w)); FindClose(f); }
+        if (!hay) return false;
+    }
+    return true;
+}
+
 static bool Estado(VIDEO_ESTADO *e, DWORD *err = nullptr) { Venus v; const DWORD x = v.Estado(e); if (err) *err = x; return !x; }
 static void DiEstado(const VIDEO_ESTADO &e) { Di("  escritorio %ux%u, giro %u; rotador %u a %u MHz (1 escritorio, 2 video, 4 avisa), fallos %u", e.EscAncho, e.EscAlto, e.Giro, e.Rotador, e.RotMhz, e.RotFallos); }
 
 static int Cargar()
 {
     VIDEO_ESTADO e; DWORD err = 0;
-    if (Estado(&e)) { puts("Los drivers de prueba ya estan cargados."); return 0; }
+    if (Estado(&e) && Mismos()) { puts("Los drivers de prueba ya estan cargados."); return 0; }
     SYSTEMTIME t; GetLocalTime(&t);
     Di("==== %02d/%02d %02d:%02d cargar los drivers de prueba", t.wDay, t.wMonth, t.wHour, t.wMinute);
     for (; GetTickCount64() < 90000; Sleep(1000)) printf("\rRecien encendida: espero %u s  ", (unsigned)((90000 - GetTickCount64()) / 1000));
