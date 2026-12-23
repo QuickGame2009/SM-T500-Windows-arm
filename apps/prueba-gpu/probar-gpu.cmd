@@ -13,7 +13,7 @@ mkdir "%SystemRoot%\T500Gpu" 2>nul
 del "%SystemRoot%\T500Gpu\dibujo.bmp" 2>nul
 copy /y firmware\*.* "%SystemRoot%\T500Gpu" >nul
 T500Instalar.exe instalar T500Gpu\T500Gpu.inf ROOT\T500Gpu || (echo El driver no se ha instalado.  Mandame una foto. & pause & exit /b 1)
-call :etapa 8
+call :etapa 9
 :fin
 T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
 copy /y "%SystemRoot%\T500Gpu.log" resultado-gpu.txt >nul

@@ -10,15 +10,8 @@
 #define VA_B    (VA + 0x00C00000)       /* resultado */
 #define GRANDE  (ANCHO * ALTO * 4)
 #define FMT8888 0x30u
-#define TICS(i) (*(volatile ULONG64 *)(g_T[5].Va + 0x100 + (i) * 8))
 
 typedef struct { ULONG Va, Pitch, W, H; } IMG;
-
-static VOID Reg(ULONG R, ULONG N) { Pon(0x40000000 | N | (Impar(N) << 7) | (R << 8) | (Impar(R) << 27)); }
-static VOID Reg1(ULONG R, ULONG V) { Reg(R, 1); Pon(V); }
-static VOID Suceso(ULONG Ev, BOOLEAN Nota) { Orden(0x46, Nota ? 4u : 1u); Pon(Ev); if (Nota) { Pon(VA_NOTAS + 0x40); Pon(0); Pon(1); } }
-static VOID Quieta(VOID) { Orden(0x26, 0); }
-static VOID Hora(ULONG I) { Quieta(); Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (1u << 30)); Pon(VA_NOTAS + 0x100 + I * 8); Pon(0); }     /* contador de 19,2 MHz */
 
 static VOID Preparar2D(VOID)
 {
@@ -97,9 +90,6 @@ static BOOLEAN Foto(VOID)
 {
     static const ULONG col[] = { 0xFFE53935, 0xFFFB8C00, 0xFFFDD835, 0xFF43A047, 0xFF1E88E5, 0xFF8E24AA };
     const IMG a = { VA_A, ANCHO * 4, ANCHO, ALTO }, f = { VA_B, 512 * 4, 512, 320 };
-    UCHAR cab[54] = { 'B', 'M' };
-    DECLARE_CONST_UNICODE_STRING(us, L"\\SystemRoot\\T500Gpu\\dibujo.bmp");
-    OBJECT_ATTRIBUTES oa; IO_STATUS_BLOCK io; HANDLE h; PUCHAR copia; NTSTATUS st;
     Preparar2D();
     Pintar(&a, 0, 0, ANCHO, ALTO, NULL, 0, FALSE, 0xFF202030);
     for (ULONG i = 0; i < ARRAYSIZE(col); i++) Pintar(&a, 100 + i * 300, 120 + i * 80, 280, 560, NULL, 0, FALSE, col[i]);
@@ -110,17 +100,7 @@ static BOOLEAN Foto(VOID)
     Pintar(&f, 10, 220, 150, 90, &a, 2, TRUE, 0);
     Acabar2D();
     if (!Ejecutar("dibujo")) return FALSE;
-    *(ULONG UNALIGNED *)(cab + 2) = 54 + 512 * 320 * 4; *(ULONG UNALIGNED *)(cab + 10) = 54; *(ULONG UNALIGNED *)(cab + 14) = 40;
-    *(ULONG UNALIGNED *)(cab + 18) = 512; *(LONG UNALIGNED *)(cab + 22) = -320; cab[26] = 1; cab[28] = 32;
-    copia = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, 512 * 320 * 4, ETIQ);
-    if (!copia) return FALSE;
-    RtlCopyMemory(copia, g_T[7].Va, 512 * 320 * 4);
-    InitializeObjectAttributes(&oa, (PUNICODE_STRING)&us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    st = ZwCreateFile(&h, GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
-    if (NT_SUCCESS(st)) { st = ZwWriteFile(h, NULL, NULL, NULL, &io, cab, sizeof(cab), NULL, NULL); if (NT_SUCCESS(st)) st = ZwWriteFile(h, NULL, NULL, NULL, &io, copia, 512 * 320 * 4, NULL, NULL); ZwClose(h); }
-    ExFreePoolWithTag(copia, ETIQ);
-    if (!NT_SUCCESS(st)) Log("  no puedo guardar el dibujo (%08X)", st);
-    return TRUE;
+    return Bmp(L"dibujo.bmp", (const volatile ULONG *)g_T[7].Va, 512, 320, 512 * 4, FALSE);
 }
 
 static BOOLEAN DosD(ULONG Hasta)
@@ -139,5 +119,7 @@ static BOOLEAN DosD(ULONG Hasta)
     Paso(82, "motor 2D a 200 MHz");
     if (!Tres("a 200 MHz")) return FALSE;
     Paso(83, "un dibujo para verlo");
-    return Foto();
+    if (!Foto()) return FALSE;
+    if (Hasta < 9) return TRUE;
+    return TresD();
 }

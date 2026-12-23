@@ -27,7 +27,7 @@
 #define CTX(o)    (0x8000 + (o))        /* contexto 0: 8 paginas globales antes (ID1 = 20000005; el DTB dice 0xA8000 desde la GPU) */
 
 typedef struct { PUCHAR Va; ULONG Tam; PMDL Mdl; } TROZO;       /* Mdl: hecho de paginas sueltas */
-static TROZO g_T[8];                    /* tablas L1, L2 y L3 (una por cada 2 MB); microcodigo, anillo, notas y dos imagenes */
+static TROZO g_T[10];                   /* tablas L1, L2 y L3 (una por cada 2 MB); microcodigo, anillo, notas y dos imagenes; tablas L3 y memoria de la escena 3D */
 #define N_L3 12u
 static ULONG g_Wptr;
 static BOOLEAN g_Marcha, g_SmmuPuesto, g_Rapido;
@@ -40,7 +40,7 @@ static PUCHAR Leer(PCWSTR Nombre, ULONG *Tam)
     RtlInitUnicodeString(&us, ruta);
     InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) { Log("  no encuentro %ws", Nombre); return NULL; }
-    if (NT_SUCCESS(ZwQueryInformationFile(h, &io, &fi, sizeof(fi), FileStandardInformation)) && fi.EndOfFile.QuadPart > 0 && fi.EndOfFile.QuadPart <= 0x30000) {
+    if (NT_SUCCESS(ZwQueryInformationFile(h, &io, &fi, sizeof(fi), FileStandardInformation)) && fi.EndOfFile.QuadPart > 0 && fi.EndOfFile.QuadPart <= 0x2000000) {
         const ULONG n = (ULONG)fi.EndOfFile.QuadPart;
         b = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, n, ETIQ);
         if (b && (!NT_SUCCESS(ZwReadFile(h, NULL, NULL, NULL, &io, b, n, NULL, NULL)) || io.Information != n)) { ExFreePoolWithTag(b, ETIQ); b = NULL; }
@@ -77,14 +77,16 @@ static BOOLEAN TrozoSuelto(ULONG I, ULONG Tam)
 }
 static ULONG64 Fis(PVOID P) { return (ULONG64)MmGetPhysicalAddress(P).QuadPart; }
 
+static VOID SoltarTrozo(ULONG I)
+{
+    if (g_T[I].Mdl) { MmUnmapLockedPages(g_T[I].Va, g_T[I].Mdl); MmFreePagesFromMdl(g_T[I].Mdl); ExFreePool(g_T[I].Mdl); }
+    else if (g_T[I].Va) MmFreeContiguousMemorySpecifyCache(g_T[I].Va, g_T[I].Tam, MmWriteCombined);
+    g_T[I].Va = NULL; g_T[I].Mdl = NULL;
+}
 /* Con la GPU ya sin corriente */
 static VOID OrdenesSoltar(VOID)
 {
-    for (ULONG i = 0; i < ARRAYSIZE(g_T); i++) {
-        if (g_T[i].Mdl) { MmUnmapLockedPages(g_T[i].Va, g_T[i].Mdl); MmFreePagesFromMdl(g_T[i].Mdl); ExFreePool(g_T[i].Mdl); }
-        else if (g_T[i].Va) MmFreeContiguousMemorySpecifyCache(g_T[i].Va, g_T[i].Tam, MmWriteCombined);
-        g_T[i].Va = NULL; g_T[i].Mdl = NULL;
-    }
+    for (ULONG i = 0; i < ARRAYSIZE(g_T); i++) SoltarTrozo(i);
     g_Marcha = g_SmmuPuesto = FALSE; g_Wptr = 0;
 }
 
@@ -98,6 +100,7 @@ static BOOLEAN SmmuPoner(VOID)
 {
     const ULONG64 t = Fis(g_T[0].Va);
     ((ULONG64 *)g_T[0].Va)[VA >> 30] = Fis(g_T[1].Va) | 3;
+    ((ULONG64 *)g_T[0].Va)[1] = Fis(g_T[1].Va + PAGE_SIZE) | 3;     /* 0x40000000: la escena 3D */
     for (ULONG i = 0; i < N_L3; i++) ((ULONG64 *)g_T[1].Va)[((VA >> 21) & 511) + i] = Fis(g_T[2].Va + i * PAGE_SIZE) | 3;
     KeMemoryBarrier();
     __dsb(_ARM64_BARRIER_SY);
@@ -161,6 +164,7 @@ static VOID Preparar(VOID)
     GW(0xE18, 0x804); GW(0xE17, 4);
     GW(0x8C2, 0x00800060); GW(0x8C1, 0x40201B16); GW(0x8C3, 48); GW(0x90E, 47);
     GW(0x9E00, 0x00080000);
+    GW(0x8E08, 0xB); GW(0xB604, 0xB); GW(0xAE02, 0xB); GW(0xE01, 0xA00000);      /* imagenes comprimidas: UBWC 1.0, bit 14 */
     GW(0x98D, 1); GW(0x500, 1);
     GW(0x1F, (1u << 30) | 0x3FFFF);
     GW(0xE19, (1u << 7) | 1);
@@ -214,6 +218,15 @@ fin:
     return ok;
 }
 
+/* ---------------- piezas para componer ordenes ---------------- */
+#define TICS(i) (*(volatile ULONG64 *)(g_T[5].Va + 0x100 + (i) * 8))
+static VOID Reg(ULONG R, ULONG N) { Pon(0x40000000 | N | (Impar(N) << 7) | (R << 8) | (Impar(R) << 27)); }
+static VOID Reg1(ULONG R, ULONG V) { Reg(R, 1); Pon(V); }
+static VOID Suceso(ULONG Ev, BOOLEAN Nota) { Orden(0x46, Nota ? 4u : 1u); Pon(Ev); if (Nota) { Pon(VA_NOTAS + 0x40); Pon(0); Pon(1); } }
+static VOID Quieta(VOID) { Orden(0x26, 0); }
+static VOID Hora(ULONG I) { Quieta(); Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (1u << 30)); Pon(VA_NOTAS + 0x100 + I * 8); Pon(0); }     /* contador de 19,2 MHz */
+
+#include "tresd.h"
 #include "dosd.h"
 
 static BOOLEAN Ordenes(ULONG Hasta)
@@ -222,7 +235,7 @@ static BOOLEAN Ordenes(ULONG Hasta)
     Paso(51, "memoria para la GPU");
     f = Leer(L"a630_sqe.fw", &t);
     if (!f) return FALSE;
-    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
+    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, 2 * PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
     if (bien && Hasta >= 7) bien = TrozoSuelto(6, GRANDE) && TrozoSuelto(7, GRANDE);
     if (bien) { RtlCopyMemory(g_T[3].Va, f + 4, t - 4); Log("  microcodigo SQE: %u bytes, version %03X", t, ((ULONG *)f)[1] & 0xFFF); }     /* la primera palabra no se carga */
     ExFreePoolWithTag(f, ETIQ);
