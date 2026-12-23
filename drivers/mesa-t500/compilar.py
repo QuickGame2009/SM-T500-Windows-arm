@@ -53,6 +53,6 @@ if wdk:
         shutil.copy(v[0], os.path.join(mesa, 'include', 'winddk', h))
 b = W + '/b'
 run(sys.executable, '-m', 'mesonbuild.mesonmain', 'setup', b, mesa, '--cross-file', W + '/cruz.ini', *nat, '--default-library=static', *('-D' + x for x in op.split()))
-run(sys.executable, '-m', 'ninja', '-C', b, *objetivo)
+run(sys.executable, '-m', 'ninja', '-k', '0', '-C', b, *objetivo)
 for d in glob.glob(b + '/src/gallium/targets/*/*.dll'): shutil.copy(d, salida)
 print(os.listdir(salida))
