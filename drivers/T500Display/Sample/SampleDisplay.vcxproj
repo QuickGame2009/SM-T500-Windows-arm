@@ -192,6 +192,7 @@
     <ClCompile Include="..\BltHw.cxx" />
     <ClCompile Include="..\memory.cxx" />
     <ClCompile Include="..\registro.cxx" />
+    <ClCompile Include="..\dpu.cxx" />
     <ResourceCompile Include="..\sampledisplay.rc" />
   </ItemGroup>
   <ItemGroup>

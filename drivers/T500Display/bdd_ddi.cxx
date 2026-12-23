@@ -64,6 +64,9 @@ DriverEntry(
     InitialData.DxgkDdiSystemDisplayEnable          = BddDdiSystemDisplayEnable;
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
 
+    g_Modo = T5Prueba(L"Modo", 2);
+    if (g_Modo >= 2) InitialData.DxgkDdiControlInterrupt = BddDdiControlInterrupt;
+
     NTSTATUS Status = DxgkInitializeDisplayOnlyDriver(pDriverObject, pRegistryPath, &InitialData);
     T5Log("registro en dxgkrnl, version %X: %08X", (ULONG)InitialData.Version, Status);
     if (!NT_SUCCESS(Status)) T5Paso(0);
@@ -510,6 +513,19 @@ BddDdiQueryVidPnHWCapability(
 #pragma code_seg(push)
 #pragma code_seg()
 // BEGIN: Non-Paged Code
+
+NTSTATUS
+APIENTRY
+BddDdiControlInterrupt(
+    _In_ CONST HANDLE              hAdapter,
+    _In_ CONST DXGK_INTERRUPT_TYPE InterruptType,
+    _In_ BOOLEAN                   EnableInterrupt)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (InterruptType != DXGK_INTERRUPT_DISPLAYONLY_VSYNC) return STATUS_NOT_IMPLEMENTED;
+    DpuAvisar(EnableInterrupt);
+    return STATUS_SUCCESS;
+}
 
 VOID
 BddDdiDpcRoutine(

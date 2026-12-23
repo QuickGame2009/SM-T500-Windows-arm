@@ -95,6 +95,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
         return STATUS_UNSUCCESSFUL;
     }
     m_Flags.DriverStarted = TRUE;
+    DpuAbrir(&m_DxgkInterface, &m_CurrentModes[0].DispInfo);
     *pNumberOfViews = MAX_VIEWS;
     *pNumberOfChildren = MAX_CHILDREN;
 
@@ -106,6 +107,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDevice(VOID)
 {
     PAGED_CODE();
 
+    DpuCerrar();
     CleanUp();
 
     if (m_Presentes)
@@ -155,6 +157,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetPowerState(_In_  ULONG              HardwareUi
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(ActionType);
+    T5Log("energia: %s D%d", HardwareUid == DISPLAY_ADAPTER_HW_ID ? "tarjeta" : "panel", (int)DevicePowerState - 1);
 
     BDD_ASSERT((HardwareUid < MAX_CHILDREN) || (HardwareUid == DISPLAY_ADAPTER_HW_ID));
 
@@ -500,7 +503,9 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
                 pDst += (int)CenterShift/2;
             }
             LARGE_INTEGER Fr, T0 = KeQueryPerformanceCounter(&Fr);
-            NTSTATUS StPres = m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
+            BOOLEAN Entera = (BOOLEAN)m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent;
+            m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent = FALSE;
+            NTSTATUS StPres = DpuActiva() ? DpuPintar(pPresentDisplayOnly, (ULONG)RotationNeededByFb, Entera) : m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
                                                                     DstBitPerPixel,
                                                                     (BYTE*)pPresentDisplayOnly->pSource,
                                                                     pPresentDisplayOnly->BytesPerPixel,
@@ -626,6 +631,7 @@ VOID BASIC_DISPLAY_DRIVER::BlackOutScreen(D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceI
         }
     }
 
+    DpuNegro();
     m_CurrentModes[SourceId].ZeroedOutStart.QuadPart = NewPhysAddrStart.QuadPart;
     m_CurrentModes[SourceId].ZeroedOutEnd.QuadPart = NewPhysAddrEnd.QuadPart;
 
@@ -758,6 +764,7 @@ D3DDDI_VIDEO_PRESENT_SOURCE_ID BASIC_DISPLAY_DRIVER::FindSourceForTarget(D3DDDI_
 
 VOID BASIC_DISPLAY_DRIVER::DpcRoutine(VOID)
 {
+    DpuDpc();
     m_DxgkInterface.DxgkCbNotifyDpc((HANDLE)m_DxgkInterface.DeviceHandle);
 }
 
@@ -765,8 +772,7 @@ BOOLEAN BASIC_DISPLAY_DRIVER::InterruptRoutine(_In_  ULONG MessageNumber)
 {
     UNREFERENCED_PARAMETER(MessageNumber);
 
-    // BDD cannot handle interrupts
-    return FALSE;
+    return DpuInterrupcion();
 }
 
 VOID BASIC_DISPLAY_DRIVER::ResetDevice(VOID)
@@ -782,6 +788,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SystemDisplayEnable(_In_  D3DDDI_VIDEO_PRESENT_TA
 {
     UNREFERENCED_PARAMETER(Flags);
 
+    DpuEmergencia();
     m_SystemDisplaySourceId = D3DDDI_ID_UNINITIALIZED;
 
     BDD_ASSERT((TargetId < MAX_CHILDREN) || (TargetId == D3DDDI_ID_UNINITIALIZED));

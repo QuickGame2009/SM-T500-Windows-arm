@@ -59,6 +59,28 @@ ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 BOOLEAN T5Paso(_In_ ULONG N);
 BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
 
+// SM-T500 (dpu.cxx)
+extern ULONG g_Modo;
+BOOLEAN DpuActiva(VOID);
+VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORMATION* Info);
+VOID DpuCerrar(VOID);
+VOID DpuEmergencia(VOID);
+BOOLEAN DpuInterrupcion(VOID);
+VOID DpuDpc(VOID);
+VOID DpuAvisar(_In_ BOOLEAN Si);
+VOID DpuNegro(VOID);
+NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera);
+
+// Tiempos del panel, medidos: 1272 x 2242 puntos, 1200 x 2000 visibles, 60 Hz
+inline VOID T5Tiempos(_Inout_ D3DKMDT_VIDEO_SIGNAL_INFO* V)
+{
+    if (!g_Modo) return;
+    V->TotalSize.cx = 1272; V->TotalSize.cy = 2242;
+    V->VSyncFreq.Numerator = 60; V->VSyncFreq.Denominator = 1;
+    V->HSyncFreq.Numerator = 2242 * 60; V->HSyncFreq.Denominator = 1;
+    V->PixelRate = 1272 * 2242 * 60;
+}
+
 // Sin depurador un NT_ASSERT es un pantallazo azul: se cambian por una linea en el registro.
 #undef NT_ASSERT
 #undef NT_VERIFY
@@ -498,6 +520,13 @@ BddDdiQueryDeviceDescriptor(
     _Inout_ DXGK_DEVICE_DESCRIPTOR* pDeviceDescriptor);
 
 // Must be Non-Paged
+NTSTATUS
+APIENTRY
+BddDdiControlInterrupt(
+    _In_ CONST HANDLE              hAdapter,
+    _In_ CONST DXGK_INTERRUPT_TYPE InterruptType,
+    _In_ BOOLEAN                   EnableInterrupt);
+
 BOOLEAN
 BddDdiInterruptRoutine(
     _In_  VOID* pDeviceContext,

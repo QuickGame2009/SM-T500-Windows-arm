@@ -1,0 +1,322 @@
+// dpu.cxx - controlador de pantalla (DPU 6.3) del SM-T500: dos imagenes, cambio en el refresco e interrupcion de refresco.
+//
+// La capa VIG0 lee la imagen de la UEFI (0x5C000000).  Aqui se usan dos imagenes propias: Windows pinta en la que no se ve,
+// se apunta la capa a ella y CTL_FLUSH hace que el hardware cambie en el siguiente refresco.  Antes de pintar se espera a que
+// el cambio anterior este hecho, asi que nunca se escribe en lo que se esta viendo.
+// Las imagenes van en la zona del CDSP (0x51A00000, 30 MB): la UEFI la reserva, Windows no la toca y el CDSP no se arranca.
+//
+// Modo (HKLM\SOFTWARE\T500Display): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
+// Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
+#include "BDD.hxx"
+#include <intrin.h>
+
+#pragma code_seg()
+
+#define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG*)((b) + (o)))
+#define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG*)((b) + (o)), (v))
+
+// desde 0x05E01000
+#define INTR_EN    0x10
+#define INTR_ST    0x14
+#define INTR_CLR   0x18
+#define VSYNC1     (1u << 27)           // refresco de INTF1, el panel
+#define CTL_FLUSH  0x1018
+#define VIG        0x4000
+#define VIG_DIR    (VIG + 0x14)
+#define VIG_AHORA  (VIG + 0xA4)         // la que se esta leyendo de verdad
+
+#define ZONA_IMG   0x51A00000
+#define ENTRE_IMG  0xA00000
+#define MAX_RECT   64
+
+ULONG g_Modo;
+
+static PUCHAR   g_Mdss, g_Img[2];
+static volatile PUCHAR g_B;
+static ULONG    g_Fis[2], g_Win, g_Pedida, g_EnAntes, g_Ancho, g_Alto, g_Paso, g_Tam, g_Ult;
+static BOOLEAN  g_Activo, g_SinIrq, g_Hecho;
+static KMUTEX   g_Cerrojo;
+static KEVENT   g_Refresco;
+static const DXGKRNL_INTERFACE* g_Dxgk;
+static volatile LONG g_Vs, g_Avisos, g_Ajenas;
+static volatile BOOLEAN g_Avisar;
+static RECT     g_Ant[MAX_RECT];
+static ULONG    g_NumAnt, g_Todo;
+// cuentas
+static ULONG    g_Cambios, g_Tarde, g_Hist[5], g_VsAnt, g_N[5], g_Peor[5];
+static ULONG64  g_EsperaUs, g_CopiaUs[5];
+static LONGLONG g_T0;
+
+static ULONG Us(LARGE_INTEGER A)
+{
+    LARGE_INTEGER f, b = KeQueryPerformanceCounter(&f);
+    return (ULONG)((b.QuadPart - A.QuadPart) * 1000000 / f.QuadPart);
+}
+
+static PUCHAR Mapa(ULONG Fis, ULONG Tam, ULONG Prot)
+{
+    PHYSICAL_ADDRESS pa;
+    pa.QuadPart = Fis;
+    return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Prot);
+}
+
+BOOLEAN DpuActiva(VOID) { return g_Activo; }
+
+static BOOLEAN Cogida(VOID) { return R32(g_B, VIG_AHORA) == g_Pedida; }
+
+static VOID Pedir(ULONG Fis)
+{
+    __dsb(_ARM64_BARRIER_SY);           // que lo pintado haya llegado a la RAM
+    g_Pedida = Fis;
+    W32(g_B, VIG_DIR, Fis);
+    __dsb(_ARM64_BARRIER_SY);
+    W32(g_B, CTL_FLUSH, 1);             // solo VIG0
+}
+
+// Espera a que la pantalla este usando la ultima pedida.  Como mucho unos 80 ms.
+static BOOLEAN EsperarCambio(VOID)
+{
+    LARGE_INTEGER t;
+    LONG v = g_Vs;
+    if (Cogida()) return TRUE;
+    if (!g_SinIrq) {
+        for (ULONG i = 0; i < 4; i++) {
+            KeClearEvent(&g_Refresco);
+            if (Cogida()) return TRUE;
+            t.QuadPart = -200000;       // 20 ms
+            KeWaitForSingleObject(&g_Refresco, Executive, KernelMode, FALSE, &t);
+            for (ULONG j = 0; j < 10; j++) { if (Cogida()) return TRUE; KeStallExecutionProcessor(20); }
+        }
+        if (g_Vs == v) { g_SinIrq = TRUE; T5Log("DPU: no llegan interrupciones de refresco; se espera mirando"); }
+    }
+    for (ULONG i = 0; i < 800; i++) { if (Cogida()) return TRUE; KeStallExecutionProcessor(50); }
+    g_Tarde++;
+    return FALSE;
+}
+
+static BOOLEAN HayRelojes(VOID)
+{
+    PUCHAR d = Mapa(0x05F00000, 0x4000, PAGE_NOCACHE);      // DISPCC: siempre contesta
+    ULONG g, a, m;
+    if (!d) return FALSE;
+    g = R32(d, 0x3000); a = R32(d, 0x2044); m = R32(d, 0x2008);
+    MmUnmapIoSpace(d, 0x4000);
+    if (!(g >> 31) || !(a & 1) || !(m & 1)) { T5Log("DPU: sin alimentacion o reloj (%08X %08X %08X)", g, a, m); return FALSE; }
+    return TRUE;
+}
+
+static VOID Soltar(VOID)
+{
+    LARGE_INTEGER t;
+    g_B = NULL;
+    t.QuadPart = -500000; KeDelayExecutionThread(KernelMode, FALSE, &t);     // por si una interrupcion estaba a medias
+    for (ULONG i = 0; i < 2; i++) if (g_Img[i]) { MmUnmapIoSpace(g_Img[i], g_Tam); g_Img[i] = NULL; }
+    if (g_Mdss) { MmUnmapIoSpace(g_Mdss, 0x72000); g_Mdss = NULL; }
+}
+
+VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORMATION* Info)
+{
+    PUCHAR b;
+    if (g_Activo || !g_Modo) return;
+    if (!g_Hecho) { KeInitializeMutex(&g_Cerrojo, 0); KeInitializeEvent(&g_Refresco, SynchronizationEvent, FALSE); g_Hecho = TRUE; }
+    g_Dxgk = Dxgk; g_Win = Info->PhysicAddress.LowPart; g_Ancho = Info->Width; g_Alto = Info->Height; g_Paso = Info->Pitch; g_Tam = g_Paso * g_Alto;
+    g_Vs = g_Avisos = g_Ajenas = 0; g_NumAnt = 0; g_Todo = 2; g_Ult = 1; g_SinIrq = FALSE;
+    g_Cambios = g_Tarde = g_VsAnt = 0; g_EsperaUs = 0; g_T0 = 0;
+    RtlZeroMemory(g_Hist, sizeof(g_Hist)); RtlZeroMemory(g_N, sizeof(g_N)); RtlZeroMemory(g_Peor, sizeof(g_Peor)); RtlZeroMemory(g_CopiaUs, sizeof(g_CopiaUs));
+    if (g_Tam > ENTRE_IMG || !HayRelojes()) return;
+    g_Mdss = Mapa(0x05E00000, 0x72000, PAGE_NOCACHE);
+    if (!g_Mdss) return;
+    b = g_Mdss + 0x1000;
+    if (R32(b, VIG) != ((g_Alto << 16) | g_Ancho) || (R32(b, VIG + 0x24) & 0xFFFF) != g_Paso || R32(b, VIG + 0x30) != 0x000237FF || R32(b, VIG_AHORA) != g_Win) {
+        T5Log("DPU: la capa no esta como se esperaba (%08X, %08X, %08X, %08X): sin doble imagen", R32(b, VIG), R32(b, VIG + 0x24), R32(b, VIG + 0x30), R32(b, VIG_AHORA));
+        Soltar(); return;
+    }
+    for (ULONG i = 0; i < 2; i++) {
+        g_Fis[i] = ZONA_IMG + i * ENTRE_IMG;
+        g_Img[i] = Mapa(g_Fis[i], g_Tam, PAGE_WRITECOMBINE);
+        if (!g_Img[i]) { T5Log("DPU: no se puede mapear %08X", g_Fis[i]); Soltar(); return; }
+        RtlZeroMemory(g_Img[i], g_Tam);
+    }
+    g_Pedida = g_Win;
+    g_EnAntes = R32(b, INTR_EN);
+    W32(b, INTR_EN, 0);
+    W32(b, INTR_CLR, MAXULONG);
+    g_B = b;
+    __dsb(_ARM64_BARRIER_SY);
+    W32(b, INTR_EN, VSYNC1);
+    g_Activo = TRUE;
+    T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
+}
+
+VOID DpuCerrar(VOID)
+{
+    BOOLEAN vuelto = FALSE;
+    if (!g_Activo) return;
+    KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
+    EsperarCambio();
+    for (ULONG i = 0; i < 3 && !vuelto; i++) { Pedir(g_Win); vuelto = EsperarCambio(); }
+    g_Activo = FALSE; g_Avisar = FALSE;
+    W32(g_B, INTR_EN, 0);
+    W32(g_B, INTR_CLR, MAXULONG);
+    KeReleaseMutex(&g_Cerrojo, FALSE);
+    T5Log("DPU: vuelta a la imagen de Windows: %s", vuelto ? "bien" : "NO");
+    if (g_T0) {
+        ULONG ms = (ULONG)((KeQueryInterruptTime() - g_T0) / 10000);
+        T5Log("DPU: %u cambios en %u ms; %u refrescos por interrupcion, %u avisados a Windows, %u ajenas; cambios perdidos %u", g_Cambios, ms, g_Vs, g_Avisos, g_Ajenas, g_Tarde);
+        T5Log("DPU: refrescos entre cambios: 1: %u, 2: %u, 3: %u, 4 o mas: %u, mismo: %u; espera media %u us", g_Hist[1], g_Hist[2], g_Hist[3], g_Hist[4], g_Hist[0],
+              g_Cambios ? (ULONG)(g_EsperaUs / g_Cambios) : 0);
+        for (ULONG r = 0; r < 5; r++) if (g_N[r]) T5Log("DPU: giro %u: %u veces, copiar %u us de media, %u la peor", r, g_N[r], (ULONG)(g_CopiaUs[r] / g_N[r]), g_Peor[r]);
+    }
+    if (vuelto) Soltar();
+    else { g_B = NULL; g_Mdss = NULL; g_Img[0] = g_Img[1] = NULL; }         // la pantalla sigue leyendo de las nuestras: no se sueltan
+}
+
+// Pantallazo azul: volver a la imagen que conoce el resto del driver.  A cualquier nivel.
+VOID DpuEmergencia(VOID)
+{
+    if (!g_B) return;
+    W32(g_B, INTR_EN, 0);
+    Pedir(g_Win);
+    g_Activo = FALSE;
+}
+
+BOOLEAN DpuInterrupcion(VOID)
+{
+    PUCHAR b = g_B;
+    ULONG s;
+    if (!b) return FALSE;
+    s = R32(b, INTR_ST) & R32(b, INTR_EN);
+    if (!s) { g_Ajenas++; return FALSE; }
+    W32(b, INTR_CLR, s);
+    (VOID)R32(b, INTR_ST);              // que el borrado llegue antes de salir
+    if (s & VSYNC1) {
+        InterlockedIncrement(&g_Vs);
+        if (g_Avisar) {
+            DXGKARGCB_NOTIFY_INTERRUPT_DATA d = {};
+            d.InterruptType = DXGK_INTERRUPT_DISPLAYONLY_VSYNC;
+            d.DisplayOnlyVsync.VidPnTargetId = 0;
+            g_Avisos++;
+            g_Dxgk->DxgkCbNotifyInterrupt(g_Dxgk->DeviceHandle, &d);
+        }
+        g_Dxgk->DxgkCbQueueDpc(g_Dxgk->DeviceHandle);
+    }
+    return TRUE;
+}
+
+VOID DpuDpc(VOID) { if (g_Hecho) KeSetEvent(&g_Refresco, IO_VIDEO_INCREMENT, FALSE); }
+
+VOID DpuAvisar(_In_ BOOLEAN Si)
+{
+    static LONG n;
+    g_Avisar = Si;
+    if (n < 12) { n++; T5Log("Windows %s avisos de refresco", Si ? "pide" : "deja de pedir"); }
+}
+
+// Se compila en Debug: aqui si hace falta que el compilador optimice.
+#pragma optimize("gt", on)
+
+// Rect en coordenadas de la imagen de origen.  90: columna = y, fila = Alto-1-x.  270: columna = Ancho-1-y, fila = x.
+// Por bloques de 16 filas de origen: cada escritura son 64 bytes seguidos, lo que agrupa la memoria de destino.
+static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh)
+{
+    LONG x0 = max(R->left, 0), y0 = max(R->top, 0), x1 = min(R->right, Sw), y1 = min(R->bottom, Sh);
+    if (x0 >= x1 || y0 >= y1) return;
+    if (Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270) {
+        for (LONG y = y0; y < y1; ) {
+            LONG yf = min((y & ~15) + 16, y1), n = yf - y;
+            if (Giro == D3DKMDT_VPPR_ROTATE270) {
+                const UCHAR* s = Src + (LONG64)(yf - 1) * Paso;
+                PUCHAR d = Dst + (LONG64)x0 * g_Paso + (LONG64)((LONG)g_Ancho - yf) * 4;
+                for (LONG x = x0; x < x1; x++, d += g_Paso)
+                    for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s - (LONG64)k * Paso + (LONG64)x * 4);
+            } else {
+                const UCHAR* s = Src + (LONG64)y * Paso;
+                PUCHAR d = Dst + (LONG64)((LONG)g_Alto - 1 - x0) * g_Paso + (LONG64)y * 4;
+                for (LONG x = x0; x < x1; x++, d -= g_Paso)
+                    for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s + (LONG64)k * Paso + (LONG64)x * 4);
+            }
+            y = yf;
+        }
+    } else if (Giro == D3DKMDT_VPPR_ROTATE180) {
+        for (LONG y = y0; y < y1; y++) {
+            const ULONG* s = (const ULONG*)(Src + (LONG64)y * Paso);
+            ULONG* d = (ULONG*)(Dst + (LONG64)((LONG)g_Alto - 1 - y) * g_Paso);
+            for (LONG x = x1 - 1; x >= x0; x--) d[(LONG)g_Ancho - 1 - x] = s[x];
+        }
+    } else {
+        for (LONG y = y0; y < y1; y++) RtlCopyMemory(Dst + (LONG64)y * g_Paso + (LONG64)x0 * 4, Src + (LONG64)y * Paso + (LONG64)x0 * 4, (SIZE_T)(x1 - x0) * 4);
+    }
+}
+
+#pragma optimize("", on)
+
+static VOID Cambiar(ULONG o)
+{
+    ULONG v = (ULONG)g_Vs, d = v - g_VsAnt;
+    Pedir(g_Fis[o]);
+    g_Ult = o;
+    if (g_Cambios++) g_Hist[min(d, 4u)]++;
+    g_VsAnt = v;
+}
+
+VOID DpuNegro(VOID)
+{
+    if (!g_Activo) return;
+    KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
+    if (g_Activo) {
+        ULONG o = g_Ult ^ 1;
+        EsperarCambio();
+        RtlZeroMemory(g_Img[o], g_Tam);
+        Cambiar(o);
+        g_Todo = 2;
+    }
+    KeReleaseMutex(&g_Cerrojo, FALSE);
+}
+
+NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera)
+{
+    NTSTATUS st = STATUS_SUCCESS;
+    LARGE_INTEGER t;
+    ULONG o, us, r = Giro < 5 ? Giro : 0;
+    BOOLEAN lado = Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270;
+    LONG sw = lado ? g_Alto : g_Ancho, sh = lado ? g_Ancho : g_Alto;
+    const UCHAR* src = (const UCHAR*)P->pSource;
+    RECT todo = { 0, 0, sw, sh };
+
+    if (!P->NumMoves && !P->NumDirtyRects && !Entera) return STATUS_SUCCESS;
+    KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
+    if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
+    if (!g_T0) g_T0 = KeQueryInterruptTime();
+    if (Entera) g_Todo = 2;
+    t = KeQueryPerformanceCounter(NULL);
+    EsperarCambio();
+    g_EsperaUs += Us(t);
+    o = g_Ult ^ 1;
+    t = KeQueryPerformanceCounter(NULL);
+    // A la imagen que no se ve le falta lo que cambio en la anterior: se copia eso y lo de ahora, todo de la de Windows, que esta entera.
+    __try {
+        if (g_Todo) Copiar(g_Img[o], src, P->Pitch, &todo, Giro, sw, sh);
+        else {
+            for (ULONG i = 0; i < g_NumAnt; i++) Copiar(g_Img[o], src, P->Pitch, &g_Ant[i], Giro, sw, sh);
+            for (ULONG i = 0; i < P->NumMoves; i++) Copiar(g_Img[o], src, P->Pitch, &P->pMoves[i].DestRect, Giro, sw, sh);
+            for (ULONG i = 0; i < P->NumDirtyRects; i++) Copiar(g_Img[o], src, P->Pitch, &P->pDirtyRect[i], Giro, sw, sh);
+        }
+        if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
+        else {
+            g_NumAnt = 0;
+            for (ULONG i = 0; i < P->NumMoves; i++) g_Ant[g_NumAnt++] = P->pMoves[i].DestRect;
+            for (ULONG i = 0; i < P->NumDirtyRects; i++) g_Ant[g_NumAnt++] = P->pDirtyRect[i];
+        }
+        if (g_Todo) g_Todo--;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        st = GetExceptionCode();
+        g_Todo = 2;
+    }
+    if (NT_SUCCESS(st)) {
+        us = Us(t);
+        g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
+        Cambiar(o);
+    } else T5Log("DPU: fallo al leer la imagen de Windows: %08X", st);
+    KeReleaseMutex(&g_Cerrojo, FALSE);
+    return st;
+}
