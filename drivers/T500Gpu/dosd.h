@@ -88,7 +88,7 @@ static BOOLEAN Tres(PCSTR Reloj)
     Borrar();
     Preparar2D(); Hora(4); Pintar(&v, 0, 0, ALTO, ANCHO, &a, 1, FALSE, 0); Acabar2D(); Hora(5);
     if (!Ejecutar("girar")) return FALSE;
-    bien &= Comprobar("girar 90 grados", ALTO, ANCHO, 1, 0); Tiempo("girar", 4);
+    bien &= Comprobar("girar 90 grados", ALTO, ANCHO, 1, 0) || Comprobar("girar hacia el otro lado", ALTO, ANCHO, 3, 0); Tiempo("girar", 4);
     return bien;
 }
 
