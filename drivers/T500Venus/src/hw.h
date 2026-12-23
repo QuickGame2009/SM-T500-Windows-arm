@@ -137,9 +137,131 @@ static BOOLEAN Encender(PUCHAR Gcc)
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
 
+#define CBA2R(n)   (0x1800 + 4 * (n))
+#define Dsb()      __dsb(_ARM64_BARRIER_SY)
+
+/* ---------------- memoria para Venus ----------------
+ * Venus quiere trozos seguidos de hasta 9 MB y Windows casi nunca los tiene.  Se le dan paginas sueltas y el SMMU se las
+ * presenta seguidas: Venus ve direcciones de 0x70800000 a 0xDFFFFFFF (la zona no protegida de su firmware) que se traducen con
+ * estas tablas (AArch64, paginas de 4 KB, 32 bits: nivel 1 de 4 entradas -> nivel 2 -> nivel 3).  Sin cache: Venus no la ve. */
+#define SLOT       0x200000u            /* se reparte de 2 en 2 MB: una entrada del nivel 2 */
+#define SLOT_INI   (0x70800000u / SLOT)
+#define SLOT_FIN   (0xE0000000u / SLOT)
+typedef struct { PMDL Mdl; PUCHAR Va; ULONG Iova, Tam; } MEM;
+
+static ULONG64 *g_L1, *g_L2[4], *g_L3[SLOT_FIN];
+static BOOLEAN g_Slot[SLOT_FIN];
+static ULONG g_Bloques[3];              /* cuantas entradas de 4 KB, 64 KB y 2 MB */
+
+static ULONG64 *TablaNueva(VOID)
+{
+    PHYSICAL_ADDRESS bajo, alto, cero; ULONG64 *t;
+    cero.QuadPart = bajo.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
+    t = (ULONG64 *)MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, bajo, alto, cero, MmWriteCombined);
+    if (t) RtlZeroMemory(t, PAGE_SIZE);
+    return t;
+}
+static VOID TablaFuera(ULONG64 **t) { if (*t) MmFreeContiguousMemorySpecifyCache(*t, PAGE_SIZE, MmWriteCombined); *t = NULL; }
+static ULONG64 FisDe(PVOID P) { return (ULONG64)MmGetPhysicalAddress(P).QuadPart; }
+
+static VOID TablasQuitar(VOID)
+{
+    for (ULONG i = 0; i < SLOT_FIN; i++) TablaFuera(&g_L3[i]);
+    for (ULONG i = 0; i < 4; i++) TablaFuera(&g_L2[i]);
+    TablaFuera(&g_L1);
+    RtlZeroMemory(g_Slot, sizeof(g_Slot));
+}
+
+static BOOLEAN TablasPoner(VOID)
+{
+    RtlZeroMemory(g_Bloques, sizeof(g_Bloques));
+    if ((g_L1 = TablaNueva()) == NULL) return FALSE;
+    for (ULONG i = 1; i < 4; i++) {
+        if ((g_L2[i] = TablaNueva()) == NULL) return FALSE;
+        g_L1[i] = FisDe(g_L2[i]) | 3;
+    }
+    return TRUE;
+}
+
+static VOID Olvidar(VOID);              /* que el SMMU olvide traducciones viejas */
+
+static VOID MemQuitar(MEM *m)
+{
+    if (m->Iova) {
+        ULONG s = m->Iova / SLOT, n = (m->Tam + SLOT - 1) / SLOT;
+        for (ULONG i = s; i < s + n; i++) { g_L2[i >> 9][i & 511] = 0; g_Slot[i] = FALSE; }
+        Olvidar();
+    }
+    if (m->Va) MmUnmapLockedPages(m->Va, m->Mdl);
+    if (m->Mdl) { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
+    RtlZeroMemory(m, sizeof(*m));
+}
+
+static BOOLEAN MemNueva(MEM *m, ULONG Tam, BOOLEAN Cache)
+{
+    PHYSICAL_ADDRESS bajo, alto, salto; MEMORY_CACHING_TYPE c = Cache ? MmCached : MmWriteCombined; const PFN_NUMBER *f; ULONG n, s, k;
+    const ULONG64 pte = 0x443;          /* valida, AF, lectura y escritura, atributo 0 (sin cache) */
+    RtlZeroMemory(m, sizeof(*m));
+    Tam = (Tam + 0xFFFF) & ~0xFFFFu;
+    bajo.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll; salto.QuadPart = 0x10000;
+    /* de 64 en 64 KB va mas rapido; si no se puede, pagina a pagina */
+    m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_CONTIGUOUS_CHUNKS);
+    if (!m->Mdl) { salto.QuadPart = 0; m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED); }
+    if (!m->Mdl || MmGetMdlByteCount(m->Mdl) < Tam) goto mal;
+    m->Va = (PUCHAR)MmMapLockedPagesSpecifyCache(m->Mdl, KernelMode, c, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    if (!m->Va) goto mal;
+    T500Limpiar(m->Va, Tam);            /* los ceros que ha puesto Windows, a la RAM: que no caigan luego encima del video */
+    n = (Tam + SLOT - 1) / SLOT;
+    for (s = SLOT_INI, k = 0; s + n <= SLOT_FIN; s++) {
+        for (k = 0; k < n && !g_Slot[s + k]; k++) ;
+        if (k == n) break;
+        s += k;
+    }
+    if (s + n > SLOT_FIN) goto mal;
+    f = MmGetMdlPfnArray(m->Mdl);
+    for (k = 0; k < n; k++) {
+        ULONG p0 = k * 512, np = min(512u, Tam / PAGE_SIZE - p0), i; ULONG64 *t;
+        const PFN_NUMBER *q = f + p0;
+        for (i = 1; i < np && q[i] == q[0] + i; i++) ;
+        if (i == 512 && !(q[0] & 511)) { g_L2[(s + k) >> 9][(s + k) & 511] = ((ULONG64)q[0] << 12) | (pte & ~2ull); g_Bloques[2]++; continue; }
+        if (!g_L3[s + k] && !(g_L3[s + k] = TablaNueva())) { for (i = 0; i < k; i++) g_L2[(s + i) >> 9][(s + i) & 511] = 0; Olvidar(); goto mal; }
+        t = g_L3[s + k];
+        for (ULONG g = 0; g < 512; g += 16) {
+            ULONG64 junto = 1ull << 52; /* las 16 seguidas y alineadas: el SMMU las puede guardar como una de 64 KB */
+            if (g + 16 > np || (q[g] & 15)) junto = 0;
+            for (i = 1; junto && i < 16; i++) if (q[g + i] != q[g] + i) junto = 0;
+            for (i = g; i < g + 16; i++) t[i] = i < np ? ((ULONG64)q[i] << 12) | pte | junto : 0;
+            g_Bloques[junto ? 1 : 0] += g < np;
+        }
+        Dsb();
+        g_L2[(s + k) >> 9][(s + k) & 511] = FisDe(t) | 3;
+    }
+    Dsb();
+    for (k = 0; k < n; k++) g_Slot[s + k] = TRUE;
+    m->Iova = s * SLOT; m->Tam = Tam;
+    return TRUE;
+mal:
+    Log("no hay %u KB de RAM libres para Venus", Tam >> 10);
+    MemQuitar(m);
+    return FALSE;
+}
+
 static PUCHAR g_Smmu;
-static ULONG g_Cb, g_Ent[2], g_NEnt, g_S2Antes[2], g_SctlrAntes, g_CbarAntes;
+static ULONG g_Cb, g_Ent[2], g_NEnt, g_S2Antes[2], g_SctlrAntes, g_CbarAntes, g_Cba2Antes;
 static BOOLEAN g_CbNuestro;
+
+static VOID Olvidar(VOID)
+{
+    Dsb();
+    if (!g_Smmu || !g_CbNuestro) return;
+    W32(g_Smmu, CB(g_Cb) + 0x618, 0);           /* TLBIALL de este contexto */
+    W32(g_Smmu, CB(g_Cb) + 0x7F0, 0);           /* TLBSYNC */
+    for (ULONG i = 0; i < 10000; i++) {
+        if (!(R32(g_Smmu, CB(g_Cb) + 0x7F4) & 1)) return;
+        KeStallExecutionProcessor(1);
+    }
+    Log("SMMU: no acaba de olvidar las traducciones");
+}
 
 static VOID CerrarSmmu(VOID)
 {
@@ -147,7 +269,11 @@ static VOID CerrarSmmu(VOID)
     for (ULONG i = 0; i < g_NEnt; i++) { W32(g_Smmu, SMR(g_Ent[i]), 0); W32(g_Smmu, S2CR(g_Ent[i]), g_S2Antes[i]); }
     if (g_NEnt) LogD("SMMU: entradas de Venus quitadas");
     g_NEnt = 0;
-    if (g_CbNuestro) { W32(g_Smmu, CBAR(g_Cb), g_CbarAntes); W32(g_Smmu, CB(g_Cb), g_SctlrAntes); g_CbNuestro = FALSE; }
+    if (g_CbNuestro) {
+        W32(g_Smmu, CB(g_Cb), g_SctlrAntes & ~1u); Olvidar();
+        W32(g_Smmu, CBAR(g_Cb), g_CbarAntes); W32(g_Smmu, CBA2R(g_Cb), g_Cba2Antes);
+        g_CbNuestro = FALSE;
+    }
     MmUnmapIoSpace(g_Smmu, SMMU_TAM);
     g_Smmu = NULL;
 }
@@ -155,14 +281,14 @@ static VOID CerrarSmmu(VOID)
 static BOOLEAN AbrirSmmu(VOID)
 {
     static const ULONG flujo[2] = { 0x860, 0x880 };
-    PHYSICAL_ADDRESS pa; ULONG id0, id1, n, ncb, libre[2], nl = 0; ULONG64 usados = 0, encendidos = 0;
+    PHYSICAL_ADDRESS pa; ULONG id0, id1, id2, n, ncb, libre[2], nl = 0; ULONG64 usados = 0, encendidos = 0;
     pa.QuadPart = SMMU_FIS;
     g_Smmu = (PUCHAR)MmMapIoSpaceEx(pa, SMMU_TAM, PAGE_READWRITE | PAGE_NOCACHE);
     if (!g_Smmu) { Log("SMMU: no se puede mapear"); return FALSE; }
-    id0 = R32(g_Smmu, 0x20); id1 = R32(g_Smmu, 0x24);
+    id0 = R32(g_Smmu, 0x20); id1 = R32(g_Smmu, 0x24); id2 = R32(g_Smmu, 0x28);
     n = id0 & 0xFF; ncb = id1 & 0xFF;
     /* el tamano medido: 2^(5+1) paginas de 4 KB; si no es ese, los contextos estarian en otro sitio */
-    if (n > 128 || ncb < 8 || ncb > 64 || (id1 >> 31) || ((id1 >> 28) & 7) != 5) { Log("SMMU: distinto del esperado (%08X %08X)", id0, id1); goto mal; }
+    if (n > 128 || ncb < 8 || ncb > 64 || (id1 >> 31) || ((id1 >> 28) & 7) != 5 || !(id2 & (1u << 12))) { Log("SMMU: distinto del esperado (%08X %08X)", id0, id1); goto mal; }
     for (ULONG i = 0; i < n; i++) {
         ULONG smr = R32(g_Smmu, SMR(i)), s2 = R32(g_Smmu, S2CR(i));
         if (!(smr & 0x80000000)) continue;
@@ -183,10 +309,26 @@ static BOOLEAN AbrirSmmu(VOID)
         (ULONG)(encendidos >> 32), (ULONG)encendidos, R32(g_Smmu, CB(ncb - 1)), R32(g_Smmu, CBAR(ncb - 1)));
     if (g_Cb == ncb) { Log("SMMU: ningun contexto libre"); goto mal; }
     g_SctlrAntes = R32(g_Smmu, CB(g_Cb)); g_CbarAntes = R32(g_Smmu, CBAR(g_Cb)); g_CbNuestro = TRUE;
-    W32(g_Smmu, CB(g_Cb), 0);           /* SCTLR = 0: sin traduccion */
-    W32(g_Smmu, CBAR(g_Cb), 1u << 16);  /* etapa 1, etapa 2 directa */
-    LogD("SMMU: contexto %u: SCTLR %08X -> %08X, CBAR %08X -> %08X", g_Cb, g_SctlrAntes, R32(g_Smmu, CB(g_Cb)), g_CbarAntes, R32(g_Smmu, CBAR(g_Cb)));
-    if (R32(g_Smmu, CB(g_Cb)) & 1) { Log("SMMU: no deja apagar la traduccion"); goto mal; }
+    g_Cba2Antes = R32(g_Smmu, CBA2R(g_Cb));
+    {
+        ULONG c = CB(g_Cb); ULONG64 t = FisDe(g_L1) | ((ULONG64)g_Cb << 48);     /* ASID = numero de contexto */
+        W32(g_Smmu, c, 0);
+        W32(g_Smmu, CBA2R(g_Cb), 1);                        /* tablas AArch64 */
+        W32(g_Smmu, CBAR(g_Cb), (1u << 16) | 0xF300);       /* etapa 1 traducida, etapa 2 directa */
+        W32(g_Smmu, c + 4, R32(g_Smmu, c + 4) & ~2u);       /* sin adelantar lecturas (fallo del MMU-500, como Linux) */
+        W32(g_Smmu, c + 0x10, (7u << 15) | (1u << 4) | min(((id2 >> 4) & 15), 1u));     /* TCR2: RAM hasta 36 bits */
+        W32(g_Smmu, c + 0x30, (1u << 23) | (2u << 12) | 32);        /* TCR: 32 bits, 4 KB, tablas sin cache, solo TTBR0 */
+        W32(g_Smmu, c + 0x20, (ULONG)t); W32(g_Smmu, c + 0x24, (ULONG)(t >> 32));
+        W32(g_Smmu, c + 0x28, 0); W32(g_Smmu, c + 0x2C, 0);
+        W32(g_Smmu, c + 0x38, 0xF404FF44); W32(g_Smmu, c + 0x3C, 0);
+        W32(g_Smmu, c + 0x58, 0xFFFFFFFF);                  /* borrar fallos viejos */
+        Olvidar();
+        W32(g_Smmu, c, (1u << 12) | (1u << 5) | 7);         /* encender la traduccion */
+        Dsb();
+        LogD("SMMU: contexto %u: SCTLR %08X, CBAR %08X, CBA2R %08X, TCR %08X %08X, TTBR0 %08X%08X, ID2 %08X", g_Cb, R32(g_Smmu, c), R32(g_Smmu, CBAR(g_Cb)),
+            R32(g_Smmu, CBA2R(g_Cb)), R32(g_Smmu, c + 0x30), R32(g_Smmu, c + 0x10), R32(g_Smmu, c + 0x24), R32(g_Smmu, c + 0x20), id2);
+        if (!(R32(g_Smmu, c) & 1) || !(R32(g_Smmu, CBA2R(g_Cb)) & 1) || R32(g_Smmu, c + 0x20) != (ULONG)t) { Log("SMMU: no deja traducir"); goto mal; }
+    }
     for (ULONG i = 0; i < 2; i++) {
         ULONG e = libre[i];
         g_S2Antes[i] = R32(g_Smmu, S2CR(e)); g_Ent[i] = e; g_NEnt = i + 1;
@@ -206,7 +348,6 @@ mal:
 #define COLA_TAM      (1024u * 50 * 16)
 #define TABLA_TAM     (24u + 56 * 3)
 #define ZONA_TAM      0x300000u         /* SHARED_QSIZE: colas + SFR + QDSS, a 1 MB */
-#define ZONA_RESERVA  0x400000u         /* de mas, para poder alinear a 1 MB */
 #define ORD 0
 #define MSJ 1
 #define DEP 2
@@ -214,14 +355,14 @@ typedef struct { volatile ULONG Estado, Dir, Tipo, Tam, TamPkt, Perdidos, RxWm, 
 C_ASSERT(sizeof(QHDR) == 56);
 
 static VOID SoltarBufs(VOID);
-static PUCHAR g_Reserva, g_Zona, g_V, g_Gcc;   /* g_V: registros de Venus desde +0xA0000 */
+static MEM g_Cola;
+static PUCHAR g_Zona, g_V, g_Gcc;   /* g_V: registros de Venus desde +0xA0000 */
 static ULONG g_ZonaFis;
 static ULONG g_Pkt[3072];
 #define SFR_OFF   (ZONA_TAM - 0x2000)
 #define V_CS(o)   (o)                   /* CPU */
 #define V_WR(o)   (0x10000 + (o))       /* envoltorio */
 #define V_TZ(o)   (0x20000 + (o))
-#define Dsb()     __dsb(_ARM64_BARRIER_SY)
 
 static QHDR *Qh(ULONG q) { return (QHDR *)(g_Zona + 24 + 56 * q); }
 static volatile ULONG *Qd(ULONG q) { return (volatile ULONG *)(g_Zona + TABLA_TAM + COLA_TAM * q); }
@@ -230,18 +371,17 @@ static VOID LiberarColas(VOID)
 {
     SoltarBufs();
     if (g_V) { MmUnmapIoSpace(g_V, 0x21000); g_V = NULL; }
-    if (g_Reserva) { MmFreeContiguousMemorySpecifyCache(g_Reserva, ZONA_RESERVA, MmWriteCombined); g_Reserva = NULL; }
+    MemQuitar(&g_Cola);
+    g_Zona = NULL;
+    TablasQuitar();
 }
 
 static BOOLEAN PrepararColas(VOID)
 {
-    PHYSICAL_ADDRESS bajo, alto, cero; ULONG f; volatile ULONG *t;
-    cero.QuadPart = 0; bajo.QuadPart = 0x70800000; alto.QuadPart = 0xDFFFFFFF;      /* zona no protegida del firmware */
-    g_Reserva = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(ZONA_RESERVA, bajo, alto, cero, MmWriteCombined);
-    if (!g_Reserva) { Log("HFI: no hay 4 MB seguidos de RAM; prueba tras reiniciar"); return FALSE; }
-    f = (ULONG)MmGetPhysicalAddress(g_Reserva).QuadPart;
-    g_ZonaFis = (f + 0xFFFFF) & ~0xFFFFFu;
-    g_Zona = g_Reserva + (g_ZonaFis - f);
+    volatile ULONG *t;
+    if (!TablasPoner() || !MemNueva(&g_Cola, ZONA_TAM, FALSE)) return FALSE;
+    g_ZonaFis = g_Cola.Iova;
+    g_Zona = g_Cola.Va;
     RtlZeroMemory(g_Zona, ZONA_TAM);
     t = (volatile ULONG *)g_Zona;
     t[0] = 0; t[1] = TABLA_TAM; t[2] = 24; t[3] = 56; t[4] = 3; t[5] = 3;

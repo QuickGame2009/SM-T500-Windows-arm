@@ -20,7 +20,7 @@
 #define N_LISTA 32
 
 /* Fuera: la tiene Venus.  Uso: esperando a que el programa la recoja.  Ref: Venus aun la mira, no se puede reescribir. */
-typedef struct { PUCHAR Base, Va; SIZE_T TamR; ULONG Fis, Tam, Cabe, Tipo; BOOLEAN Fuera, Uso, Ref, Cache; ULONG64 Ts; } BUF;
+typedef struct { MEM M; PUCHAR Va; ULONG Fis, Tam, Tipo; BOOLEAN Fuera, Uso, Ref, Cache; ULONG64 Ts; } BUF;
 static BUF g_B[MAX_BUF];
 static ULONG g_NB;
 
@@ -38,49 +38,32 @@ static struct {
     LONGLONG T0;
 } g_S;
 
-static VOID SoltarBuf(BUF *b)
-{
-    if (b->Base) MmFreeContiguousMemorySpecifyCache(b->Base, b->TamR, b->Cache ? MmCached : MmWriteCombined);
-    RtlZeroMemory(b, sizeof(*b));
-}
+static VOID SoltarBuf(BUF *b) { MemQuitar(&b->M); RtlZeroMemory(b, sizeof(*b)); }
 static VOID SoltarBufs(VOID) { while (g_NB) SoltarBuf(&g_B[--g_NB]); }
 
 /* Solo con la sesion bien cerrada: Venus ya no usa nada de esto. */
+static ULONG g_MbAntes;                 /* tamano del video anterior: si cambia, lo guardado no sirve */
 static VOID GuardarBufs(VOID) { for (ULONG i = 0; i < g_NB; i++) { g_B[i].Tipo = B_LIBRE; g_B[i].Fuera = g_B[i].Uso = g_B[i].Ref = FALSE; } }
 
 /* Devuelve el numero de memoria, o -1.  Las imagenes de salida van con cache (sin ella, leerlas es lentisimo). */
 static LONG NuevoBuf(ULONG Tipo, ULONG Tam, ULONG Alin)
 {
-    PHYSICAL_ADDRESS bajo, alto, cero; BUF *b; ULONG f, i, n; BOOLEAN cache = Tipo == B_OPB;
-    if (!Tam || Tam > 0x4000000) { Log("DEC: memoria de tipo %u, %u bytes: no vale", Tipo, Tam); return -1; }
-    if (Alin < 0x10000) Alin = 0x10000;
-    if (Alin > 0x100000 || (Alin & (Alin - 1))) Alin = 0x100000;
+    BUF *b; ULONG i, n; BOOLEAN cache = Tipo == B_OPB;
+    if (!Tam || Tam > 0x4000000 || Alin > SLOT) { Log("DEC: memoria de tipo %u, %u bytes, alineada a %X: no vale", Tipo, Tam, Alin); return -1; }
     for (i = 0; i < g_NB; i++) {
         b = &g_B[i];
-        if (b->Tipo == B_LIBRE && b->Base && b->Cache == cache && b->Cabe >= Tam && b->Cabe / 2 <= Tam && !(b->Fis & (Alin - 1))) {
+        if (b->Tipo == B_LIBRE && b->Va && b->Cache == cache && b->M.Tam >= Tam && b->M.Tam / 2 <= Tam) {
             b->Tam = Tam; b->Tipo = Tipo;
             if (!cache && Tipo > B_OPB) RtlZeroMemory(b->Va, Tam);
             return (LONG)i;
         }
     }
-    for (n = 0; n < g_NB && g_B[n].Base; n++) ;
+    for (n = 0; n < g_NB && g_B[n].Va; n++) ;
     if (n >= MAX_BUF) { Log("DEC: demasiadas memorias"); return -1; }
     b = &g_B[n];
     RtlZeroMemory(b, sizeof(*b));
-    cero.QuadPart = 0; bajo.QuadPart = 0x70800000; alto.QuadPart = 0xDFFFFFFF;      /* zona no protegida del firmware */
-    b->TamR = ROUND_TO_PAGES((SIZE_T)Tam + Alin);
-    b->Cache = cache;
-    b->Base = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(b->TamR, bajo, alto, cero, cache ? MmCached : MmWriteCombined);
-    if (!b->Base) {
-        /* lo guardado de otros tamanos tambien ocupa: soltarlo y probar otra vez */
-        for (i = 0; i < g_NB; i++) if (i != n && g_B[i].Tipo == B_LIBRE) SoltarBuf(&g_B[i]);
-        b->Base = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(b->TamR, bajo, alto, cero, cache ? MmCached : MmWriteCombined);
-    }
-    if (!b->Base) { Log("DEC: no hay %u KB seguidos de RAM", (ULONG)(b->TamR >> 10)); return -1; }
-    f = (ULONG)MmGetPhysicalAddress(b->Base).QuadPart;
-    b->Fis = ALINEA(f, Alin); b->Va = b->Base + (b->Fis - f); b->Tam = b->Cabe = Tam; b->Tipo = Tipo;
-    RtlZeroMemory(b->Va, Tam);
-    if (cache) T500Limpiar(b->Va, Tam);
+    if (!MemNueva(&b->M, Tam, cache)) return -1;
+    b->Va = b->M.Va; b->Fis = b->M.Iova; b->Tam = Tam; b->Tipo = Tipo; b->Cache = cache;
     if (n == g_NB) g_NB++;
     return (LONG)n;
 }
@@ -205,7 +188,7 @@ static BOOLEAN Atender(ULONG Espero, ULONG Ms, PCSTR Que)
                 return TRUE;
             }
         }
-        while ((n = Sacar(DEP)) != 0) if (g_Pkt[1] == 0x20004 && n > 6 && dep++ < 60) LogTexto("FW dice", (const UCHAR *)&g_Pkt[6], (n - 6) * 4);
+        while ((n = Sacar(DEP)) != 0) if (g_Detalle && g_Pkt[1] == 0x20004 && n > 6 && dep++ < 60) LogTexto("FW dice", (const UCHAR *)&g_Pkt[6], (n - 6) * 4);
         if (!Espero) return !g_S.Muerta;
         if (g_S.Muerta && !g_S.Parando) { Log("DEC: %s: la sesion se ha roto", Que); return FALSE; }
         if ((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart > Ms) { Log("DEC: %s: NO CONTESTA", Que); return FALSE; }
@@ -340,7 +323,9 @@ static VOID CerrarSesion(VOID)
                Orden(0x21100C) && Atender(0x22100A, 2000, "descargar");
     }
     if (bien) { QuitarInterna(TRUE); bien = Orden(0x10008) && Atender(0x20007, 2000, "cerrar sesion"); }
-    Log("sesion cerrada%s: %u paquetes, %u imagenes, %u ms", bien ? "" : " A LA FUERZA", g_S.Dados, g_S.Salidos, ms);
+    Log("sesion cerrada%s: %u paquetes, %u imagenes, %u ms; memoria: %u trozos de 4 KB, %u de 64 KB, %u de 2 MB", bien ? "" : " A LA FUERZA", g_S.Dados, g_S.Salidos, ms,
+        g_Bloques[0] * 16, g_Bloques[1], g_Bloques[2]);
+    FallosSmmu();
     if (bien) GuardarBufs();
     else VenusApagar();                 /* parado del todo ya no puede tocar la memoria; la proxima vez arranca de cero */
     RtlZeroMemory(&g_S, sizeof(g_S));
@@ -353,6 +338,7 @@ static NTSTATUS AbrirSesion(const VENUS_ABRIR *A)
     if (A->Codec < VENUS_H264 || A->Codec > VENUS_VP9 || A->Ancho < 128 || A->Alto < 128 || A->Ancho > 1920 || A->Alto > 1920 ||
         ((A->Ancho | A->Alto) & 1) || mb > 8160) return STATUS_NOT_SUPPORTED;
     if (!VenusEncender()) return STATUS_DEVICE_NOT_READY;
+    if (mb != g_MbAntes) { SoltarBufs(); g_MbAntes = mb; }
     RtlZeroMemory(&g_S, sizeof(g_S));
     g_S.VisAn = A->Ancho; g_S.VisAl = A->Alto; g_S.Codec = A->Codec; g_S.T0 = KeQueryPerformanceCounter(NULL).QuadPart;
     { ULONG p[5] = { 20, 0x10007, SES, 2, codec[A->Codec] }; if (!Mandar(p)) return STATUS_DEVICE_NOT_READY; }     /* 2 = descodificar */

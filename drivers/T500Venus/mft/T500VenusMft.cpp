@@ -54,6 +54,7 @@ class Mft final : public IMFTransform {
     std::vector<uint8_t> m_pend;            // VENUS_DATOS + paquete que aun no ha cabido
     bool m_hayPend = false, m_pendIdr = false, m_pendSps = false;
     bool m_drenar = false, m_cambio = false, m_saltar = false;
+    bool m_sale = false;                    // ya ha dado alguna imagen
     int m_fallos = 0;
     struct Hora { ULONG64 us; LONGLONG t, dur; bool hay; };
     std::vector<Hora> m_horas;
@@ -103,10 +104,10 @@ class Mft final : public IMFTransform {
 
     HRESULT Fallo()
     {
-        // Venus se ha atascado: empezar de nuevo en la proxima imagen completa.  Si se repite, rendirse.
+        // Venus se ha atascado: empezar de nuevo en la proxima imagen completa.  Si se repite, o si no ha dado ni una, rendirse.
         CerrarSesion();
         m_horas.clear(); m_hayPend = false; m_saltar = true;
-        return ++m_fallos > 3 ? MF_E_HW_MFT_FAILED_START_STREAMING : S_OK;
+        return !m_sale || ++m_fallos > 3 ? MF_E_HW_MFT_FAILED_START_STREAMING : S_OK;
     }
 
     HRESULT MandarFin()
@@ -179,6 +180,7 @@ class Mft final : public IMFTransform {
         }
         b->Release();
         if (FAILED(hr)) return hr;
+        m_sale = true;
         for (size_t i = 0; i < m_horas.size(); i++) if (m_horas[i].us == a.Ts) {
             if (m_horas[i].hay) { s->SetSampleTime(m_horas[i].t); if (m_horas[i].dur > 0) s->SetSampleDuration(m_horas[i].dur); }
             m_horas.erase(m_horas.begin() + i);
@@ -315,7 +317,7 @@ public:
         HRESULT hr = MiraEntrada(t, &an, &al, &cab);
         if (FAILED(hr) || (fl & MFT_SET_TYPE_TEST_ONLY)) return hr;
         if (!an) { an = 1920; al = 1080; }
-        Vaciar(); m_fallos = 0; m_cambio = false;
+        Vaciar(); m_fallos = 0; m_cambio = m_sale = false;
         m_sps = Sps(); m_cab.clear();
         if (!cab.empty()) Mirar(cab.data(), cab.size(), true);
         // Se abre ya: si Venus no puede o esta ocupado, Windows aun esta a tiempo de elegir otro descodificador
@@ -479,9 +481,14 @@ class Doble final : public IMFTransform {
     IMFTransform *m_ms = nullptr, *m_venus = nullptr, *m_act = nullptr;
     IMFMediaType *m_ent = nullptr;
     GUID m_subSal = GUID_NULL;
+    std::vector<IMFSample *> m_dados;       // lo que se ha dado a Venus antes de su primera imagen: si falla, se repite con Microsoft
+    size_t m_rep = 0;                       // por donde va la repeticion
+    bool m_sale = false, m_repetir = false, m_drenar = false;
     bool m_avisar = false;                  // se ha pasado al de Microsoft a mitad: que pidan otra vez el tipo de salida
 
-    ~Doble() { Suelta(m_venus); Suelta(m_ms); Suelta(m_ent); DeleteCriticalSection(&m_cs); InterlockedDecrement(&g_Vivos); }
+    void Olvidar() { for (auto x : m_dados) x->Release(); m_dados.clear(); m_rep = 0; m_repetir = false; }
+
+    ~Doble() { Olvidar(); Suelta(m_venus); Suelta(m_ms); Suelta(m_ent); DeleteCriticalSection(&m_cs); InterlockedDecrement(&g_Vivos); }
 
     bool ConVenus() const { return m_act == m_venus && m_venus; }
 
@@ -500,7 +507,7 @@ class Doble final : public IMFTransform {
             if (SUCCEEDED(t->GetGUID(MF_MT_SUBTYPE, &g)) && g == m_subSal) hr = m_ms->SetOutputType(0, t, 0);
             t->Release();
         }
-        m_avisar = true;
+        m_avisar = true; m_repetir = !m_dados.empty(); m_rep = 0;
         return hr;
     }
 
@@ -549,7 +556,7 @@ public:
     {
         Cerrojo c(m_cs);
         if (fl & MFT_SET_TYPE_TEST_ONLY) return m_ms->SetInputType(i, t, fl);
-        m_avisar = false;
+        m_avisar = false; Olvidar(); m_sale = m_drenar = false;
         if (!t) {
             if (m_venus) m_venus->SetInputType(0, nullptr, 0);
             m_act = m_ms; Suelta(m_ent);
@@ -583,19 +590,31 @@ public:
     {
         if (m == MFT_MESSAGE_SET_D3D_MANAGER && p) return E_NOTIMPL;
         Cerrojo c(m_cs);
+        if (m == MFT_MESSAGE_COMMAND_FLUSH || m == MFT_MESSAGE_NOTIFY_END_STREAMING) { Olvidar(); m_drenar = false; }
+        if (m == MFT_MESSAGE_COMMAND_DRAIN) { m_drenar = true; if (m_repetir) return S_OK; }    // cuando acabe la repeticion
         return m_act->ProcessMessage(m, p);
     }
     STDMETHODIMP ProcessInput(DWORD i, IMFSample *s, DWORD fl) override
     {
         Cerrojo c(m_cs);
+        if (m_repetir) return MF_E_NOTACCEPTING;
+        m_drenar = false;
         HRESULT hr = m_act->ProcessInput(i, s, fl);
-        return ConVenus() && Fatal(hr) ? PasarAMicrosoft() : hr;        // esa imagen se pierde; el resto sigue
+        if (!ConVenus() || (FAILED(hr) && !Fatal(hr))) return hr;
+        if (!m_sale && s) { s->AddRef(); m_dados.push_back(s); if (m_dados.size() > 64) { Olvidar(); m_sale = true; } }
+        return FAILED(hr) ? PasarAMicrosoft() : hr;
     }
     STDMETHODIMP ProcessOutput(DWORD fl, DWORD n, MFT_OUTPUT_DATA_BUFFER *o, DWORD *est) override
     {
         Cerrojo c(m_cs);
         if (!m_avisar) {
             HRESULT hr = m_act->ProcessOutput(fl, n, o, est);
+            while (m_repetir && hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                hr = m_ms->ProcessInput(0, m_dados[m_rep], 0);
+                if (++m_rep >= m_dados.size()) { Olvidar(); if (m_drenar) m_ms->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0); }
+                if (SUCCEEDED(hr)) hr = m_ms->ProcessOutput(fl, n, o, est);
+            }
+            if (hr == S_OK && !m_sale) { m_sale = true; if (ConVenus()) Olvidar(); }
             if (!ConVenus() || !Fatal(hr)) return hr;
             hr = PasarAMicrosoft();
             if (FAILED(hr)) return hr;
