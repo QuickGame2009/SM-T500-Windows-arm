@@ -10,8 +10,15 @@
 // Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
 #include "BDD.hxx"
 #include <intrin.h>
+#include <arm64_neon.h>
 
 #pragma code_seg()
+
+// De ntifs.h, que choca con las cabeceras de la muestra
+extern "C" {
+NTKERNELAPI VOID KeStackAttachProcess(_Inout_ PVOID Proceso, _Out_ PVOID Estado);
+NTKERNELAPI VOID KeUnstackDetachProcess(_In_ PVOID Estado);
+}
 
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG*)((b) + (o)))
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG*)((b) + (o)), (v))
@@ -54,7 +61,15 @@ static ULONG64  g_Pix, g_Rects;
 static volatile LONG64 g_VsT;           // cuando fue el ultimo refresco
 static ULONG    g_Fase[2][18], g_FaseN; // en que ms del refresco empieza y acaba de pintar Windows (17 = mas de un refresco)
 static LONGLONG g_T0;
-static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) de que Windows pinta
+#define AYUDANTES  3
+#define MAX_TIRAS  256
+static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh; ULONG Giro, N; volatile LONG Sig, Mal; PEPROCESS Proc; } g_Tr;
+static RECT     g_Tira[MAX_TIRAS];
+static KEVENT   g_Ve[AYUDANTES], g_Listo[AYUDANTES];
+static PVOID    g_Hilo[AYUDANTES];
+static ULONG    g_NumHilos;
+static volatile BOOLEAN g_FinHilos;
+static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) y al tactil de que Windows pinta: 1 = panel vertical, 2 = horizontal nativo
 
 static ULONG Us(LARGE_INTEGER A)
 {
@@ -180,6 +195,7 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
         if (!NT_SUCCESS(ExCreateCallback(&g_Pinta, &oa, TRUE, TRUE))) g_Pinta = NULL;
     }
     g_Horizontal = g_Modo == 3;
+    HilosPoner();
     g_Activo = TRUE;
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
 }
@@ -195,6 +211,7 @@ VOID DpuCerrar(VOID)
     W32(g_B, INTR_EN, 0);
     W32(g_B, INTR_CLR, MAXULONG);
     W32(g_B, INTF_CUENTA, g_CuentaAntes);
+    HilosParar();
     KeReleaseMutex(&g_Cerrojo, FALSE);
     T5Log("DPU: vuelta a la imagen de Windows: %s", vuelto ? "bien" : "NO");
     if (g_T0) {
@@ -206,7 +223,7 @@ VOID DpuCerrar(VOID)
               (ULONG)(g_Pix / 1000 / g_Cambios), g_Ancho * g_Alto / 1000, (ULONG)(g_Rects / g_Cambios), (ULONG)(g_Rects * 10 / g_Cambios % 10));
         for (ULONG r = 0; r < 5; r++) if (g_N[r]) T5Log("DPU: giro %u: %u veces, copiar %u us de media, %u la peor", r, g_N[r], (ULONG)(g_CopiaUs[r] / g_N[r]), g_Peor[r]);
     }
-    if (g_Pinta) { ObDereferenceObject(g_Pinta); g_Pinta = NULL; }
+    if (g_Pinta) { ExNotifyCallback(g_Pinta, (PVOID)1, NULL); ObDereferenceObject(g_Pinta); g_Pinta = NULL; }
     if (vuelto) Soltar();
     else { g_B = NULL; g_Mdss = NULL; g_Img[0] = g_Img[1] = NULL; }         // la pantalla sigue leyendo de las nuestras: no se sueltan
 }
@@ -264,38 +281,16 @@ VOID DpuAvisar(_In_ BOOLEAN Si)
 // Se compila en Debug: aqui si hace falta que el compilador optimice.
 #pragma optimize("gt", on)
 
-// Rect en coordenadas de la imagen de origen.  90: columna = y, fila = Mh-1-x.  270: columna = Mw-1-y, fila = x.
-// Mw x Mh: tamano del modo sin girar.  Sw x Sh: lo que mide el origen; nunca se lee fuera.
-// Por bloques de 16 filas de origen: cada escritura son 64 bytes seguidos, lo que agrupa la memoria de destino.
-static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh, LONG Mw, LONG Mh)
+#include "copia.h"
+
+// Reparto de la copia entre el hilo de Windows y tres ayudantes en los nucleos rapidos.  dwm no empieza la imagen siguiente hasta
+// que acaba la copia, y si pasa de medio refresco (8,3 ms) pierde uno entero: cada milisegundo cuenta (medido el 23-dic con ETW).
+static VOID Trabajar(VOID)
 {
-    LONG x0 = max(R->left, 0), y0 = max(R->top, 0), x1 = min(R->right, Sw), y1 = min(R->bottom, Sh);
-    if (x0 >= x1 || y0 >= y1) return;
-    if (Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270) {
-        for (LONG y = y0; y < y1; ) {
-            LONG yf = min((y & ~15) + 16, y1), n = yf - y;
-            if (Giro == D3DKMDT_VPPR_ROTATE270) {
-                const UCHAR* s = Src + (LONG64)(yf - 1) * Paso;
-                PUCHAR d = Dst + (LONG64)x0 * g_Paso + (LONG64)(Mw - yf) * 4;
-                for (LONG x = x0; x < x1; x++, d += g_Paso)
-                    for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s - (LONG64)k * Paso + (LONG64)x * 4);
-            } else {
-                const UCHAR* s = Src + (LONG64)y * Paso;
-                PUCHAR d = Dst + (LONG64)(Mh - 1 - x0) * g_Paso + (LONG64)y * 4;
-                for (LONG x = x0; x < x1; x++, d -= g_Paso)
-                    for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s + (LONG64)k * Paso + (LONG64)x * 4);
-            }
-            y = yf;
-        }
-    } else if (Giro == D3DKMDT_VPPR_ROTATE180) {
-        for (LONG y = y0; y < y1; y++) {
-            const ULONG* s = (const ULONG*)(Src + (LONG64)y * Paso);
-            ULONG* d = (ULONG*)(Dst + (LONG64)(Mh - 1 - y) * g_Paso);
-            for (LONG x = x1 - 1; x >= x0; x--) d[Mw - 1 - x] = s[x];
-        }
-    } else {
-        for (LONG y = y0; y < y1; y++) RtlCopyMemory(Dst + (LONG64)y * g_Paso + (LONG64)x0 * 4, Src + (LONG64)y * Paso + (LONG64)x0 * 4, (SIZE_T)(x1 - x0) * 4);
-    }
+    ULONG i;
+    while ((i = (ULONG)InterlockedIncrement(&g_Tr.Sig) - 1) < g_Tr.N)
+        Copiar(g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
+    __dsb(_ARM64_BARRIER_SY);           // que lo escrito por este nucleo haya llegado a la RAM
 }
 
 #pragma optimize("", on)
@@ -307,20 +302,81 @@ static VOID Contar(const RECT* R, ULONG N)
     for (ULONG i = 0; i < N; i++) if (R[i].right > R[i].left && R[i].bottom > R[i].top) g_Pix += (ULONG64)(R[i].right - R[i].left) * (R[i].bottom - R[i].top);
 }
 
-static ULONG64 Area(const RECT& R) { return (R.right > R.left && R.bottom > R.top) ? (ULONG64)(R.right - R.left) * (R.bottom - R.top) : 0; }
-
-// Junta los trozos que se pisan: al mover una ventana, lo de antes y lo de ahora son casi la misma zona y se copiaba dos veces.
-// Dos trozos pasan a ser el rectangulo que los contiene si asi no se copian mas puntos.  Nunca deja nada fuera.
-static ULONG Juntar(RECT* R, ULONG N)
+static KSTART_ROUTINE Ayudante;
+static VOID Ayudante(PVOID Ctx)
 {
-    for (ULONG i = 0; i < N; ) if (Area(R[i])) i++; else R[i] = R[--N];
-    for (ULONG i = 0; i < N; i++)
-        for (ULONG j = i + 1; j < N; ) {
-            RECT u = { min(R[i].left, R[j].left), min(R[i].top, R[j].top), max(R[i].right, R[j].right), max(R[i].bottom, R[j].bottom) };
-            if (Area(u) <= Area(R[i]) + Area(R[j])) { R[i] = u; R[j] = R[--N]; j = i + 1; }
-            else j++;
+    ULONG n = (ULONG)(ULONG_PTR)Ctx;
+    GROUP_AFFINITY a = {}, v;
+    a.Mask = 0xF0;
+    KeSetSystemGroupAffinityThread(&a, &v);
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 2);
+    for (;;) {
+        KeWaitForSingleObject(&g_Ve[n], Executive, KernelMode, FALSE, NULL);
+        if (g_FinHilos) break;
+        ULONG64 e[16];                  // KAPC_STATE, con sitio de sobra
+        BOOLEAN otro = g_Tr.Proc != PsGetCurrentProcess();
+        if (otro) KeStackAttachProcess(g_Tr.Proc, e);
+        __try { Trabajar(); } __except (EXCEPTION_EXECUTE_HANDLER) { g_Tr.Mal = (LONG)GetExceptionCode(); }
+        if (otro) KeUnstackDetachProcess(e);
+        KeSetEvent(&g_Listo[n], IO_NO_INCREMENT, FALSE);
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static VOID HilosParar(VOID)
+{
+    g_FinHilos = TRUE;
+    for (ULONG i = 0; i < g_NumHilos; i++) {
+        KeSetEvent(&g_Ve[i], IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(g_Hilo[i], Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(g_Hilo[i]);
+    }
+    g_NumHilos = 0;
+}
+
+static VOID HilosPoner(VOID)
+{
+    ULONG n = min(T5Prueba(L"Hilos", AYUDANTES), (ULONG)AYUDANTES);
+    g_FinHilos = FALSE;
+    for (g_NumHilos = 0; g_NumHilos < n; g_NumHilos++) {
+        HANDLE h;
+        OBJECT_ATTRIBUTES oa;
+        NTSTATUS st;
+        KeInitializeEvent(&g_Ve[g_NumHilos], SynchronizationEvent, FALSE);
+        KeInitializeEvent(&g_Listo[g_NumHilos], SynchronizationEvent, FALSE);
+        InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+        if (!NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Ayudante, (PVOID)(ULONG_PTR)g_NumHilos))) break;
+        st = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, &g_Hilo[g_NumHilos], NULL);
+        if (!NT_SUCCESS(st)) {          // sin su objeto no se le puede esperar luego: que acabe ya
+            g_FinHilos = TRUE;
+            KeSetEvent(&g_Ve[g_NumHilos], IO_NO_INCREMENT, FALSE);
+            ZwWaitForSingleObject(h, FALSE, NULL);
+            ZwClose(h);
+            HilosParar();
+            return;
         }
-    return N;
+        ZwClose(h);
+    }
+}
+
+// Con g_Cerrojo cogido.  Si un ayudante no puede leer la imagen de Windows, lo hace todo este hilo y ya no se vuelve a repartir.
+static NTSTATUS CopiarTodo(ULONG64 Puntos)
+{
+    NTSTATUS st = STATUS_SUCCESS;
+    PVOID ev[AYUDANTES];
+    ULONG h = Puntos >= 60000 ? g_NumHilos : 0;
+    g_Tr.Sig = 0; g_Tr.Mal = 0; g_Tr.Proc = PsGetCurrentProcess();
+    KeMemoryBarrier();
+    for (ULONG i = 0; i < h; i++) { ev[i] = &g_Listo[i]; KeSetEvent(&g_Ve[i], IO_NO_INCREMENT, FALSE); }
+    __try { Trabajar(); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
+    if (h) KeWaitForMultipleObjects(h, ev, WaitAll, Executive, KernelMode, FALSE, NULL, NULL);
+    if (g_Tr.Mal && NT_SUCCESS(st)) {
+        T5Log("DPU: un ayudante no puede leer la imagen de Windows (%08X): se copia con un solo hilo", g_Tr.Mal);
+        HilosParar();
+        g_Tr.Sig = 0;
+        __try { Trabajar(); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
+    }
+    return st;
 }
 
 static VOID Cambiar(ULONG o)
@@ -397,18 +453,20 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     // A la imagen que no se ve le falta lo que cambio en la anterior: se copia eso y lo de ahora, todo de la de Windows, que esta entera.
     __try {
         if (g_Todo && ((ULONG)mw != g_Ancho || (ULONG)mh != g_Alto)) RtlZeroMemory(g_Img[o], g_Tam);
-        if (g_Todo) Copiar(dst, src, P->Pitch, &todo, Giro, sw, sh, mw, mh);
+        ULONG n = 0;
+        ULONG64 puntos = 0;
+        if (g_Todo || P->NumMoves + P->NumDirtyRects > MAX_RECT) g_Junta[n++] = todo;
         else {
-            ULONG n = 0;
-            if (P->NumMoves + P->NumDirtyRects > MAX_RECT) g_Junta[n++] = todo;
-            else {
-                for (ULONG i = 0; i < g_NumAnt; i++) g_Junta[n++] = g_Ant[i];
-                for (ULONG i = 0; i < P->NumMoves; i++) g_Junta[n++] = P->pMoves[i].DestRect;
-                for (ULONG i = 0; i < P->NumDirtyRects; i++) g_Junta[n++] = P->pDirtyRect[i];
-                n = Juntar(g_Junta, n);
-            }
-            for (ULONG i = 0; i < n; i++) Copiar(dst, src, P->Pitch, &g_Junta[i], Giro, sw, sh, mw, mh);
+            for (ULONG i = 0; i < g_NumAnt; i++) g_Junta[n++] = g_Ant[i];
+            for (ULONG i = 0; i < P->NumMoves; i++) g_Junta[n++] = P->pMoves[i].DestRect;
+            for (ULONG i = 0; i < P->NumDirtyRects; i++) g_Junta[n++] = P->pDirtyRect[i];
+            n = Juntar(g_Junta, n);
         }
+        for (ULONG i = 0; i < n; i++) puntos += Area(g_Junta[i]);
+        g_Tr.Dst = dst; g_Tr.Src = src; g_Tr.Paso = P->Pitch; g_Tr.Giro = Giro; g_Tr.Sw = sw; g_Tr.Sh = sh; g_Tr.Mw = mw; g_Tr.Mh = mh;
+        g_Tr.N = Tiras(g_Junta, n, g_Tira, MAX_TIRAS, sw, sh);
+        st = CopiarTodo(puntos);
+        if (!NT_SUCCESS(st)) g_Todo = 3;        // la siguiente, entera
         if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
         else {
             g_NumAnt = 0;
@@ -428,7 +486,7 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
         Cambiar(o);
         Fase(1);
         FaseApuntar();
-        if (g_Pinta) ExNotifyCallback(g_Pinta, NULL, NULL);
+        if (g_Pinta) ExNotifyCallback(g_Pinta, (PVOID)(ULONG_PTR)(g_Horizontal ? 2 : 1), NULL);
         if (g_Marca) { g_Marca = FALSE; T5Log("Windows vuelve a pintar"); }
     } else T5Log("DPU: fallo al leer la imagen de Windows: %08X", st);
     KeReleaseMutex(&g_Cerrojo, FALSE);

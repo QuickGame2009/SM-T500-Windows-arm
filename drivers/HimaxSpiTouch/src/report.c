@@ -59,6 +59,19 @@ BOOLEAN ReportAnyHeld(PDEVICE_CONTEXT Ctx)
  * sin él, o hasta que no lleguen más lecturas (Force). */
 #define LIFT_FRAMES 2
 
+/* Del panel (1200x2000) a lo que declara el descriptor (12000x20000).  Con el panel horizontal para Windows (T500Display, modo 3)
+ * la imagen va girada 270: x = fila del panel, y = 1199 - columna. */
+static VOID Ejes(PDEVICE_CONTEXT Ctx, USHORT X, USHORT Y, USHORT *Hx, USHORT *Hy)
+{
+    if (Ctx->Horizontal) {
+        *Hx = (USHORT)((ULONG)Y * 12000 / TOUCH_MAX_Y);
+        *Hy = (USHORT)((ULONG)(TOUCH_MAX_X - X) * 20000 / TOUCH_MAX_X);
+    } else {
+        *Hx = (USHORT)(X * 10);
+        *Hy = (USHORT)(Y * 10);
+    }
+}
+
 VOID ReportBuildHid(PDEVICE_CONTEXT Ctx, const TOUCH_DATA *In, HID_TOUCH_REPORT *Out, BOOLEAN Force)
 {
     RtlZeroMemory(Out, sizeof(*Out));
@@ -77,8 +90,10 @@ VOID ReportBuildHid(PDEVICE_CONTEXT Ctx, const TOUCH_DATA *In, HID_TOUCH_REPORT 
         if (down || Ctx->PrevDown[i]) {
             Out->Contacts[reported].Status    = down ? 0x03 : 0x00;  /* Tip | Confidence */
             Out->Contacts[reported].ContactId = (UCHAR)i;
-            Out->Contacts[reported].X = (down && !held) ? In->Contacts[i].X : Ctx->PrevX[i];
-            Out->Contacts[reported].Y = (down && !held) ? In->Contacts[i].Y : Ctx->PrevY[i];
+            USHORT hx, hy;
+            Ejes(Ctx, (down && !held) ? In->Contacts[i].X : Ctx->PrevX[i], (down && !held) ? In->Contacts[i].Y : Ctx->PrevY[i], &hx, &hy);
+            Out->Contacts[reported].X = hx;
+            Out->Contacts[reported].Y = hy;
             reported++;
         }
         Ctx->PrevDown[i] = down;

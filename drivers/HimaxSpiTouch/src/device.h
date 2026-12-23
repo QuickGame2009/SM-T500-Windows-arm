@@ -72,6 +72,8 @@ typedef struct _DEVICE_CONTEXT {
     UCHAR       UpCount[TOUCH_MAX_CONTACTS];   /* lecturas seguidas sin el dedo (report.c) */
     ULONGLONG   LastReport;                     /* KeQueryInterruptTime del último informe */
     LARGE_INTEGER QpcFreq;
+    PVOID       PintaObj, PintaReg;             /* \Callback\T500Pinta (lo avisa T500Display en cada imagen) */
+    volatile LONG Horizontal;                   /* 1 = Windows cree que el panel es de 2000x1200 */
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetDeviceContext)

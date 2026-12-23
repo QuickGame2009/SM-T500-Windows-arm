@@ -637,9 +637,18 @@ static NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
     return STATUS_SUCCESS;
 }
 
+/* T500Display avisa en cada imagen: 1 = panel vertical (como siempre), 2 = horizontal para Windows. */
+static VOID PintaCb(PVOID Ctx, PVOID A1, PVOID A2)
+{
+    UNREFERENCED_PARAMETER(A2);
+    ((PDEVICE_CONTEXT)Ctx)->Horizontal = (ULONG_PTR)A1 == 2;
+}
+
 static VOID EvtDeviceCleanup(WDFOBJECT Device)
 {
     PDEVICE_CONTEXT c = GetDeviceContext((WDFDEVICE)Device);
+    if (c->PintaReg) { ExUnregisterCallback(c->PintaReg); c->PintaReg = NULL; }
+    if (c->PintaObj) { ObDereferenceObject(c->PintaObj); c->PintaObj = NULL; }
     if (c->DisplayCb) { PoUnregisterPowerSettingCallback(c->DisplayCb); c->DisplayCb = NULL; }
     if (c->AhorroCb) { PoUnregisterPowerSettingCallback(c->AhorroCb); c->AhorroCb = NULL; }
     VhfDeviceDelete(c);
@@ -682,6 +691,14 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     c->TxBuffer = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, HX_TX_BUFFER_SIZE, 'xmiH');
     if (!c->TxBuffer) return STATUS_INSUFFICIENT_RESOURCES;
 
+    {
+        UNICODE_STRING cn = RTL_CONSTANT_STRING(L"\\Callback\\T500Pinta");
+        OBJECT_ATTRIBUTES co;
+        InitializeObjectAttributes(&co, &cn, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+        if (NT_SUCCESS(ExCreateCallback((PCALLBACK_OBJECT *)&c->PintaObj, &co, TRUE, TRUE)))
+            c->PintaReg = ExRegisterCallback((PCALLBACK_OBJECT)c->PintaObj, PintaCb, c);
+        else c->PintaObj = NULL;
+    }
     HxLog("EvtDeviceAdd: antes de VhfCreate");
     status = VhfDeviceCreate(c);        /* crea el HID virtual (se inicia en D0Entry) */
     HxLog("EvtDeviceAdd: VhfCreate = %08X", status);
