@@ -8,6 +8,9 @@
  *   2  corriente de la parte comun (CX) y sus relojes; leer el SMMU de la GPU
  *   3  corriente del nucleo (GX) y su reloj, a 19,2 MHz: no hace falta pedir tension
  *   4  leer el estado de la GPU y escribir y releer sus registros de notas (CP_SCRATCH), que no hacen nada
+ *   5  darle memoria (SMMU de la GPU), su microcodigo (SQE) y la primera orden: CP_ME_INIT
+ *   6  firmware firmado (a610_zap, lo comprueba TrustZone), salir del modo seguro y que la GPU escriba en la RAM
+ * Las dos ultimas estan en orden.h y usan el firmware de la propia tablet, en C:\Windows\T500Gpu (es de Qualcomm y Samsung: no se distribuye).
  * Al acabar se deshace todo.  Parameters\Paso guarda en disco por donde va: si la tablet se cuelga, dice donde.
  * La A610 no tiene un registro con su numero de modelo (en Android y Linux sale del DTB: 0x06010000).
  * Referencias (Linux): gpucc-sm6115.c, gcc-sm6115.c, gdsc.c, a6xx_gpu.c (a6xx_pm_resume), a6xx.xml, sm6115.dtsi.
@@ -130,6 +133,8 @@ static VOID Apagar(VOID)
     for (ULONG i = 5; i-- > 0; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
 }
 
+#include "orden.h"
+
 /* ---------------- las etapas ---------------- */
 static BOOLEAN Etapas(ULONG Hasta)
 {
@@ -180,11 +185,13 @@ static BOOLEAN Etapas(ULONG Hasta)
     Log("  leido: %08X %08X %08X %08X %08X %08X %08X %08X", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
     for (ULONG i = 0; i < 8; i++) W32(g_Gpu, (0x883 + i) * 4, 0);
     Log(bien == 8 ? "LA GPU CONTESTA: guarda y devuelve lo que se le escribe" : "la GPU no guarda lo que se le escribe (%u de 8)", bien);
-    return bien == 8;
+    if (bien != 8 || Hasta < 5) return bien == 8;
+    return Ordenes(Hasta);
 }
 
 static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
 {
+    GROUP_AFFINITY una = { 0 }, vieja;
     DECLARE_CONST_UNICODE_STRING(nE, L"Etapa");
     DECLARE_CONST_UNICODE_STRING(nP, L"Paso");
     const ULONG hasta = Param(&nE, 0), antes = Param(&nP, 0);
@@ -194,13 +201,18 @@ static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     if (!hasta) { if (antes) ParamPon(&nP, 0); return STATUS_SUCCESS; }
     if (!ParamPon(&nE, 0)) { Log("no puedo apuntar que ya esta hecho: no hago nada"); return STATUS_SUCCESS; }
     Log("---- hasta la etapa %u ----", hasta);
-    ok = Etapas(min(hasta, 4u));
+    una.Mask = 1;
+    KeSetSystemGroupAffinityThread(&una, &vieja);       /* con TrustZone, siempre desde el mismo nucleo */
+    ok = Etapas(min(hasta, 6u));
     Paso(90, "apagar");
+    OrdenesParar();
     if (g_Gcc && g_Cc) Apagar();
     if (g_Gpu) { MmUnmapIoSpace(g_Gpu, 0x40000); g_Gpu = NULL; }
     if (g_Smmu) { MmUnmapIoSpace(g_Smmu, 0x10000); g_Smmu = NULL; }
     if (g_Cc) { MmUnmapIoSpace(g_Cc, 0x9000); g_Cc = NULL; }
     if (g_Gcc) { MmUnmapIoSpace(g_Gcc, 0x80000); g_Gcc = NULL; }
+    OrdenesSoltar();
+    KeRevertToUserGroupAffinityThread(&vieja);
     ParamPon(&nP, 0);
     Log("---- etapa %u: %s ----", hasta, ok ? "BIEN" : "MAL");
     return STATUS_SUCCESS;

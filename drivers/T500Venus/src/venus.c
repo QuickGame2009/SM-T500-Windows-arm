@@ -29,7 +29,6 @@
 #include "../../common/t500prueba.h"
 
 DRIVER_INITIALIZE DriverEntry;
-extern VOID T500Smc(ULONG64 *R);
 extern VOID T500Limpiar(PVOID P, SIZE_T N);
 
 static ULONG g_Detalle;

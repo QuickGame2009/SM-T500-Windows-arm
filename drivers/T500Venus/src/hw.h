@@ -12,31 +12,7 @@
 #define FW_TAM        0x500000u
 #define VENUS_FIS     0x05A00000ull
 
-/* ---------------- TrustZone (SCM de Qualcomm) ---------------- */
-#define SCM_STD_SIP64  0x42000000u      /* llamada estandar, 64 bits, propietario SIP */
-#define SCM_FN(s, c)   ((((ULONG)(s) & 0xFF) << 8) | ((c) & 0xFF))
-#define SVC_PIL   0x02
-#define SVC_MP    0x0C
-
-/* Devuelve x0 (0 = bien, negativo = error); Info = cuantos argumentos son y de que tipo; *Res = primer resultado. */
-static LONG Scm4(ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 D, ULONG64 *Res)
-{
-    ULONG64 r[8] = { 0 };
-    ULONG vueltas = 0;
-    r[0] = SCM_STD_SIP64 | Fn;
-    r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = D;
-    for (;;) {
-        T500Smc(r);
-        if ((LONG)r[0] != 1) break;     /* 1 = interrumpida: hay que repetirla con x0 = 1 y el x6 devuelto */
-        if (++vueltas > 100000) { Log("TZ: demasiadas interrupciones"); return -99; }
-        r[0] = 1; r[1] = Info; r[2] = A; r[3] = B; r[4] = C; r[5] = D; r[7] = 0;
-    }
-    if (Res) *Res = r[1];
-    return (LONG)r[0];
-}
-
-static LONG Scm(ULONG Fn, ULONG Info, ULONG64 A, ULONG64 B, ULONG64 C, ULONG64 *Res) { return Scm4(Fn, Info, A, B, C, 0, Res); }
-static LONG Scm1(ULONG Fn, ULONG64 Arg, ULONG64 *Res) { return Scm(Fn, 1, Arg, 0, 0, Res); }
+#include "../../common/t500scm.h"
 
 /* ---------------- firmware ---------------- */
 static PUCHAR Leer(PCWSTR Nombre, ULONG *Tam)
