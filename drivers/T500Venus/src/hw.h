@@ -543,7 +543,7 @@ static VOID FallosSmmu(VOID)
 {
     ULONG g, c;
     if (!g_Smmu) return;
-    g = R32(g_Smmu, 0x48); c = R32(g_Smmu, CB(g_Cb) + 0x58);
+    g = R32(g_Smmu, 0x48); c = R32(g_Smmu, CB(g_Cb) + 0x58) & 0xC00001FE;      /* los bits 9 y 10 solo dicen el tipo de tablas */
     if (g || c) Log("SMMU: fallos globales %08X (flujo %08X), contexto %08X en %08X", g, R32(g_Smmu, 0x54), c, R32(g_Smmu, CB(g_Cb) + 0x60));
 }
 
