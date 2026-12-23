@@ -45,7 +45,7 @@ static KEVENT   g_Refresco;
 static const DXGKRNL_INTERFACE* g_Dxgk;
 static volatile LONG g_Vs, g_Avisos, g_Ajenas;
 static volatile BOOLEAN g_Avisar;
-static RECT     g_Ant[MAX_RECT];
+static RECT     g_Ant[MAX_RECT], g_Junta[2 * MAX_RECT];
 static ULONG    g_NumAnt, g_Todo;
 // cuentas
 static ULONG    g_Cambios, g_Tarde, g_Hist[5], g_VsAnt, g_N[5], g_Peor[5];
@@ -307,6 +307,22 @@ static VOID Contar(const RECT* R, ULONG N)
     for (ULONG i = 0; i < N; i++) if (R[i].right > R[i].left && R[i].bottom > R[i].top) g_Pix += (ULONG64)(R[i].right - R[i].left) * (R[i].bottom - R[i].top);
 }
 
+static ULONG64 Area(const RECT& R) { return (R.right > R.left && R.bottom > R.top) ? (ULONG64)(R.right - R.left) * (R.bottom - R.top) : 0; }
+
+// Junta los trozos que se pisan: al mover una ventana, lo de antes y lo de ahora son casi la misma zona y se copiaba dos veces.
+// Dos trozos pasan a ser el rectangulo que los contiene si asi no se copian mas puntos.  Nunca deja nada fuera.
+static ULONG Juntar(RECT* R, ULONG N)
+{
+    for (ULONG i = 0; i < N; ) if (Area(R[i])) i++; else R[i] = R[--N];
+    for (ULONG i = 0; i < N; i++)
+        for (ULONG j = i + 1; j < N; ) {
+            RECT u = { min(R[i].left, R[j].left), min(R[i].top, R[j].top), max(R[i].right, R[j].right), max(R[i].bottom, R[j].bottom) };
+            if (Area(u) <= Area(R[i]) + Area(R[j])) { R[i] = u; R[j] = R[--N]; j = i + 1; }
+            else j++;
+        }
+    return N;
+}
+
 static VOID Cambiar(ULONG o)
 {
     ULONG v = (ULONG)g_Vs, d = v - g_VsAnt;
@@ -383,9 +399,15 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
         if (g_Todo && ((ULONG)mw != g_Ancho || (ULONG)mh != g_Alto)) RtlZeroMemory(g_Img[o], g_Tam);
         if (g_Todo) Copiar(dst, src, P->Pitch, &todo, Giro, sw, sh, mw, mh);
         else {
-            for (ULONG i = 0; i < g_NumAnt; i++) Copiar(dst, src, P->Pitch, &g_Ant[i], Giro, sw, sh, mw, mh);
-            for (ULONG i = 0; i < P->NumMoves; i++) Copiar(dst, src, P->Pitch, &P->pMoves[i].DestRect, Giro, sw, sh, mw, mh);
-            for (ULONG i = 0; i < P->NumDirtyRects; i++) Copiar(dst, src, P->Pitch, &P->pDirtyRect[i], Giro, sw, sh, mw, mh);
+            ULONG n = 0;
+            if (P->NumMoves + P->NumDirtyRects > MAX_RECT) g_Junta[n++] = todo;
+            else {
+                for (ULONG i = 0; i < g_NumAnt; i++) g_Junta[n++] = g_Ant[i];
+                for (ULONG i = 0; i < P->NumMoves; i++) g_Junta[n++] = P->pMoves[i].DestRect;
+                for (ULONG i = 0; i < P->NumDirtyRects; i++) g_Junta[n++] = P->pDirtyRect[i];
+                n = Juntar(g_Junta, n);
+            }
+            for (ULONG i = 0; i < n; i++) Copiar(dst, src, P->Pitch, &g_Junta[i], Giro, sw, sh, mw, mh);
         }
         if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
         else {
