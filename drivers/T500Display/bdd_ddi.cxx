@@ -64,7 +64,7 @@ DriverEntry(
     InitialData.DxgkDdiSystemDisplayEnable          = BddDdiSystemDisplayEnable;
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
 
-    g_Modo = T5Prueba(L"Modo", 2);
+    g_Modo = T5Prueba(L"Modo", 3);
     if (g_Modo >= 2)
     {
         // Las dos y VSyncPowerSaveAware van juntas: solo con la primera Windows para el driver (problema 43, medido el 23-dic)

@@ -5,8 +5,9 @@
 // el cambio anterior este hecho, asi que nunca se escribe en lo que se esta viendo.
 // Las imagenes van en la zona del CDSP (0x51A00000, 30 MB): la UEFI la reserva, Windows no la toca y el CDSP no se arranca.
 //
-// Modo (HKLM\SOFTWARE\T500Display): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
+// Modo (HKLM\SOFTWARE\T500Display, 3 si no esta): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
 // 3 = como el 2, y a Windows se le dice que el panel es horizontal (2000x1200): Windows compone sin girar y se gira aqui al copiar.
+// Con una ventana normal dwm gasta la mitad que en el 2 (39 ms de procesador por imagen en vez de 83).  HimaxSpiTouch cambia los ejes solo.
 // Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
 #include "BDD.hxx"
 #include <intrin.h>
@@ -68,6 +69,8 @@ static RECT     g_Tira[MAX_TIRAS];
 static KEVENT   g_Ve[AYUDANTES], g_Listo[AYUDANTES];
 static PVOID    g_Hilo[AYUDANTES];
 static ULONG    g_NumHilos;
+static VOID HilosPoner(VOID);
+static VOID HilosParar(VOID);
 static volatile BOOLEAN g_FinHilos;
 static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) y al tactil de que Windows pinta: 1 = panel vertical, 2 = horizontal nativo
 
@@ -350,7 +353,9 @@ static VOID HilosPoner(VOID)
         if (!NT_SUCCESS(st)) {          // sin su objeto no se le puede esperar luego: que acabe ya
             g_FinHilos = TRUE;
             KeSetEvent(&g_Ve[g_NumHilos], IO_NO_INCREMENT, FALSE);
-            ZwWaitForSingleObject(h, FALSE, NULL);
+            LARGE_INTEGER un;
+            un.QuadPart = -500000;      // 50 ms
+            KeDelayExecutionThread(KernelMode, FALSE, &un);
             ZwClose(h);
             HilosParar();
             return;
