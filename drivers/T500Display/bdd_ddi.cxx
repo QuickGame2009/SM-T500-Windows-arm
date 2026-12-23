@@ -26,11 +26,14 @@ DriverEntry(
 {
     PAGED_CODE();
 
+    if (!T5Permiso(pRegistryPath)) return STATUS_UNSUCCESSFUL;
 
     // Initialize DDI function pointers and dxgkrnl
     KMDDOD_INITIALIZATION_DATA InitialData = {0};
 
-    InitialData.Version = DXGKDDI_INTERFACE_VERSION;
+    // Windows 8 (WDDM 1.2), lo mismo que se declara en las capacidades.  Con la de compilar (0x10004, WDDM 3.1)
+    // Windows no anade el dispositivo: 0xC0000182 (medido el 22-dic).
+    InitialData.Version = T5Prueba(L"Version", DXGKDDI_INTERFACE_VERSION_WIN8);
 
     InitialData.DxgkDdiAddDevice                    = BddDdiAddDevice;
     InitialData.DxgkDdiStartDevice                  = BddDdiStartDevice;
@@ -60,9 +63,18 @@ DriverEntry(
     InitialData.DxgkDdiStopDeviceAndReleasePostDisplayOwnership = BddDdiStopDeviceAndReleasePostDisplayOwnership;
     InitialData.DxgkDdiSystemDisplayEnable          = BddDdiSystemDisplayEnable;
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
-    InitialData.DxgkDdiQueryInterface               = BddDdiQueryInterface;   // control de brillo (brillo.cxx)
+
+    g_Modo = T5Prueba(L"Modo", 3);
+    if (g_Modo >= 2)
+    {
+        // Las dos y VSyncPowerSaveAware van juntas: solo con la primera Windows para el driver (problema 43, medido el 23-dic)
+        InitialData.DxgkDdiControlInterrupt = BddDdiControlInterrupt;
+        InitialData.DxgkDdiGetScanLine = BddDdiGetScanLine;
+    }
 
     NTSTATUS Status = DxgkInitializeDisplayOnlyDriver(pDriverObject, pRegistryPath, &InitialData);
+    T5Log("registro en dxgkrnl, version %X: %08X", (ULONG)InitialData.Version, Status);
+    if (!NT_SUCCESS(Status)) T5Paso(0);
     if (!NT_SUCCESS(Status))
     {
         BDD_LOG_ERROR1("DxgkInitializeDisplayOnlyDriver failed with Status: 0x%I64x", Status);
@@ -103,6 +115,7 @@ BddDdiAddDevice(
         return STATUS_INVALID_PARAMETER;
     }
     *ppDeviceContext = NULL;
+    T5Log("AddDevice");
 
     BASIC_DISPLAY_DRIVER* pBDD = new(BDD_POOL_TYPE::NonPaged) BASIC_DISPLAY_DRIVER(pPhysicalDeviceObject);
     if (pBDD == NULL)
@@ -505,6 +518,30 @@ BddDdiQueryVidPnHWCapability(
 #pragma code_seg(push)
 #pragma code_seg()
 // BEGIN: Non-Paged Code
+
+NTSTATUS
+APIENTRY
+BddDdiControlInterrupt(
+    _In_ CONST HANDLE              hAdapter,
+    _In_ CONST DXGK_INTERRUPT_TYPE InterruptType,
+    _In_ BOOLEAN                   EnableInterrupt)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (InterruptType != DXGK_INTERRUPT_DISPLAYONLY_VSYNC) return STATUS_NOT_IMPLEMENTED;
+    DpuAvisar(EnableInterrupt);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+BddDdiGetScanLine(
+    _In_ CONST HANDLE            hAdapter,
+    _Inout_ DXGKARG_GETSCANLINE* pGetScanLine)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    DpuLinea(pGetScanLine);
+    return STATUS_SUCCESS;
+}
 
 VOID
 BddDdiDpcRoutine(

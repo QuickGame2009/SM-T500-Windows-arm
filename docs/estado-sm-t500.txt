@@ -156,7 +156,9 @@ RESUELTO
      RECUPERACION (2026-12-13): offline, Enum\ROOT\BasicDisplay\0000 Service = BasicDisplay (esa clave
      solo la escribe SYSTEM: schtasks /create /ru SYSTEM ... /tr "reg add ..." y schtasks /run); arrancar
      (escritorio en negro) -> Ctrl+Mayus+Esc -> cmd admin -> pnputil /delete-driver oem2.inf /uninstall
-     /force -> reiniciar.  Pendiente averiguar por que no arranca el KMDOD antes de reintentar.
+     /force -> reiniciar.
+     22-dic: rehecho con dispositivo propio (ROOT\T500Display), sin sustituir nunca a ROOT\BasicDisplay,
+     que es el de reserva de Windows.  Sin probar todavia.
 
 --- PEP propio (drivers/T500Pep) ---
 [OK] Driver de arranque (Group "Boot Bus Extender"; "Core Platform Extensions" lo rechaza winload),

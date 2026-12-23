@@ -355,6 +355,13 @@ NTSTATUS BASIC_DISPLAY_DRIVER::EnumVidPnCofuncModality(_In_ CONST DXGKARG_ENUMVI
                 RtlZeroMemory(&(LocalVidPnPresentPath.ContentTransformation.ScalingSupport), sizeof(D3DKMDT_VIDPN_PRESENT_PATH_SCALING_SUPPORT));
                 LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Identity = 1;
                 LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Centered = 1;
+                if (g_Modo)
+                {
+                    // Centrada no: Windows cuenta con bordes negros alrededor y el tactil se desvia hacia fuera (visto el 23-dic)
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Centered = 0;
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Stretched = 1;
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
+                }
                 SupportFieldsModified = TRUE;
             }
         } // End: SCALING
@@ -368,10 +375,10 @@ NTSTATUS BASIC_DISPLAY_DRIVER::EnumVidPnCofuncModality(_In_ CONST DXGKARG_ENUMVI
             if (pVidPnPresentPath->ContentTransformation.Rotation == D3DKMDT_VPPR_UNPINNED)
             {
                 LocalVidPnPresentPath.ContentTransformation.RotationSupport.Identity = 1;
-                // Sample supports only Rotate90
+                // SM-T500: todos los giros (la muestra solo admitia 90)
                 LocalVidPnPresentPath.ContentTransformation.RotationSupport.Rotate90 = 1;
-                LocalVidPnPresentPath.ContentTransformation.RotationSupport.Rotate180 = 0;
-                LocalVidPnPresentPath.ContentTransformation.RotationSupport.Rotate270 = 0;
+                LocalVidPnPresentPath.ContentTransformation.RotationSupport.Rotate180 = 1;
+                LocalVidPnPresentPath.ContentTransformation.RotationSupport.Rotate270 = 1;
 
                 // Since clone is not supported, should not support path-independent rotations
                 LocalVidPnPresentPath.ContentTransformation.RotationSupport.Offset0 = 1;
@@ -700,6 +707,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::UpdateActiveVidPnPresentPath(_In_ CONST DXGKARG_U
     m_CurrentModes[pUpdateActiveVidPnPresentPath->VidPnPresentPathInfo.VidPnSourceId].Flags.FullscreenPresent = TRUE;
 
     m_CurrentModes[pUpdateActiveVidPnPresentPath->VidPnPresentPathInfo.VidPnSourceId].Rotation = pUpdateActiveVidPnPresentPath->VidPnPresentPathInfo.ContentTransformation.Rotation;
+    T5Log("giro nuevo: %u", (ULONG)pUpdateActiveVidPnPresentPath->VidPnPresentPathInfo.ContentTransformation.Rotation);
 
     return STATUS_SUCCESS;
 }
@@ -720,6 +728,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetSourceModeAndPath(CONST D3DKMDT_VIDPN_SOURCE_M
     pCurrentBddMode->SrcModeWidth = pSourceMode->Format.Graphics.PrimSurfSize.cx;
     pCurrentBddMode->SrcModeHeight = pSourceMode->Format.Graphics.PrimSurfSize.cy;
     pCurrentBddMode->Rotation = pPath->ContentTransformation.Rotation;
+    DpuMarcar();
+    T5Log("modo: %ux%u, giro %u, escala %u", pCurrentBddMode->SrcModeWidth, pCurrentBddMode->SrcModeHeight, (ULONG)pCurrentBddMode->Rotation, (ULONG)pCurrentBddMode->Scaling);
 
 
     if (!pCurrentBddMode->Flags.DoNotMapOrUnmap)
@@ -768,6 +778,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::IsVidPnPathFieldsValid(CONST D3DKMDT_VIDPN_PRESEN
     }
     else if ((pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_IDENTITY) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_CENTERED) &&
+             (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_STRETCHED) &&
+             (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_ASPECTRATIOCENTEREDMAX) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_NOTSPECIFIED) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_UNINITIALIZED))
     {
@@ -776,6 +788,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::IsVidPnPathFieldsValid(CONST D3DKMDT_VIDPN_PRESEN
     }
     else if ((pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_IDENTITY) &&
              (pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_ROTATE90) &&
+             (pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_ROTATE180) &&
+             (pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_ROTATE270) &&
              (pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_NOTSPECIFIED) &&
              (pPath->ContentTransformation.Rotation != D3DKMDT_VPPR_UNINITIALIZED))
     {
@@ -893,23 +907,28 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
     UINT WidthMax = m_CurrentModes[SourceId].DispInfo.Width;
     UINT HeightMax = m_CurrentModes[SourceId].DispInfo.Height;
 
+    // SM-T500: ademas de la del panel (25/25), otras con 22, 20, 18 y 16 partes de 25 por lado (1760x1056, 1600x960, 1440x864 y 1280x768), que amplia el escalador de la DPU sin gastar procesador:
+    // Windows dibuja un 23, 36, 48 y 59 % menos.  Todas con la forma del panel y multiplos de 16, que es como mejor va la copia.
+    const SampleSourceMode Menor[] = {{WidthMax / 25 * 16, HeightMax / 25 * 16}, {WidthMax / 25 * 18, HeightMax / 25 * 18}, {WidthMax / 25 * 20, HeightMax / 25 * 20}, {WidthMax / 25 * 22, HeightMax / 25 * 22}};
+    const SampleSourceMode* Modos = g_Modo ? Menor : C_SampleSourceMode;
+    const UINT NumModos = g_Modo ? ARRAYSIZE(Menor) : C_SampleSourceModeMax;
     // Add all predefined modes that fit within the bounds of the required (POST) mode
-    for (UINT ModeIndex = 0; ModeIndex < C_SampleSourceModeMax; ++ModeIndex)
+    for (UINT ModeIndex = 0; ModeIndex < NumModos; ++ModeIndex)
     {
-        if (C_SampleSourceMode[ModeIndex].ModeWidth > WidthMax)
+        if (Modos[ModeIndex].ModeWidth > WidthMax)
         {
             break;
         }
-        else if (C_SampleSourceMode[ModeIndex].ModeWidth == WidthMax)
+        else if (Modos[ModeIndex].ModeWidth == WidthMax)
         {
-            if(C_SampleSourceMode[ModeIndex].ModeHeight >= HeightMax)
+            if(Modos[ModeIndex].ModeHeight >= HeightMax)
             {
                 break;
             }
         }
         else
         {
-            if(C_SampleSourceMode[ModeIndex].ModeHeight > HeightMax)
+            if(Modos[ModeIndex].ModeHeight > HeightMax)
             {
                 continue;
             }
@@ -933,10 +952,10 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
             // Populate mode info with values from mode at ModeIndex and hard-coded values
             // Always report 32 bpp format, this will be color converted during the present if the mode at ModeIndex was < 32bpp
             pVidPnSourceModeInfo->Type = D3DKMDT_RMT_GRAPHICS;
-            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cx = C_SampleSourceMode[ModeIndex].ModeWidth;
-            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cy = C_SampleSourceMode[ModeIndex].ModeHeight;
+            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cx = Modos[ModeIndex].ModeWidth;
+            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cy = Modos[ModeIndex].ModeHeight;
             pVidPnSourceModeInfo->Format.Graphics.VisibleRegionSize = pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize;
-            pVidPnSourceModeInfo->Format.Graphics.Stride = 4*C_SampleSourceMode[ModeIndex].ModeWidth;
+            pVidPnSourceModeInfo->Format.Graphics.Stride = 4*Modos[ModeIndex].ModeWidth;
             pVidPnSourceModeInfo->Format.Graphics.PixelFormat = gBddPixelFormats[PelFmtIdx];
             pVidPnSourceModeInfo->Format.Graphics.ColorBasis = D3DKMDT_CB_SCRGB;
             pVidPnSourceModeInfo->Format.Graphics.PixelValueAccessMode = D3DKMDT_PVAM_DIRECT;
@@ -989,11 +1008,20 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleTargetMode(_In_ CONST DXGK_VIDPNTARGETMO
     pVidPnTargetModeInfo->VideoSignalInfo.HSyncFreq.Numerator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pVidPnTargetModeInfo->VideoSignalInfo.HSyncFreq.Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pVidPnTargetModeInfo->VideoSignalInfo.PixelRate = D3DKMDT_FREQUENCY_NOTSPECIFIED;
+    T5Tiempos(&pVidPnTargetModeInfo->VideoSignalInfo, g_TiemposPanel);
     pVidPnTargetModeInfo->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
     // We add this as PREFERRED since it is the only supported target
     pVidPnTargetModeInfo->Preference = D3DKMDT_MP_PREFERRED;
 
     Status = pVidPnTargetModeSetInterface->pfnAddMode(hVidPnTargetModeSet, pVidPnTargetModeInfo);
+    static ULONG Dichos;
+    if (!(Dichos & (1u << g_TiemposPanel))) { Dichos |= 1u << g_TiemposPanel; T5Log("tiempos %u del panel: %08X", g_TiemposPanel, Status); }
+    if (!NT_SUCCESS(Status) && Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET && g_Modo && g_TiemposPanel < T5_TIEMPOS - 1)
+    {
+        pVidPnTargetModeSetInterface->pfnReleaseModeInfo(hVidPnTargetModeSet, pVidPnTargetModeInfo);
+        g_TiemposPanel++;
+        return AddSingleTargetMode(pVidPnTargetModeSetInterface, hVidPnTargetModeSet, pVidPnPinnedSourceModeInfo, SourceId);
+    }
     if (!NT_SUCCESS(Status))
     {
         if (Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)
@@ -1044,6 +1072,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleMonitorMode(_In_ CONST DXGKARG_RECOMMEND
     pMonitorSourceMode->VideoSignalInfo.HSyncFreq.Numerator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pMonitorSourceMode->VideoSignalInfo.HSyncFreq.Denominator = D3DKMDT_FREQUENCY_NOTSPECIFIED;
     pMonitorSourceMode->VideoSignalInfo.PixelRate = D3DKMDT_FREQUENCY_NOTSPECIFIED;
+    T5Tiempos(&pMonitorSourceMode->VideoSignalInfo, g_TiemposMonitor);
     pMonitorSourceMode->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
 
     // We set the preference to PREFERRED since this is the only supported mode
@@ -1055,7 +1084,21 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleMonitorMode(_In_ CONST DXGKARG_RECOMMEND
     pMonitorSourceMode->ColorCoeffDynamicRanges.ThirdChannel = 8;
     pMonitorSourceMode->ColorCoeffDynamicRanges.FourthChannel = 8;
 
+    if (g_TiemposMonitor) pMonitorSourceMode->Preference = D3DKMDT_MP_NOTPREFERRED;
     Status = pRecommendMonitorModes->pMonitorSourceModeSetInterface->pfnAddMode(pRecommendMonitorModes->hMonitorSourceModeSet, pMonitorSourceMode);
+    if (g_Modo)
+    {
+        // Al monitor se le ponen todos los que admita, para que case el que admita el panel
+        T5Log("tiempos %u del monitor: %08X", g_TiemposMonitor, Status);
+        if (!NT_SUCCESS(Status)) pRecommendMonitorModes->pMonitorSourceModeSetInterface->pfnReleaseModeInfo(pRecommendMonitorModes->hMonitorSourceModeSet, pMonitorSourceMode);
+        if (g_TiemposMonitor < T5_TIEMPOS - 1)
+        {
+            g_TiemposMonitor++;
+            return AddSingleMonitorMode(pRecommendMonitorModes);
+        }
+        g_TiemposMonitor = 0;
+        return STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
     {
         if (Status != STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)

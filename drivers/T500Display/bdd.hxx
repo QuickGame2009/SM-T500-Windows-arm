@@ -52,6 +52,51 @@ extern "C"
 
 #define EDID_V1_BLOCK_SIZE 128
 
+// SM-T500 (registro.cxx)
+VOID T5Log(_In_ PCSTR Fmt, ...);
+ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
+ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
+BOOLEAN T5Paso(_In_ ULONG N);
+VOID T5Estable(VOID);
+BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
+
+// SM-T500 (dpu.cxx)
+extern ULONG g_Modo;
+BOOLEAN DpuActiva(VOID);
+extern BOOLEAN g_Horizontal;
+ULONG DpuGiro(_In_ ULONG Giro);
+VOID DpuTumbar(_Inout_ DXGK_DISPLAY_INFORMATION* I);
+VOID DpuMarcar(VOID);       // apuntar la proxima imagen que pinte Windows
+VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORMATION* Info);
+VOID DpuCerrar(VOID);
+VOID DpuEmergencia(VOID);
+BOOLEAN DpuInterrupcion(VOID);
+VOID DpuDpc(VOID);
+VOID DpuAvisar(_In_ BOOLEAN Si);
+VOID DpuNegro(VOID);
+NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera, _In_ ULONG ModoAncho, _In_ ULONG ModoAlto);
+
+VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P);
+
+// Refresco que se le dice a Windows.  El panel es de 1272 x 2242 puntos a 60 Hz, pero con esos tamanos Windows no admite el modo
+// (medido el 23-dic): solo se declara lo visible.  Se prueban por orden hasta que Windows admita uno; el 3 es el de la muestra.
+#define T5_TIEMPOS 4
+extern ULONG g_TiemposPanel, g_TiemposMonitor;
+inline VOID T5Tiempos(_Inout_ D3DKMDT_VIDEO_SIGNAL_INFO* V, _In_ ULONG N)
+{
+    if (!g_Modo || N >= T5_TIEMPOS - 1) return;
+    V->VSyncFreq.Numerator = 60; V->VSyncFreq.Denominator = 1;
+    if (N == 2) return;
+    V->PixelRate = (SIZE_T)60 * V->TotalSize.cx * V->TotalSize.cy;
+    V->HSyncFreq.Numerator = 60 * (N ? V->TotalSize.cx : V->TotalSize.cy); V->HSyncFreq.Denominator = 1;
+}
+
+// Sin depurador un NT_ASSERT es un pantallazo azul: se cambian por una linea en el registro.
+#undef NT_ASSERT
+#undef NT_VERIFY
+#define NT_ASSERT(e) ((e) ? (void)0 : T5Log("COMPROBACION %s:%d", __FILE__, __LINE__))
+#define NT_VERIFY(e) NT_ASSERT(e)
+
 #include "BDD_ErrorLog.hxx"
 
 #define MIN_WIDTH                    640
@@ -312,6 +357,12 @@ private:
 
     NTSTATUS CommonStart();
 
+    // SM-T500: cuentas de lo que pinta Windows
+    ULONG    m_Presentes;
+    ULONG64  m_PresenteUs;
+    ULONG    m_PresentePeor;
+    LONGLONG m_PresenteT0;
+
     NTSTATUS GetEdid(D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId);
 
 
@@ -479,6 +530,19 @@ BddDdiQueryDeviceDescriptor(
     _Inout_ DXGK_DEVICE_DESCRIPTOR* pDeviceDescriptor);
 
 // Must be Non-Paged
+NTSTATUS
+APIENTRY
+BddDdiGetScanLine(
+    _In_ CONST HANDLE            hAdapter,
+    _Inout_ DXGKARG_GETSCANLINE* pGetScanLine);
+
+NTSTATUS
+APIENTRY
+BddDdiControlInterrupt(
+    _In_ CONST HANDLE              hAdapter,
+    _In_ CONST DXGK_INTERRUPT_TYPE InterruptType,
+    _In_ BOOLEAN                   EnableInterrupt);
+
 BOOLEAN
 BddDdiInterruptRoutine(
     _In_  VOID* pDeviceContext,

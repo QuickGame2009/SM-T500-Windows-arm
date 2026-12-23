@@ -10,6 +10,9 @@
 
 #include "BDD.hxx"
 
+static BOOLEAN g_Estable;      // ya se ha apuntado que va bien (T5Estable)
+
+
 #pragma code_seg("PAGE")
 
 
@@ -24,6 +27,9 @@ BASIC_DISPLAY_DRIVER::BASIC_DISPLAY_DRIVER(_In_ DEVICE_OBJECT* pPhysicalDeviceOb
     RtlZeroMemory(&m_StartInfo, sizeof(m_StartInfo));
     RtlZeroMemory(m_CurrentModes, sizeof(m_CurrentModes));
     RtlZeroMemory(&m_DeviceInfo, sizeof(m_DeviceInfo));
+    m_Presentes = m_PresentePeor = 0;
+    m_PresenteUs = 0;
+    m_PresenteT0 = 0;
 
 
     for (UINT i=0;i<MAX_VIEWS;i++)
@@ -57,6 +63,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
     RtlCopyMemory(&m_DxgkInterface, pDxgkInterface, sizeof(m_DxgkInterface));
     RtlZeroMemory(m_CurrentModes, sizeof(m_CurrentModes));
     m_CurrentModes[0].DispInfo.TargetId = D3DDDI_ID_UNINITIALIZED;
+    T5Log("StartDevice");
 
     // Get device information from OS.
     NTSTATUS Status = m_DxgkInterface.DxgkCbGetDeviceInformation(m_DxgkInterface.DeviceHandle, &m_DeviceInfo);
@@ -80,13 +87,20 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
     // This sample driver only uses the frame buffer of the POST device. DxgkCbAcquirePostDisplayOwnership
     // gives you the frame buffer address and ensures that no one else is drawing to it. Be sure to give it back!
     Status = m_DxgkInterface.DxgkCbAcquirePostDisplayOwnership(m_DxgkInterface.DeviceHandle, &(m_CurrentModes[0].DispInfo));
+    T5Log("tomar la pantalla: %08X; %ux%u, paso %u, formato %u, memoria %08X, destino %d, ACPI %d", Status, m_CurrentModes[0].DispInfo.Width, m_CurrentModes[0].DispInfo.Height,
+          m_CurrentModes[0].DispInfo.Pitch, (ULONG)m_CurrentModes[0].DispInfo.ColorFormat, m_CurrentModes[0].DispInfo.PhysicAddress.LowPart,
+          (int)m_CurrentModes[0].DispInfo.TargetId, (int)m_CurrentModes[0].DispInfo.AcpiId);
     if (!NT_SUCCESS(Status) || m_CurrentModes[0].DispInfo.Width == 0)
     {
         // The most likely cause of failure is that the driver is simply not running on a POST device, or we are running
         // after a pre-WDDM 1.2 driver. Since we can't draw anything, we should fail to start.
+        T5Paso(0);
         return STATUS_UNSUCCESSFUL;
     }
     m_Flags.DriverStarted = TRUE;
+    g_Estable = FALSE;
+    DpuAbrir(&m_DxgkInterface, &m_CurrentModes[0].DispInfo);
+    DpuTumbar(&m_CurrentModes[0].DispInfo);
     *pNumberOfViews = MAX_VIEWS;
     *pNumberOfChildren = MAX_CHILDREN;
 
@@ -98,9 +112,17 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDevice(VOID)
 {
     PAGED_CODE();
 
+    DpuCerrar();
     CleanUp();
 
+    if (m_Presentes)
+    {
+        ULONG Ms = (ULONG)((KeQueryInterruptTime() - m_PresenteT0) / 10000);
+        T5Log("parar: Windows ha pintado %u veces en %u ms; cada una %u us de media, %u la peor", m_Presentes, Ms, (ULONG)(m_PresenteUs / m_Presentes), m_PresentePeor);
+    }
+    else T5Log("parar: Windows no ha pintado nada");
     m_Flags.DriverStarted = FALSE;
+    T5Paso(0);
 
     return STATUS_SUCCESS;
 }
@@ -140,6 +162,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetPowerState(_In_  ULONG              HardwareUi
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(ActionType);
+    if (DevicePowerState == PowerDeviceD0) DpuMarcar();
+    T5Log("energia: %s D%d", HardwareUid == DISPLAY_ADAPTER_HW_ID ? "tarjeta" : "panel", (int)DevicePowerState - 1);
 
     BDD_ASSERT((HardwareUid < MAX_CHILDREN) || (HardwareUid == DISPLAY_ADAPTER_HW_ID));
 
@@ -277,7 +301,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
     {
         case DXGKQAITYPE_DRIVERCAPS:
         {
-            if (pQueryAdapterInfo->OutputDataSize < sizeof(DXGK_DRIVERCAPS))
+            // Con una version WDDM menor que la de compilar, Windows pasa una estructura mas corta
+            if (pQueryAdapterInfo->OutputDataSize < RTL_SIZEOF_THROUGH_FIELD(DXGK_DRIVERCAPS, SupportSmoothRotation))
             {
                 BDD_LOG_ERROR2("pQueryAdapterInfo->OutputDataSize (0x%I64x) is smaller than sizeof(DXGK_DRIVERCAPS) (0x%I64x)", pQueryAdapterInfo->OutputDataSize, sizeof(DXGK_DRIVERCAPS));
                 return STATUS_BUFFER_TOO_SMALL;
@@ -288,11 +313,12 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
             // Nearly all fields must be initialized to zero, so zero out to start and then change those that are non-zero.
             // Fields are zero since BDD is Display-Only and therefore does not support any of the render related fields.
             // It also doesn't support hardware interrupts, gamma ramps, etc.
-            RtlZeroMemory(pDriverCaps, sizeof(DXGK_DRIVERCAPS));
+            RtlZeroMemory(pDriverCaps, pQueryAdapterInfo->OutputDataSize);
 
             pDriverCaps->WDDMVersion = DXGKDDI_WDDMv1_2;
             pDriverCaps->HighestAcceptableAddress.QuadPart = -1;
 
+            pDriverCaps->SchedulingCaps.VSyncPowerSaveAware = g_Modo >= 2;
             pDriverCaps->SupportNonVGA = TRUE;
             pDriverCaps->SupportSmoothRotation = TRUE;
 
@@ -327,6 +353,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERI
         {
             // BDD does not need to support any other adapter information types
             BDD_LOG_WARNING1("Unknown QueryAdapterInfo Type (0x%I64x) requested", pQueryAdapterInfo->Type);
+            T5Log("Windows pregunta el dato %u: no se sabe", (ULONG)pQueryAdapterInfo->Type);
             return STATUS_NOT_SUPPORTED;
         }
     }
@@ -483,7 +510,11 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
                     m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeWidth)*DstBitPerPixel/8;
                 pDst += (int)CenterShift/2;
             }
-            return m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
+            LARGE_INTEGER Fr, T0 = KeQueryPerformanceCounter(&Fr);
+            BOOLEAN Entera = (BOOLEAN)m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent;
+            m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent = FALSE;
+            NTSTATUS StPres = DpuActiva() ? DpuPintar(pPresentDisplayOnly, (ULONG)RotationNeededByFb, Entera,
+                                                                    m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeWidth, m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeHeight) : m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
                                                                     DstBitPerPixel,
                                                                     (BYTE*)pPresentDisplayOnly->pSource,
                                                                     pPresentDisplayOnly->BytesPerPixel,
@@ -493,6 +524,13 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
                                                                     pPresentDisplayOnly->NumDirtyRects,
                                                                     pPresentDisplayOnly->pDirtyRect,
                                                                     RotationNeededByFb);
+            ULONG Us = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - T0.QuadPart) * 1000000 / Fr.QuadPart);
+            if (!m_Presentes++) { m_PresenteT0 = KeQueryInterruptTime(); T5Log("primera imagen: %08X, %u us, giro %u", StPres, Us, (ULONG)RotationNeededByFb); }
+            m_PresenteUs += Us;
+            if (Us > m_PresentePeor) m_PresentePeor = Us;
+            if (m_Presentes == 120) T5Log("120 imagenes pintadas");
+            if (!g_Estable && m_Presentes > 120 && KeQueryInterruptTime() - m_PresenteT0 > 90ULL * 10000000) { g_Estable = TRUE; T5Estable(); }
+            return StPres;
     }
 
     return STATUS_SUCCESS;
@@ -519,6 +557,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDeviceAndReleasePostDisplayOwnership(_In_  D3
     BlackOutScreen(SourceId);
 
     *pDisplayInfo = m_CurrentModes[SourceId].DispInfo;
+    DpuTumbar(pDisplayInfo);     // el siguiente driver la espera como la dejo la UEFI
 
     return StopDevice();
 }
@@ -603,6 +642,7 @@ VOID BASIC_DISPLAY_DRIVER::BlackOutScreen(D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceI
         }
     }
 
+    DpuNegro();
     m_CurrentModes[SourceId].ZeroedOutStart.QuadPart = NewPhysAddrStart.QuadPart;
     m_CurrentModes[SourceId].ZeroedOutEnd.QuadPart = NewPhysAddrEnd.QuadPart;
 
@@ -735,6 +775,7 @@ D3DDDI_VIDEO_PRESENT_SOURCE_ID BASIC_DISPLAY_DRIVER::FindSourceForTarget(D3DDDI_
 
 VOID BASIC_DISPLAY_DRIVER::DpcRoutine(VOID)
 {
+    DpuDpc();
     m_DxgkInterface.DxgkCbNotifyDpc((HANDLE)m_DxgkInterface.DeviceHandle);
 }
 
@@ -742,8 +783,7 @@ BOOLEAN BASIC_DISPLAY_DRIVER::InterruptRoutine(_In_  ULONG MessageNumber)
 {
     UNREFERENCED_PARAMETER(MessageNumber);
 
-    // BDD cannot handle interrupts
-    return FALSE;
+    return DpuInterrupcion();
 }
 
 VOID BASIC_DISPLAY_DRIVER::ResetDevice(VOID)
@@ -759,6 +799,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SystemDisplayEnable(_In_  D3DDDI_VIDEO_PRESENT_TA
 {
     UNREFERENCED_PARAMETER(Flags);
 
+    DpuEmergencia();
     m_SystemDisplaySourceId = D3DDDI_ID_UNINITIALIZED;
 
     BDD_ASSERT((TargetId < MAX_CHILDREN) || (TargetId == D3DDDI_ID_UNINITIALIZED));
@@ -831,6 +872,15 @@ VOID BASIC_DISPLAY_DRIVER::SystemDisplayWrite(_In_reads_bytes_(SourceHeight * So
     DstBltInfo.Rotation = m_CurrentModes[m_SystemDisplaySourceId].Rotation;
     DstBltInfo.Width = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Width;
     DstBltInfo.Height = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Height;
+
+    if (g_Horizontal)
+    {
+        // Windows cree que es de 2000x1200, pero la memoria sigue siendo de 1200x2000
+        DstBltInfo.Width = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Height;
+        DstBltInfo.Height = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Width;
+        DstBltInfo.Pitch = DstBltInfo.Width * 4;
+        DstBltInfo.Rotation = (D3DKMDT_VIDPN_PRESENT_PATH_ROTATION)DpuGiro((ULONG)DstBltInfo.Rotation);
+    }
 
     // Set up source blt info
     BLT_INFO SrcBltInfo;

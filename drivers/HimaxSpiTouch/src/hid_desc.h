@@ -7,8 +7,9 @@
  * El orden de campos coincide con HID_TOUCH_REPORT de report.h:
  *   ReportId(1) + 10 × {Status(1), ContactId(1), X(2), Y(2)} + ScanTime(2) + ContactCount(1)
  *   = 1 + 60 + 2 + 1 = 64 bytes.
- * Logical Max de X/Y = 1200 / 2000 (resolución del panel).
- * (0,0) = esquina superior izquierda de la orientación nativa.
+ * Logical Max de X/Y = 12000 / 20000: diez por punto del panel (1200x2000), para no perder resolución cuando T500Display
+ * le dice a Windows que el panel es horizontal y report.c cambia los ejes.
+ * (0,0) = esquina superior izquierda de la orientación que Windows cree nativa.
  */
 #define REPORTID_TOUCH      0x01
 #define REPORTID_MAX_COUNT  0x02
@@ -38,11 +39,11 @@
     0x55, 0x0E,        /*     UNIT_EXPONENT (-2)          */ \
     0x65, 0x11,        /*     UNIT (cm)                   */ \
     0x09, 0x30,        /*     USAGE (X)                   */ \
-    0x26, 0xB0, 0x04,  /*     LOGICAL_MAXIMUM (1200)      */ \
+    0x26, 0xE0, 0x2E,  /*     LOGICAL_MAXIMUM (12000)     */ \
     0x46, 0xB0, 0x04,  /*     PHYSICAL_MAXIMUM (1200)     */ \
     0x81, 0x02,        /*     INPUT (Data,Var,Abs)        */ \
     0x09, 0x31,        /*     USAGE (Y)                   */ \
-    0x26, 0xD0, 0x07,  /*     LOGICAL_MAXIMUM (2000)      */ \
+    0x26, 0x20, 0x4E,  /*     LOGICAL_MAXIMUM (20000)     */ \
     0x46, 0xD0, 0x07,  /*     PHYSICAL_MAXIMUM (2000)     */ \
     0x81, 0x02,        /*     INPUT (Data,Var,Abs)        */ \
     0xC0               /*   END_COLLECTION                */
