@@ -10,19 +10,21 @@ T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
 del "%SystemRoot%\T500Gpu.log" 2>nul
 if not exist firmware\a630_sqe.fw (echo Falta la carpeta firmware. & pause & exit /b 1)
 mkdir "%SystemRoot%\T500Gpu" 2>nul
-del "%SystemRoot%\T500Gpu\dibujo.bmp" 2>nul
+del "%SystemRoot%\T500Gpu\*.bmp" 2>nul
+copy /y escenas\*.t5g "%SystemRoot%\T500Gpu" >nul
 copy /y firmware\*.* "%SystemRoot%\T500Gpu" >nul
 T500Instalar.exe instalar T500Gpu\T500Gpu.inf ROOT\T500Gpu || (echo El driver no se ha instalado.  Mandame una foto. & pause & exit /b 1)
 call :etapa 9
 :fin
 T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
 copy /y "%SystemRoot%\T500Gpu.log" resultado-gpu.txt >nul
-if exist "%SystemRoot%\T500Gpu\dibujo.bmp" copy /y "%SystemRoot%\T500Gpu\dibujo.bmp" dibujo-gpu.bmp >nul
+del *.bmp 2>nul
+copy /y "%SystemRoot%\T500Gpu\*.bmp" . >nul 2>&1
 echo.
 type resultado-gpu.txt
 echo.
-echo HECHO.  Mandame resultado-gpu.txt y mira dibujo-gpu.bmp
-if exist dibujo-gpu.bmp start "" dibujo-gpu.bmp
+echo HECHO.  Mandame resultado-gpu.txt, triangulo.bmp y cubo.bmp
+for %%i in (triangulo.bmp cubo.bmp) do if exist %%i start "" %%i
 pause
 exit /b
 :etapa

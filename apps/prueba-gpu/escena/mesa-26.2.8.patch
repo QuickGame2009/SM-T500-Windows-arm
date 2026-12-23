@@ -1,0 +1,88 @@
+--- a/src/drm-shim/device.c
++++ b/src/drm-shim/device.c
+@@ -105,8 +105,8 @@
+ 
+    shim_page_size = sysconf(_SC_PAGESIZE);
+ 
+-   util_vma_heap_init(&shim_device.mem_heap, shim_page_size,
+-                      SHIM_MEM_SIZE - shim_page_size);
++   util_vma_heap_init(&shim_device.mem_heap, 0x40000000, 128 << 20);
++   shim_device.mem_heap.alloc_high = false;
+ 
+    drm_shim_driver_init();
+ }
+--- a/src/freedreno/drm-shim/freedreno_noop.c
++++ b/src/freedreno/drm-shim/freedreno_noop.c
+@@ -10,6 +10,7 @@
+ #include "drm-shim/drm_shim.h"
+ #include "drm-uapi/msm_drm.h"
+ #include <sys/ioctl.h>
++#include <sys/mman.h>
+ 
+ #include "util/os_misc.h"
+ #include "util/u_math.h"
+@@ -28,6 +29,42 @@
+    return 0;
+ }
+ 
++/* SM-T500: guarda cada envio, con toda su memoria, para que lo ejecute la GPU de verdad */
++static int
++msm_ioctl_submit(int fd, unsigned long request, void *arg)
++{
++   struct shim_fd *shim_fd = drm_shim_fd_lookup(fd);
++   struct drm_msm_gem_submit *s = arg;
++   struct drm_msm_gem_submit_bo *b = (void *)(uintptr_t)s->bos;
++   struct drm_msm_gem_submit_cmd *c = (void *)(uintptr_t)s->cmds;
++   const char *dir = getenv("T5G_DIR");
++   static int n;
++   char name[256];
++   if (!dir)
++      return 0;
++   snprintf(name, sizeof(name), "%s/envio%03d", dir, n++);
++   FILE *f = fopen(name, "wb");
++   uint32_t h[2] = { s->nr_cmds, s->nr_bos };
++   fwrite(h, 4, 2, f);
++   for (int i = 0; i < s->nr_cmds; i++) {
++      struct shim_bo *bo = drm_shim_bo_lookup(shim_fd, b[c[i].submit_idx].handle);
++      uint32_t v[2] = { bo->mem_addr + c[i].submit_offset, c[i].size };
++      fwrite(v, 4, 2, f);
++      drm_shim_bo_put(bo);
++   }
++   for (int i = 0; i < s->nr_bos; i++) {
++      struct shim_bo *bo = drm_shim_bo_lookup(shim_fd, b[i].handle);
++      uint32_t v[2] = { bo->mem_addr, bo->size };
++      void *p = mmap(NULL, bo->size, PROT_READ, MAP_SHARED, shim_device.mem_fd, bo->mem_addr);
++      fwrite(v, 4, 2, f);
++      fwrite(p, 1, bo->size, f);
++      munmap(p, bo->size);
++      drm_shim_bo_put(bo);
++   }
++   fclose(f);
++   return 0;
++}
++
+ static int
+ msm_ioctl_gem_new(int fd, unsigned long request, void *arg)
+ {
+@@ -142,10 +179,10 @@
+        * device list mapping because it doesn't matter to shader compiles.
+        */
+    case MSM_PARAM_UBWC_SWIZZLE:
+-      gp->value = 0x6;
++      gp->value = 0x7;
+       return 0;
+    case MSM_PARAM_HIGHEST_BANK_BIT:
+-      gp->value = 15;
++      gp->value = 14;
+       return 0;
+    case MSM_PARAM_MACROTILE_MODE:
+       gp->value = 0;
+@@ -198,7 +235,7 @@
+    [DRM_MSM_GEM_INFO] = msm_ioctl_gem_info,
+    [DRM_MSM_GEM_CPU_PREP] = msm_ioctl_noop,
+    [DRM_MSM_GEM_CPU_FINI] = msm_ioctl_noop,
+-   [DRM_MSM_GEM_SUBMIT] = msm_ioctl_noop,
++   [DRM_MSM_GEM_SUBMIT] = msm_ioctl_submit,
+    [DRM_MSM_WAIT_FENCE] = msm_ioctl_noop,
+    [DRM_MSM_GEM_MADVISE] = msm_ioctl_gem_madvise,
+    [DRM_MSM_SUBMITQUEUE_NEW] = msm_ioctl_noop,
