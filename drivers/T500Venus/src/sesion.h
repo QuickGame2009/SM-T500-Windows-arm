@@ -36,7 +36,12 @@ static struct {
     ULONG NEnt, Dados, Salidos, Raros;
     ULONG Lista[N_LISTA], Lee, Pone;    /* imagenes listas, en orden */
     LONGLONG T0;
+    ULONG Ult;                          /* al abrir un VP9: el ajuste que se acaba de mandar */
 } g_S;
+
+/* El firmware no admite en VP9 algun ajuste que si admite en H.264 y HEVC.  Al abrir se mandan de uno en uno, se apunta cual rechaza y no se repite. */
+static ULONG g_NoVale[8], g_NNoVale;
+static BOOLEAN Atender(ULONG Espero, ULONG Ms, PCSTR Que);
 
 static VOID SoltarBuf(BUF *b) { MemQuitar(&b->M); RtlZeroMemory(b, sizeof(*b)); }
 static VOID SoltarBufs(VOID) { while (g_NB) SoltarBuf(&g_B[--g_NB]); }
@@ -74,6 +79,15 @@ static BOOLEAN Orden(ULONG Tipo) { ULONG p[3] = { 12, Tipo, SES }; return Mandar
 static BOOLEAN Prop(ULONG Id, ULONG N, ULONG A, ULONG B, ULONG C)
 {
     ULONG p[8] = { 20 + 4 * N, 0x11001, SES, 1, Id, A, B, C };
+    if (g_S.Codec == VENUS_VP9 && !g_S.Empezada) {
+        BOOLEAN ok;
+        for (ULONG i = 0; i < g_NNoVale; i++) if (g_NoVale[i] == Id) return TRUE;
+        g_S.Ult = Id;
+        ok = Mandar(p);
+        for (ULONG i = 0; i < 3 && ok; i++) { Espera(1); Atender(0, 0, ""); }
+        g_S.Ult = 0;
+        return ok;
+    }
     return Mandar(p);
 }
 
@@ -132,6 +146,11 @@ static VOID Mensaje(ULONG n)
         else if (g_Pkt[3] == 2) {
             ULONG e = g_Pkt[4];
             BOOLEAN leve = e == 0x1008 || e == 0x1010 || e == 0x1012 || e == 0x1013;
+            if (e == 0x1007 && g_S.Codec == VENUS_VP9 && !g_S.Empezada) {
+                Log("DEC: el firmware no admite el ajuste %X en VP9 (%08X %08X): se sigue sin el", g_S.Ult, g_Pkt[5], n > 6 ? g_Pkt[6] : 0);
+                if (g_S.Ult && g_NNoVale < ARRAYSIZE(g_NoVale)) g_NoVale[g_NNoVale++] = g_S.Ult;
+                leve = TRUE;
+            }
             if (!leve) { Log("DEC: error de la sesion %08X %08X", e, g_Pkt[5]); g_S.Muerta = TRUE; }
         } else if (g_Pkt[3] == 0x1000003) {
             Cambio(n);
