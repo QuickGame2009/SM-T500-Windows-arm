@@ -433,7 +433,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int)
     g_w = CreateWindowExW(WS_EX_ACCEPTFILES, CLASE, L"T500 Video", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, sw / 8, sh / 10, sw * 3 / 4, sh * 3 / 4, nullptr, nullptr, hi, nullptr);
     if (!g_w) return 1;
     g_iniPrueba = Ahora(); g_vistaBarra = Ahora();
-    g_m.cpuGira = g_o.cpu; g_m.sinCapa = g_o.sinCapa; g_m.sinVenus = g_o.sinVenus; g_m.codecsNuevos = g_o.codecs;
+    g_m.cpuGira = g_o.cpu; g_m.sinCapa = g_o.sinCapa; g_m.sinVenus = g_o.sinVenus; { DWORD t = sizeof(g_m.codecs); if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\T500Video", L"Codecs", RRF_RT_REG_DWORD, nullptr, &g_m.codecs, &t)) g_m.codecs = 0; if (g_o.codecs) g_m.codecs = 3; }
     g_m.Empezar(g_w);
     ShowWindow(g_w, SW_SHOWNORMAL);
     Aplica(g_o);

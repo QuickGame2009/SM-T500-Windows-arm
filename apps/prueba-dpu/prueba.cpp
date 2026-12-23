@@ -242,7 +242,7 @@ static int Rotador()
 static int Codec(const wchar_t *ruta)
 {
     const std::string f = Lee(ruta); const BYTE *p = (const BYTE *)f.data(); const ULONG *c = (const ULONG *)p; static const char *const nom[] = { "?", "H.264", "HEVC", "VP9" };
-    static ULONG tab[256]; ULONG malas = 0;
+    static ULONG tab[256]; ULONG malas = 0; bool igual = false;
     for (ULONG i = 0; i < 256; i++) { ULONG x = i; for (int k = 0; k < 8; k++) x = x >> 1 ^ (0xEDB88320 & (0 - (x & 1))); tab[i] = x; }
     if (f.size() < 24 || memcmp(p, "T5V1", 4) || c[1] > 3) { Di("  %ls no vale", ruta); return 1; }
     const ULONG an = c[2], al = c[3], tam = an * al * 3 / 2;
@@ -271,9 +271,9 @@ static int Codec(const wchar_t *ruta)
         }
         QueryPerformanceCounter(&z); const double seg = (double)(z.QuadPart - a.QuadPart) / q.QuadPart;
         if (!pasada) Di("  %s %ux%u: %u imagenes de %u en %.2f s = %.0f por segundo", nom[c[1]], (unsigned)an, (unsigned)al, (unsigned)n, (unsigned)c[4], seg, n / seg);
-        else Di("  %s: %s (%u imagenes, %08X, %u fuera de orden)", nom[c[1]], ~crc == c[5] && n == c[4] ? "IDENTICAS A LAS DE FFMPEG" : "DISTINTAS DE LAS DE FFMPEG", (unsigned)n, (unsigned)~crc, (unsigned)malas);
+        else igual = ~crc == c[5] && n == c[4] && !malas, Di("  %s: %s (%u imagenes, %08X, %u fuera de orden)", nom[c[1]], ~crc == c[5] && n == c[4] ? "IDENTICAS A LAS DE FFMPEG" : "DISTINTAS DE LAS DE FFMPEG", (unsigned)n, (unsigned)~crc, (unsigned)malas);
     }
-    return 0;
+    return !igual;
 }
 
 static void Juntar()

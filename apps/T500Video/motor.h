@@ -112,7 +112,7 @@ public:
         std::wstring error, nombre; ULONG vistas = 0, perdidas = 0; double hueco = 0; ULONG cambioTam = 0; DWORD errCapa = 0; HRESULT errSonido = 0;
     } v;
     std::vector<uint32_t> dib; int dibAn = 0, dibAl = 0; HWND ventana = nullptr;       // sin capa: la imagen ya en RGB
-    bool cpuGira = false, sinCapa = false, sinVenus = false, codecsNuevos = false;       // HEVC y VP9 por Venus: aun sin probar en la tablet
+    bool cpuGira = false, sinCapa = false, sinVenus = false; DWORD codecs = 0;       // 1 HEVC, 2 VP9: los que Venus ha dado identicos en esta tablet (codecs.cmd)
 
     void Empezar(HWND h) { ventana = h; m_hilo = CreateThread(nullptr, 0, [](void *p) -> DWORD { static_cast<Motor *>(p)->Bucle(); return 0; }, this, 0, nullptr); }
     void Manda(Orden::Q q, double x = 0, const std::wstring &t = L"") { { std::lock_guard<std::mutex> g(m_mx); Orden o; o.q = q; o.v = x; o.t = t; m_ord.push_back(o); } SetEvent(m_hay); }
@@ -189,7 +189,7 @@ private:
 #ifdef PRUEBA_CAB
         if (!m_codec) { FILE *f = _wfopen(L"cab.bin", L"rb"); m_cab.resize(4096); m_cab.resize(fread(m_cab.data(), 1, 4096, f)); fclose(f); CadaNal(m_cab.data(), m_cab.size(), [&](int tipo, const uint8_t *a, const uint8_t *b) { if (tipo == 7) m_sps = LeeSps(a + 3, b); }); m_codec = m_sps.vale ? VENUS_H264 : 0; }
 #endif
-        m_conVenus = m_codec && (m_codec == VENUS_H264 || codecsNuevos) && !sinVenus && !m_sinVenus;
+        m_conVenus = m_codec && (m_codec == VENUS_H264 || (codecs & (m_codec == VENUS_HEVC ? 1u : 2u))) && !sinVenus && !m_sinVenus;
         if (m_conVenus && !AbrirVenus()) m_conVenus = false;
         if (m_conVenus) { hr = m_l->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, n.p); if (FAILED(hr)) m_conVenus = false; else { an = m_sps.an & ~1u; al = m_sps.al & ~1u; } }
         if (!m_conVenus) {
