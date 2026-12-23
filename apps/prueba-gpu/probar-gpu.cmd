@@ -7,6 +7,7 @@ echo Guarda lo que tengas abierto: si algo sale mal, la tablet puede colgarse o 
 pause
 for %%f in (T500Gpu\*.cer) do (certutil -f -addstore Root "%%f" >nul & certutil -f -addstore TrustedPublisher "%%f" >nul)
 T500Instalar.exe quitar ROOT\T500Gpu >nul 2>&1
+del "%SystemRoot%\T500Gpu.log" 2>nul
 T500Instalar.exe instalar T500Gpu\T500Gpu.inf ROOT\T500Gpu || (echo El driver no se ha instalado.  Mandame una foto. & pause & exit /b 1)
 for %%e in (1 2 3 4) do call :etapa %%e || goto fin
 :fin

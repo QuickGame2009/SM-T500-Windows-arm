@@ -78,9 +78,10 @@ static const RELOJ g_Relojes[] = {
     { &g_Gcc, 0x36004, 0, TRUE,  "gcc_gpu_cfg_ahb" },
     /* 2: GCC, su camino a la RAM, y la parte comun */
     { &g_Gcc, 0x79004, 15, FALSE, "gcc_gpu_gpll0" },   { &g_Gcc, 0x79004, 31, FALSE, "gcc_gpu_throttle_core" },
-    { &g_Gcc, 0x71154, 0, FALSE, "gcc_bimc_gpu_axi" }, { &g_Gcc, 0x3600C, 0, FALSE, "gcc_gpu_memnoc_gfx" }, { &g_Gcc, 0x36018, 0, TRUE, "gcc_gpu_snoc_dvm" },
+    { &g_Gcc, 0x71154, 0, FALSE, "gcc_bimc_gpu_axi" }, { &g_Gcc, 0x3600C, 0, FALSE, "gcc_gpu_memnoc_gfx" },
     { &g_Cc, 0x1078, 0, FALSE, "ahb" }, { &g_Cc, 0x107C, 0, FALSE, "crc_ahb" }, { &g_Cc, 0x1004, 0, FALSE, "cxo_aon" }, { &g_Cc, 0x109C, 0, TRUE, "cxo" },
     { &g_Cc, 0x1098, 0, TRUE, "cx_gmu" }, { &g_Cc, 0x5000, 0, FALSE, "voto_smmu" },
+    { &g_Gcc, 0x36018, 0, FALSE, "gcc_gpu_snoc_dvm" },      /* solo anda con CX ya encendido (medido el 23-dic) */
     /* 3: el nucleo */
     { &g_Cc, 0x1060, 0, FALSE, "gx_cxo" }, { &g_Cc, 0x10A4, 0, FALSE, "cx_gfx3d" }, { &g_Cc, 0x1054, 0, FALSE, "gx_gfx3d" },
 };
@@ -124,9 +125,9 @@ static VOID Apagar(VOID)
     const ULONG n = ARRAYSIZE(g_Relojes);
     for (ULONG i = n; i-- > 12; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
     if (g_Gx) { W32(g_Cc, 0x100C, R32(g_Cc, 0x100C) | 1); Log("  nucleo apagado: %s", Espera31(g_Cc, 0x100C, FALSE) ? "bien" : "no lo confirma"); W32(g_Cc, 0x1508, R32(g_Cc, 0x1508) | 1); g_Gx = FALSE; }
-    for (ULONG i = 12; i-- > 6; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
+    for (ULONG i = 12; i-- > 5; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
     if (g_Cx) { W32(g_Cc, 0x106C, R32(g_Cc, 0x106C) | 1); Log("  parte comun apagada: %s", Espera31(g_Cc, 0x1540, FALSE) ? "bien" : "no lo confirma"); g_Cx = FALSE; }
-    for (ULONG i = 6; i-- > 0; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
+    for (ULONG i = 5; i-- > 0; ) if (g_Mio[i]) { W32(*g_Relojes[i].B, g_Relojes[i].Off, R32(*g_Relojes[i].B, g_Relojes[i].Off) & ~(1u << g_Relojes[i].Bit)); g_Mio[i] = FALSE; }
 }
 
 /* ---------------- las etapas ---------------- */
@@ -146,12 +147,12 @@ static BOOLEAN Etapas(ULONG Hasta)
     if (Hasta < 2) return TRUE;
 
     Paso(21, "relojes de su camino a la RAM");
-    if (!Relojes(1, 5)) return FALSE;
+    if (!Relojes(1, 4)) return FALSE;
     Paso(22, "corriente de la parte comun (CX)");
     g_Cx = TRUE;
     if (!Corriente(0x106C, 0x1540, "CX")) return FALSE;
     Paso(23, "relojes de la parte comun");
-    if (!Rcg(0x1120, (5u << 8) | 5) || !Relojes(6, 11)) return FALSE;       /* GMU: GPLL0 / 3 = 200 MHz */
+    if (!Rcg(0x1120, (5u << 8) | 5) || !Relojes(5, 11)) return FALSE;       /* GMU: GPLL0 / 3 = 200 MHz */
     Paso(24, "leer el SMMU de la GPU");
     if ((g_Smmu = Mapa(0x059A0000, 0x10000)) != NULL)
         Log("  SMMU: ID0 %08X, ID1 %08X, ID2 %08X, ID7 %08X, CR0 %08X", R32(g_Smmu, 0x20), R32(g_Smmu, 0x24), R32(g_Smmu, 0x28), R32(g_Smmu, 0x3C), R32(g_Smmu, 0));
