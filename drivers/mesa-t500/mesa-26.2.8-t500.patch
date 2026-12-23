@@ -491,7 +491,7 @@ index 79cc989..746f23b 100644
     return ir;
  }
 diff --git a/src/freedreno/meson.build b/src/freedreno/meson.build
-index e8f01b8..d2384e8 100644
+index e8f01b8..a7abed0 100644
 --- a/src/freedreno/meson.build
 +++ b/src/freedreno/meson.build
 @@ -22,7 +22,7 @@ subdir('ir2')
@@ -503,6 +503,23 @@ index e8f01b8..d2384e8 100644
    subdir('drm')
  endif
  
+@@ -56,6 +56,7 @@ endif
+ # 77 is a convention used by Meson and other build systems to skip tests.
+ SKIP_RETURN_CODE = 77
+ 
++if build_machine.system() != 'windows'
+ check_xml_includes = run_command(
+   prog_python,
+   files('tests/check_xml_includes.py'),
+@@ -67,6 +68,8 @@ elif check_xml_includes.returncode() != 0
+   error('XML include check found errors:\n' + check_xml_includes.stdout())
+ endif
+ 
++endif
++
+ test('check-xml-includes',
+   prog_python,
+   args : files('tests/check_xml_includes.py'),
 diff --git a/src/freedreno/perfcntrs/freedreno_dt.c b/src/freedreno/perfcntrs/freedreno_dt.c
 index 7a5c162..ca5bd01 100644
 --- a/src/freedreno/perfcntrs/freedreno_dt.c
