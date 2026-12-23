@@ -507,7 +507,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DIS
             LARGE_INTEGER Fr, T0 = KeQueryPerformanceCounter(&Fr);
             BOOLEAN Entera = (BOOLEAN)m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent;
             m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].Flags.FullscreenPresent = FALSE;
-            NTSTATUS StPres = DpuActiva() ? DpuPintar(pPresentDisplayOnly, (ULONG)RotationNeededByFb, Entera) : m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
+            NTSTATUS StPres = DpuActiva() ? DpuPintar(pPresentDisplayOnly, (ULONG)RotationNeededByFb, Entera,
+                                                                    m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeWidth, m_CurrentModes[pPresentDisplayOnly->VidPnSourceId].SrcModeHeight) : m_HardwareBlt[pPresentDisplayOnly->VidPnSourceId].ExecutePresentDisplayOnly(pDst,
                                                                     DstBitPerPixel,
                                                                     (BYTE*)pPresentDisplayOnly->pSource,
                                                                     pPresentDisplayOnly->BytesPerPixel,

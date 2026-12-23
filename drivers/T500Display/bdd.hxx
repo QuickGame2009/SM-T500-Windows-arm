@@ -69,7 +69,7 @@ BOOLEAN DpuInterrupcion(VOID);
 VOID DpuDpc(VOID);
 VOID DpuAvisar(_In_ BOOLEAN Si);
 VOID DpuNegro(VOID);
-NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera);
+NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera, _In_ ULONG ModoAncho, _In_ ULONG ModoAlto);
 
 VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P);
 

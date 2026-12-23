@@ -897,8 +897,9 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
     UINT WidthMax = m_CurrentModes[SourceId].DispInfo.Width;
     UINT HeightMax = m_CurrentModes[SourceId].DispInfo.Height;
 
+    // SM-T500: con doble imagen, solo la resolucion del panel.  Las de la muestra (800x600...) salen pequenas en el centro.
     // Add all predefined modes that fit within the bounds of the required (POST) mode
-    for (UINT ModeIndex = 0; ModeIndex < C_SampleSourceModeMax; ++ModeIndex)
+    for (UINT ModeIndex = g_Modo ? C_SampleSourceModeMax : 0; ModeIndex < C_SampleSourceModeMax; ++ModeIndex)
     {
         if (C_SampleSourceMode[ModeIndex].ModeWidth > WidthMax)
         {

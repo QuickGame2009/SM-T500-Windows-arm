@@ -229,9 +229,10 @@ VOID DpuAvisar(_In_ BOOLEAN Si)
 // Se compila en Debug: aqui si hace falta que el compilador optimice.
 #pragma optimize("gt", on)
 
-// Rect en coordenadas de la imagen de origen.  90: columna = y, fila = Alto-1-x.  270: columna = Ancho-1-y, fila = x.
+// Rect en coordenadas de la imagen de origen.  90: columna = y, fila = Mh-1-x.  270: columna = Mw-1-y, fila = x.
+// Mw x Mh: tamano del modo sin girar.  Sw x Sh: lo que mide el origen; nunca se lee fuera.
 // Por bloques de 16 filas de origen: cada escritura son 64 bytes seguidos, lo que agrupa la memoria de destino.
-static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh)
+static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG Giro, LONG Sw, LONG Sh, LONG Mw, LONG Mh)
 {
     LONG x0 = max(R->left, 0), y0 = max(R->top, 0), x1 = min(R->right, Sw), y1 = min(R->bottom, Sh);
     if (x0 >= x1 || y0 >= y1) return;
@@ -240,12 +241,12 @@ static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG
             LONG yf = min((y & ~15) + 16, y1), n = yf - y;
             if (Giro == D3DKMDT_VPPR_ROTATE270) {
                 const UCHAR* s = Src + (LONG64)(yf - 1) * Paso;
-                PUCHAR d = Dst + (LONG64)x0 * g_Paso + (LONG64)((LONG)g_Ancho - yf) * 4;
+                PUCHAR d = Dst + (LONG64)x0 * g_Paso + (LONG64)(Mw - yf) * 4;
                 for (LONG x = x0; x < x1; x++, d += g_Paso)
                     for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s - (LONG64)k * Paso + (LONG64)x * 4);
             } else {
                 const UCHAR* s = Src + (LONG64)y * Paso;
-                PUCHAR d = Dst + (LONG64)((LONG)g_Alto - 1 - x0) * g_Paso + (LONG64)y * 4;
+                PUCHAR d = Dst + (LONG64)(Mh - 1 - x0) * g_Paso + (LONG64)y * 4;
                 for (LONG x = x0; x < x1; x++, d -= g_Paso)
                     for (LONG k = 0; k < n; k++) ((ULONG*)d)[k] = *(const ULONG*)(s + (LONG64)k * Paso + (LONG64)x * 4);
             }
@@ -254,8 +255,8 @@ static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG
     } else if (Giro == D3DKMDT_VPPR_ROTATE180) {
         for (LONG y = y0; y < y1; y++) {
             const ULONG* s = (const ULONG*)(Src + (LONG64)y * Paso);
-            ULONG* d = (ULONG*)(Dst + (LONG64)((LONG)g_Alto - 1 - y) * g_Paso);
-            for (LONG x = x1 - 1; x >= x0; x--) d[(LONG)g_Ancho - 1 - x] = s[x];
+            ULONG* d = (ULONG*)(Dst + (LONG64)(Mh - 1 - y) * g_Paso);
+            for (LONG x = x1 - 1; x >= x0; x--) d[Mw - 1 - x] = s[x];
         }
     } else {
         for (LONG y = y0; y < y1; y++) RtlCopyMemory(Dst + (LONG64)y * g_Paso + (LONG64)x0 * 4, Src + (LONG64)y * Paso + (LONG64)x0 * 4, (SIZE_T)(x1 - x0) * 4);
@@ -287,17 +288,20 @@ VOID DpuNegro(VOID)
     KeReleaseMutex(&g_Cerrojo, FALSE);
 }
 
-NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera)
+NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _In_ BOOLEAN Entera, _In_ ULONG ModoAncho, _In_ ULONG ModoAlto)
 {
     NTSTATUS st = STATUS_SUCCESS;
     LARGE_INTEGER t;
     ULONG o, us, r = Giro < 5 ? Giro : 0;
     BOOLEAN lado = Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270;
-    LONG sw = lado ? g_Alto : g_Ancho, sh = lado ? g_Ancho : g_Alto;
+    LONG mw = min(ModoAncho, g_Ancho), mh = min(ModoAlto, g_Alto), sw = lado ? mh : mw, sh = lado ? mw : mh;
+    ULONG centro = (g_Alto - mh) / 2 * g_Paso + (g_Ancho - mw) / 2 * 4;     // un modo menor va en el centro
+    PUCHAR dst;
     const UCHAR* src = (const UCHAR*)P->pSource;
     RECT todo = { 0, 0, sw, sh };
 
     if (!P->NumMoves && !P->NumDirtyRects && !Entera) return STATUS_SUCCESS;
+    if (!src || P->Pitch < sw * 4) { T5Log("DPU: origen raro: paso %d para %dx%d, giro %u", P->Pitch, sw, sh, Giro); return STATUS_INVALID_PARAMETER; }
     KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
     if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
     if (!g_T0) g_T0 = KeQueryInterruptTime();
@@ -306,14 +310,16 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     EsperarCambio();
     g_EsperaUs += Us(t);
     o = g_Ult ^ 1;
+    dst = g_Img[o] + centro;
     t = KeQueryPerformanceCounter(NULL);
     // A la imagen que no se ve le falta lo que cambio en la anterior: se copia eso y lo de ahora, todo de la de Windows, que esta entera.
     __try {
-        if (g_Todo) Copiar(g_Img[o], src, P->Pitch, &todo, Giro, sw, sh);
+        if (g_Todo && ((ULONG)mw != g_Ancho || (ULONG)mh != g_Alto)) RtlZeroMemory(g_Img[o], g_Tam);
+        if (g_Todo) Copiar(dst, src, P->Pitch, &todo, Giro, sw, sh, mw, mh);
         else {
-            for (ULONG i = 0; i < g_NumAnt; i++) Copiar(g_Img[o], src, P->Pitch, &g_Ant[i], Giro, sw, sh);
-            for (ULONG i = 0; i < P->NumMoves; i++) Copiar(g_Img[o], src, P->Pitch, &P->pMoves[i].DestRect, Giro, sw, sh);
-            for (ULONG i = 0; i < P->NumDirtyRects; i++) Copiar(g_Img[o], src, P->Pitch, &P->pDirtyRect[i], Giro, sw, sh);
+            for (ULONG i = 0; i < g_NumAnt; i++) Copiar(dst, src, P->Pitch, &g_Ant[i], Giro, sw, sh, mw, mh);
+            for (ULONG i = 0; i < P->NumMoves; i++) Copiar(dst, src, P->Pitch, &P->pMoves[i].DestRect, Giro, sw, sh, mw, mh);
+            for (ULONG i = 0; i < P->NumDirtyRects; i++) Copiar(dst, src, P->Pitch, &P->pDirtyRect[i], Giro, sw, sh, mw, mh);
         }
         if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
         else {
