@@ -205,7 +205,7 @@ static ULONGLONG Cpu() { FILETIME i, k, u; GetSystemTimes(&i, &k, &u); auto q = 
 
 static int Rotador()
 {
-    VIDEO_ESTADO e = {}; HANDLE h; DWORD n; double mejor = 1e9; DWORD cual = 0; WNDCLASSW c = {};
+    VIDEO_ESTADO e = {}; HANDLE h; DWORD n, cual = 1; WNDCLASSW c = {};
     static const wchar_t *const nom[3] = { L"1 de 3: gira la CPU (como siempre)", L"2 de 3: la CPU copia y gira el rotador", L"3 de 3: el rotador, directamente" };
     Di("== FASE 2: rotador");
     if (!Estado(&e)) { Di("  los drivers no contestan"); return 1; }
@@ -216,7 +216,8 @@ static int Rotador()
     if (h == INVALID_HANDLE_VALUE) { Di("  no se puede abrir T500Venus: %u", (unsigned)GetLastError()); return 1; }
     c.lpfnWndProc = Proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"T500PruebaRot"; RegisterClassW(&c);
     HWND w = CreateWindowExW(WS_EX_TOPMOST, c.lpszClassName, L"Prueba del rotador", WS_CAPTION | WS_VISIBLE, 100, 60, 1100, 700, nullptr, nullptr, c.hInstance, nullptr);
-    for (DWORD m = 0; m < 3; m++) {
+    for (DWORD v = 0; v < 6; v++) {                     // dos vueltas, para no fiarse de una sola medida
+        DWORD m = v % 3;
         g_titulo = nom[m];
         if (!DeviceIoControl(h, IOCTL_VIDEO_ROTADOR, &m, sizeof(m), nullptr, 0, &n, nullptr)) { Di("  modo %u: error %u", (unsigned)m, (unsigned)GetLastError()); continue; }
         LARGE_INTEGER f, a, z; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const ULONGLONG k = Cpu(); int cuadros = 0; double s;
@@ -230,12 +231,10 @@ static int Rotador()
         const double us = e.EscN ? (double)e.EscUs / e.EscN : 1e9;
         Di("  modo %u: %.0f pasos por segundo; %u imagenes, %.0f us cada una, %u la peor, %.2f millones de puntos; CPU %.0f %% de 800; fallos %u", (unsigned)m, cuadros / s, (unsigned)e.EscN, us, (unsigned)e.EscPeor,
            e.EscN ? (double)e.EscMpix / e.EscN : 0, (Cpu() - k) / 1e7 / s * 100, (unsigned)e.RotFallos);
-        if (!e.RotFallos && us < mejor) { mejor = us; cual = m; }
     }
     DestroyWindow(w);
     DeviceIoControl(h, IOCTL_VIDEO_ROTADOR, &cual, sizeof(cual), nullptr, 0, &n, nullptr); CloseHandle(h);
-    RegSetKeyValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\T500Display", L"Rotador", REG_DWORD, &cual, sizeof(cual));      // el driver instalado no lo mira
-    Di("  se queda el modo %u, el mas rapido", (unsigned)cual);
+    Di("  se queda el modo %u", (unsigned)cual);
     return 0;
 }
 

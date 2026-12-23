@@ -363,16 +363,16 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     case WM_MOUSEMOVE:
-        if (x != g_raton.x || y != g_raton.y) { g_raton = { x, y }; Despierta(); }
+        { POINT p; GetCursorPos(&p); if (p.x != g_raton.x || p.y != g_raton.y) { g_raton = p; Despierta(); } }     // en la pantalla: si lo que se mueve es la ventana, Windows tambien avisa
         if (g_arrastra) for (auto &z : g_z) if (z.b == B_LINEA && g_v.dur > 0) { const double e = Esc(); g_linea = g_v.dur * std::max(0.0, std::min(1.0, (x - z.r.left - 10 * e) / std::max(1.0, z.r.right - z.r.left - 20 * e))); InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { SetCursor(g_pant && !ConBarra() ? nullptr : LoadCursorW(nullptr, IDC_ARROW)); return TRUE; } break;
     case WM_LBUTTONDOWN: {
         const bool habia = ConBarra(); Boton b = B_NADA; RECT r = {};
-        g_raton = { x, y };
+        GetCursorPos(&g_raton);
         for (auto &z : g_z) if (Dentro(z.r, x, y)) { b = z.b; r = z.r; }
         Despierta();
-        if (b == B_LINEA) { g_arrastra = true; SetCapture(h); g_raton.x = -1; SendMessageW(h, WM_MOUSEMOVE, w, l); }
+        if (b == B_LINEA) { g_arrastra = true; SetCapture(h); SendMessageW(h, WM_MOUSEMOVE, w, l); }
         else if (b) Hace(b, r, x);
         else if (habia && !g_v.pausa && g_v.abierto) { g_barra = false; InvalidateRect(h, nullptr, FALSE); DiSitio(); }      // tocar fuera los quita
         return 0;

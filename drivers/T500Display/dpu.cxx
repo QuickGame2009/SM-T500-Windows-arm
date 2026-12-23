@@ -8,7 +8,7 @@
 // Modo (HKLM\SOFTWARE\T500Display, 3 si no esta): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
 // 3 = como el 2, y a Windows se le dice que el panel es horizontal (2000x1200): Windows compone sin girar y se gira aqui al copiar.
 // Con una ventana normal dwm gasta la mitad que en el 2 (39 ms de procesador por imagen en vez de 83).  HimaxSpiTouch cambia los ejes solo.
-// Video en una capa aparte: video.h.  Girar por hardware: rotador.h.  Rotador (mismo sitio, 0 si no esta): 0 = el escritorio lo gira la CPU;
+// Video en una capa aparte: video.h.  Girar por hardware: rotador.h.  Rotador (mismo sitio, 1 si no esta: medido el 23-dic, menos CPU y menos picos): 0 = el escritorio lo gira la CPU;
 // 1 = la CPU lo copia a una memoria propia y lo gira el rotador; 2 = el rotador lee directamente la imagen de Windows.
 // Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
 #include "BDD.hxx"
@@ -299,7 +299,7 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     Calibrar();
     RotAbrir();
     MedAbrir();
-    EscCuentas(g_Rot.Listo ? min(T5Prueba(L"Rotador", 0), 2u) : 0);
+    EscCuentas(g_Rot.Listo ? min(T5Prueba(L"Rotador", 1), 2u) : 0);
     g_Activo = TRUE;
     VidAbrir();
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
