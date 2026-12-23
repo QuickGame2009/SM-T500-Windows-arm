@@ -27,9 +27,10 @@
 #define CTX(o)    (0x8000 + (o))        /* contexto 0: 8 paginas globales antes (ID1 = 20000005; el DTB dice 0xA8000 desde la GPU) */
 
 typedef struct { PUCHAR Va; ULONG Tam; } TROZO;
-static TROZO g_T[6];                    /* tablas L1, L2 y L3; microcodigo, anillo y notas */
+static TROZO g_T[8];                    /* tablas L1, L2 y L3 (una por cada 2 MB); microcodigo, anillo, notas y dos imagenes */
+#define N_L3 12u
 static ULONG g_Wptr;
-static BOOLEAN g_Marcha, g_SmmuPuesto;
+static BOOLEAN g_Marcha, g_SmmuPuesto, g_Rapido;
 
 static PUCHAR Leer(PCWSTR Nombre, ULONG *Tam)
 {
@@ -73,14 +74,14 @@ static VOID OrdenesSoltar(VOID)
 static VOID Mapear(ULONG Dir, const TROZO *T)
 {
     ULONG64 *l3 = (ULONG64 *)g_T[2].Va;
-    for (ULONG i = 0; i < T->Tam; i += PAGE_SIZE) l3[((Dir + i) >> 12) & 511] = Fis(T->Va + i) | 0x443;      /* pagina, leer y escribir, sin cache */
+    for (ULONG i = 0; i < T->Tam; i += PAGE_SIZE) l3[(Dir - VA + i) >> 12] = Fis(T->Va + i) | 0x443;      /* pagina, leer y escribir, sin cache */
 }
 
 static BOOLEAN SmmuPoner(VOID)
 {
     const ULONG64 t = Fis(g_T[0].Va);
     ((ULONG64 *)g_T[0].Va)[VA >> 30] = Fis(g_T[1].Va) | 3;
-    ((ULONG64 *)g_T[1].Va)[(VA >> 21) & 511] = Fis(g_T[2].Va) | 3;
+    for (ULONG i = 0; i < N_L3; i++) ((ULONG64 *)g_T[1].Va)[((VA >> 21) & 511) + i] = Fis(g_T[2].Va + i * PAGE_SIZE) | 3;
     KeMemoryBarrier();
     __dsb(_ARM64_BARRIER_SY);
     Log("  SMMU antes: entradas %08X %08X %08X %08X, van a %08X %08X %08X %08X; contexto %08X, CBAR %08X", SR(0x800), SR(0x804), SR(0x808), SR(0x80C), SR(0xC00), SR(0xC04), SR(0xC08), SR(0xC0C), SR(CTX(0)), SR(0x1000));
@@ -196,17 +197,21 @@ fin:
     return ok;
 }
 
+#include "dosd.h"
+
 static BOOLEAN Ordenes(ULONG Hasta)
 {
     ULONG t; PUCHAR f; volatile ULONG *notas; BOOLEAN bien;
     Paso(51, "memoria para la GPU");
     f = Leer(L"a630_sqe.fw", &t);
     if (!f) return FALSE;
-    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, PAGE_SIZE) && Trozo(2, PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
+    bien = t > 64 && t < 0x20000 && !(t & 3) && Trozo(0, PAGE_SIZE) && Trozo(1, PAGE_SIZE) && Trozo(2, N_L3 * PAGE_SIZE) && Trozo(3, t) && Trozo(4, ANILLO) && Trozo(5, PAGE_SIZE);
+    if (bien && Hasta >= 7) bien = Trozo(6, GRANDE) && Trozo(7, GRANDE);
     if (bien) { RtlCopyMemory(g_T[3].Va, f + 4, t - 4); Log("  microcodigo SQE: %u bytes, version %03X", t, ((ULONG *)f)[1] & 0xFFF); }     /* la primera palabra no se carga */
     ExFreePoolWithTag(f, ETIQ);
     if (!bien) return FALSE;
     Mapear(VA_SQE, &g_T[3]); Mapear(VA_ANILLO, &g_T[4]); Mapear(VA_NOTAS, &g_T[5]);
+    if (Hasta >= 7) { Mapear(VA_A, &g_T[6]); Mapear(VA_B, &g_T[7]); }
     Paso(52, "SMMU de la GPU");
     if (!g_Smmu || !SmmuPoner()) return FALSE;
     Paso(53, "preparar la GPU");
@@ -239,7 +244,8 @@ static BOOLEAN Ordenes(ULONG Hasta)
     Log("  en la RAM hay %08X y %08X", notas[0], notas[2]);
     bien = notas[0] == 0xAD5E0610 && notas[2] == 0x61006100;
     Log(bien ? "LA GPU EJECUTA ORDENES: ha escrito en la RAM lo que se le ha pedido" : "la GPU no ha escrito lo que se le ha pedido");
-    return bien;
+    if (!bien || Hasta < 7) return bien;
+    return DosD(Hasta);
 }
 
 /* Antes de cortarle la corriente: que no se quede nada a medias en el bus (a6xx_bus_clear_pending_transactions) */
@@ -256,5 +262,6 @@ static VOID OrdenesParar(VOID)
         Log("  bus parado: %08X %08X", GR(0x17), GR(0x3C46));
         GW(0x3C45, 0);
     }
+    if (g_Rapido) { Rcg(0x101C, 0); g_Rapido = FALSE; }
     if (g_SmmuPuesto && g_Smmu) { SW(0x800, 0); SW(CTX(0), 0); }
 }

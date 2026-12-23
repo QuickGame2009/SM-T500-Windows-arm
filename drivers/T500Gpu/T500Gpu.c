@@ -10,7 +10,9 @@
  *   4  leer el estado de la GPU y escribir y releer sus registros de notas (CP_SCRATCH), que no hacen nada
  *   5  darle memoria (SMMU de la GPU), su microcodigo (SQE) y la primera orden: CP_ME_INIT
  *   6  firmware firmado (a610_zap, lo comprueba TrustZone), salir del modo seguro y que la GPU escriba en la RAM
- * Las dos ultimas estan en orden.h y usan el firmware de la propia tablet, en C:\Windows\T500Gpu (es de Qualcomm y Samsung: no se distribuye).
+ *   7  motor 2D: rellenar, copiar y girar imagenes de 2000x1200 (dosd.h)
+ *   8  lo mismo con el nucleo a 200 MHz, y un dibujo
+ * De la 5 en adelante estan en orden.h y usan el firmware de la propia tablet, en C:\Windows\T500Gpu (es de Qualcomm y Samsung: no se distribuye).
  * Al acabar se deshace todo.  Parameters\Paso guarda en disco por donde va: si la tablet se cuelga, dice donde.
  * La A610 no tiene un registro con su numero de modelo (en Android y Linux sale del DTB: 0x06010000).
  * Referencias (Linux): gpucc-sm6115.c, gcc-sm6115.c, gdsc.c, a6xx_gpu.c (a6xx_pm_resume), a6xx.xml, sm6115.dtsi.
@@ -203,7 +205,7 @@ static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     Log("---- hasta la etapa %u ----", hasta);
     una.Mask = 1;
     KeSetSystemGroupAffinityThread(&una, &vieja);       /* con TrustZone, siempre desde el mismo nucleo */
-    ok = Etapas(min(hasta, 6u));
+    ok = Etapas(min(hasta, 8u));
     Paso(90, "apagar");
     OrdenesParar();
     if (g_Gcc && g_Cc) Apagar();
