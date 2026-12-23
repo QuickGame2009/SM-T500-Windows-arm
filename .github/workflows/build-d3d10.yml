@@ -1,0 +1,48 @@
+name: Compilar Mesa (Direct3D 10 y OpenGL)
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["drivers/mesa-t500/**", ".github/workflows/build-d3d10.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  mesa:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cabeceras del WDK (de la caché de herramientas)
+        id: tc
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\toolchain-cache
+          key: toolchain-vs2022-arm64-wdk22621-v2
+          fail-on-cache-miss: true
+      - name: Preparar
+        shell: pwsh
+        run: |
+          tar -C C:\ -xf C:\toolchain-cache\toolchain.tar
+          pip install meson ninja mako pyyaml packaging ziglang==0.17.1
+          choco install winflexbison3 -y --no-progress
+          curl.exe -fLo mesa.tar.xz https://archive.mesa3d.org/mesa-26.2.8.tar.xz
+          if ($LASTEXITCODE) { throw "no se descarga Mesa" }
+          mkdir C:\m | Out-Null
+          7z x mesa.tar.xz -so | 7z x -si -ttar -oC:\m | Out-Null
+          Move-Item C:\m\mesa-26.2.8 C:\m\mesa
+          cd C:\m\mesa
+          git init -q; git config core.autocrlf false
+          (Get-Content "$env:GITHUB_WORKSPACE\drivers\mesa-t500\mesa-26.2.8-t500.patch" -Raw).Replace("`r`n", "`n") | Set-Content C:\m\p.patch -NoNewline
+          git apply --whitespace=nowarn C:\m\p.patch
+          if ($LASTEXITCODE) { throw "el parche no entra" }
+      - name: Compilar
+        shell: pwsh
+        run: |
+          python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal arm64 "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0"
+          if ($LASTEXITCODE) { throw "no compila" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesa-arm64
+          path: C:\m\sal

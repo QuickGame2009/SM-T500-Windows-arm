@@ -334,6 +334,81 @@ index 0000000..190f217
 +/* la memoria ya esta puesta en el programa desde que se pide: "mapearla" es solo decir donde esta */
 +void *t500_mapa(uint64_t offset);
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
+diff --git a/src/freedreno/drm/t500/t500_presenta.h b/src/freedreno/drm/t500/t500_presenta.h
+new file mode 100644
+index 0000000..8440569
+--- /dev/null
++++ b/src/freedreno/drm/t500/t500_presenta.h
+@@ -0,0 +1,69 @@
++#pragma once
++#include <windows.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "pipe/p_context.h"
++#include "pipe/p_screen.h"
++#include "util/u_inlines.h"
++#include "util/format/u_format.h"
++/* SM-T500: de momento la imagen acabada se le da a Windows con GDI.
++ * Para medir: T500_TIEMPOS=1 apunta en que se va cada fotograma; T500_PRESENTA: 0 SetDIBitsToDevice, 1 DIB propio y BitBlt, 2 no enseñarla */
++void t500_esperas(unsigned *n, double *ms);
++static double t5_ms(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart * 1000. / f.QuadPart; }
++static double t5_leer, t5_gdi, t5_ini;
++static unsigned t5_n;
++static void
++freedreno_wgl_present(struct pipe_screen *screen, struct pipe_context *ctx, struct pipe_resource *res, HDC hDC)
++{
++   static struct pipe_resource *bgra;
++   if (res->format != PIPE_FORMAT_B8G8R8A8_UNORM && res->format != PIPE_FORMAT_B8G8R8X8_UNORM && res->format != PIPE_FORMAT_B8G8R8A8_SRGB && res->format != PIPE_FORMAT_B8G8R8X8_SRGB) {
++      /* Windows quiere azul, verde y rojo: que lo cambie la GPU */
++      struct pipe_blit_info b = { 0 };
++      if (!bgra || bgra->screen != screen || bgra->width0 != res->width0 || bgra->height0 != res->height0) {
++         struct pipe_resource t = { .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_B8G8R8A8_UNORM, .width0 = res->width0, .height0 = res->height0, .depth0 = 1, .array_size = 1, .bind = PIPE_BIND_RENDER_TARGET };
++         if (bgra && bgra->screen == screen) pipe_resource_reference(&bgra, NULL);
++         bgra = screen->resource_create(screen, &t);
++         if (!bgra) return;
++      }
++      b.src.resource = res; b.src.format = util_format_linear(res->format); b.dst.resource = bgra; b.dst.format = bgra->format;
++      b.src.box.width = b.dst.box.width = res->width0; b.src.box.height = b.dst.box.height = res->height0; b.src.box.depth = b.dst.box.depth = 1;
++      b.mask = PIPE_MASK_RGBA; b.filter = PIPE_TEX_FILTER_NEAREST;
++      ctx->blit(ctx, &b);
++      res = bgra;
++   }
++   struct pipe_transfer *t = NULL;
++   struct pipe_box box = { .width = res->width0, .height = res->height0, .depth = 1 };
++   BITMAPINFO bi = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
++   static int modo = -1, mide;
++   if (modo < 0) { const char *m = getenv("T500_PRESENTA"); modo = m ? atoi(m) : 0; mide = getenv("T500_TIEMPOS") != NULL; t5_ini = t5_ms(); }
++   const double t0 = t5_ms();
++   void *p = ctx->texture_map(ctx, res, 0, PIPE_MAP_READ, &box, &t);
++   if (!p)
++      return;
++   bi.bmiHeader.biWidth = t->stride / 4;
++   bi.bmiHeader.biHeight = -(LONG)res->height0;
++   const double t1 = t5_ms();
++   if (modo == 1) {
++      static HDC mdc; static HBITMAP bmp; static void *bits; static LONG w, h;
++      if (w != bi.bmiHeader.biWidth || h != bi.bmiHeader.biHeight) {
++         if (!mdc) mdc = CreateCompatibleDC(NULL);
++         HBITMAP nuevo = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
++         SelectObject(mdc, nuevo); if (bmp) DeleteObject(bmp);
++         bmp = nuevo; w = bi.bmiHeader.biWidth; h = bi.bmiHeader.biHeight;
++      }
++      memcpy(bits, p, (size_t)t->stride * res->height0);
++      BitBlt(hDC, 0, 0, res->width0, res->height0, mdc, 0, 0, SRCCOPY);
++   } else if (modo == 0)
++      SetDIBitsToDevice(hDC, 0, 0, res->width0, res->height0, 0, 0, 0, res->height0, p, &bi, DIB_RGB_COLORS);
++   const double t2 = t5_ms();
++   ctx->texture_unmap(ctx, t);
++   if (mide) {
++      t5_leer += t1 - t0; t5_gdi += t2 - t1;
++      if (++t5_n == 250) {
++         unsigned n; double ms;
++         t500_esperas(&n, &ms);
++         fprintf(stderr, "por fotograma: total %.2f ms; acabar y leer la imagen %.2f; darsela a Windows %.2f; esperas a la GPU %.2f (%.1f veces)\n", (t2 - t5_ini) / t5_n, t5_leer / t5_n, t5_gdi / t5_n, ms / t5_n, (double)n / t5_n);
++         fflush(stderr);
++      }
++   }
++}
 diff --git a/src/freedreno/drm/t500/t500gpu.h b/src/freedreno/drm/t500/t500gpu.h
 new file mode 100644
 index 0000000..5bd6601
@@ -618,6 +693,80 @@ index 79f4705..a9529bd 100644
        }
     }
  
+diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
+index cafc790..7d67c19 100644
+--- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
++++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
+@@ -55,6 +55,41 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+    ReleaseDC(hWnd, hDC);
+ }
+ 
++/* SM-T500: la GPU de la tablet, con freedreno */
++#include "util/xmlconfig.h"
++#include "util/driconf.h"
++#include "freedreno/drm/t500/t500_presenta.h"
++static const driOptionDescription fd_driconf[] = {
++#include "freedreno/driinfo_freedreno.h"
++};
++static driOptionCache fd_info, fd_opciones;
++struct renderonly;
++struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
++int drmOpenWithType(const char *name, const char *busid, int type);
++
++static void
++t500_flush_front(struct pipe_screen *screen, struct pipe_context *ctx, struct pipe_resource *res, unsigned level, unsigned layer, void *donde, unsigned n, struct pipe_box *cajas)
++{
++   HDC dc = d3d10_gdi_acquire_hdc(donde);
++   freedreno_wgl_present(screen, ctx, res, dc);
++   d3d10_gdi_release_hdc(donde, dc);
++}
++
++static struct pipe_screen *
++t500_screen(void)
++{
++   const struct pipe_screen_config config = { .options = &fd_opciones, .options_info = &fd_info };
++   const int fd = drmOpenWithType("msm", NULL, 0);
++   struct pipe_screen *s;
++   if (fd < 0)
++      return NULL;
++   driParseOptionInfo(&fd_info, fd_driconf, ARRAY_SIZE(fd_driconf));
++   s = fd_screen_create(fd, &config, NULL);
++   if (s)
++      s->flush_frontbuffer = t500_flush_front;
++   return s;
++}
++
+ struct pipe_screen *
+ d3d10_create_screen(void)
+ {
+@@ -63,6 +98,10 @@ d3d10_create_screen(void)
+    struct pipe_screen *screen = NULL;
+    struct sw_winsys *winsys;
+ 
++   driver = debug_get_option("GALLIUM_DRIVER", "freedreno");
++   if (strcmp(driver, "freedreno") == 0 && (screen = t500_screen()) != NULL)
++      return screen;
++
+    winsys = gdi_create_sw_winsys(d3d10_gdi_acquire_hdc, d3d10_gdi_release_hdc);
+    if(!winsys)
+       goto no_winsys;
+diff --git a/src/gallium/targets/d3d10umd/meson.build b/src/gallium/targets/d3d10umd/meson.build
+index ab1cf05..dd6e4cc 100644
+--- a/src/gallium/targets/d3d10umd/meson.build
++++ b/src/gallium/targets/d3d10umd/meson.build
+@@ -19,10 +19,10 @@ libgallium_d3d10 = shared_library(
+   ],
+   link_whole : [libd3d10umd],
+   link_with : [
+-    libgallium, libwsgdi
++    libgallium, libwsgdi, libgalliumvl_stub
+   ],
+   dependencies : [
+-    dep_ws2_32, idep_nir, driver_swrast, idep_mesautil
++    dep_ws2_32, idep_nir, driver_freedreno, driver_swrast, idep_mesautil
+   ],
+   name_prefix: '',
+   install : true,
 diff --git a/src/gallium/targets/wgl/meson.build b/src/gallium/targets/wgl/meson.build
 index 3a194b3..0ebdecb 100644
 --- a/src/gallium/targets/wgl/meson.build
@@ -632,10 +781,10 @@ index 3a194b3..0ebdecb 100644
    link_args : gallium_wgl_link_args,
    name_prefix : '',
 diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
-index ade8397..1357d24 100644
+index ade8397..772c70f 100644
 --- a/src/gallium/targets/wgl/wgl.c
 +++ b/src/gallium/targets/wgl/wgl.c
-@@ -73,6 +73,69 @@ static bool use_d3d12 = false;
+@@ -73,6 +73,25 @@ static bool use_d3d12 = false;
  static bool use_zink = false;
  #endif
  
@@ -655,57 +804,13 @@ index ade8397..1357d24 100644
 +struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
 +int drmOpenWithType(const char *name, const char *busid, int type);
 +
-+/* SM-T500: de momento la imagen acabada se le da a Windows con GDI.
-+ * Para medir: T500_TIEMPOS=1 apunta en que se va cada fotograma; T500_PRESENTA: 0 SetDIBitsToDevice, 1 DIB propio y BitBlt, 2 no enseñarla */
-+void t500_esperas(unsigned *n, double *ms);
-+static double t5_ms(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart * 1000. / f.QuadPart; }
-+static double t5_leer, t5_gdi, t5_ini;
-+static unsigned t5_n;
-+static void
-+freedreno_wgl_present(struct pipe_screen *screen, struct pipe_context *ctx, struct pipe_resource *res, HDC hDC)
-+{
-+   struct pipe_transfer *t = NULL;
-+   struct pipe_box box = { .width = res->width0, .height = res->height0, .depth = 1 };
-+   BITMAPINFO bi = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
-+   static int modo = -1, mide;
-+   if (modo < 0) { const char *m = getenv("T500_PRESENTA"); modo = m ? atoi(m) : 0; mide = getenv("T500_TIEMPOS") != NULL; t5_ini = t5_ms(); }
-+   const double t0 = t5_ms();
-+   void *p = ctx->texture_map(ctx, res, 0, PIPE_MAP_READ, &box, &t);
-+   if (!p)
-+      return;
-+   bi.bmiHeader.biWidth = t->stride / 4;
-+   bi.bmiHeader.biHeight = -(LONG)res->height0;
-+   const double t1 = t5_ms();
-+   if (modo == 1) {
-+      static HDC mdc; static HBITMAP bmp; static void *bits; static LONG w, h;
-+      if (w != bi.bmiHeader.biWidth || h != bi.bmiHeader.biHeight) {
-+         if (!mdc) mdc = CreateCompatibleDC(NULL);
-+         HBITMAP nuevo = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-+         SelectObject(mdc, nuevo); if (bmp) DeleteObject(bmp);
-+         bmp = nuevo; w = bi.bmiHeader.biWidth; h = bi.bmiHeader.biHeight;
-+      }
-+      memcpy(bits, p, (size_t)t->stride * res->height0);
-+      BitBlt(hDC, 0, 0, res->width0, res->height0, mdc, 0, 0, SRCCOPY);
-+   } else if (modo == 0)
-+      SetDIBitsToDevice(hDC, 0, 0, res->width0, res->height0, 0, 0, 0, res->height0, p, &bi, DIB_RGB_COLORS);
-+   const double t2 = t5_ms();
-+   ctx->texture_unmap(ctx, t);
-+   if (mide) {
-+      t5_leer += t1 - t0; t5_gdi += t2 - t1;
-+      if (++t5_n == 250) {
-+         unsigned n; double ms;
-+         t500_esperas(&n, &ms);
-+         fprintf(stderr, "por fotograma: total %.2f ms; acabar y leer la imagen %.2f; darsela a Windows %.2f; esperas a la GPU %.2f (%.1f veces)\n", (t2 - t5_ini) / t5_n, t5_leer / t5_n, t5_gdi / t5_n, ms / t5_n, (double)n / t5_n);
-+         fflush(stderr);
-+      }
-+   }
-+}
++#include "freedreno/drm/t500/t500_presenta.h"
 +#endif
 +
  static const char *created_driver_name = NULL;
  
  /* this must outlive later option lookups, which reuse the getenv buffer on windows */
-@@ -104,6 +167,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
+@@ -104,6 +123,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
           use_zink = true;
     }
  #endif
@@ -725,7 +830,7 @@ index ade8397..1357d24 100644
  #ifdef GALLIUM_SOFTPIPE
     if (strcmp(driver, "softpipe") == 0) {
        screen = softpipe_create_screen(winsys);
-@@ -131,6 +207,9 @@ wgl_screen_create(HDC hDC)
+@@ -131,6 +163,9 @@ wgl_screen_create(HDC hDC)
  #ifdef GALLIUM_ZINK
        sw_only ? "" : "zink",
  #endif
@@ -735,7 +840,7 @@ index ade8397..1357d24 100644
  #if defined(GALLIUM_LLVMPIPE)
        "llvmpipe",
  #endif
-@@ -187,6 +266,13 @@ wgl_present(struct pipe_screen *screen,
+@@ -187,6 +222,13 @@ wgl_present(struct pipe_screen *screen,
     }
  #endif
  
