@@ -51,6 +51,8 @@ static ULONG    g_NumAnt, g_Todo;
 static ULONG    g_Cambios, g_Tarde, g_Hist[5], g_VsAnt, g_N[5], g_Peor[5];
 static ULONG64  g_EsperaUs, g_CopiaUs[5];
 static ULONG64  g_Pix, g_Rects;
+static volatile LONG64 g_VsT;           // cuando fue el ultimo refresco
+static ULONG    g_Fase[2][18], g_FaseN; // en que ms del refresco empieza y acaba de pintar Windows (17 = mas de un refresco)
 static LONGLONG g_T0;
 static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) de que Windows pinta
 
@@ -229,6 +231,7 @@ BOOLEAN DpuInterrupcion(VOID)
     (VOID)R32(b, INTR_ST);              // que el borrado llegue antes de salir
     if (s & VSYNC1) {
         InterlockedIncrement(&g_Vs);
+        g_VsT = KeQueryPerformanceCounter(NULL).QuadPart;
         if (g_Avisar) {
             DXGKARGCB_NOTIFY_INTERRUPT_DATA d = {};
             d.InterruptType = DXGK_INTERRUPT_DISPLAYONLY_VSYNC;
@@ -313,6 +316,26 @@ static VOID Cambiar(ULONG o)
     g_VsAnt = v;
 }
 
+static VOID Fase(ULONG Cual)
+{
+    LARGE_INTEGER v;
+    v.QuadPart = g_VsT;
+    if (v.QuadPart) g_Fase[Cual][min(Us(v) / 1000, 17u)]++;
+}
+
+// Cada 300 imagenes, a que altura del refresco llegan: "empieza" desde el refresco que Windows esta atendiendo.
+static VOID FaseApuntar(VOID)
+{
+    if (++g_FaseN < 300) return;
+    for (ULONG c = 0; c < 2; c++) {
+        const ULONG* f = g_Fase[c];
+        T5Log("DPU: 300 imagenes, %s en el ms 0..17: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", c ? "acaba  " : "empieza",
+              f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17]);
+    }
+    RtlZeroMemory(g_Fase, sizeof(g_Fase));
+    g_FaseN = 0;
+}
+
 VOID DpuNegro(VOID)
 {
     if (!g_Activo) return;
@@ -348,6 +371,7 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
     if (!g_T0) g_T0 = KeQueryInterruptTime();
     if (Entera) g_Todo = 2;
+    Fase(0);
     t = KeQueryPerformanceCounter(NULL);
     EsperarCambio();
     g_EsperaUs += Us(t);
@@ -380,6 +404,8 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
         us = Us(t);
         g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
         Cambiar(o);
+        Fase(1);
+        FaseApuntar();
         if (g_Pinta) ExNotifyCallback(g_Pinta, NULL, NULL);
         if (g_Marca) { g_Marca = FALSE; T5Log("Windows vuelve a pintar"); }
     } else T5Log("DPU: fallo al leer la imagen de Windows: %08X", st);
