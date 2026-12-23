@@ -1,0 +1,669 @@
+diff --git a/meson.build b/meson.build
+index f4505ca..e1f870d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1921,7 +1921,7 @@ endif
+ allow_fallback_for_libdrm = get_option('allow-fallback-for').contains('libdrm')
+ 
+ with_gallium_drisw_kms = false
+-if system_has_kms_drm
++if system_has_kms_drm or (host_machine.system() == 'windows' and with_gallium_freedreno)
+   dep_libdrm = dependency(
+     'libdrm', version : '>=' + _drm_ver,
+     required : with_dri2 or with_dri or with_gbm,
+diff --git a/src/freedreno/common/freedreno_common.h b/src/freedreno/common/freedreno_common.h
+index 36dea4e..8880b72 100644
+--- a/src/freedreno/common/freedreno_common.h
++++ b/src/freedreno/common/freedreno_common.h
+@@ -158,8 +158,8 @@ struct BitmaskEnum {
+ 
+ #define BIT(bit) BITFIELD64_BIT(bit)
+ 
+-#define U642VOID(x) ((void *)(unsigned long)(x))
+-#define VOID2U64(x) ((uint64_t)(unsigned long)(x))
++#define U642VOID(x) ((void *)(uintptr_t)(x))
++#define VOID2U64(x) ((uint64_t)(uintptr_t)(x))
+ 
+ /**
+  * Helper for allocating sequence #s where zero is a non-valid seqno
+diff --git a/src/freedreno/drm/freedreno_bo.c b/src/freedreno/drm/freedreno_bo.c
+index 6eda810..6397f08 100644
+--- a/src/freedreno/drm/freedreno_bo.c
++++ b/src/freedreno/drm/freedreno_bo.c
+@@ -473,8 +473,10 @@ fd_bo_fini_common(struct fd_bo *bo)
+ 
+    fd_bo_fini_fences(bo);
+ 
++#ifndef _WIN32
+    if (bo->map)
+       os_munmap(bo->map, bo->size);
++#endif
+ 
+    if (handle) {
+       simple_mtx_lock(&table_lock);
+@@ -618,8 +620,13 @@ fd_bo_map_os_mmap(struct fd_bo *bo)
+    if (ret) {
+       return NULL;
+    }
++#ifdef _WIN32
++   extern void *t500_mapa(uint64_t offset);
++   return t500_mapa(offset);
++#else
+    return os_mmap(0, bo->size, PROT_READ | PROT_WRITE, MAP_SHARED,
+                   bo->dev->fd, offset);
++#endif
+ }
+ 
+ /* For internal use only, does not check FD_BO_NOMAP: */
+diff --git a/src/freedreno/drm/freedreno_device.c b/src/freedreno/drm/freedreno_device.c
+index 6c64e64..c532990 100644
+--- a/src/freedreno/drm/freedreno_device.c
++++ b/src/freedreno/drm/freedreno_device.c
+@@ -135,6 +135,9 @@ fail:
+ struct fd_device *
+ fd_device_new_dup(int fd)
+ {
++#ifdef _WIN32
++   return fd_device_new(fd);        /* no es un descriptor de verdad: hay uno por programa (t500_drm.c) */
++#endif
+    int dup_fd = os_dupfd_cloexec(fd);
+    struct fd_device *dev = fd_device_new(dup_fd);
+    if (dev)
+diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
+index 3a243b6..5f540e9 100644
+--- a/src/freedreno/drm/freedreno_priv.h
++++ b/src/freedreno/drm/freedreno_priv.h
+@@ -496,8 +496,8 @@ bool fd_dbg(void);
+       mesa_loge("%s:%d: " fmt, __func__, __LINE__, ##__VA_ARGS__);             \
+    } while (0)
+ 
+-#define U642VOID(x) ((void *)(unsigned long)(x))
+-#define VOID2U64(x) ((uint64_t)(unsigned long)(x))
++#define U642VOID(x) ((void *)(uintptr_t)(x))
++#define VOID2U64(x) ((uint64_t)(uintptr_t)(x))
+ 
+ #ifdef HAVE_VALGRIND
+ #include <memcheck.h>
+diff --git a/src/freedreno/drm/meson.build b/src/freedreno/drm/meson.build
+index d2baf58..805f959 100644
+--- a/src/freedreno/drm/meson.build
++++ b/src/freedreno/drm/meson.build
+@@ -46,6 +46,9 @@ libfreedreno_drm_msm_files = files(
+   'msm/msm_ringbuffer_sp.c',
+ )
+ libfreedreno_drm_files += libfreedreno_drm_msm_files
++if host_machine.system() == 'windows'
++  libfreedreno_drm_files += files('t500/t500_drm.c')
++endif
+ 
+ libfreedreno_drm_virtio_files = files(
+   'virtio/virtio_bo.c',
+diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
+new file mode 100644
+index 0000000..79e3f31
+--- /dev/null
++++ b/src/freedreno/drm/t500/t500_drm.c
+@@ -0,0 +1,206 @@
++/*
++ * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
++ * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
++ */
++#include <windows.h>
++#include <winioctl.h>
++#include <errno.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include "xf86drm.h"
++#include "drm-uapi/msm_drm.h"
++#include "t500gpu.h"
++
++#define MAX_BO 65536
++static struct { void *dir; uint32_t va, tam; bool cache; } bos[MAX_BO];     /* por id del driver */
++static HANDLE gpu = INVALID_HANDLE_VALUE;
++static T500GPU_INFO info;
++
++#ifndef T500_FALSA
++static bool pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns) { DWORD n; return DeviceIoControl(gpu, c, e, ne, s, ns, &n, NULL); }
++#else
++/* Para probar en un PC, sin GPU: la memoria es de verdad, los trabajos se guardan en T5G_DIR (los lee a_t5g.py) y se dan por hechos */
++static void *f_dir(uint32_t va) { for (int i = 1; i < MAX_BO; i++) if (bos[i].dir && va - bos[i].va < bos[i].tam) return (char *)bos[i].dir + (va - bos[i].va); abort(); }
++static uint32_t f_id = 1, f_va = 0x40000000, f_n;
++static bool
++pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
++{
++   if (c == IOCTL_T500GPU_INFO) { T500GPU_INFO i = { T500GPU_VERSION, 610, 0x06010000, 0x21000, 0x100000, 745 }; *(T500GPU_INFO *)s = i; }
++   else if (c == IOCTL_T500GPU_NUEVA) { T500GPU_MEM *m = s; m->Dir = (uintptr_t)VirtualAlloc(NULL, m->Tam, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); m->Id = f_id++; m->Va = f_va; f_va += m->Tam; }
++   else if (c == IOCTL_T500GPU_MANDA) {
++      const T500GPU_TRABAJO *t = e; const char *d = getenv("T5G_DIR"); char n[300]; uint32_t h[2] = { t->N, 0 }; FILE *f;
++      *(DWORD *)s = ++f_n;
++      for (unsigned i = 0; i < t->N; i++) {      /* los avisos de "acabado" que escribiria la GPU: CP_EVENT_WRITE con direccion y valor */
++         const uint32_t *q = f_dir(t->Ib[i].Va), k = t->Ib[i].Bytes / 4;
++         for (uint32_t j = 0; j < k;) {
++            const uint32_t x = q[j], c7 = x & 0x3fff;
++            if (x >> 28 == 7 && (x >> 16 & 0x7f) == 0x46 && c7 == 4) *(uint32_t *)f_dir(q[j + 2]) = q[j + 4];
++            j += 1 + (x >> 28 == 7 ? c7 : x & 0x7f);
++         }
++      }
++      if (!d || f_n > 12) return true;
++      snprintf(n, sizeof(n), "%s/envio%03u", d, f_n - 1);
++      if (!(f = fopen(n, "wb"))) return true;
++      for (int i = 1; i < MAX_BO; i++) h[1] += bos[i].dir != NULL;
++      fwrite(h, 4, 2, f); fwrite(t->Ib, 8, t->N, f);
++      for (int i = 1; i < MAX_BO; i++) if (bos[i].dir) { uint32_t v[2] = { bos[i].va, bos[i].tam }; fwrite(v, 4, 2, f); fwrite(bos[i].dir, 1, v[1], f); }
++      fclose(f);
++   }
++   return true;
++}
++#define CreateFileA(...) ((HANDLE)1)
++#endif
++
++int
++drmOpenWithType(const char *name, const char *busid, int type)
++{
++   if (gpu == INVALID_HANDLE_VALUE) {
++      gpu = CreateFileA("\\\\.\\T500Gpu", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++      if (gpu == INVALID_HANDLE_VALUE || !pide(IOCTL_T500GPU_INFO, NULL, 0, &info, sizeof(info)) || info.Version != T500GPU_VERSION) {
++         fprintf(stderr, "T500Gpu: no contesta (%lu)\n", GetLastError());
++         if (gpu != INVALID_HANDLE_VALUE) CloseHandle(gpu);
++         gpu = INVALID_HANDLE_VALUE;
++         return -1;
++      }
++   }
++   return 0x7500;
++}
++
++drmVersionPtr
++drmGetVersion(int fd)
++{
++   drmVersionPtr v = calloc(1, sizeof(*v));
++   v->version_major = 1; v->version_minor = 9; v->name = strdup("msm"); v->name_len = 3;
++   return v;
++}
++void drmFreeVersion(drmVersionPtr v) { free(v->name); free(v); }
++int drmGetCap(int fd, uint64_t cap, uint64_t *value) { *value = 0; return -1; }
++
++static DWORD
++quedan(const struct drm_msm_timespec *t)       /* los tiempos llegan como hora de CLOCK_MONOTONIC */
++{
++   struct timespec a;
++   clock_gettime(CLOCK_MONOTONIC, &a);
++   int64_t ms = (t->tv_sec - a.tv_sec) * 1000 + (t->tv_nsec - a.tv_nsec) / 1000000;
++   return ms <= 0 ? 0 : ms > 10000 ? 10000 : (DWORD)ms;
++}
++
++static int
++param(struct drm_msm_param *p)
++{
++   switch (p->param) {
++   case MSM_PARAM_GPU_ID: p->value = info.Gpu; return 0;
++   case MSM_PARAM_CHIP_ID: p->value = info.Chip; return 0;
++   case MSM_PARAM_GMEM_SIZE: p->value = info.Gmem; return 0;
++   case MSM_PARAM_GMEM_BASE: p->value = info.GmemBase; return 0;
++   case MSM_PARAM_MAX_FREQ: p->value = info.MHz * 1000000ull; return 0;
++   case MSM_PARAM_TIMESTAMP: { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); p->value = (uint64_t)((double)c.QuadPart * 19200000. / f.QuadPart); return 0; }
++   case MSM_PARAM_PRIORITIES: p->value = 1; return 0;
++   case MSM_PARAM_PP_PGTABLE: p->value = 0; return 0;
++   case MSM_PARAM_FAULTS: case MSM_PARAM_SUSPENDS: p->value = 0; return 0;
++   case MSM_PARAM_VA_START: p->value = 0x40000000; return 0;
++   case MSM_PARAM_VA_SIZE: p->value = 0xC0000000; return 0;
++   case MSM_PARAM_UCHE_TRAP_BASE: p->value = 0x1fffffffff000ull; return 0;
++   case MSM_PARAM_UBWC_SWIZZLE: p->value = 7; return 0;
++   case MSM_PARAM_HIGHEST_BANK_BIT: p->value = 14; return 0;
++   case MSM_PARAM_MACROTILE_MODE: p->value = 0; return 0;
++   default: return -EINVAL;
++   }
++}
++
++static int
++orden(unsigned long c, void *arg)
++{
++   switch (c) {
++   case DRM_MSM_GET_PARAM: return param(arg);
++   case DRM_MSM_SET_PARAM: return 0;
++   case DRM_MSM_GEM_NEW: {
++      struct drm_msm_gem_new *n = arg;
++      T500GPU_MEM m = { .Tam = (uint32_t)((n->size + 4095) & ~4095ull) };
++      if ((n->flags & MSM_BO_CACHE_MASK) == MSM_BO_CACHED_COHERENT) return -EINVAL;       /* la A610 no ve la cache del procesador */
++      if (!pide(IOCTL_T500GPU_NUEVA, &m, sizeof(m), &m, sizeof(m)) || m.Id >= MAX_BO) return -ENOMEM;
++      bos[m.Id].dir = (void *)(uintptr_t)m.Dir; bos[m.Id].va = m.Va; bos[m.Id].tam = m.Tam;
++      n->handle = m.Id;
++      return 0;
++   }
++   case DRM_MSM_GEM_INFO: {
++      struct drm_msm_gem_info *i = arg;
++      if (i->handle >= MAX_BO || !bos[i->handle].dir) return -ENOENT;
++      if (i->info == MSM_INFO_GET_OFFSET) i->value = (uint64_t)i->handle << 32;
++      else if (i->info == MSM_INFO_GET_IOVA) i->value = bos[i->handle].va;
++      else if (i->info == MSM_INFO_GET_METADATA) i->len = 0;
++      return 0;
++   }
++   case DRM_MSM_GEM_CPU_PREP: {
++      /* el driver no lleva la cuenta de que trabajo usa cada memoria: se espera al ultimo.  freedreno lleva la suya y casi nunca llega aqui */
++      struct drm_msm_gem_cpu_prep *p = arg;
++      T500GPU_ESPERA e = { 0, p->op & MSM_PREP_NOSYNC ? 0 : quedan(&p->timeout) };
++      return pide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0) ? 0 : -EBUSY;
++   }
++   case DRM_MSM_GEM_CPU_FINI: return 0;
++   case DRM_MSM_GEM_MADVISE: ((struct drm_msm_gem_madvise *)arg)->retained = 1; return 0;
++   case DRM_MSM_GEM_SUBMIT: {
++      struct drm_msm_gem_submit *s = arg;
++      const struct drm_msm_gem_submit_bo *b = (void *)(uintptr_t)s->bos;
++      const struct drm_msm_gem_submit_cmd *m = (void *)(uintptr_t)s->cmds;
++      T500GPU_TRABAJO t = { 0 };
++      DWORD f = 0;
++      if (s->flags & MSM_SUBMIT_FENCE_FD_IN) return -EINVAL;
++      for (unsigned i = 0; i < s->nr_cmds; i++) {
++         if (t.N == T500GPU_MAX_IB) return -E2BIG;
++         t.Ib[t.N].Va = bos[b[m[i].submit_idx].handle].va + m[i].submit_offset;
++         t.Ib[t.N++].Bytes = m[i].size;
++      }
++      MemoryBarrier();
++      if (!pide(IOCTL_T500GPU_MANDA, &t, sizeof(t), &f, sizeof(f))) { fprintf(stderr, "T500Gpu: no acepta el trabajo (%lu)\n", GetLastError()); return -EIO; }
++      s->fence = f; s->fence_fd = -1;
++      return 0;
++   }
++   case DRM_MSM_WAIT_FENCE: {
++      struct drm_msm_wait_fence *w = arg;
++      T500GPU_ESPERA e = { w->fence, quedan(&w->timeout) };
++      return pide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0) ? 0 : -ETIMEDOUT;
++   }
++   case DRM_MSM_SUBMITQUEUE_NEW: ((struct drm_msm_submitqueue *)arg)->id = 1; return 0;
++   case DRM_MSM_SUBMITQUEUE_CLOSE: return 0;
++   case DRM_MSM_SUBMITQUEUE_QUERY: { struct drm_msm_submitqueue_query *q = arg; memset((void *)(uintptr_t)q->data, 0, q->len); return 0; }
++   default: return -EINVAL;
++   }
++}
++int drmCommandWriteRead(int fd, unsigned long c, void *d, unsigned long n) { int r = orden(c, d); if (r) errno = -r; return r; }
++int drmCommandWrite(int fd, unsigned long c, void *d, unsigned long n) { return drmCommandWriteRead(fd, c, d, n); }
++
++int
++drmIoctl(int fd, unsigned long req, void *arg)
++{
++   const unsigned nr = req & 0xff;
++   int r;
++   if (nr == 0x09) {                             /* DRM_IOCTL_GEM_CLOSE */
++      DWORD id = ((struct drm_gem_close *)arg)->handle;
++      if (id < MAX_BO) memset(&bos[id], 0, sizeof(bos[id]));
++      return pide(IOCTL_T500GPU_SUELTA, &id, sizeof(id), NULL, 0) ? 0 : -1;
++   }
++   r = nr >= DRM_COMMAND_BASE ? orden(nr - DRM_COMMAND_BASE, arg) : -EINVAL;
++   if (r) { errno = -r; return -1; }
++   return 0;
++}
++
++int drmPrimeHandleToFD(int fd, uint32_t h, uint32_t fl, int *p) { errno = ENOSYS; return -1; }
++int drmPrimeFDToHandle(int fd, int p, uint32_t *h) { errno = ENOSYS; return -1; }
++int drmSyncobjCreate(int fd, uint32_t f, uint32_t *h) { errno = ENOSYS; return -1; }
++int drmSyncobjDestroy(int fd, uint32_t h) { return 0; }
++int drmSyncobjImportSyncFile(int fd, uint32_t h, int s) { errno = ENOSYS; return -1; }
++int drmSyncobjExportSyncFile(int fd, uint32_t h, int *s) { errno = ENOSYS; return -1; }
++int drmSyncobjFDToHandle(int fd, int o, uint32_t *h) { errno = ENOSYS; return -1; }
++int drmSyncobjHandleToFD(int fd, uint32_t h, int *o) { errno = ENOSYS; return -1; }
++int drmSyncobjSignal(int fd, const uint32_t *h, uint32_t n) { errno = ENOSYS; return -1; }
++int drmSyncobjReset(int fd, const uint32_t *h, uint32_t n) { errno = ENOSYS; return -1; }
++int drmSyncobjWait(int fd, uint32_t *h, unsigned n, int64_t t, unsigned f, uint32_t *p) { errno = ENOSYS; return -1; }
++
++/* la memoria ya esta puesta en el programa desde que se pide: "mapearla" es solo decir donde esta */
++void *t500_mapa(uint64_t offset);
++void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
+diff --git a/src/freedreno/drm/t500/t500gpu.h b/src/freedreno/drm/t500/t500gpu.h
+new file mode 100644
+index 0000000..aa13b03
+--- /dev/null
++++ b/src/freedreno/drm/t500/t500gpu.h
+@@ -0,0 +1,15 @@
++/* t500gpu.h - lo que un programa le pide a T500Gpu (\\.\T500Gpu).  Lo usan el driver y nuestro Mesa (freedreno). */
++#pragma once
++#define T500GPU_VERSION 1u
++#define T500GPU_IOCTL(n) CTL_CODE(FILE_DEVICE_UNKNOWN, 0x920 + (n), METHOD_BUFFERED, FILE_ANY_ACCESS)
++#define IOCTL_T500GPU_INFO    T500GPU_IOCTL(0)      /* sale T500GPU_INFO */
++#define IOCTL_T500GPU_NUEVA   T500GPU_IOCTL(1)      /* entra y sale T500GPU_MEM: pedir memoria que ven el programa y la GPU */
++#define IOCTL_T500GPU_SUELTA  T500GPU_IOCTL(2)      /* entra ULONG (id); se libera de verdad cuando la GPU acabe con lo ya mandado */
++#define IOCTL_T500GPU_MANDA   T500GPU_IOCTL(3)      /* entra T500GPU_TRABAJO, sale ULONG (numero de trabajo) */
++#define IOCTL_T500GPU_ESPERA  T500GPU_IOCTL(4)      /* entra T500GPU_ESPERA; STATUS_TIMEOUT -> ERROR_TIMEOUT */
++
++typedef struct { unsigned int Version, Gpu, Chip, Gmem, GmemBase, MHz, Trabajo, Cuelgues; } T500GPU_INFO;     /* Trabajo: el ultimo acabado */
++typedef struct { unsigned long long Dir; unsigned int Tam, Marcas, Id, Va; } T500GPU_MEM;     /* Dir: en el programa; Va: en la GPU.  Marcas: 0 */
++#define T500GPU_MAX_IB 64
++typedef struct { unsigned int N, Nada; struct { unsigned int Va, Bytes; } Ib[T500GPU_MAX_IB]; } T500GPU_TRABAJO;
++typedef struct { unsigned int Trabajo, Ms; } T500GPU_ESPERA;
+diff --git a/src/freedreno/ir3/ir3_disk_cache.c b/src/freedreno/ir3/ir3_disk_cache.c
+index 3b732d3..9e97568 100644
+--- a/src/freedreno/ir3/ir3_disk_cache.c
++++ b/src/freedreno/ir3/ir3_disk_cache.c
+@@ -32,6 +32,7 @@ ir3_disk_cache_init(struct ir3_compiler *compiler)
+ {
+    if (ir3_shader_debug & IR3_DBG_NOCACHE)
+       return;
++#ifndef _WIN32
+ 
+    const char *renderer = fd_dev_name(compiler->dev_id);
+    const struct build_id_note *note =
+@@ -55,6 +56,7 @@ ir3_disk_cache_init(struct ir3_compiler *compiler)
+ 
+    uint64_t driver_flags = ir3_shader_debug_hash_key();
+    compiler->disk_cache = disk_cache_create(renderer, timestamp, driver_flags);
++#endif
+ }
+ 
+ void
+diff --git a/src/freedreno/ir3/ir3_parser_support.c b/src/freedreno/ir3/ir3_parser_support.c
+index 79cc989..746f23b 100644
+--- a/src/freedreno/ir3/ir3_parser_support.c
++++ b/src/freedreno/ir3/ir3_parser_support.c
+@@ -6,6 +6,7 @@
+ #include <string.h>
+ 
+ #include "util/half_float.h"
++#include "util/simple_mtx.h"
+ #include "util/u_math.h"
+ 
+ #include "ir3/instr-a3xx.h"
+@@ -29,7 +30,7 @@
+ #define IR3_REG_ABS    IR3_REG_FABS
+ #define IR3_REG_NEGATE IR3_REG_FNEG
+ 
+-static pthread_mutex_t ir3_parse_mtx = PTHREAD_MUTEX_INITIALIZER;
++static simple_mtx_t ir3_parse_mtx = SIMPLE_MTX_INITIALIZER;
+ 
+ static struct ir3_kernel_info *info;
+ static struct ir3_shader_variant *variant;
+@@ -342,7 +343,7 @@ yyerror(const char *error)
+ struct ir3 *
+ ir3_parse(struct ir3_shader_variant *v, struct ir3_kernel_info *k, FILE *f)
+ {
+-   pthread_mutex_lock(&ir3_parse_mtx);
++   simple_mtx_lock(&ir3_parse_mtx);
+ 
+    ir3_yyset_lineno(1);
+    ir3_yyset_input(f);
+@@ -363,6 +364,6 @@ ir3_parse(struct ir3_shader_variant *v, struct ir3_kernel_info *k, FILE *f)
+    ralloc_free(ir3_parser_dead_ctx);
+ 
+    struct ir3 *ir = variant->ir;
+-   pthread_mutex_unlock(&ir3_parse_mtx);
++   simple_mtx_unlock(&ir3_parse_mtx);
+    return ir;
+ }
+diff --git a/src/freedreno/meson.build b/src/freedreno/meson.build
+index e8f01b8..d2384e8 100644
+--- a/src/freedreno/meson.build
++++ b/src/freedreno/meson.build
+@@ -22,7 +22,7 @@ subdir('ir2')
+ subdir('ir3')
+ subdir('fdl')
+ 
+-if system_has_kms_drm
++if system_has_kms_drm or host_machine.system() == 'windows'
+   subdir('drm')
+ endif
+ 
+diff --git a/src/freedreno/perfcntrs/freedreno_dt.c b/src/freedreno/perfcntrs/freedreno_dt.c
+index 7a5c162..ca5bd01 100644
+--- a/src/freedreno/perfcntrs/freedreno_dt.c
++++ b/src/freedreno/perfcntrs/freedreno_dt.c
+@@ -4,6 +4,11 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifdef _WIN32
++#include "freedreno_dt.h"
++bool fd_dt_find_freqs(uint32_t *a, uint32_t *b) { return false; }
++void *fd_dt_find_io(void) { return NULL; }
++#else
+ #include <fcntl.h>
+ #include <ftw.h>
+ #include <inttypes.h>
+@@ -237,3 +242,5 @@ fd_dt_find_io(void)
+ 
+    return io;
+ }
++
++#endif
+diff --git a/src/gallium/auxiliary/renderonly/renderonly.c b/src/gallium/auxiliary/renderonly/renderonly.c
+index 6eef804..bea3f5b 100644
+--- a/src/gallium/auxiliary/renderonly/renderonly.c
++++ b/src/gallium/auxiliary/renderonly/renderonly.c
+@@ -146,7 +146,7 @@ renderonly_create_gpu_import_for_resource(struct pipe_resource *rsc,
+    if (!status)
+       return NULL;
+ 
+-   fd = handle.handle;
++   fd = (int)(intptr_t)handle.handle;
+ 
+    simple_mtx_lock(&ro->bo_map_lock);
+    err = drmPrimeFDToHandle(ro->kms_fd, fd, &scanout_handle);
+diff --git a/src/gallium/auxiliary/renderonly/renderonly.h b/src/gallium/auxiliary/renderonly/renderonly.h
+index de22b37..ae787e2 100644
+--- a/src/gallium/auxiliary/renderonly/renderonly.h
++++ b/src/gallium/auxiliary/renderonly/renderonly.h
+@@ -105,7 +105,11 @@ renderonly_get_handle(struct renderonly_scanout *scanout,
+       return false;
+ 
+    assert(handle->type == WINSYS_HANDLE_TYPE_KMS);
++#ifdef _WIN32
++   handle->handle = (HANDLE)(uintptr_t)scanout->handle;
++#else
+    handle->handle = scanout->handle;
++#endif
+    handle->stride = scanout->stride;
+ 
+    return true;
+diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
+index ee7b54e..231d8ca 100644
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -1470,7 +1470,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+       assert(handle.type == WINSYS_HANDLE_TYPE_FD);
+       rsc = fd_resource(pscreen->resource_from_handle(
+          pscreen, tmpl, &handle, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE));
+-      close(handle.handle);
++      close((int)(intptr_t)handle.handle);
+       if (!rsc)
+          return NULL;
+ 
+diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
+index 2a61330..6f4e11a 100644
+--- a/src/gallium/drivers/freedreno/freedreno_screen.c
++++ b/src/gallium/drivers/freedreno/freedreno_screen.c
+@@ -32,6 +32,9 @@
+ #include "freedreno_query.h"
+ #include "freedreno_resource.h"
+ #include "freedreno_screen.h"
++#ifndef _WIN32
++#define HANDLE unsigned
++#endif
+ #include "freedreno_util.h"
+ 
+ #include "a2xx/fd2_screen.h"
+@@ -768,7 +771,7 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
+    whandle->stride = stride;
+ 
+    if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
+-      return fd_bo_get_name(bo, &whandle->handle) == 0;
++      return fd_bo_get_name(bo, (uint32_t *)&whandle->handle) == 0;
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
+       if (screen->ro) {
+          return renderonly_get_handle(scanout, whandle);
+@@ -776,14 +779,14 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
+          uint32_t handle = fd_bo_handle(bo);
+          if (!handle)
+             return false;
+-         whandle->handle = handle;
++         whandle->handle = (HANDLE)(intptr_t)handle;
+          return true;
+       }
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
+       int fd = fd_bo_dmabuf(bo);
+       if (fd < 0)
+          return false;
+-      whandle->handle = fd;
++      whandle->handle = (HANDLE)(intptr_t)fd;
+       return true;
+    } else {
+       return false;
+@@ -856,11 +859,11 @@ fd_screen_bo_from_handle(struct pipe_screen *pscreen,
+    struct fd_bo *bo;
+ 
+    if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
+-      bo = fd_bo_from_name(screen->dev, whandle->handle);
++      bo = fd_bo_from_name(screen->dev, (int)(intptr_t)whandle->handle);
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
+-      bo = fd_bo_from_handle(screen->dev, whandle->handle, 0);
++      bo = fd_bo_from_handle(screen->dev, (int)(intptr_t)whandle->handle, 0);
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
+-      bo = fd_bo_from_dmabuf(screen->dev, whandle->handle);
++      bo = fd_bo_from_dmabuf(screen->dev, (int)(intptr_t)whandle->handle);
+    } else {
+       DBG("Attempt to import unsupported handle type %d", whandle->type);
+       return NULL;
+diff --git a/src/gallium/drivers/freedreno/meson.build b/src/gallium/drivers/freedreno/meson.build
+index b04379b..15a8cbe 100644
+--- a/src/gallium/drivers/freedreno/meson.build
++++ b/src/gallium/drivers/freedreno/meson.build
+@@ -295,6 +295,7 @@ driver_freedreno = declare_dependency(
+   ],
+ )
+ 
++if host_machine.system() != 'windows'
+ gmemtool = executable(
+   'gmemtool',
+   [
+@@ -322,3 +323,4 @@ gmemtool = executable(
+   build_by_default : with_tools.contains('freedreno'),
+   install : false,
+ )
++endif
+diff --git a/src/gallium/targets/wgl/meson.build b/src/gallium/targets/wgl/meson.build
+index 3a194b3..0ebdecb 100644
+--- a/src/gallium/targets/wgl/meson.build
++++ b/src/gallium/targets/wgl/meson.build
+@@ -24,7 +24,7 @@ libgallium_wgl = shared_library(
+   ],
+   dependencies : [
+     dep_ws2_32, idep_nir, idep_mesautil, driver_swrast,
+-    driver_d3d12, driver_zink, winsys_d3d12_wgl
++    driver_freedreno, driver_d3d12, driver_zink, winsys_d3d12_wgl
+   ],
+   link_args : gallium_wgl_link_args,
+   name_prefix : '',
+diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
+index ade8397..e63b587 100644
+--- a/src/gallium/targets/wgl/wgl.c
++++ b/src/gallium/targets/wgl/wgl.c
+@@ -73,6 +73,39 @@ static bool use_d3d12 = false;
+ static bool use_zink = false;
+ #endif
+ 
++#ifdef GALLIUM_FREEDRENO
++#include "util/u_inlines.h"
++#include "util/format/u_format.h"
++static bool use_freedreno = false;
++#include "util/xmlconfig.h"
++#include "util/driconf.h"
++#include "frontend/drm_driver.h"
++#include "pipe-loader/pipe_loader.h"
++static const driOptionDescription fd_driconf[] = {
++#include "freedreno/driinfo_freedreno.h"
++};
++static driOptionCache fd_info, fd_opciones;
++struct renderonly;
++struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
++int drmOpenWithType(const char *name, const char *busid, int type);
++
++/* SM-T500: de momento la imagen acabada se le da a Windows con GDI */
++static void
++freedreno_wgl_present(struct pipe_screen *screen, struct pipe_context *ctx, struct pipe_resource *res, HDC hDC)
++{
++   struct pipe_transfer *t = NULL;
++   struct pipe_box box = { .width = res->width0, .height = res->height0, .depth = 1 };
++   BITMAPINFO bi = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
++   void *p = ctx->texture_map(ctx, res, 0, PIPE_MAP_READ, &box, &t);
++   if (!p)
++      return;
++   bi.bmiHeader.biWidth = t->stride / 4;
++   bi.bmiHeader.biHeight = -(LONG)res->height0;
++   SetDIBitsToDevice(hDC, 0, 0, res->width0, res->height0, 0, 0, 0, res->height0, p, &bi, DIB_RGB_COLORS);
++   ctx->texture_unmap(ctx, t);
++}
++#endif
++
+ static const char *created_driver_name = NULL;
+ 
+ /* this must outlive later option lookups, which reuse the getenv buffer on windows */
+@@ -104,6 +137,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
+          use_zink = true;
+    }
+ #endif
++#ifdef GALLIUM_FREEDRENO
++   if (strcmp(driver, "freedreno") == 0) {
++      const int fd = drmOpenWithType("msm", NULL, 0);
++      if (fd >= 0)
++      {
++         const struct pipe_screen_config config = { .options = &fd_opciones, .options_info = &fd_info };
++         driParseOptionInfo(&fd_info, fd_driconf, ARRAY_SIZE(fd_driconf));
++         screen = fd_screen_create(fd, &config, NULL);
++      }
++      if (screen)
++         use_freedreno = true;
++   }
++#endif
+ #ifdef GALLIUM_SOFTPIPE
+    if (strcmp(driver, "softpipe") == 0) {
+       screen = softpipe_create_screen(winsys);
+@@ -131,6 +177,9 @@ wgl_screen_create(HDC hDC)
+ #ifdef GALLIUM_ZINK
+       sw_only ? "" : "zink",
+ #endif
++#ifdef GALLIUM_FREEDRENO
++      sw_only ? "" : "freedreno",
++#endif
+ #if defined(GALLIUM_LLVMPIPE)
+       "llvmpipe",
+ #endif
+@@ -187,6 +236,13 @@ wgl_present(struct pipe_screen *screen,
+    }
+ #endif
+ 
++#ifdef GALLIUM_FREEDRENO
++   if (use_freedreno) {
++      freedreno_wgl_present(screen, ctx, res, hDC);
++      return;
++   }
++#endif
++
+ #ifdef GALLIUM_D3D12
+    if (use_d3d12) {
+       d3d12_wgl_present(screen, ctx, res, hDC);
+diff --git a/src/util/os_mman.h b/src/util/os_mman.h
+index 1567ee7..24cddce 100644
+--- a/src/util/os_mman.h
++++ b/src/util/os_mman.h
+@@ -40,7 +40,7 @@
+ 
+ #include "util/detect_os.h"
+ 
+-#if DETECT_OS_POSIX
++#if DETECT_OS_POSIX || DETECT_OS_WINDOWS
+ #  include <sys/mman.h>
+ #else
+ #  error Unsupported OS
+@@ -66,12 +66,14 @@ extern "C" {
+ 
+ static inline int os_munmap(void *addr, size_t length)
+ {
++#if !DETECT_OS_WINDOWS
+    /* Copied from configure code generated by AC_SYS_LARGEFILE */
+ #define LARGE_OFF_T ((((off_t) 1 << 31) << 31) - 1 + \
+                      (((off_t) 1 << 31) << 31))
+    static_assert(LARGE_OFF_T % 2147483629 == 721 &&
+                  LARGE_OFF_T % 2147483647 == 1, "");
+ #undef LARGE_OFF_T
++#endif
+ 
+    return munmap(addr, length);
+ }
