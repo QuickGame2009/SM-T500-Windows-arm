@@ -16,14 +16,6 @@ if exist "%SystemRoot%\System32\T500VenusMft.dll" ren "%SystemRoot%\System32\T50
 copy /y T500Venus\T500VenusMft.dll "%SystemRoot%\System32\" >nul || (echo Cierra los reproductores de video y repite. & pause & exit /b 1)
 regsvr32 /s "%SystemRoot%\System32\T500VenusMft.dll" || (echo Windows no ha aceptado el descodificador. & pause & exit /b 1)
 echo.
-if not exist video.mp4 (echo Instalado. & pause & exit /b 0)
-echo Instalado.  Probando con video.mp4 (tarda menos de un minuto)...
-echo.
-probar-video.exe video.mp4 D3A04DAC
-echo. >> resultado.txt
-if exist "%SystemRoot%\T500Venus.log" type "%SystemRoot%\T500Venus.log" >> resultado.txt
-if exist "%SystemRoot%\T500Venus.log" type "%SystemRoot%\T500Venus.log"
-echo.
-echo Ahora se abre el video en el reproductor de Windows.
-pause
-start "" video.mp4
+if not exist medir-video.exe (echo Instalado. & pause & exit /b 0)
+echo Instalado.
+call medir.cmd
