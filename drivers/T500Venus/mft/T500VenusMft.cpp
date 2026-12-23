@@ -17,6 +17,8 @@
 #include <mferror.h>
 #include <mftransform.h>
 #include <new>
+#include <cstdio>
+#include <cstdarg>
 #include <vector>
 #include "h264.h"
 #ifdef VENUS_FALSO
@@ -484,11 +486,54 @@ class Doble final : public IMFTransform {
     std::vector<IMFSample *> m_dados;       // lo que se ha dado a Venus antes de su primera imagen: si falla, se repite con Microsoft
     size_t m_rep = 0;                       // por donde va la repeticion
     bool m_sale = false, m_repetir = false, m_drenar = false;
+    // Medidas: solo si el driver dice que se quieren (Parameters\\Notas)
+    Venus m_v; bool m_notas = false; char m_quien[40];
+    LONGLONG m_f = 1, m_t0 = 0, m_ult = 0, m_dentro = 0, m_hueco = 0, m_video = 0, m_video0 = 0; unsigned m_n = 0;
     bool m_avisar = false;                  // se ha pasado al de Microsoft a mitad: que pidan otra vez el tipo de salida
 
     void Olvidar() { for (auto x : m_dados) x->Release(); m_dados.clear(); m_rep = 0; m_repetir = false; }
 
     ~Doble() { Olvidar(); Suelta(m_venus); Suelta(m_ms); Suelta(m_ent); DeleteCriticalSection(&m_cs); InterlockedDecrement(&g_Vivos); }
+
+    static LONGLONG Ya() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+
+    void Nota(const char *f, ...)
+    {
+        char b[200]; va_list a;
+        if (!m_notas) return;
+        int n = snprintf(b, sizeof(b), "%s: ", m_quien);
+        va_start(a, f); vsnprintf(b + n, sizeof(b) - n, f, a); va_end(a);
+        if (m_v.Nota(b)) m_notas = false;
+    }
+
+    void Empieza(HRESULT porque)
+    {
+        wchar_t w[MAX_PATH]; LARGE_INTEGER f; size_t i;
+        DWORD n = GetModuleFileNameW(nullptr, w, MAX_PATH);
+        const wchar_t *p = w + (n < MAX_PATH ? n : 0);
+        while (p > w && p[-1] != L'\\') p--;
+        for (i = 0; p[i] && i < sizeof(m_quien) - 1; i++) m_quien[i] = p[i] < 127 ? (char)p[i] : '?';
+        m_quien[i] = 0;
+        QueryPerformanceFrequency(&f); m_f = f.QuadPart; m_t0 = m_ult = 0; m_dentro = m_hueco = 0; m_n = 0;
+        m_notas = true;
+        if (ConVenus()) Nota("video nuevo: lo descodifica VENUS"); else Nota("video nuevo: lo descodifica MICROSOFT, con la CPU (Venus dijo %08lX)", (unsigned long)porque);
+    }
+
+    // Tras cada imagen; una linea por segundo
+    void Cuenta(LONGLONG antes, IMFSample *s)
+    {
+        LONGLONG t = Ya(), v = 0;
+        m_dentro += t - antes;
+        if (!s) return;
+        s->GetSampleTime(&v);
+        if (m_ult && t - m_ult > m_hueco) m_hueco = t - m_ult;
+        if (!m_t0) { m_t0 = t; m_video0 = v; }
+        m_ult = t; m_n++; if (v > m_video) m_video = v;
+        if (t - m_t0 < m_f) return;
+        Nota("%s: %u imagenes en %u ms; la mayor espera entre dos, %u ms; descodificar ocupa %u ms; va por el segundo %u.%u", ConVenus() ? "VENUS" : "MICROSOFT", m_n,
+             (unsigned)((t - m_t0) * 1000 / m_f), (unsigned)(m_hueco * 1000 / m_f), (unsigned)(m_dentro * 1000 / m_f), (unsigned)(v / 10000000), (unsigned)(v / 1000000 % 10));
+        m_t0 = t; m_n = 0; m_hueco = m_dentro = 0;
+    }
 
     bool ConVenus() const { return m_act == m_venus && m_venus; }
 
@@ -500,6 +545,7 @@ class Doble final : public IMFTransform {
         IMFMediaType *t = nullptr; GUID g;
         m_venus->SetInputType(0, nullptr, 0);
         m_act = m_ms;
+        Nota("VENUS HA FALLADO: sigue MICROSOFT, con la CPU");
         HRESULT hr = m_ms->SetInputType(0, m_ent, 0);
         if (FAILED(hr)) return hr;
         hr = MF_E_INVALIDMEDIATYPE;
@@ -562,15 +608,16 @@ public:
             m_act = m_ms; Suelta(m_ent);
             return m_ms->SetInputType(i, nullptr, fl);
         }
-        HRESULT hr = E_FAIL; wchar_t x[4];
+        HRESULT hr = E_FAIL, hv; wchar_t x[4];
         if (m_venus && !i && !GetEnvironmentVariableW(L"T500VENUS_NO", x, 4)) hr = m_venus->SetInputType(0, t, 0);
+        hv = hr;
         if (SUCCEEDED(hr)) m_act = m_venus;
         else {
             if (m_venus) m_venus->SetInputType(0, nullptr, 0);
             m_act = m_ms;
             hr = m_ms->SetInputType(i, t, fl);
         }
-        if (SUCCEEDED(hr)) { t->AddRef(); Suelta(m_ent); m_ent = t; }
+        if (SUCCEEDED(hr)) { t->AddRef(); Suelta(m_ent); m_ent = t; Empieza(hv); }
         return hr;
     }
     STDMETHODIMP SetOutputType(DWORD i, IMFMediaType *t, DWORD fl) override
@@ -590,6 +637,7 @@ public:
     {
         if (m == MFT_MESSAGE_SET_D3D_MANAGER && p) return E_NOTIMPL;
         Cerrojo c(m_cs);
+        if (m == MFT_MESSAGE_COMMAND_FLUSH) Nota("salto o vaciado");
         if (m == MFT_MESSAGE_COMMAND_FLUSH || m == MFT_MESSAGE_NOTIFY_END_STREAMING) { Olvidar(); m_drenar = false; }
         if (m == MFT_MESSAGE_COMMAND_DRAIN) { m_drenar = true; if (m_repetir) return S_OK; }    // cuando acabe la repeticion
         return m_act->ProcessMessage(m, p);
@@ -599,7 +647,9 @@ public:
         Cerrojo c(m_cs);
         if (m_repetir) return MF_E_NOTACCEPTING;
         m_drenar = false;
+        LONGLONG t0 = m_notas ? Ya() : 0;
         HRESULT hr = m_act->ProcessInput(i, s, fl);
+        if (m_notas) Cuenta(t0, nullptr);
         if (!ConVenus() || (FAILED(hr) && !Fatal(hr))) return hr;
         if (!m_sale && s) { s->AddRef(); m_dados.push_back(s); if (m_dados.size() > 64) { Olvidar(); m_sale = true; } }
         return FAILED(hr) ? PasarAMicrosoft() : hr;
@@ -607,6 +657,7 @@ public:
     STDMETHODIMP ProcessOutput(DWORD fl, DWORD n, MFT_OUTPUT_DATA_BUFFER *o, DWORD *est) override
     {
         Cerrojo c(m_cs);
+        LONGLONG t0 = m_notas ? Ya() : 0;
         if (!m_avisar) {
             HRESULT hr = m_act->ProcessOutput(fl, n, o, est);
             while (m_repetir && hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
@@ -614,6 +665,7 @@ public:
                 if (++m_rep >= m_dados.size()) { Olvidar(); if (m_drenar) m_ms->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0); }
                 if (SUCCEEDED(hr)) hr = m_ms->ProcessOutput(fl, n, o, est);
             }
+            if (m_notas) Cuenta(t0, hr == S_OK && o ? o->pSample : nullptr);
             if (hr == S_OK && !m_sale) { m_sale = true; if (ConVenus()) Olvidar(); }
             if (!ConVenus() || !Fatal(hr)) return hr;
             hr = PasarAMicrosoft();

@@ -10,6 +10,7 @@
  *
  * Parameters\Paso: seguro.  Vale 1 (en disco) mientras se estrena Venus en cada arranque de Windows; si al arrancar sigue en 1,
  *   la vez anterior se corto ahi y el driver no enciende nada hasta reinstalarlo.  Parameters\Detalle = 1: registro con todo.
+ * Parameters\\Notas = 1: los programas apuntan ahi, cada segundo, quien descodifica y a que ritmo (lo usa medir-video.exe).
  * Registro: C:\Windows\T500Venus.log
  */
 #include <ntddk.h>
@@ -104,6 +105,18 @@ static VOID EvtReloj(WDFTIMER T)
     WdfWaitLockRelease(g_Cerrojo);
 }
 
+/* Lo que cuentan los programas que descodifican, para medir (Parameters\\Notas = 1). */
+static NTSTATUS Nota(const CHAR *T, size_t N)
+{
+    DECLARE_CONST_UNICODE_STRING(nNotas, L"Notas");
+    CHAR b[201]; size_t i;
+    if (!ParamLee(&nNotas, 0)) return STATUS_ACCESS_DENIED;
+    for (i = 0; i < N && i < sizeof(b) - 1 && T[i]; i++) b[i] = T[i] >= 32 && T[i] < 127 ? T[i] : '?';
+    b[i] = 0;
+    Log("%s", b);
+    return STATUS_SUCCESS;
+}
+
 static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULONG Code)
 {
     WDFFILEOBJECT fo = WdfRequestGetFileObject(R);
@@ -111,6 +124,7 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
     UNREFERENCED_PARAMETER(Q);
     if (InLen && !NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, 1, &e, &te))) { WdfRequestComplete(R, st); return; }
     if (OutLen && !NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, 1, &s, &ts))) { WdfRequestComplete(R, st); return; }
+    if (Code == IOCTL_VENUS_NOTA) { WdfRequestComplete(R, te ? Nota(e, te) : STATUS_INVALID_PARAMETER); return; }
     WdfWaitLockAcquire(g_Cerrojo, NULL);
     if (Code == IOCTL_VENUS_ABRIR) {
         const VENUS_ABRIR *a = e;

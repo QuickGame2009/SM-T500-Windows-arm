@@ -2,6 +2,7 @@
 #pragma once
 #include <windows.h>
 #include <winioctl.h>
+#include <cstring>
 #include "../../common/t500venus.h"
 
 class Venus {
@@ -11,16 +12,21 @@ class Venus {
         DWORD n = 0;
         return DeviceIoControl(m_h, cod, const_cast<void *>(e), te, s, ts, &n, nullptr) ? 0 : GetLastError();
     }
+    DWORD Conectar()
+    {
+        if (m_h == INVALID_HANDLE_VALUE) {
+            m_h = CreateFileW(L"\\\\.\\T500Venus", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (m_h == INVALID_HANDLE_VALUE) return GetLastError();
+        }
+        return 0;
+    }
 public:
     ~Venus() { if (m_h != INVALID_HANDLE_VALUE) CloseHandle(m_h); }
     // Todas devuelven 0 si va bien o el error de Windows (ERROR_BUSY: reintentar)
     DWORD Abrir(ULONG codec, ULONG ancho, ULONG alto)
     {
         VENUS_ABRIR a = { T500VENUS_VERSION, codec, ancho, alto };
-        if (m_h == INVALID_HANDLE_VALUE) {
-            m_h = CreateFileW(L"\\\\.\\T500Venus", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (m_h == INVALID_HANDLE_VALUE) return GetLastError();
-        }
+        if (DWORD e = Conectar()) return e;
         return Pide(IOCTL_VENUS_ABRIR, &a, sizeof(a), nullptr, 0);
     }
     // p empieza por un VENUS_DATOS con Tam ya puesto
@@ -31,5 +37,7 @@ public:
         VENUS_IMAGEN i = { indice, paso };
         return Pide(IOCTL_VENUS_IMAGEN, &i, sizeof(i), sal, tam);
     }
+    // Texto para el registro del driver; error si no se esta midiendo
+    DWORD Nota(const char *t) { DWORD e = Conectar(); return e ? e : Pide(IOCTL_VENUS_NOTA, t, (DWORD)strlen(t) + 1, nullptr, 0); }
     void Cerrar() { if (m_h != INVALID_HANDLE_VALUE) Pide(IOCTL_VENUS_CERRAR, nullptr, 0, nullptr, 0); }
 };

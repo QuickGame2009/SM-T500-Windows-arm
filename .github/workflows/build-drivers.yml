@@ -128,6 +128,7 @@ jobs:
           cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /arm64EC /c /Foec.obj T500VenusMft.cpp || exit /b 1
           link /nologo /DLL /MACHINE:ARM64X /DEF:T500VenusMft.def /DEFARM64NATIVE:T500VenusMft.def /OUT:T500VenusMft.dll nativo.obj ec.obj mfplat.lib mfuuid.lib ole32.lib advapi32.lib uuid.lib kernel32.lib softintrin.lib || exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE probar-video.cpp /link /OUT:probar-video.exe mfplat.lib mfreadwrite.lib mf.lib mfuuid.lib ole32.lib advapi32.lib || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE medir-video.cpp /link /OUT:medir-video.exe dwmapi.lib shell32.lib advapi32.lib user32.lib || exit /b 1
 
       # drivers\<nombre>\ con .sys, .inf, .cat y .cer, mas instalar.cmd: es lo que usa windows\preparar-imagen
       - name: Preparar el paquete
@@ -142,7 +143,7 @@ jobs:
             $sal | Where-Object { $_.Name -eq "$n.pdb" } | ForEach-Object { Copy-Item $_.FullName $pdb -Force }
             if (-not (Test-Path "$d\$n\$n.sys")) { throw "Falta $n.sys" }
           }
-          Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe "$d\T500Venus\"
+          Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
           Copy-Item tools/T500Instalar/T500Instalar.exe, tools/T500Brillo/T500Brillo.exe, drivers/instalar.cmd $d
