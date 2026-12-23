@@ -157,6 +157,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetPowerState(_In_  ULONG              HardwareUi
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(ActionType);
+    if (DevicePowerState == PowerDeviceD0) DpuMarcar();
     T5Log("energia: %s D%d", HardwareUid == DISPLAY_ADAPTER_HW_ID ? "tarjeta" : "panel", (int)DevicePowerState - 1);
 
     BDD_ASSERT((HardwareUid < MAX_CHILDREN) || (HardwareUid == DISPLAY_ADAPTER_HW_ID));

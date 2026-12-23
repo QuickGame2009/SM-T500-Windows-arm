@@ -37,7 +37,7 @@ ULONG g_Modo, g_TiemposPanel, g_TiemposMonitor;
 static PUCHAR   g_Mdss, g_Img[2];
 static volatile PUCHAR g_B;
 static ULONG    g_Fis[2], g_Win, g_Pedida, g_EnAntes, g_CuentaAntes, g_Ancho, g_Alto, g_Paso, g_Tam, g_Ult;
-static BOOLEAN  g_Activo, g_SinIrq, g_Hecho;
+static BOOLEAN  g_Marca, g_Activo, g_SinIrq, g_Hecho;
 static KMUTEX   g_Cerrojo;
 static KEVENT   g_Refresco;
 static const DXGKRNL_INTERFACE* g_Dxgk;
@@ -63,6 +63,7 @@ static PUCHAR Mapa(ULONG Fis, ULONG Tam, ULONG Prot)
     return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Prot);
 }
 
+VOID DpuMarcar(VOID) { g_Marca = TRUE; }
 BOOLEAN DpuActiva(VOID) { return g_Activo; }
 
 static BOOLEAN Cogida(VOID) { return R32(g_B, VIG_AHORA) == g_Pedida; }
@@ -301,7 +302,7 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     RECT todo = { 0, 0, sw, sh };
 
     if (!P->NumMoves && !P->NumDirtyRects && !Entera) return STATUS_SUCCESS;
-    if (!src || P->Pitch < sw * 4) { T5Log("DPU: origen raro: paso %d para %dx%d, giro %u", P->Pitch, sw, sh, Giro); return STATUS_INVALID_PARAMETER; }
+    if (!src || P->Pitch < sw * 4) { T5Log("DPU: origen raro: paso %d para %dx%d, giro %u", P->Pitch, sw, sh, Giro); return STATUS_SUCCESS; }
     KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
     if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
     if (!g_T0) g_T0 = KeQueryInterruptTime();
@@ -336,7 +337,9 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
         us = Us(t);
         g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
         Cambiar(o);
+        if (g_Marca) { g_Marca = FALSE; T5Log("Windows vuelve a pintar"); }
     } else T5Log("DPU: fallo al leer la imagen de Windows: %08X", st);
     KeReleaseMutex(&g_Cerrojo, FALSE);
-    return st;
+    // Un fallo no se le devuelve a Windows: el 23-dic, tras uno, la pantalla no volvio ni al recuperar el modo.  La siguiente se copia entera.
+    return STATUS_SUCCESS;
 }
