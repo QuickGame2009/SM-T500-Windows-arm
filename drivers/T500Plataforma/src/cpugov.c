@@ -32,6 +32,10 @@
  *       CpuMin0 / CpuMin1 y CpuMax0 / CpuMax1 (escalón mínimo y máximo de Silver / Gold; 0 = el primero),
  *       CpuSalto (puntos de subida brusca que llevan al máximo, 0 = no), CpuArrastre (1 = Gold acompaña a
  *       Silver saturados), CpuHotC (temperatura de la CPU a la que empieza a bajar el techo, en C).
+ * Mientras Windows pinta seguido (23-dic): T500Display avisa de cada imagen (retrollamada \Callback\T500Pinta).  Con 3 o más
+ *   en 150 ms, los dos grupos no bajan de CpuPintar (% de su frecuencia máxima) hasta 200 ms después de la última.  La carga
+ *   media de 50 ms no lo ve: dwm trabaja a ráfagas en cada refresco, repartido entre núcleos, y llegaba tarde a la mitad.
+ *   CpuPintar = 0 lo desactiva.  No actúa en el modo 0.  Por defecto 75.
  * En TODOS los modos actúa el límite de temperatura: por encima de la temperatura del modo baja un escalón
  * cada 2 s (no por debajo del 4.º) y lo recupera al bajar 10 C.
  * Compatibilidad: sin CpuModo, CpuPerfil = 1 equivale al modo 2.  CpuPerf0 / CpuPerf1 (escalón fijo de un
@@ -194,6 +198,16 @@ static const GUID kGuidAcDc   = { 0x5d3e9a59, 0xe9d5, 0x4b00, { 0xa6, 0xbd, 0xff
 static const GUID kGuidAhorro = { 0xe00958c0, 0xc213, 0x4ace, { 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5 } };
 static volatile LONG g_EnCorriente = 1, g_AhorroWin = 0;
 static PVOID g_PsAcDc, g_PsAhorro;
+
+static volatile LONG g_Pinta;          /* imagenes de Windows desde la última muestra */
+static PCALLBACK_OBJECT g_PintaObj;
+static PVOID g_PintaReg;
+
+static VOID PintaCb(PVOID Ctx, PVOID A1, PVOID A2)
+{
+    UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(A1); UNREFERENCED_PARAMETER(A2);
+    InterlockedIncrement(&g_Pinta);
+}
 
 static NTSTATUS PowerSettingCb(LPCGUID Setting, PVOID Value, ULONG Length, PVOID Context)
 {
@@ -466,6 +480,7 @@ static VOID GovThread(PVOID Ctx)
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
     ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, maxIdx[2] = { 0xFF, 0xFF }, ajTick = 0;
+    ULONG pintar = 75, pintaH[2] = { 0, 0 }, pintaQuedan = 0, pintaMuestras = 0;
     ULONG salto = 0, arrastre = 0, prevLoad[2] = { 0, 0 }, modo = 1, modoAnt = 0xFF;
     /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
      * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
@@ -575,6 +590,8 @@ static VOID GovThread(PVOID Ctx)
                 arrastre = GovParam(L"CpuArrastre", 0);
                 hot = (LONG)GovParam(L"CpuHotC", 85) * 10;
             }
+            pintar = modo == 0 ? 0 : GovParam(L"CpuPintar", 75);
+            if (pintar > 100) pintar = 100;
             if (hot < 500) hot = 500;
             if (hot > 1000) hot = 1000;            /* nunca por encima de 100 C */
             {   /* brillo por modo */
@@ -651,6 +668,13 @@ static VOID GovThread(PVOID Ctx)
             }
         }
 
+        {   /* Windows pintando seguido */
+            ULONG p = (ULONG)InterlockedExchange(&g_Pinta, 0);
+            if (p + pintaH[0] + pintaH[1] >= 3) pintaQuedan = 200 / ms + 1;
+            else if (pintaQuedan) pintaQuedan--;
+            pintaH[1] = pintaH[0]; pintaH[0] = p;
+            if (pintaQuedan) pintaMuestras++;
+        }
         for (ULONG d = 0; d < 2; d++) {
             DOM *x = &dom[d];
             if (!x->N) continue;
@@ -666,6 +690,11 @@ static VOID GovThread(PVOID Ctx)
             ULONG mx = maxIdx[d] < x->N ? maxIdx[d] : x->N - 1;
             if (mx < mn) mx = mn;
             if (want < mn) want = mn;                                  /* escalón mínimo */
+            if (pintar && pintaQuedan) {
+                ULONG k = 0;
+                while (k < x->N - 1 && x->Mhz[k] * 100 < x->Mhz[x->N - 1] * pintar) k++;
+                if (want < k) want = k;
+            }
             if (want > mx) want = mx;                                  /* escalón máximo del modo */
             if (x->Fixed < x->N) want = x->Fixed;                      /* CpuPerf0/1: fijo (pruebas) */
             if (want > x->Cap) want = x->Cap;                          /* tope térmico: siempre */
@@ -681,6 +710,8 @@ static VOID GovThread(PVOID Ctx)
             HxLog("GOV: último minuto: Silver escalón medio %u.%u (ahora %u MHz, %u cambios), Gold escalón medio %u.%u (ahora %u MHz, %u cambios)",
                   upSum[0] / t, (upSum[0] * 10 / t) % 10, dom[0].Mhz[dom[0].Cur < dom[0].N ? dom[0].Cur : 0], changes[0],
                   upSum[1] / t, (upSum[1] * 10 / t) % 10, dom[1].Mhz[dom[1].Cur < dom[1].N ? dom[1].Cur : 0], changes[1]);
+            HxLog("GOV: Windows pintando seguido el %u %% del minuto (minimo %u %%)", pintaMuestras * 100 / t, pintar);
+            pintaMuestras = 0;
             upSum[0] = upSum[1] = changes[0] = changes[1] = 0;
             if (g_Tsens) {
                 LONG a = 0, b = 0, g = 0, sk = 0;
@@ -705,6 +736,14 @@ VOID CpuGovStart(VOID)
     if (g_GovRunning) return;
     if (GovParam(L"CpuGov", 1) == 0 || GovParam(L"CpuReport", 1) == 0) { HxLog("GOV: desactivado"); return; }
     KeInitializeEvent(&g_GovStop, NotificationEvent, FALSE);
+    if (!g_PintaObj) {
+        UNICODE_STRING cn = RTL_CONSTANT_STRING(L"\\Callback\\T500Pinta");
+        OBJECT_ATTRIBUTES co;
+        InitializeObjectAttributes(&co, &cn, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+        if (NT_SUCCESS(ExCreateCallback(&g_PintaObj, &co, TRUE, TRUE))) g_PintaReg = ExRegisterCallback(g_PintaObj, PintaCb, NULL);
+        else g_PintaObj = NULL;
+        GovSet(L"CpuPintarSi", g_PintaReg ? 1 : 0, FALSE);      /* para los scripts: este driver ya lo sabe hacer */
+    }
     if (!g_PsAcDc)   (VOID)PoRegisterPowerSettingCallback(NULL, &kGuidAcDc, PowerSettingCb, NULL, &g_PsAcDc);
     if (!g_PsAhorro) (VOID)PoRegisterPowerSettingCallback(NULL, &kGuidAhorro, PowerSettingCb, NULL, &g_PsAhorro);
     HANDLE h; OBJECT_ATTRIBUTES oa;
@@ -720,8 +759,15 @@ VOID CpuGovStart(VOID)
     }
 }
 
+static VOID PintaFin(VOID)
+{
+    if (g_PintaReg) { ExUnregisterCallback(g_PintaReg); g_PintaReg = NULL; }
+    if (g_PintaObj) { ObDereferenceObject(g_PintaObj); g_PintaObj = NULL; }
+}
+
 VOID CpuGovStop(VOID)
 {
+    PintaFin();
     if (!g_GovRunning) return;
     KeSetEvent(&g_GovStop, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(g_GovThread, Executive, KernelMode, FALSE, NULL);

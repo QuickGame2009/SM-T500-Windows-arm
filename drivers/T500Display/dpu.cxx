@@ -52,6 +52,7 @@ static ULONG    g_Cambios, g_Tarde, g_Hist[5], g_VsAnt, g_N[5], g_Peor[5];
 static ULONG64  g_EsperaUs, g_CopiaUs[5];
 static ULONG64  g_Pix, g_Rects;
 static LONGLONG g_T0;
+static PCALLBACK_OBJECT g_Pinta;        // \Callback\T500Pinta: avisa al gobernador (T500Plataforma) de que Windows pinta
 
 static ULONG Us(LARGE_INTEGER A)
 {
@@ -170,6 +171,12 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     g_B = b;
     __dsb(_ARM64_BARRIER_SY);
     W32(b, INTR_EN, VSYNC1);
+    if (!g_Pinta) {
+        UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Callback\\T500Pinta");
+        OBJECT_ATTRIBUTES oa;
+        InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+        if (!NT_SUCCESS(ExCreateCallback(&g_Pinta, &oa, TRUE, TRUE))) g_Pinta = NULL;
+    }
     g_Horizontal = g_Modo == 3;
     g_Activo = TRUE;
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
@@ -197,6 +204,7 @@ VOID DpuCerrar(VOID)
               (ULONG)(g_Pix / 1000 / g_Cambios), g_Ancho * g_Alto / 1000, (ULONG)(g_Rects / g_Cambios), (ULONG)(g_Rects * 10 / g_Cambios % 10));
         for (ULONG r = 0; r < 5; r++) if (g_N[r]) T5Log("DPU: giro %u: %u veces, copiar %u us de media, %u la peor", r, g_N[r], (ULONG)(g_CopiaUs[r] / g_N[r]), g_Peor[r]);
     }
+    if (g_Pinta) { ObDereferenceObject(g_Pinta); g_Pinta = NULL; }
     if (vuelto) Soltar();
     else { g_B = NULL; g_Mdss = NULL; g_Img[0] = g_Img[1] = NULL; }         // la pantalla sigue leyendo de las nuestras: no se sueltan
 }
@@ -372,6 +380,7 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
         us = Us(t);
         g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
         Cambiar(o);
+        if (g_Pinta) ExNotifyCallback(g_Pinta, NULL, NULL);
         if (g_Marca) { g_Marca = FALSE; T5Log("Windows vuelve a pintar"); }
     } else T5Log("DPU: fallo al leer la imagen de Windows: %08X", st);
     KeReleaseMutex(&g_Cerrojo, FALSE);
