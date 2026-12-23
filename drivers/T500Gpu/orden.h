@@ -8,6 +8,9 @@
  */
 #pragma once
 #include "../common/t500scm.h"
+#define T500RPM_CON_RECURSOS
+#define T500RPM_SIN_LDO
+#include "../common/t500rpm.h"
 
 #define ETIQ      'uGT5'
 #define ZAP_FIS   0x55615000ull         /* gpu_region del DTB de la tablet; reservada en el mapa de memoria de la UEFI */
@@ -228,6 +231,7 @@ static VOID Hora(ULONG I) { Quieta(); Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (
 
 #include "tresd.h"
 #include "dosd.h"
+#include "velocidad.h"
 
 static BOOLEAN Ordenes(ULONG Hasta)
 {
@@ -275,7 +279,8 @@ static BOOLEAN Ordenes(ULONG Hasta)
     bien = notas[0] == 0xAD5E0610 && notas[2] == 0x61006100;
     Log(bien ? "LA GPU EJECUTA ORDENES: ha escrito en la RAM lo que se le ha pedido" : "la GPU no ha escrito lo que se le ha pedido");
     if (!bien || Hasta < 7) return bien;
-    return DosD(Hasta);
+    if (!DosD(Hasta)) return FALSE;
+    return Hasta < 10 || Velocidades();
 }
 
 /* Antes de cortarle la corriente: que no se quede nada a medias en el bus (a6xx_bus_clear_pending_transactions) */
@@ -292,6 +297,6 @@ static VOID OrdenesParar(VOID)
         Log("  bus parado: %08X %08X", GR(0x17), GR(0x3C46));
         GW(0x3C45, 0);
     }
-    if (g_Rapido) { Rcg(0x101C, 0); g_Rapido = FALSE; }
+    VelocidadQuita();
     if (g_SmmuPuesto && g_Smmu) { SW(0x800, 0); SW(CTX(0), 0); }
 }

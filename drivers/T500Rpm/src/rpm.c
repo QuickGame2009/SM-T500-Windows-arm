@@ -304,7 +304,8 @@ static const struct { ULONG Id, Min, Max; } g_Permitidos[] = {
  * que depende todo el chip y el RPM se queda con lo ultimo que pide cada procesador. */
 #define RPM4(a, b, c, d) ((ULONG)(a) | ((ULONG)(b) << 8) | ((ULONG)(c) << 16) | ((ULONG)(d) << 24))
 static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
-    { RPM4('r','w','c','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_CX: Venus, DSP, modem */
+    /* ACTIVADO, solo hacia arriba (de normal a turbo): la usan tambien la pantalla y los buses, asi que nadie puede bajarla */
+    { RPM4('r','w','c','x'), 0, RPM4('v','l','v','l'), 256, 384 },  /* VDD_CX: GPU, Venus, DSP, modem */
     { RPM4('r','w','m','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_MX: memorias internas */
     { RPM4('r','w','l','c'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_CX: ADSP */
     { RPM4('r','w','l','m'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_MX: ADSP */
