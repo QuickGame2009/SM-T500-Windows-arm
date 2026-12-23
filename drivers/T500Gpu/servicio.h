@@ -14,7 +14,8 @@
 #define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
 
 typedef struct { PMDL Mdl; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Va, Tam, Hasta; BOOLEAN Suelta, Cache; } BO;
-VOID T500Olvidar(PVOID P, SIZE_T N);     /* T500Display/limpiar.asm */
+VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
+static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
 static BO **g_Bo;                       /* por numero; el 0 no se usa */
 static ULONG g_BoPista = 1, g_Mem;
 static RTL_BITMAP g_Mapa;               /* direcciones de la GPU, por paginas */
