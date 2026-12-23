@@ -6,6 +6,7 @@
 // Las imagenes van en la zona del CDSP (0x51A00000, 30 MB): la UEFI la reserva, Windows no la toca y el CDSP no se arranca.
 //
 // Modo (HKLM\SOFTWARE\T500Display): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
+// 3 = como el 2, y a Windows se le dice que el panel es horizontal (2000x1200): Windows compone sin girar y se gira aqui al copiar.
 // Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
 #include "BDD.hxx"
 #include <intrin.h>
@@ -32,6 +33,7 @@
 #define ENTRE_IMG  0xA00000
 #define MAX_RECT   64
 
+BOOLEAN g_Horizontal;
 ULONG g_Modo, g_TiemposPanel, g_TiemposMonitor;
 
 static PUCHAR   g_Mdss, g_Img[2];
@@ -65,6 +67,21 @@ static PUCHAR Mapa(ULONG Fis, ULONG Tam, ULONG Prot)
 
 VOID DpuMarcar(VOID) { g_Marca = TRUE; }
 BOOLEAN DpuActiva(VOID) { return g_Activo; }
+
+// Giro que hay que hacer de verdad en el panel, segun el que pide Windows
+ULONG DpuGiro(_In_ ULONG Giro)
+{
+    if (Giro < D3DKMDT_VPPR_IDENTITY || Giro > D3DKMDT_VPPR_ROTATE270) Giro = D3DKMDT_VPPR_IDENTITY;
+    return g_Horizontal ? (Giro - 1 + 3) % 4 + 1 : Giro;
+}
+
+// Cambia los tamanos entre los del panel (1200x2000) y los que ve Windows (2000x1200).  La memoria ocupa lo mismo.
+VOID DpuTumbar(_Inout_ DXGK_DISPLAY_INFORMATION* I)
+{
+    UINT a = I->Width;
+    if (!g_Horizontal) return;
+    I->Width = I->Height; I->Height = a; I->Pitch = I->Width * 4;
+}
 
 static BOOLEAN Cogida(VOID) { return R32(g_B, VIG_AHORA) == g_Pedida; }
 
@@ -121,7 +138,9 @@ static VOID Soltar(VOID)
 VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORMATION* Info)
 {
     PUCHAR b;
-    if (g_Activo || !g_Modo) return;
+    if (g_Activo) return;
+    g_Horizontal = FALSE;
+    if (!g_Modo) return;
     if (!g_Hecho) { KeInitializeMutex(&g_Cerrojo, 0); KeInitializeEvent(&g_Refresco, SynchronizationEvent, FALSE); g_Hecho = TRUE; }
     g_Dxgk = Dxgk; g_Win = Info->PhysicAddress.LowPart; g_Ancho = Info->Width; g_Alto = Info->Height; g_Paso = Info->Pitch; g_Tam = g_Paso * g_Alto;
     g_Vs = g_Avisos = g_Ajenas = 0; g_NumAnt = 0; g_Todo = 2; g_Ult = 1; g_SinIrq = FALSE;
@@ -150,6 +169,7 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     g_B = b;
     __dsb(_ARM64_BARRIER_SY);
     W32(b, INTR_EN, VSYNC1);
+    g_Horizontal = g_Modo == 3;
     g_Activo = TRUE;
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
 }
@@ -293,7 +313,10 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
 {
     NTSTATUS st = STATUS_SUCCESS;
     LARGE_INTEGER t;
-    ULONG o, us, r = Giro < 5 ? Giro : 0;
+    ULONG o, us, r;
+    Giro = DpuGiro(Giro);
+    if (g_Horizontal) { ULONG a = ModoAncho; ModoAncho = ModoAlto; ModoAlto = a; }
+    r = Giro;
     BOOLEAN lado = Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270;
     LONG mw = min(ModoAncho, g_Ancho), mh = min(ModoAlto, g_Alto), sw = lado ? mh : mw, sh = lado ? mw : mh;
     ULONG centro = (g_Alto - mh) / 2 * g_Paso + (g_Ancho - mw) / 2 * 4;     // un modo menor va en el centro

@@ -96,6 +96,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
     }
     m_Flags.DriverStarted = TRUE;
     DpuAbrir(&m_DxgkInterface, &m_CurrentModes[0].DispInfo);
+    DpuTumbar(&m_CurrentModes[0].DispInfo);
     *pNumberOfViews = MAX_VIEWS;
     *pNumberOfChildren = MAX_CHILDREN;
 
@@ -551,6 +552,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDeviceAndReleasePostDisplayOwnership(_In_  D3
     BlackOutScreen(SourceId);
 
     *pDisplayInfo = m_CurrentModes[SourceId].DispInfo;
+    DpuTumbar(pDisplayInfo);     // el siguiente driver la espera como la dejo la UEFI
 
     return StopDevice();
 }
@@ -865,6 +867,15 @@ VOID BASIC_DISPLAY_DRIVER::SystemDisplayWrite(_In_reads_bytes_(SourceHeight * So
     DstBltInfo.Rotation = m_CurrentModes[m_SystemDisplaySourceId].Rotation;
     DstBltInfo.Width = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Width;
     DstBltInfo.Height = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Height;
+
+    if (g_Horizontal)
+    {
+        // Windows cree que es de 2000x1200, pero la memoria sigue siendo de 1200x2000
+        DstBltInfo.Width = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Height;
+        DstBltInfo.Height = m_CurrentModes[m_SystemDisplaySourceId].DispInfo.Width;
+        DstBltInfo.Pitch = DstBltInfo.Width * 4;
+        DstBltInfo.Rotation = (D3DKMDT_VIDPN_PRESENT_PATH_ROTATION)DpuGiro((ULONG)DstBltInfo.Rotation);
+    }
 
     // Set up source blt info
     BLT_INFO SrcBltInfo;

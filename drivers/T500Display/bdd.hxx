@@ -62,6 +62,9 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
 // SM-T500 (dpu.cxx)
 extern ULONG g_Modo;
 BOOLEAN DpuActiva(VOID);
+extern BOOLEAN g_Horizontal;
+ULONG DpuGiro(_In_ ULONG Giro);
+VOID DpuTumbar(_Inout_ DXGK_DISPLAY_INFORMATION* I);
 VOID DpuMarcar(VOID);       // apuntar la proxima imagen que pinte Windows
 VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORMATION* Info);
 VOID DpuCerrar(VOID);
