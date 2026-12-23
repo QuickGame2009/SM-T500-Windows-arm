@@ -8,6 +8,8 @@
 // Modo (HKLM\SOFTWARE\T500Display, 3 si no esta): 0 = como la muestra de Microsoft; 1 = dos imagenes; 2 = ademas avisa a Windows de cada refresco.
 // 3 = como el 2, y a Windows se le dice que el panel es horizontal (2000x1200): Windows compone sin girar y se gira aqui al copiar.
 // Con una ventana normal dwm gasta la mitad que en el 2 (39 ms de procesador por imagen en vez de 83).  HimaxSpiTouch cambia los ejes solo.
+// Video en una capa aparte: video.h.  Girar por hardware: rotador.h.  Rotador (mismo sitio, 0 si no esta): 0 = el escritorio lo gira la CPU;
+// 1 = la CPU lo copia a una memoria propia y lo gira el rotador; 2 = el rotador lee directamente la imagen de Windows.
 // Referencia (Linux): drivers/gpu/drm/msm/disp/dpu1.  Todo el fichero es memoria no paginable.
 #include "BDD.hxx"
 #include <intrin.h>
@@ -19,7 +21,11 @@
 extern "C" {
 NTKERNELAPI VOID KeStackAttachProcess(_Inout_ PVOID Proceso, _Out_ PVOID Estado);
 NTKERNELAPI VOID KeUnstackDetachProcess(_In_ PVOID Estado);
+VOID T500Limpiar(PVOID P, SIZE_T N);
+VOID T500Olvidar(PVOID P, SIZE_T N);
 }
+#define T500VIDEO_NUCLEO
+#include "../common/t500video.h"
 
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG*)((b) + (o)))
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG*)((b) + (o)), (v))
@@ -69,7 +75,13 @@ static ULONG    g_Fase[2][18], g_FaseN; // en que ms del refresco empieza y acab
 static LONGLONG g_T0;
 #define AYUDANTES  3
 #define MAX_TIRAS  256
-static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh; ULONG Giro, N; volatile LONG Sig, Mal; PEPROCESS Proc; } g_Tr;
+// Tipo: que se reparte: T_GIRAR de Src a Dst; T_MEDIO de Src a g_Med, sin girar; T_LIMPIAR la cache de Src
+enum { T_GIRAR, T_MEDIO, T_LIMPIAR };
+static struct { PUCHAR Dst; const UCHAR* Src; LONG Paso, Sw, Sh, Mw, Mh, PasoM, Lw, Lh; ULONG Tipo, Giro, N; BOOLEAN Limpiar; volatile LONG Sig, Mal; PEPROCESS Proc; } g_Tr;
+static PMDL     g_MedMdl;               // el escritorio sin girar, a tamano del panel: paso intermedio
+static PUCHAR   g_Med;
+static ULONG    g_EscModo;              // Rotador
+static struct { ULONG N, Peor; ULONG64 Us, Pix; } g_Esc;
 static RECT     g_Tira[MAX_TIRAS];
 static KEVENT   g_Ve[AYUDANTES], g_Listo[AYUDANTES];
 static PVOID    g_Hilo[AYUDANTES];
@@ -92,6 +104,8 @@ static PUCHAR Mapa(ULONG Fis, ULONG Tam, ULONG Prot)
     pa.QuadPart = Fis;
     return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Prot);
 }
+
+static VOID EscCuentas(ULONG Modo) { g_EscModo = Modo; RtlZeroMemory(&g_Esc, sizeof(g_Esc)); }
 
 VOID DpuMarcar(VOID) { g_Marca = TRUE; }
 BOOLEAN DpuActiva(VOID) { return g_Activo; }
@@ -139,12 +153,26 @@ static VOID Escala(ULONG W, ULONG H)
     T5Log("DPU: la capa lee %ux%u para una pantalla de %ux%u", W, H, g_Ancho, g_Alto);
 }
 
-static BOOLEAN Cogida(VOID) { return R32(g_B, VIG_AHORA) == g_Pedida; }
+#pragma optimize("gt", on)
+#include "capas.h"
+#pragma optimize("", on)
+#include "rotador.h"
+static BOOLEAN EsperarCambio(VOID);
+#include "video.h"
+
+static BOOLEAN Cogida(VOID)
+{
+    if (g_Vid.Estado == VIDEO_SOLO) return TRUE;            // el escritorio no se ve
+    if (g_Vid.Estado == VIDEO_VENTANA) return !(R32(g_B, CTL_FLUSH) & FL_DMA0);
+    return R32(g_B, VIG_AHORA) == g_Pedida;
+}
 
 static VOID Pedir(ULONG Fis)
 {
     __dsb(_ARM64_BARRIER_SY);           // que lo pintado haya llegado a la RAM
     g_Pedida = Fis;
+    if (g_Vid.Estado == VIDEO_SOLO) return;
+    if (g_Vid.Estado == VIDEO_VENTANA) { W32(g_B, DMA + 0x14, Fis); Aplicar(FL_DMA0); return; }
     W32(g_B, VIG_DIR, Fis);
     __dsb(_ARM64_BARRIER_SY);
     W32(g_B, CTL_FLUSH, 1);             // solo VIG0
@@ -180,6 +208,38 @@ static BOOLEAN HayRelojes(VOID)
     MmUnmapIoSpace(d, 0x4000);
     if (!(g >> 31) || !(a & 1) || !(m & 1)) { T5Log("DPU: sin alimentacion o reloj (%08X %08X %08X)", g, a, m); return FALSE; }
     return TRUE;
+}
+
+// Memoria propia para el escritorio sin girar.  Paginas sueltas: el rotador las ve seguidas en su ventana 1.
+static VOID MedCerrar(VOID)
+{
+    if (g_Med) MmUnmapLockedPages(g_Med, g_MedMdl);
+    if (g_MedMdl) { MmFreePagesFromMdl(g_MedMdl); ExFreePool(g_MedMdl); }
+    g_Med = NULL; g_MedMdl = NULL;
+}
+
+static VOID MedAbrir(VOID)
+{
+    PHYSICAL_ADDRESS cero, alto;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
+    g_MedMdl = MmAllocatePagesForMdlEx(cero, alto, cero, g_Tam, MmCached, MM_ALLOCATE_FULLY_REQUIRED);
+    if (g_MedMdl && MmGetMdlByteCount(g_MedMdl) >= g_Tam) g_Med = (PUCHAR)MmMapLockedPagesSpecifyCache(g_MedMdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    if (!g_Med) { T5Log("DPU: sin memoria para el paso intermedio"); MedCerrar(); return; }
+    T500Limpiar(g_Med, g_Tam);
+    __dsb(_ARM64_BARRIER_SY);
+    if (g_Rot.Listo && g_Ancho == 1200 && g_Alto == 2000) {     // cuanto tarda una pantalla entera
+        ROT r = {};
+        ULONG us[2] = { 0, 0 };
+        RotPaginas(1, MmGetMdlPfnArray(g_MedMdl), (ULONG)(MmGetMdlByteCount(g_MedMdl) >> PAGE_SHIFT));
+        r.Src = ROT_VENTANA(1); r.PasoS = 8000; r.SrcAn = 2000; r.SrcAl = 1200; r.Dst = g_Fis[1]; r.PasoD = g_Paso; r.DstAn = 1200; r.DstAl = 2000; r.Z.An = 2000; r.Z.Al = 1200; r.Giro = 4;
+        for (ULONG i = 0; i < 2; i++) {
+            LARGE_INTEGER t = KeQueryPerformanceCounter(NULL);
+            if (!RotOrden(&r, g_Rot.Op[4], TRUE)) { g_Rot.Listo = FALSE; break; }
+            us[i] = Us(t);
+        }
+        T5Log("ROT: girar una pantalla entera: %u y %u us", us[0], us[1]);
+        RtlZeroMemory(g_Img[1], g_Tam);
+    } else if (g_Rot.Listo) RotPaginas(1, MmGetMdlPfnArray(g_MedMdl), (ULONG)(MmGetMdlByteCount(g_MedMdl) >> PAGE_SHIFT));
 }
 
 static VOID Soltar(VOID)
@@ -237,7 +297,11 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     g_Horizontal = g_Modo == 3;
     HilosPoner();
     Calibrar();
+    RotAbrir();
+    MedAbrir();
+    EscCuentas(g_Rot.Listo ? min(T5Prueba(L"Rotador", 0), 2u) : 0);
     g_Activo = TRUE;
+    VidAbrir();
     T5Log("DPU: dos imagenes en %08X y %08X; interrupciones antes %08X; modo %u", g_Fis[0], g_Fis[1], g_EnAntes, g_Modo);
 }
 
@@ -245,6 +309,7 @@ VOID DpuCerrar(VOID)
 {
     BOOLEAN vuelto = FALSE;
     if (!g_Activo) return;
+    VidCerrar();
     KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
     EsperarCambio();
     Escala(g_Ancho, g_Alto);
@@ -255,6 +320,8 @@ VOID DpuCerrar(VOID)
     W32(g_B, INTF_CUENTA, g_CuentaAntes);
     HilosParar();
     KeReleaseMutex(&g_Cerrojo, FALSE);
+    RotCerrar();
+    MedCerrar();
     T5Log("DPU: vuelta a la imagen de Windows: %s", vuelto ? "bien" : "NO");
     if (g_T0) {
         ULONG ms = (ULONG)((KeQueryInterruptTime() - g_T0) / 10000);
@@ -274,6 +341,7 @@ VOID DpuCerrar(VOID)
 VOID DpuEmergencia(VOID)
 {
     if (!g_B) return;
+    if (g_Vid.Estado != VIDEO_NADA) VidSoltarCapas(g_Win, g_Ancho, g_Alto);
     W32(g_B, INTR_EN, 0);
     Escala(g_Ancho, g_Alto);
     Pedir(g_Win);
@@ -286,9 +354,12 @@ BOOLEAN DpuInterrupcion(VOID)
     ULONG s;
     if (!b) return FALSE;
     s = R32(b, INTR_ST) & R32(b, INTR_EN);
+    if (RotInterrupcion() && !s) { g_Dxgk->DxgkCbQueueDpc(g_Dxgk->DeviceHandle); return TRUE; }
     if (!s) { g_Ajenas++; return FALSE; }
     W32(b, INTR_CLR, s);
     (VOID)R32(b, INTR_ST);              // que el borrado llegue antes de salir
+    if (s & SIN_DATOS) InterlockedIncrement(&g_Vid.Cortes);
+    if (g_Rot.Acabado && !(s & VSYNC1)) g_Dxgk->DxgkCbQueueDpc(g_Dxgk->DeviceHandle);
     if (s & VSYNC1) {
         InterlockedIncrement(&g_Vs);
         g_VsT = KeQueryPerformanceCounter(NULL).QuadPart;
@@ -312,7 +383,13 @@ VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P)
     P->ScanLine = l >= g_Alto ? MAXULONG : l;
 }
 
-VOID DpuDpc(VOID) { if (g_Hecho) KeSetEvent(&g_Refresco, IO_VIDEO_INCREMENT, FALSE); }
+VOID DpuDpc(VOID)
+{
+    if (!g_Hecho) return;
+    if (InterlockedExchange(&g_Rot.Acabado, 0)) KeSetEvent(&g_Rot.Fin, IO_VIDEO_INCREMENT, FALSE);
+    KeSetEvent(&g_Refresco, IO_VIDEO_INCREMENT, FALSE);
+    if (g_Vid.Reg) KeSetEvent(&g_RefrescoVid, IO_VIDEO_INCREMENT, FALSE);
+}
 
 VOID DpuAvisar(_In_ BOOLEAN Si)
 {
@@ -331,8 +408,18 @@ VOID DpuAvisar(_In_ BOOLEAN Si)
 static VOID Trabajar(VOID)
 {
     ULONG i;
-    while ((i = (ULONG)InterlockedIncrement(&g_Tr.Sig) - 1) < g_Tr.N)
-        Copiar(g_Forma, g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, &g_Tira[i], g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh);
+    while ((i = (ULONG)InterlockedIncrement(&g_Tr.Sig) - 1) < g_Tr.N) {
+        const RECT* t = &g_Tira[i];
+        if (g_Tr.Tipo == T_GIRAR) { Copiar(g_Forma, g_Tr.Dst, g_Paso, g_Tr.Src, g_Tr.Paso, t, g_Tr.Giro, g_Tr.Sw, g_Tr.Sh, g_Tr.Mw, g_Tr.Mh); continue; }
+        if (g_Tr.Tipo == T_MEDIO) {
+            if (g_Tr.Lw != g_Tr.Sw || g_Tr.Lh != g_Tr.Sh) AmpliarAlfa(g_Med, g_Tr.PasoM, g_Tr.Lw, g_Tr.Lh, g_Tr.Src, g_Tr.Paso, g_Tr.Sw, g_Tr.Sh, t);
+            else CopiarAlfa(g_Med, g_Tr.PasoM, g_Tr.Src, g_Tr.Paso, t);
+            if (!g_Tr.Limpiar) continue;
+        }
+        const PUCHAR b = g_Tr.Tipo == T_MEDIO ? g_Med : (PUCHAR)g_Tr.Src;
+        const LONG paso = g_Tr.Tipo == T_MEDIO ? g_Tr.PasoM : g_Tr.Paso;
+        for (LONG y = t->top; y < t->bottom; y++) T500Limpiar(b + (LONG64)y * paso + (LONG64)t->left * 4, (SIZE_T)(t->right - t->left) * 4);
+    }
     __dsb(_ARM64_BARRIER_SY);           // que lo escrito por este nucleo haya llegado a la RAM
 }
 
@@ -459,6 +546,74 @@ static VOID Calibrar(VOID)
     for (ULONG i = 0; i < 2; i++) RtlZeroMemory(g_Img[i], g_Tam);
 }
 
+// Deja las paginas de la imagen de Windows quietas en RAM mientras las lee el rotador.
+static PMDL Fijar(const UCHAR* Src, SIZE_T Tam)
+{
+    PMDL m = IoAllocateMdl((PVOID)Src, (ULONG)Tam, FALSE, FALSE, NULL);
+    if (!m) return NULL;
+    __try { MmProbeAndLockPages(m, KernelMode, IoReadAccess); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { IoFreeMdl(m); return NULL; }
+    return m;
+}
+
+// Lleva los N trozos de g_Junta (de la imagen de Windows, Sw x Sh) a la del panel o, girados o no, pasando por g_Med y el rotador.
+// Alfa: a tamano del panel, con el color clave transparente.  Si el rotador no puede, acaba la CPU.  Con g_Cerrojo cogido.
+static NTSTATUS PorPartes(PUCHAR Dst, ULONG o, ULONG N, BOOLEAN Alfa, const UCHAR* Src, LONG Paso, ULONG Giro, LONG Sw, LONG Sh, LONG Mw, LONG Mh)
+{
+    const BOOLEAN lado = DeLado(Giro);
+    const LONG lw = Alfa ? (LONG)(lado ? g_Alto : g_Ancho) : Sw, lh = Alfa ? (LONG)(lado ? g_Ancho : g_Alto) : Sh, dw = Alfa ? (LONG)g_Ancho : Mw, dh = Alfa ? (LONG)g_Alto : Mh;
+    const LONG pasoM = ALIN(lw * 4, 64);
+    BOOLEAN rot = g_EscModo && g_Rot.Listo, directo = rot && !Alfa && g_EscModo == 2;
+    NTSTATUS st = STATUS_SUCCESS;
+    ULONG64 puntos = 0;
+    PMDL mdl = NULL;
+    ULONG desde = 0;
+    if (lw != Sw || lh != Sh) for (ULONG i = 0; i < N; i++) g_Junta[i] = Ampliada(&g_Junta[i], Sw, Sh, lw, lh);
+    for (ULONG i = 0; i < N; i++) {                         // de 16 en 16 puntos
+        RECT* r = &g_Junta[i];
+        r->left = max(r->left, 0) & ~15; r->top = max(r->top, 0) & ~15; r->right = min((r->right + 15) & ~15, lw); r->bottom = min((r->bottom + 15) & ~15, lh);
+    }
+    N = Juntar(g_Junta, N);
+    if (N > 8) {                                            // muchos trozos pequenos: uno que los coja a todos
+        for (ULONG i = 1; i < N; i++) {
+            RECT *u = &g_Junta[0], *r = &g_Junta[i];
+            u->left = min(u->left, r->left); u->top = min(u->top, r->top); u->right = max(u->right, r->right); u->bottom = max(u->bottom, r->bottom);
+        }
+        N = 1;
+    }
+    for (ULONG i = 0; i < N; i++) puntos += Area(g_Junta[i]);
+    if (!N) return STATUS_SUCCESS;
+    if (directo) {
+        const SIZE_T tam = (SIZE_T)Paso * (Sh - 1) + (SIZE_T)Sw * 4;
+        const ULONG np = (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(Src, tam);
+        desde = BYTE_OFFSET(Src);
+        if (!((desde | Paso) & 15) && np <= 4096) mdl = Fijar(Src, tam);
+        if (mdl) RotPaginas(2, MmGetMdlPfnArray(mdl), np);
+        else directo = FALSE;
+    }
+    g_Tr.Src = Src; g_Tr.Paso = Paso; g_Tr.Sw = Sw; g_Tr.Sh = Sh; g_Tr.Lw = lw; g_Tr.Lh = lh; g_Tr.PasoM = pasoM; g_Tr.Limpiar = rot;
+    g_Tr.Tipo = directo ? T_LIMPIAR : T_MEDIO;
+    g_Tr.N = Tiras(g_Junta, N, g_Tira, MAX_TIRAS, lw, lh);
+    st = CopiarTodo(puntos);
+    if (NT_SUCCESS(st) && rot) {
+        ROT r = {};
+        r.Src = directo ? ROT_VENTANA(2) + desde : ROT_VENTANA(1); r.PasoS = directo ? Paso : pasoM; r.SrcAn = lw; r.SrcAl = lh;
+        r.Dst = g_Fis[o]; r.PasoD = g_Paso; r.DstAn = dw; r.DstAl = dh; r.Giro = Giro;
+        for (ULONG i = 0; i < N && rot; i++) {
+            const RECT* j = &g_Junta[i];
+            r.Z.X = j->left; r.Z.Y = j->top; r.Z.An = j->right - j->left; r.Z.Al = j->bottom - j->top;
+            rot = RotGirar(&r);
+        }
+    }
+    if (mdl) { MmUnlockPages(mdl); IoFreeMdl(mdl); }
+    if (NT_SUCCESS(st) && !rot) {
+        g_Tr.Dst = Dst; g_Tr.Giro = Giro; g_Tr.Mw = dw; g_Tr.Mh = dh; g_Tr.Tipo = T_GIRAR;
+        if (!directo) { g_Tr.Src = g_Med; g_Tr.Paso = pasoM; g_Tr.Sw = lw; g_Tr.Sh = lh; }
+        st = CopiarTodo(puntos);
+    }
+    return st;
+}
+
 static VOID Cambiar(ULONG o)
 {
     ULONG v = (ULONG)g_Vs, d = v - g_VsAnt;
@@ -523,6 +678,8 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     if (!g_Activo) { KeReleaseMutex(&g_Cerrojo, FALSE); return STATUS_SUCCESS; }
     if (!g_T0) g_T0 = KeQueryInterruptTime();
     if (Entera) g_Todo = 2;
+    const BOOLEAN alfa = g_Med && (g_Vid.Quiere == VIDEO_VENTANA || (g_Vid.Quiere == VIDEO_SOLO && g_Alfa));
+    if (alfa != g_Alfa || (alfa && g_EscGiro != Giro)) g_Todo = 2;
     Fase(0);
     t = KeQueryPerformanceCounter(NULL);
     EsperarCambio();
@@ -542,9 +699,10 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
             n = Juntar(g_Junta, n);
         }
         for (ULONG i = 0; i < n; i++) puntos += Area(g_Junta[i]);
-        g_Tr.Dst = dst; g_Tr.Src = src; g_Tr.Paso = P->Pitch; g_Tr.Giro = Giro; g_Tr.Sw = sw; g_Tr.Sh = sh; g_Tr.Mw = mw; g_Tr.Mh = mh;
-        g_Tr.N = Tiras(g_Junta, n, g_Tira, MAX_TIRAS, sw, sh);
-        st = CopiarTodo(puntos);
+        g_Tr.Tipo = T_GIRAR; g_Tr.Dst = dst; g_Tr.Src = src; g_Tr.Paso = P->Pitch; g_Tr.Giro = Giro; g_Tr.Sw = sw; g_Tr.Sh = sh; g_Tr.Mw = mw; g_Tr.Mh = mh;
+        g_Esc.Pix += puntos;
+        if (alfa || (g_EscModo && g_Med && g_Rot.Listo && puntos >= 60000)) st = PorPartes(dst, o, n, alfa, src, P->Pitch, Giro, sw, sh, mw, mh);
+        else { g_Tr.N = Tiras(g_Junta, n, g_Tira, MAX_TIRAS, sw, sh); st = CopiarTodo(puntos); }
         if (!NT_SUCCESS(st)) g_Todo = 3;        // la siguiente, entera
         if (P->NumMoves + P->NumDirtyRects > MAX_RECT) { g_Ant[0] = todo; g_NumAnt = 1; }
         else {
@@ -562,8 +720,11 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     if (NT_SUCCESS(st)) {
         us = Us(t);
         g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
-        Escala(mw, mh);
-        Cambiar(o);
+        g_Esc.N++; g_Esc.Us += us; if (us > g_Esc.Peor) g_Esc.Peor = us;
+        g_Alfa = alfa; g_EscGiro = Giro; g_ModAn = mw; g_ModAl = mh;
+        if (g_Vid.Estado == VIDEO_NADA) { if (alfa) Escala(g_Ancho, g_Alto); else Escala(mw, mh); }
+        if (alfa && g_Vid.Hay && g_Vid.Quiere == VIDEO_VENTANA && g_Vid.Estado != VIDEO_VENTANA) { g_Ult = o; g_Pedida = g_Fis[o]; VidDecidir(); }
+        else Cambiar(o);
         Fase(1);
         FaseApuntar();
         if (g_Pinta) ExNotifyCallback(g_Pinta, (PVOID)(ULONG_PTR)(g_Horizontal ? 2 : 1), NULL);

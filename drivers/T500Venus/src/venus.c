@@ -4,6 +4,7 @@
  * Los programas lo usan con las ordenes de common/t500venus.h; Windows, a traves de T500VenusMft.dll.
  *   hw.h      encender y apagar Venus (TrustZone, relojes, SMMU, colas de mensajes)
  *   sesion.h  descodificar
+ *   pantalla.h  ensenar el video en su capa de la pantalla (lo hace T500Display)
  * No hace nada al arrancar: Venus se enciende cuando un programa abre un video y se apaga 5 s despues del ultimo.
  * Hace falta el firmware de la propia tablet (es de Samsung y Qualcomm, no se distribuye): C:\Windows\T500Venus\venus.*
  * El bus con la RAM y su reloj se piden a T500Rpm.
@@ -23,6 +24,9 @@
 #include "../../common/t500rpm.h"
 
 #include "../../common/t500venus.h"
+#define T500VIDEO_NUCLEO
+#include "../../common/t500video.h"
+#include "../../common/t500prueba.h"
 
 DRIVER_INITIALIZE DriverEntry;
 extern VOID T500Smc(ULONG64 *R);
@@ -117,6 +121,8 @@ static NTSTATUS Nota(const CHAR *T, size_t N)
     return STATUS_SUCCESS;
 }
 
+#include "pantalla.h"
+
 static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULONG Code)
 {
     WDFFILEOBJECT fo = WdfRequestGetFileObject(R);
@@ -125,6 +131,7 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
     if (InLen && !NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, 1, &e, &te))) { WdfRequestComplete(R, st); return; }
     if (OutLen && !NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, 1, &s, &ts))) { WdfRequestComplete(R, st); return; }
     if (Code == IOCTL_VENUS_NOTA) { WdfRequestComplete(R, te ? Nota(e, te) : STATUS_INVALID_PARAMETER); return; }
+    if (Code == IOCTL_VIDEO_MOSTRAR || Code == IOCTL_VIDEO_SITIO || Code == IOCTL_VIDEO_QUITAR || Code == IOCTL_VIDEO_ESTADO || Code == IOCTL_VIDEO_ROTADOR) { PantOrden(R, fo, Code, e, te, s, ts); return; }
     WdfWaitLockAcquire(g_Cerrojo, NULL);
     if (Code == IOCTL_VENUS_ABRIR) {
         const VENUS_ABRIR *a = e;
@@ -167,6 +174,7 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
 
 static VOID EvtFicheroCerrado(WDFFILEOBJECT F)
 {
+    PantSoltar(F);
     WdfWaitLockAcquire(g_Cerrojo, NULL);
     if (g_Duenyo == F) Cerrar(FALSE);
     WdfWaitLockRelease(g_Cerrojo);
@@ -176,11 +184,13 @@ static VOID EvtFicheroCerrado(WDFFILEOBJECT F)
 static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
 {
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    PantSoltar(NULL);
     WdfWaitLockAcquire(g_Cerrojo, NULL);
     g_Dormido = TRUE;
     if (g_Duenyo || g_On.Si) Cerrar(TRUE);
     WdfWaitLockRelease(g_Cerrojo);
     WdfTimerStop(g_Reloj, TRUE);
+    WdfTimerStop(g_RelojPant, TRUE);
     return STATUS_SUCCESS;
 }
 
@@ -228,6 +238,8 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     at.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfTimerCreate(&tc, &at, &g_Reloj);
     if (!NT_SUCCESS(st)) return st;
+    st = PantPreparar(dev);
+    if (!NT_SUCCESS(st)) return st;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
     qc.EvtIoDeviceControl = EvtIoctl;
     st = WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
@@ -235,9 +247,17 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     return WdfDeviceCreateSymbolicLink(dev, &enlace);
 }
 
+static VOID EvtDescargar(WDFDRIVER D)
+{
+    UNREFERENCED_PARAMETER(D);
+    if (g_Pant) { ObDereferenceObject(g_Pant); g_Pant = NULL; }
+}
+
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG cfg;
+    if (T500DePrueba(RegistryPath)) Log("---- T500Venus DE PRUEBA (video-dpu); al reiniciar vuelve el instalado ----");
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
+    cfg.EvtDriverUnload = EvtDescargar;
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
 }

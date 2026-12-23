@@ -2,9 +2,11 @@
 #include "BDD.hxx"
 #define T500_LOG L"\\SystemRoot\\T500Display.log"
 #include "../common/t500log.h"
+#include "../common/t500prueba.h"
 
 static LONG  g_Lineas;
 static WCHAR g_Clave[260];
+static BOOLEAN g_DePrueba;           // cargado a mano hasta reiniciar: no toca Paso ni Fallos, que son del instalado
 
 // Solo escribe a PASSIVE_LEVEL; en cualquier otro nivel no hace nada.  Como mucho 500 lineas por carga.
 VOID T5Log(_In_ PCSTR Fmt, ...)
@@ -50,6 +52,7 @@ ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_R
 static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
 {
     UNICODE_STRING us;
+    if (g_DePrueba) return TRUE;
     HANDLE h = Abrir(KEY_READ | KEY_WRITE);
     BOOLEAN ok;
     if (!h) return FALSE;
@@ -78,6 +81,7 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
 {
     ULONG s = (ULONG)(KeQueryInterruptTime() / 10000000), min, paso, arranque, fallos;
     if (!NT_SUCCESS(RtlStringCbPrintfW(g_Clave, sizeof(g_Clave), L"%wZ\\Parameters", Servicio))) return FALSE;
+    if (T500DePrueba(Servicio)) { g_DePrueba = TRUE; T5Log("---- T500Display DE PRUEBA (video-dpu), a los %u s; al reiniciar vuelve el instalado ----", s); return TRUE; }
     min = T5Param(L"EsperaMin", 120);
     paso = T5Param(L"Paso", 0);
     fallos = T5Param(L"Fallos", 0);
