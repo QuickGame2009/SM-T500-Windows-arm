@@ -35,7 +35,7 @@
  * Mientras Windows pinta seguido (23-dic): T500Display avisa de cada imagen (retrollamada \Callback\T500Pinta).  Con 3 o más
  *   en 150 ms, los dos grupos no bajan de CpuPintar (% de su frecuencia máxima) hasta 200 ms después de la última.  La carga
  *   media de 50 ms no lo ve: dwm trabaja a ráfagas en cada refresco, repartido entre núcleos, y llegaba tarde a la mitad.
- *   CpuPintar = 0 lo desactiva.  No actúa en el modo 0.  Por defecto 75.
+ *   CpuPintar = 0 lo desactiva.  No actúa en el modo 0.  Por defecto 100.
  * En TODOS los modos actúa el límite de temperatura: por encima de la temperatura del modo baja un escalón
  * cada 2 s (no por debajo del 4.º) y lo recupera al bajar 10 C.
  * Compatibilidad: sin CpuModo, CpuPerfil = 1 equivale al modo 2.  CpuPerf0 / CpuPerf1 (escalón fijo de un
@@ -480,7 +480,7 @@ static VOID GovThread(PVOID Ctx)
     }
     ULONG tick = 0, upSum[2] = { 0 }, changes[2] = { 0 };
     ULONG margen = 125, satur = 90, bajada = 3, minIdx[2] = { 0, 0 }, maxIdx[2] = { 0xFF, 0xFF }, ajTick = 0;
-    ULONG pintar = 75, pintaH[2] = { 0, 0 }, pintaQuedan = 0, pintaMuestras = 0;
+    ULONG pintar = 100, pintaH[2] = { 0, 0 }, pintaQuedan = 0, pintaMuestras = 0;
     ULONG salto = 0, arrastre = 0, prevLoad[2] = { 0, 0 }, modo = 1, modoAnt = 0xFF;
     /* Vigía (17-dic): para encontrar la lentitud que acaba en bloqueo.  Cada 10 s una línea con la carga de
      * cada núcleo, interrupciones/s, % en DPC y en interrupciones, frecuencias y temperatura; y al momento
@@ -590,7 +590,7 @@ static VOID GovThread(PVOID Ctx)
                 arrastre = GovParam(L"CpuArrastre", 0);
                 hot = (LONG)GovParam(L"CpuHotC", 85) * 10;
             }
-            pintar = modo == 0 ? 0 : GovParam(L"CpuPintar", 75);
+            pintar = modo == 0 ? 0 : GovParam(L"CpuPintar", 100);
             if (pintar > 100) pintar = 100;
             if (hot < 500) hot = 500;
             if (hot > 1000) hot = 1000;            /* nunca por encima de 100 C */

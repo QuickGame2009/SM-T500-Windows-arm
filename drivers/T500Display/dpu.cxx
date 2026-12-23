@@ -34,6 +34,11 @@ NTKERNELAPI VOID KeUnstackDetachProcess(_In_ PVOID Estado);
 #define VIG_DIR    (VIG + 0x14)
 #define VIG_AHORA  (VIG + 0xA4)         // la que se esta leyendo de verdad
 
+// Escalador de la capa (QSEED3 lite 3.0) y extension de bordes; como dpu_hw_setup_scaler3 y dpu_hw_sspp_setup_pe_config de Linux
+#define VIG_SRC    (VIG + 0x00)
+#define VIG_OPM    (VIG + 0x38)
+#define ESC        (VIG + 0xA00)
+
 #define INTF_CUENTA 0x6A8A8             // contador de fotogramas y lineas de INTF1: 3 = encendido
 #define INTF_LINEA  0x6A8B0
 
@@ -104,6 +109,34 @@ VOID DpuTumbar(_Inout_ DXGK_DISPLAY_INFORMATION* I)
     UINT a = I->Width;
     if (!g_Horizontal) return;
     I->Width = I->Height; I->Height = a; I->Pitch = I->Width * 4;
+}
+
+// Lo que cambia Escala, para dejarlo luego como estaba.
+static const USHORT g_RegEsc[] = {
+    0x00, 0x38, 0x100, 0x104, 0x108, 0x110, 0x114, 0x118, 0x120, 0x124, 0x128,
+    0xA10, 0xA14, 0xA18, 0xA1C, 0xA20, 0xA40, 0xA44, 0xA48, 0xA60, 0xA90, 0xA94, 0xA98, 0xA9C, 0xA04 };
+static ULONG g_AntesEsc[ARRAYSIZE(g_RegEsc)], g_EscAncho, g_EscAlto;
+
+// La capa lee W x H puntos y los amplia a toda la pantalla.  No se nota hasta el siguiente CTL_FLUSH, junto con la direccion.
+static VOID Escala(ULONG W, ULONG H)
+{
+    PUCHAR b = g_B;
+    if (!b || (W == g_EscAncho && H == g_EscAlto)) return;
+    if (W == g_Ancho && H == g_Alto) for (ULONG i = 0; i < ARRAYSIZE(g_RegEsc); i++) W32(b, VIG + g_RegEsc[i], g_AntesEsc[i]);
+    else {
+        const ULONG px = (ULONG)(((ULONG64)W << 21) / g_Ancho), py = (ULONG)(((ULONG64)H << 21) / g_Alto), t = (H << 16) | W;
+        W32(b, VIG_SRC, t);
+        W32(b, VIG_OPM, R32(b, VIG_OPM) | (1u << 31));                  // los bordes, los de aqui
+        for (ULONG c = 0; c < 3; c++) { W32(b, VIG + 0x100 + c * 0x10, 0); W32(b, VIG + 0x104 + c * 0x10, 0); W32(b, VIG + 0x108 + c * 0x10, t); }
+        W32(b, ESC + 0x60, 0);
+        for (ULONG r = 0x90; r <= 0x9C; r += 4) W32(b, ESC + r, 0);     // fase inicial
+        W32(b, ESC + 0x10, px); W32(b, ESC + 0x14, py); W32(b, ESC + 0x18, px); W32(b, ESC + 0x1C, py);
+        W32(b, ESC + 0x20, 0x02040204);                                 // precarga: 4 puntos y 2 lineas
+        W32(b, ESC + 0x40, t); W32(b, ESC + 0x44, t); W32(b, ESC + 0x48, (g_Alto << 16) | g_Ancho);
+        W32(b, ESC + 0x04, 1 | (3u << 16) | (1u << 10) | (1u << 14) | (1u << 29) | (1u << 31));    // encendido, bilineal, con alfa, 8 bits
+    }
+    g_EscAncho = W; g_EscAlto = H;
+    T5Log("DPU: la capa lee %ux%u para una pantalla de %ux%u", W, H, g_Ancho, g_Alto);
 }
 
 static BOOLEAN Cogida(VOID) { return R32(g_B, VIG_AHORA) == g_Pedida; }
@@ -184,6 +217,9 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
         RtlZeroMemory(g_Img[i], g_Tam);
     }
     g_Pedida = g_Win;
+    for (ULONG i = 0; i < ARRAYSIZE(g_RegEsc); i++) g_AntesEsc[i] = R32(b, VIG + g_RegEsc[i]);
+    g_EscAncho = g_Ancho; g_EscAlto = g_Alto;
+    T5Log("DPU: escalador %08X, modo %08X; capa %08X, bordes %08X %08X %08X", R32(b, ESC), R32(b, ESC + 4), R32(b, VIG_OPM), R32(b, VIG + 0x100), R32(b, VIG + 0x104), R32(b, VIG + 0x108));
     g_EnAntes = R32(b, INTR_EN);
     g_CuentaAntes = R32(b, INTF_CUENTA);
     W32(b, INTF_CUENTA, 3);
@@ -211,6 +247,7 @@ VOID DpuCerrar(VOID)
     if (!g_Activo) return;
     KeWaitForSingleObject(&g_Cerrojo, Executive, KernelMode, FALSE, NULL);
     EsperarCambio();
+    Escala(g_Ancho, g_Alto);
     for (ULONG i = 0; i < 3 && !vuelto; i++) { Pedir(g_Win); vuelto = EsperarCambio(); }
     g_Activo = FALSE; g_Avisar = FALSE;
     W32(g_B, INTR_EN, 0);
@@ -238,6 +275,7 @@ VOID DpuEmergencia(VOID)
 {
     if (!g_B) return;
     W32(g_B, INTR_EN, 0);
+    Escala(g_Ancho, g_Alto);
     Pedir(g_Win);
     g_Activo = FALSE;
 }
@@ -474,7 +512,6 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     r = Giro;
     BOOLEAN lado = Giro == D3DKMDT_VPPR_ROTATE90 || Giro == D3DKMDT_VPPR_ROTATE270;
     LONG mw = min(ModoAncho, g_Ancho), mh = min(ModoAlto, g_Alto), sw = lado ? mh : mw, sh = lado ? mw : mh;
-    ULONG centro = (g_Alto - mh) / 2 * g_Paso + (g_Ancho - mw) / 2 * 4;     // un modo menor va en el centro
     PUCHAR dst;
     const UCHAR* src = (const UCHAR*)P->pSource;
     RECT todo = { 0, 0, sw, sh };
@@ -490,11 +527,10 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     EsperarCambio();
     g_EsperaUs += Us(t);
     o = g_Ult ^ 1;
-    dst = g_Img[o] + centro;
+    dst = g_Img[o];                     // un modo menor va en la esquina: el escalador lo amplia
     t = KeQueryPerformanceCounter(NULL);
     // A la imagen que no se ve le falta lo que cambio en la anterior: se copia eso y lo de ahora, todo de la de Windows, que esta entera.
     __try {
-        if (g_Todo && ((ULONG)mw != g_Ancho || (ULONG)mh != g_Alto)) RtlZeroMemory(g_Img[o], g_Tam);
         ULONG n = 0;
         ULONG64 puntos = 0;
         if (g_Todo || P->NumMoves + P->NumDirtyRects > MAX_RECT) g_Junta[n++] = todo;
@@ -525,6 +561,7 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
     if (NT_SUCCESS(st)) {
         us = Us(t);
         g_N[r]++; g_CopiaUs[r] += us; if (us > g_Peor[r]) g_Peor[r] = us;
+        Escala(mw, mh);
         Cambiar(o);
         Fase(1);
         FaseApuntar();

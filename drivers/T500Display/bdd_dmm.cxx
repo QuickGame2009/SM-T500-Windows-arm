@@ -355,6 +355,11 @@ NTSTATUS BASIC_DISPLAY_DRIVER::EnumVidPnCofuncModality(_In_ CONST DXGKARG_ENUMVI
                 RtlZeroMemory(&(LocalVidPnPresentPath.ContentTransformation.ScalingSupport), sizeof(D3DKMDT_VIDPN_PRESENT_PATH_SCALING_SUPPORT));
                 LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Identity = 1;
                 LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Centered = 1;
+                if (g_Modo)
+                {
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.Stretched = 1;
+                    LocalVidPnPresentPath.ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
+                }
                 SupportFieldsModified = TRUE;
             }
         } // End: SCALING
@@ -771,6 +776,8 @@ NTSTATUS BASIC_DISPLAY_DRIVER::IsVidPnPathFieldsValid(CONST D3DKMDT_VIDPN_PRESEN
     }
     else if ((pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_IDENTITY) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_CENTERED) &&
+             (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_STRETCHED) &&
+             (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_ASPECTRATIOCENTEREDMAX) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_NOTSPECIFIED) &&
              (pPath->ContentTransformation.Scaling != D3DKMDT_VPPS_UNINITIALIZED))
     {
@@ -898,24 +905,28 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
     UINT WidthMax = m_CurrentModes[SourceId].DispInfo.Width;
     UINT HeightMax = m_CurrentModes[SourceId].DispInfo.Height;
 
-    // SM-T500: con doble imagen, solo la resolucion del panel.  Las de la muestra (800x600...) salen pequenas en el centro.
+    // SM-T500: ademas de la del panel, una con 4/5 de los puntos por lado (1600x960), que amplia el escalador de la DPU sin gastar procesador:
+    // Windows dibuja un 36 % menos.  Las de la muestra (800x600...) no tienen la forma del panel.
+    const SampleSourceMode Menor[] = {{WidthMax / 5 * 4, HeightMax / 5 * 4}};
+    const SampleSourceMode* Modos = g_Modo ? Menor : C_SampleSourceMode;
+    const UINT NumModos = g_Modo ? ARRAYSIZE(Menor) : C_SampleSourceModeMax;
     // Add all predefined modes that fit within the bounds of the required (POST) mode
-    for (UINT ModeIndex = g_Modo ? C_SampleSourceModeMax : 0; ModeIndex < C_SampleSourceModeMax; ++ModeIndex)
+    for (UINT ModeIndex = 0; ModeIndex < NumModos; ++ModeIndex)
     {
-        if (C_SampleSourceMode[ModeIndex].ModeWidth > WidthMax)
+        if (Modos[ModeIndex].ModeWidth > WidthMax)
         {
             break;
         }
-        else if (C_SampleSourceMode[ModeIndex].ModeWidth == WidthMax)
+        else if (Modos[ModeIndex].ModeWidth == WidthMax)
         {
-            if(C_SampleSourceMode[ModeIndex].ModeHeight >= HeightMax)
+            if(Modos[ModeIndex].ModeHeight >= HeightMax)
             {
                 break;
             }
         }
         else
         {
-            if(C_SampleSourceMode[ModeIndex].ModeHeight > HeightMax)
+            if(Modos[ModeIndex].ModeHeight > HeightMax)
             {
                 continue;
             }
@@ -939,10 +950,10 @@ NTSTATUS BASIC_DISPLAY_DRIVER::AddSingleSourceMode(_In_ CONST DXGK_VIDPNSOURCEMO
             // Populate mode info with values from mode at ModeIndex and hard-coded values
             // Always report 32 bpp format, this will be color converted during the present if the mode at ModeIndex was < 32bpp
             pVidPnSourceModeInfo->Type = D3DKMDT_RMT_GRAPHICS;
-            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cx = C_SampleSourceMode[ModeIndex].ModeWidth;
-            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cy = C_SampleSourceMode[ModeIndex].ModeHeight;
+            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cx = Modos[ModeIndex].ModeWidth;
+            pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize.cy = Modos[ModeIndex].ModeHeight;
             pVidPnSourceModeInfo->Format.Graphics.VisibleRegionSize = pVidPnSourceModeInfo->Format.Graphics.PrimSurfSize;
-            pVidPnSourceModeInfo->Format.Graphics.Stride = 4*C_SampleSourceMode[ModeIndex].ModeWidth;
+            pVidPnSourceModeInfo->Format.Graphics.Stride = 4*Modos[ModeIndex].ModeWidth;
             pVidPnSourceModeInfo->Format.Graphics.PixelFormat = gBddPixelFormats[PelFmtIdx];
             pVidPnSourceModeInfo->Format.Graphics.ColorBasis = D3DKMDT_CB_SCRGB;
             pVidPnSourceModeInfo->Format.Graphics.PixelValueAccessMode = D3DKMDT_PVAM_DIRECT;
