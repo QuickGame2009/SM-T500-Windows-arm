@@ -21,7 +21,7 @@
 #define G(r)      ((r) * 4)
 #define GR(r)     R32(g_Gpu, G(r))
 #define GW(r, v)  W32(g_Gpu, G(r), v)
-#define GW64(r, v) do { GW(r, (ULONG)(v)); GW((r) + 1, (ULONG)((ULONG64)(v) >> 32)); } while (0)
+#define GW64(r, v) do { GW(r, (ULONG)((ULONG64)(v) & 0xFFFFFFFF)); GW((r) + 1, (ULONG)((ULONG64)(v) >> 32)); } while (0)
 #define SR(o)     R32(g_Smmu, o)
 #define SW(o, v)  W32(g_Smmu, o, v)
 #define CTX(o)    (0x8000 + (o))        /* contexto 0: 8 paginas globales antes (ID1 = 20000005; el DTB dice 0xA8000 desde la GPU) */
