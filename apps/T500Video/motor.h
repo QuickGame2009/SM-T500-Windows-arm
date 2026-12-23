@@ -72,7 +72,7 @@ public:
         UINT32 hay = 0, n; BYTE *p;
         if (!m_c) return false;
         if (FAILED(error = m_c->GetCurrentPadding(&hay))) return false;
-        n = std::min<size_t>(m_cabe - hay, v.size() / 2);
+        n = (UINT32)std::min<size_t>(m_cabe - hay, v.size() / 2);
         if (!n) return true;
         if (FAILED(error = m_r->GetBuffer(n, &p))) return false;
         memcpy(p, v.data(), n * 8);

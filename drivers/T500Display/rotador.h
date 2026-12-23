@@ -147,25 +147,26 @@ static BOOLEAN RotSmmu(VOID)
     return TRUE;
 }
 
-// El reloj del rotador sale del mismo PLL que el de la DPU (768 MHz).  Se le pone la misma velocidad que lleva ella, sin pasar de
-// 307 MHz: las dos piden la misma tension a la misma velocidad, asi que no hay que pedir mas.
+// El reloj del rotador puede salir de los mismos PLL que el de la DPU (768 o 600 MHz).  Se le pone la misma velocidad que lleva ella,
+// sin pasar de 307 MHz: las dos piden la misma tension a la misma velocidad, asi que no hay que pedir mas.
 static BOOLEAN RotReloj(VOID)
 {
     PUCHAR c = g_Rot.Cc;
     const ULONG mdp = R32(c, 0x2078);
+    const ULONG pll = (mdp >> 8) & 7, mhz = pll == 1 ? 768 : 600;
     ULONG div = mdp & 0x1F;             // 2 * divisor - 1
     T5Log("ROT: reloj de la DPU %08X, del rotador %08X %08X", mdp, R32(c, 0x2090), R32(c, 0x2010));
-    if (((mdp >> 8) & 7) != 1 || div < 1) { T5Log("ROT: la DPU no va con el PLL esperado"); return FALSE; }
-    div = max(div, 4u);
+    if ((pll != 1 && pll != 4) || div < 1) { T5Log("ROT: la DPU no va con el PLL esperado"); return FALSE; }
+    div = max(div, pll == 1 ? 4u : 3u);
     g_Rot.CfgAntes = R32(c, 0x2090); g_Rot.RelojAntes = R32(c, 0x2010); g_Rot.RelojNuestro = TRUE;
-    W32(c, 0x2090, (1u << 8) | div);
+    W32(c, 0x2090, (pll << 8) | div);
     W32(c, 0x208C, R32(c, 0x208C) | 1);
     for (ULONG i = 0; i < 500 && (R32(c, 0x208C) & 1); i++) KeStallExecutionProcessor(1);
     if (R32(c, 0x208C) & 1) { T5Log("ROT: el reloj no cambia (%08X)", R32(c, 0x208C)); return FALSE; }
     W32(c, 0x2010, R32(c, 0x2010) | 1);
     for (ULONG i = 0; i < 500 && (R32(c, 0x2010) >> 31); i++) KeStallExecutionProcessor(1);
     if (R32(c, 0x2010) >> 31) { T5Log("ROT: el reloj no arranca (%08X)", R32(c, 0x2010)); return FALSE; }
-    g_Rot.Mhz = 768 * 2 / (div + 1);
+    g_Rot.Mhz = mhz * 2 / (div + 1);
     return TRUE;
 }
 

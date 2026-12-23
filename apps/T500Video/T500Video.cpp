@@ -350,6 +350,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const Motor::Vista a = g_v; g_v = g_m.Mirar();
         if (g_v.cambioTam != g_tamVisto || a.abierto != g_v.abierto) { g_tamVisto = g_v.cambioTam; InvalidateRect(h, nullptr, FALSE); SetWindowTextW(h, g_v.nombre.empty() ? L"T500 Video" : (g_v.nombre + L" - T500 Video").c_str()); }
         if (a.pausa != g_v.pausa || a.error != g_v.error || a.repetir != g_v.repetir || a.vel != g_v.vel) { InvalidateRect(h, nullptr, FALSE); if (g_v.acabado) Despierta(); }
+        if (a.capa != g_v.capa || (a.vistas < 3 && g_v.vistas)) InvalidateRect(h, nullptr, FALSE);      // el hueco se abre cuando Windows vuelve a pintar
         const std::wstring s = g_subSi && g_v.abierto ? SubEn(g_sub, g_v.pos) : L"";
         if (s != g_subTxt) { g_subTxt = s; InvalidateRect(h, nullptr, FALSE); }
         if (g_avisoTxt.size() && Ahora() >= g_aviso) { g_avisoTxt.clear(); InvalidateRect(h, nullptr, FALSE); }

@@ -197,6 +197,7 @@ static NTSTATUS VidMostrar(VIDEO_PEDIDO* P)
     LARGE_INTEGER t;
     BOOLEAN hecho = FALSE;
     if (!g_ModAn) return STATUS_DEVICE_NOT_READY;       // Windows aun no ha pintado nada
+    if (!(m->Flags & VID_SOLO) && !g_Med) return STATUS_INSUFFICIENT_RESOURCES;
     if (w < 16 || h < 16 || w > 1920 || h > 1920 || ((w | h) & 1) || m->Paso < w || m->Paso > 8192 || paso * gh * 3 / 2 > ENTRE_VID) return STATUS_NOT_SUPPORTED;
     if (P->Uv < m->Paso * h || s + P->Uv + m->Paso * (h / 2 - 1) + w > P->Paginas * PAGE_SIZE || P->Paginas > 4096) return STATUS_INVALID_PARAMETER;
     // la siguiente de las tres; si la pantalla aun la esta ensenando (van llegando mas deprisa que los refrescos), esperar
