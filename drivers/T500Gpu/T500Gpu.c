@@ -20,7 +20,7 @@
  * Referencias (Linux): gpucc-sm6115.c, gcc-sm6115.c, gdsc.c, a6xx_gpu.c (a6xx_pm_resume), a6xx.xml, sm6115.dtsi.
  * Registro: C:\Windows\T500Gpu.log
  */
-#include <ntddk.h>
+#include <ntifs.h>
 #include <wdf.h>
 #include <ntstrsafe.h>
 #define T500_LOG L"\\SystemRoot\\T500Gpu.log"
