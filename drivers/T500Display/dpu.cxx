@@ -50,6 +50,7 @@ static ULONG    g_NumAnt, g_Todo;
 // cuentas
 static ULONG    g_Cambios, g_Tarde, g_Hist[5], g_VsAnt, g_N[5], g_Peor[5];
 static ULONG64  g_EsperaUs, g_CopiaUs[5];
+static ULONG64  g_Pix, g_Rects;
 static LONGLONG g_T0;
 
 static ULONG Us(LARGE_INTEGER A)
@@ -145,7 +146,7 @@ VOID DpuAbrir(_In_ const DXGKRNL_INTERFACE* Dxgk, _In_ const DXGK_DISPLAY_INFORM
     g_Dxgk = Dxgk; g_Win = Info->PhysicAddress.LowPart; g_Ancho = Info->Width; g_Alto = Info->Height; g_Paso = Info->Pitch; g_Tam = g_Paso * g_Alto;
     g_Vs = g_Avisos = g_Ajenas = 0; g_NumAnt = 0; g_Todo = 2; g_Ult = 1; g_SinIrq = FALSE;
     g_Cambios = g_Tarde = g_VsAnt = 0; g_EsperaUs = 0; g_T0 = 0;
-    RtlZeroMemory(g_Hist, sizeof(g_Hist)); RtlZeroMemory(g_N, sizeof(g_N)); RtlZeroMemory(g_Peor, sizeof(g_Peor)); RtlZeroMemory(g_CopiaUs, sizeof(g_CopiaUs));
+    RtlZeroMemory(g_Hist, sizeof(g_Hist)); RtlZeroMemory(g_N, sizeof(g_N)); RtlZeroMemory(g_Peor, sizeof(g_Peor)); RtlZeroMemory(g_CopiaUs, sizeof(g_CopiaUs)); g_Pix = g_Rects = 0;
     if (g_Tam > ENTRE_IMG || !HayRelojes()) return;
     g_Mdss = Mapa(0x05E00000, 0x72000, PAGE_NOCACHE);
     if (!g_Mdss) return;
@@ -192,6 +193,8 @@ VOID DpuCerrar(VOID)
         T5Log("DPU: %u cambios en %u ms; %u refrescos por interrupcion, %u avisados a Windows, %u ajenas; cambios perdidos %u", g_Cambios, ms, g_Vs, g_Avisos, g_Ajenas, g_Tarde);
         T5Log("DPU: refrescos entre cambios: 1: %u, 2: %u, 3: %u, 4 o mas: %u, mismo: %u; espera media %u us", g_Hist[1], g_Hist[2], g_Hist[3], g_Hist[4], g_Hist[0],
               g_Cambios ? (ULONG)(g_EsperaUs / g_Cambios) : 0);
+        if (g_Cambios) T5Log("DPU: Windows cambia de media %u miles de puntos por imagen (la pantalla son %u), en %u.%u trozos",
+              (ULONG)(g_Pix / 1000 / g_Cambios), g_Ancho * g_Alto / 1000, (ULONG)(g_Rects / g_Cambios), (ULONG)(g_Rects * 10 / g_Cambios % 10));
         for (ULONG r = 0; r < 5; r++) if (g_N[r]) T5Log("DPU: giro %u: %u veces, copiar %u us de media, %u la peor", r, g_N[r], (ULONG)(g_CopiaUs[r] / g_N[r]), g_Peor[r]);
     }
     if (vuelto) Soltar();
@@ -286,6 +289,13 @@ static VOID Copiar(PUCHAR Dst, const UCHAR* Src, LONG Paso, const RECT* R, ULONG
 
 #pragma optimize("", on)
 
+// Cuanto pide Windows en cada imagen: para saber si repinta solo lo que cambia o la pantalla entera.
+static VOID Contar(const RECT* R, ULONG N)
+{
+    g_Rects += N;
+    for (ULONG i = 0; i < N; i++) if (R[i].right > R[i].left && R[i].bottom > R[i].top) g_Pix += (ULONG64)(R[i].right - R[i].left) * (R[i].bottom - R[i].top);
+}
+
 static VOID Cambiar(ULONG o)
 {
     ULONG v = (ULONG)g_Vs, d = v - g_VsAnt;
@@ -352,6 +362,8 @@ NTSTATUS DpuPintar(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* P, _In_ ULONG Giro, _
             for (ULONG i = 0; i < P->NumDirtyRects; i++) g_Ant[g_NumAnt++] = P->pDirtyRect[i];
         }
         if (g_Todo) g_Todo--;
+        Contar(P->pDirtyRect, P->NumDirtyRects);
+        for (ULONG i = 0; i < P->NumMoves; i++) Contar(&P->pMoves[i].DestRect, 1);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         st = GetExceptionCode();
         g_Todo = 2;
