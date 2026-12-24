@@ -504,10 +504,10 @@ index 0000000..4169889
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
 diff --git a/src/freedreno/drm/t500/t500_mide.c b/src/freedreno/drm/t500/t500_mide.c
 new file mode 100644
-index 0000000..97d083f
+index 0000000..f82872b
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.c
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,173 @@
 +/*
 + * t500_mide.c - en que se va el tiempo de un programa.  Solo si existe C:\T500Traza\mide.txt (mirar-juego.cmd).
 + * Cada 10 s apunta en C:\T500Traza\mide-programa-numero.txt los fotogramas, las cuentas de freedreno, lo que se le pide al driver y
@@ -521,7 +521,7 @@ index 0000000..97d083f
 +#include <string.h>
 +#include "t500_mide.h"
 +
-+int t500_mide = -1;
++int t500_mide = -1, t500_modo;
 +#define CLASES 16
 +static struct { volatile LONG n; volatile LONG64 us; } pedidos[CLASES];
 +static const char *nombres[CLASES] = { "info", "nueva", "suelta", "manda", "espera", "cache", "comparte", "abre", "envuelve" };
@@ -628,7 +628,7 @@ index 0000000..97d083f
 +      if (vueltas) {
 +         DWORD w; int l; const LONG f = InterlockedExchange(&fotos, 0); const double d = f ? f : 1;
 +#define PON(...) (l = snprintf(t, sizeof(t), __VA_ARGS__), WriteFile(libro, t, l < (int)sizeof(t) ? l : (int)sizeof(t) - 1, &w, NULL))
-+         PON("==== %.1f s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, f, f / seg, ancho, alto, principal);
++         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "directo a la RAM" : t500_modo == 2 ? "por trozos" : "automatico", f, f / seg, ancho, alto, principal);
 +         PON("por fotograma: esperar y leer la imagen %.2f ms, darsela a Windows %.2f ms\r\n", InterlockedExchange64(&us_leer, 0) / d / 1000, InterlockedExchange64(&us_gdi, 0) / d / 1000);
 +         static const char *que[8] = { "dibujos", "tandas", "en la RAM", "por trozos", "sin dibujo", "recargadas", "subidas aparte", "subidas con copia" };
 +         for (unsigned i = 0; i < 8; i++) { const LONG64 v = cuentas[i]; PON("%s %.1f%s", que[i], (v - cuentas_antes[i]) / d, i == 7 ? "\r\n" : "; "); cuentas_antes[i] = v; }
@@ -640,7 +640,8 @@ index 0000000..97d083f
 +         FlushFileBuffers(libro);
 +         memset(puntos, 0, sizeof(puntos));
 +      }
-+      if (vueltas++ >= 60) break;             /* 10 minutos */
++      t500_modo = vueltas % 3;
++      if (vueltas++ >= 60) { t500_modo = 0; break; }             /* 10 minutos */
 +      /* los que mas trabajan, y siempre el principal */
 +      DWORD mirar[4]; unsigned nm = 0;
 +      mirar[nm++] = principal;
@@ -682,7 +683,7 @@ index 0000000..97d083f
 +}
 diff --git a/src/freedreno/drm/t500/t500_mide.h b/src/freedreno/drm/t500/t500_mide.h
 new file mode 100644
-index 0000000..f9680ba
+index 0000000..e5eacad
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.h
 @@ -0,0 +1,11 @@
@@ -691,7 +692,7 @@ index 0000000..f9680ba
 +#include <stdint.h>
 +/* medir un programa (t500_mide.c) */
 +struct pipe_context;
-+extern int t500_mide;
++extern int t500_mide, t500_modo;       /* modo: 0 lo que decida freedreno, 1 directo a la RAM, 2 por trozos */
 +bool t500_mide_hay(void);
 +double t500_us(void);
 +void t500_cuenta(unsigned clase, double us);
@@ -1606,11 +1607,34 @@ index 6e5af75..8cb80ed 100644
     bool invalidate;
  };
  
+diff --git a/src/gallium/drivers/freedreno/freedreno_autotune.c b/src/gallium/drivers/freedreno/freedreno_autotune.c
+index aa8bf9a..88d9375 100644
+--- a/src/gallium/drivers/freedreno/freedreno_autotune.c
++++ b/src/gallium/drivers/freedreno/freedreno_autotune.c
+@@ -189,6 +189,18 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
+    if (use_bypass)
+       return true;
+ 
++   /* SM-T500: con tan poca memoria interna (132 KB) salen decenas de trozos, y la GPU repasa todos los dibujos en cada uno.
++    * Con muchos dibujos pequeños (Half-Life) tardaba 200 ms por imagen: mejor directo a la RAM. */
++   if (batch->ctx->screen->gmemsize_bytes < 256 * 1024 && pfb->samples <= 1) {
++      unsigned bytes = pfb->zsbuf.texture ? util_format_get_blocksize(pfb->zsbuf.format) : 0;
++      for (unsigned i = 0; i < pfb->nr_cbufs; i++)
++         if (pfb->cbufs[i].texture)
++            bytes += util_format_get_blocksize(pfb->cbufs[i].format);
++      const uint64_t trozos = (uint64_t)pfb->width * pfb->height * bytes / batch->ctx->screen->gmemsize_bytes + 1;
++      if (trozos * batch->num_draws > 3000)
++         return true;
++   }
++
+    if (history->num_results > 0) {
+       uint32_t total_samples = 0;
+ 
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..6113742 100644
+index e642299..ce73498 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
-@@ -749,6 +749,18 @@ fail:
+@@ -749,6 +749,21 @@ fail:
     return NULL;
  }
  
@@ -1620,7 +1644,10 @@ index e642299..6113742 100644
 +t500_cuentas(struct pipe_context *pctx, uint64_t *v)
 +   in_dt
 +{
-+   const struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
++   struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
++   static int base = -1;
++   if (base < 0) { base = fd_mesa_debug; ctx->stats_users++; }
++   fd_mesa_debug = base | (t500_modo == 1 ? FD_DBG_SYSMEM : t500_modo == 2 ? FD_DBG_GMEM : 0);     /* se va cambiando mientras se mide */
 +   v[0] = ctx->stats.draw_calls; v[1] = ctx->stats.batch_total; v[2] = ctx->stats.batch_sysmem; v[3] = ctx->stats.batch_gmem;
 +   v[4] = ctx->stats.batch_nondraw; v[5] = ctx->stats.batch_restore; v[6] = ctx->stats.staging_uploads; v[7] = ctx->stats.shadow_uploads;
 +}
@@ -2957,7 +2984,7 @@ index 65729f1..eb218c3 100644
     void *map;
     if (pDstResource->buffer) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
-index df6ffa1..b524008 100644
+index df6ffa1..996327b 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
 +++ b/src/gallium/frontends/d3d10umd/Shader.cpp
 @@ -34,6 +34,7 @@
@@ -3008,7 +3035,21 @@ index df6ffa1..b524008 100644
  }
  
  
-@@ -493,6 +500,7 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
+@@ -482,9 +489,10 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
+    }
+ 
+    /* Level of detail. */
+-   state.lod_bias = pSamplerDesc->MipLODBias;
+-   state.min_lod = pSamplerDesc->MinLOD;
+-   state.max_lod = pSamplerDesc->MaxLOD;
++   /* lo normal es MaxLOD = FLT_MAX: al pasarlo a entero, en ARM sale el mayor y en x86 y x64 cero */
++   state.lod_bias = CLAMP(pSamplerDesc->MipLODBias, -16.0f, 15.99f);
++   state.min_lod = CLAMP(pSamplerDesc->MinLOD, 0.0f, 15.99f);
++   state.max_lod = CLAMP(pSamplerDesc->MaxLOD, 0.0f, 15.99f);
+ 
+    /* Border color. */
+    state.border_color.f[0] = pSamplerDesc->BorderColor[0];
+@@ -493,6 +501,7 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
     state.border_color.f[3] = pSamplerDesc->BorderColor[3];
  
     pSamplerState->handle = pipe->create_sampler_state(pipe, &state);
@@ -3016,7 +3057,7 @@ index df6ffa1..b524008 100644
  }
  
  
-@@ -550,6 +558,7 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
+@@ -550,6 +559,7 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
     pShader->state.tokens = Shader_tgsi_translate(pCode, pShader->output_mapping);
  
     pShader->handle = pipe->create_vs_state(pipe, &pShader->state);
@@ -3024,7 +3065,7 @@ index df6ffa1..b524008 100644
  
  }
  
-@@ -581,6 +590,7 @@ VsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -581,6 +591,7 @@ VsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
        state = pDevice->empty_vs;
     }
  
@@ -3032,7 +3073,7 @@ index df6ffa1..b524008 100644
     pipe->bind_vs_state(pipe, state);
  }
  
-@@ -686,6 +696,7 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
+@@ -686,6 +697,7 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
     pShader->state.tokens = Shader_tgsi_translate(pShaderCode, pShader->output_mapping);
  
     pShader->handle = pipe->create_gs_state(pipe, &pShader->state);
@@ -3040,7 +3081,7 @@ index df6ffa1..b524008 100644
  }
  
  
-@@ -713,6 +724,7 @@ GsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -713,6 +725,7 @@ GsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
  
     assert(pipe->bind_gs_state);
  
@@ -3048,7 +3089,7 @@ index df6ffa1..b524008 100644
     if (pShader && !pShader->state.tokens) {
        pDevice->bound_empty_gs = pShader;
     } else {
-@@ -1003,6 +1015,7 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -1003,6 +1016,7 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
                                                   pShader->output_mapping);
  
     pShader->handle = pipe->create_fs_state(pipe, &pShader->state);
@@ -3056,7 +3097,7 @@ index df6ffa1..b524008 100644
  
  }
  
-@@ -1032,6 +1045,7 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -1032,6 +1046,7 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
        state = pDevice->empty_fs;
     }
  
@@ -3064,7 +3105,7 @@ index df6ffa1..b524008 100644
     pipe->bind_fs_state(pipe, state);
  }
  
-@@ -1174,6 +1188,17 @@ CalcPrivateShaderResourceViewSize1(
+@@ -1174,6 +1189,17 @@ CalcPrivateShaderResourceViewSize1(
  }
  
  
@@ -3082,7 +3123,7 @@ index df6ffa1..b524008 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -1250,6 +1275,7 @@ CreateShaderResourceView(
+@@ -1250,6 +1276,7 @@ CreateShaderResourceView(
        return;
     }
  
@@ -3090,7 +3131,7 @@ index df6ffa1..b524008 100644
     pSRView->handle = pipe->create_sampler_view(pipe, resource, &desc);
  }
  
-@@ -1332,6 +1358,7 @@ CreateShaderResourceView1(
+@@ -1332,6 +1359,7 @@ CreateShaderResourceView1(
        return;
     }
  
