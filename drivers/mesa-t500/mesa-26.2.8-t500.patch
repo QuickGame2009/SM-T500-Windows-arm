@@ -1053,6 +1053,28 @@ index de22b37..ae787e2 100644
     handle->stride = scanout->stride;
  
     return true;
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.h b/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
+index 6e5af75..8cb80ed 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
+@@ -90,7 +90,7 @@ void fd6_texture_fini(struct pipe_context *pctx);
+  */
+ 
+ struct fd6_texture_key {
+-   uint16_t view_seqno[16];
++   uint16_t view_seqno[32];
+    uint16_t samp_seqno[16];
+    uint8_t type;
+ };
+@@ -103,7 +103,7 @@ struct fd6_texture_state {
+     * we know what to invalidate when a rsc is rebound when the
+     * underlying bo changes.  (For example, demotion from UBWC.)
+     */
+-   uint16_t view_rsc_seqno[16];
++   uint16_t view_rsc_seqno[32];
+    bool invalidate;
+ };
+ 
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
 index ee7b54e..3e55eab 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
@@ -1188,6 +1210,65 @@ index 17f7292..80d2108 100644
  #elif defined(_MSC_VER)
     __debugbreak();
  #else
+diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
+index 80e8a4e..80098df 100644
+--- a/src/gallium/frontends/d3d10umd/Device.cpp
++++ b/src/gallium/frontends/d3d10umd/Device.cpp
+@@ -48,6 +48,7 @@
+ #include "util/u_framebuffer.h"
+ 
+ 
++extern unsigned d3d10_max_views;
+ static void APIENTRY DestroyDevice(D3D10DDI_HDEVICE hDevice);
+ static void APIENTRY RelocateDeviceFuncs(D3D10DDI_HDEVICE hDevice,
+                                 __in struct D3D10DDI_DEVICEFUNCS *pDeviceFunctions);
+@@ -355,11 +356,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+    static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
+    memset(sampler_views, 0, sizeof sampler_views);
+    pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
+-                           PIPE_MAX_SHADER_SAMPLER_VIEWS, 0, sampler_views);
++                           d3d10_max_views, 0, sampler_views);
+    pipe->set_sampler_views(pipe, MESA_SHADER_VERTEX, 0,
+-                           PIPE_MAX_SHADER_SAMPLER_VIEWS, 0, sampler_views);
++                           d3d10_max_views, 0, sampler_views);
+    pipe->set_sampler_views(pipe, MESA_SHADER_GEOMETRY, 0,
+-                           PIPE_MAX_SHADER_SAMPLER_VIEWS, 0, sampler_views);
++                           d3d10_max_views, 0, sampler_views);
+ 
+    pipe->destroy(pipe);
+ }
+diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
+index df6ffa1..3b3f026 100644
+--- a/src/gallium/frontends/d3d10umd/Shader.cpp
++++ b/src/gallium/frontends/d3d10umd/Shader.cpp
+@@ -219,6 +219,8 @@ SetSamplers(mesa_shader_stage shader_type,     // IN
+  * ----------------------------------------------------------------------
+  */
+ 
++unsigned d3d10_max_views = PIPE_MAX_SHADER_SAMPLER_VIEWS;    /* las que admite la GPU: lo pone quien crea la pantalla */
++
+ static void
+ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+                    D3D10DDI_HDEVICE hDevice,                                   // IN
+@@ -235,7 +237,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+    for (UINT i = 0; i < NumViews; i++) {
+       struct pipe_sampler_view *sampler_view =
+             CastPipeShaderResourceView(phShaderResourceViews[i]);
+-      if (Offset + i < PIPE_MAX_SHADER_SAMPLER_VIEWS) {
++      if (Offset + i < d3d10_max_views) {
+          sampler_views[Offset + i] = sampler_view;
+       } else {
+          if (sampler_view) {
+@@ -249,8 +251,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+     * XXX: Now that the semantics are actually the same in gallium, should
+     * probably think about not updating all always... It should just work.
+     */
+-   pipe->set_sampler_views(pipe, shader_type, 0, PIPE_MAX_SHADER_SAMPLER_VIEWS,
+-                           0, sampler_views);
++   pipe->set_sampler_views(pipe, shader_type, 0, d3d10_max_views, 0, sampler_views);
+ }
+ 
+ 
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 index 653cb96..a67df1b 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
@@ -1272,7 +1353,7 @@ index 79f4705..a9529bd 100644
     }
  
 diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-index cafc790..25623be 100644
+index cafc790..874cea8 100644
 --- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
 +++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
 @@ -27,6 +27,8 @@
@@ -1284,7 +1365,7 @@ index cafc790..25623be 100644
  #include "util/u_debug.h"
  #include "target-helpers/inline_debug_helper.h"
  #include "llvmpipe/lp_public.h"
-@@ -55,6 +57,47 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+@@ -55,6 +57,49 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
     ReleaseDC(hWnd, hDC);
  }
  
@@ -1298,6 +1379,7 @@ index cafc790..25623be 100644
 +};
 +static driOptionCache fd_info, fd_opciones;
 +extern bool d3d10_face_sysval, d3d10_pos_sysval;
++extern unsigned d3d10_max_views;
 +struct renderonly;
 +struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
 +int drmOpenWithType(const char *name, const char *busid, int type);
@@ -1324,6 +1406,7 @@ index cafc790..25623be 100644
 +   if (s) {
 +      s->flush_frontbuffer = t500_flush_front;
 +      d3d10_face_sysval = s->caps.fs_face_is_integer_sysval;
++      d3d10_max_views = PIPE_MAX_SAMPLERS;      /* lo que cabe en fd_texture_stateobj */
 +      d3d10_pos_sysval = s->caps.fs_position_is_sysval;
 +   }
 +   return s;
@@ -1332,7 +1415,7 @@ index cafc790..25623be 100644
  struct pipe_screen *
  d3d10_create_screen(void)
  {
-@@ -63,6 +106,14 @@ d3d10_create_screen(void)
+@@ -63,6 +108,14 @@ d3d10_create_screen(void)
     struct pipe_screen *screen = NULL;
     struct sw_winsys *winsys;
  

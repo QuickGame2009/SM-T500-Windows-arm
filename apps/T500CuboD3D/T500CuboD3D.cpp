@@ -27,19 +27,21 @@ static void Apunta(const char *f, ...)
     if (g_Sal[0]) { if (FILE *q = fopen(g_Sal, "a")) { fprintf(q, "%s\n", b); fclose(q); } }
 }
 static int Mal(const char *q, HRESULT h) { Apunta("NO SE PUEDE: %s (%08lX)", q, (unsigned long)h); if (!g_Sal[0]) MessageBoxA(nullptr, q, "T500CuboD3D", MB_ICONERROR); return 1; }
+static void ApuntaDir(void *d)
+{
+    const HANDLE y = GetCurrentProcess(); HMODULE m = nullptr; char n[MAX_PATH] = "?"; alignas(SYMBOL_INFO) char b[sizeof(SYMBOL_INFO) + 200] = {}; SYMBOL_INFO *s = (SYMBOL_INFO *)b; s->SizeOfStruct = sizeof(*s); s->MaxNameLen = 199; DWORD64 q = 0; IMAGEHLP_LINE64 l = { sizeof(l) }; DWORD w = 0;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)d, &m); if (m) GetModuleFileNameA(m, n, MAX_PATH);
+    const char *f = strrchr(n, '\\'); const bool sy = SymFromAddr(y, (DWORD64)d, &q, s), li = SymGetLineFromAddr64(y, (DWORD64)d, &w, &l);
+    Apunta("  %s+%llX %s %s:%lu", f ? f + 1 : n, (unsigned long long)((char *)d - (char *)m), sy ? s->Name : "", li ? l.FileName : "", li ? (unsigned long)l.LineNumber : 0ul);
+}
 // si algo revienta, apunta por donde iba (con nombres, si estan los .pdb al lado)
 static LONG CALLBACK Revienta(EXCEPTION_POINTERS *e)
 {
     static bool ya; const DWORD c = e->ExceptionRecord->ExceptionCode;
     if (ya || (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_BREAKPOINT && c != EXCEPTION_ILLEGAL_INSTRUCTION && c != EXCEPTION_STACK_OVERFLOW && c != 0xC0000409)) return EXCEPTION_CONTINUE_SEARCH;
     ya = true; Apunta("FALLO %08lX", (unsigned long)c);
-    void *p[48]; const int k = CaptureStackBackTrace(0, 48, p, nullptr); const HANDLE y = GetCurrentProcess(); SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES); SymInitialize(y, ".", TRUE);
-    for (int i = -1; i < k; i++) {
-        void *d = i < 0 ? e->ExceptionRecord->ExceptionAddress : p[i]; HMODULE m = nullptr; char n[MAX_PATH] = "?"; alignas(SYMBOL_INFO) char b[sizeof(SYMBOL_INFO) + 200] = {}; SYMBOL_INFO *s = (SYMBOL_INFO *)b; s->SizeOfStruct = sizeof(*s); s->MaxNameLen = 199; DWORD64 q = 0; IMAGEHLP_LINE64 l = { sizeof(l) }; DWORD w = 0;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)d, &m); if (m) GetModuleFileNameA(m, n, MAX_PATH);
-        const char *f = strrchr(n, '\\'); const bool sy = SymFromAddr(y, (DWORD64)d, &q, s), li = SymGetLineFromAddr64(y, (DWORD64)d, &w, &l);
-        Apunta("  %s+%llX %s %s:%lu", f ? f + 1 : n, (unsigned long long)((char *)d - (char *)m), sy ? s->Name : "", li ? l.FileName : "", li ? (unsigned long)l.LineNumber : 0ul);
-    }
+    void *p[48]; const int k = CaptureStackBackTrace(0, 48, p, nullptr); SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES); SymInitialize(GetCurrentProcess(), ".", TRUE);
+    ApuntaDir(e->ExceptionRecord->ExceptionAddress); for (int i = 0; i < k; i++) ApuntaDir(p[i]);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 static void Mul(float *r, const float *a, const float *b) { float t[16]; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { t[i * 4 + j] = 0; for (int k = 0; k < 4; k++) t[i * 4 + j] += a[i * 4 + k] * b[k * 4 + j]; } memcpy(r, t, 64); }
