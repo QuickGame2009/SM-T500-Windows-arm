@@ -1657,7 +1657,7 @@ index e642299..ce73498 100644
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..667acec 100644
+index ee7b54e..51beb6a 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -1704,7 +1704,7 @@ index ee7b54e..667acec 100644
 +#ifdef _WIN32
 +      extern void t500_lee(uint32_t id);
 +      if (fd_bo_is_cached(staging_rsc->bo))
-+         t500_lee(fd_bo_handle(staging_rsc->bo));
++         t500_lee(staging_rsc->bo->handle);      /* no fd_bo_handle(): la marca como compartida y no se vuelve a usar */
 +#endif
     }
  
