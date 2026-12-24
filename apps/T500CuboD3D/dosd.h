@@ -1,5 +1,5 @@
 // Direct2D (lo que usan el escritorio y los programas de Windows para iconos, formas y letras): cada dibujo se pinta con la GPU y con WARP y se compara.
-#include <d2d1_1.h>
+#include <d2d1_2.h>
 #include <d2d1_1helper.h>
 #include <dwrite.h>
 enum { D2_N = 20, D2_L = 192 };
