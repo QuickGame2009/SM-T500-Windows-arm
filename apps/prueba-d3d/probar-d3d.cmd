@@ -1,7 +1,7 @@
 @echo off
 rem Prueba Direct3D 10 en la GPU de la tablet.  No instala nada ni toca el driver de pantalla.  Hace falta tener puesto gpu-8 (instalar-gpu.cmd).
 cd /d "%~dp0"
-del resultado-d3d.txt gpu*.* cpu*.* escenas*.* 2>nul
+del resultado-d3d.txt resultado.zip gpu*.* cpu*.* escenas*.* 2>nul
 sc query T500Gpu | find "RUNNING" >nul || (echo T500Gpu no esta en marcha: instala antes gpu-8. & pause & exit /b 1)
 set T500_DICE=1
 echo Prueba 1 de 4: 3 cubos con la GPU...
@@ -16,8 +16,9 @@ powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Applica
 echo ---- T500Gpu.log>> resultado-d3d.txt
 powershell -NoProfile -Command "Get-Content $env:SystemRoot\T500Gpu.log -Tail 25" >> resultado-d3d.txt
 type resultado-d3d.txt
+powershell -NoProfile -Command "Compress-Archive -Force -Path resultado-d3d.txt, *.jpg, *.png -DestinationPath resultado.zip"
 echo.
-echo HECHO.  Mandame resultado-d3d.txt, gpu3.jpg y escenas.png.  Ahora se abre la ventana de los cubos (Esc para salir).
+echo HECHO.  Mandame resultado.zip.  Ahora se abre la ventana de los cubos (Esc para salir).
 start "" T500CuboD3D.exe 3
 pause
 exit /b
