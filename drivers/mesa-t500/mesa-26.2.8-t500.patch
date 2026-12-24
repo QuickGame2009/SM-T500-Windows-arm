@@ -1442,7 +1442,7 @@ index ee7b54e..62a04e9 100644
  fd_render_condition_check(struct pipe_context *pctx)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
-index 2a61330..f69c3a5 100644
+index 2a61330..abd95a9 100644
 --- a/src/gallium/drivers/freedreno/freedreno_screen.c
 +++ b/src/gallium/drivers/freedreno/freedreno_screen.c
 @@ -32,6 +32,9 @@
@@ -1496,13 +1496,15 @@ index 2a61330..f69c3a5 100644
     } else {
        DBG("Attempt to import unsupported handle type %d", whandle->type);
        return NULL;
-@@ -906,6 +909,16 @@ static void
+@@ -906,6 +909,18 @@ static void
  __debug_init(void)
  {
     fd_mesa_debug = debug_get_option_fd_mesa_debug();
 +#ifdef _WIN32
 +   /* para probar otras formas de trabajar en el escritorio, que no tiene variables de entorno a mano (apps/prueba-completa) */
 +   FILE *op = fopen("C:\\T500Traza\\opciones.txt", "r");
++   if (!op)
++      op = fopen("C:\\Windows\\T500Gpu\\opciones.txt", "r");     /* las elegidas al instalar (medir-fluidez) */
 +   if (op) {
 +      char t[200] = "";
 +      if (fgets(t, sizeof(t), op))
@@ -1513,7 +1515,7 @@ index 2a61330..f69c3a5 100644
  
     if (FD_DBG(NOBIN))
        fd_binning_enabled = false;
-@@ -1045,8 +1058,9 @@ fd_screen_create(int fd,
+@@ -1045,8 +1060,9 @@ fd_screen_create(int fd,
           !driQueryOptionb(config->options, "disable_conservative_lrz");
     screen->driconf.enable_throttling =
           !driQueryOptionb(config->options, "disable_throttling");
@@ -1861,7 +1863,7 @@ index 3bf231e..2e30ac0 100644
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..e33cbbf 100644
+index ea61523..64bd754 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 @@ -35,9 +35,13 @@
@@ -1878,12 +1880,20 @@ index ea61523..e33cbbf 100644
  #include "util/format/u_format.h"
  
  
-@@ -61,7 +65,24 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -61,7 +65,31 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     struct Device *device = CastDevice(pPresentData->hDevice);
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
+-   device->pipe->flush(device->pipe, NULL, 0);
 +   T5T("PRESENTA %p", pSrcResource->resource);
-    device->pipe->flush(device->pipe, NULL, 0);
++   /* que este todo mandado de verdad (freedreno manda en otro hilo): el driver de pantalla espera solo hasta el ultimo trabajo que haya */
++   struct pipe_fence_handle *aviso = NULL;
++   device->pipe->flush(device->pipe, &aviso, 0);
++   if (aviso) {
++      struct pipe_screen *pantalla = device->pipe->screen;
++      pantalla->fence_finish(pantalla, device->pipe, aviso, 0);
++      pantalla->fence_reference(pantalla, &aviso, NULL);
++   }
 +   device->tanda++;
 +   if (d3d10_tarjeta) {
 +      DXGIDDICB_PRESENT p;
@@ -1903,7 +1913,7 @@ index ea61523..e33cbbf 100644
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
-@@ -114,8 +135,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+@@ -114,8 +142,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -1925,7 +1935,7 @@ index ea61523..e33cbbf 100644
     return S_OK;
  }
  
-@@ -185,6 +218,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +225,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -1945,7 +1955,7 @@ index ea61523..e33cbbf 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +302,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +309,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {

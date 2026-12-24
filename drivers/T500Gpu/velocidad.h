@@ -8,8 +8,11 @@ typedef struct { ULONG MHz, Pll, Vco; ULONG Nivel; } VELOCIDAD;         /* Pll: 
 static const VELOCIDAD g_Vel[] = {
     { 320, 1, 2, 0 },           /* le basta la tension mas baja: no se pide nada */
     { 465, 1, 2, 256 }, { 600, 0, 0, 256 }, { 745, 0, 0, 256 },         /* 256: normal */
+    { 900, 0, 0, 384 },         /* 384: turbo.  Fusibles 200: Linux llega a 950, con mas tension de la que deja pedir T500Rpm */
 };
 static ULONG g_Pll = 0;         /* bits: los que estan encendidos */
+static ULONG g_VelAhora, g_Freno;       /* g_Freno: por calor.  0: entre 2; 1: entre 3; 2: entre 4 */
+static BOOLEAN PonNucleo(VOID) { return Rcg(0x101C, ((g_Vel[g_VelAhora].Pll ? 3u : 2u) << 8) | (3 + 2 * g_Freno)); }
 
 static VOID PllQuita(ULONG N)
 {
@@ -60,8 +63,9 @@ static BOOLEAN Velocidad(const VELOCIDAD *V)
     g_Rapido = TRUE;
     if (g_Pll & (1u << V->Pll)) PllQuita(V->Pll);
     if (!PllPon(V->Pll, V->MHz * 2, V->Vco)) return FALSE;
-    if (!Rcg(0x101C, ((V->Pll ? 3u : 2u) << 8) | 3)) return FALSE;      /* entre 2 */
-    Log("  nucleo a %u MHz; medidos %u", V->MHz, MedirMHz());
+    g_VelAhora = (ULONG)(V - g_Vel);
+    if (!PonNucleo()) return FALSE;
+    if (!g_Callado) Log("  nucleo a %u MHz; medidos %u", V->MHz, MedirMHz());
     return TRUE;
 }
 static VOID VelocidadQuita(VOID)

@@ -83,6 +83,7 @@ static VOID MarcaQuitar(VOID)
     ZwDeleteFile(&oa);
 }
 
+static BOOLEAN g_SinCompleta;        // la vez anterior se corto con la tarjeta entera: esta, la de siempre
 static NTSTATUS g_Vaciar;            // lo ultimo que contesto ZwFlushKey
 static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
 {
@@ -107,7 +108,46 @@ VOID T5Estable(VOID)
 {
     T5Paso(0);
     Guardar(L"Fallos", 0);
-    T5Log("90 s pintando: va bien");
+    if (g_Completa) Guardar(L"CompletaCortes", 0);
+    T5Log("un rato pintando: va bien");
+}
+
+// \Device\T500Gpu, que tiene que estar antes que la tarjeta entera
+static BOOLEAN EsperaGpu(VOID)
+{
+    UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Device\\T500Gpu");
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    HANDLE h;
+    NTSTATUS st = STATUS_UNSUCCESSFUL;
+    InitializeObjectAttributes(&oa, &n, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    for (ULONG i = 0; i < 40; i++)
+    {
+        st = ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
+        if (NT_SUCCESS(st)) { ZwClose(h); if (i) T5Log("T500Gpu ha tardado %u ms", i * 200); return TRUE; }
+        Espera(200);
+    }
+    T5Log("T500Gpu no esta (%08X): la pantalla de siempre", st);
+    return FALSE;
+}
+ULONG T5Completa(VOID)
+{
+    const ULONG c = T5Param(L"Completa", 0);
+    if (!c || g_SinCompleta || (c == 2 && !EsperaGpu())) return 0;
+    return c;
+}
+
+// La DLL de Direct3D, en la clave de la tarjeta: puesta con la tarjeta entera y quitada con la de siempre
+VOID T5Dll(_In_ DEVICE_OBJECT* Pdo)
+{
+    static const WCHAR D[] = L"<>\0T500D3D.dll\0T500D3D.dll\0", I[] = L"T500D3D\0";
+    UNICODE_STRING a = RTL_CONSTANT_STRING(L"UserModeDriverName"), b = RTL_CONSTANT_STRING(L"InstalledDisplayDrivers");
+    HANDLE h;
+    NTSTATUS st = IoOpenDeviceRegistryKey(Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_READ | KEY_WRITE, &h);
+    if (!NT_SUCCESS(st)) { T5Log("clave de la tarjeta: %08X", st); return; }
+    if (g_Completa) { st = ZwSetValueKey(h, &a, 0, REG_MULTI_SZ, (PVOID)D, sizeof(D)); ZwSetValueKey(h, &b, 0, REG_MULTI_SZ, (PVOID)I, sizeof(I)); }
+    else if (g_SinCompleta || T5Param(L"Completa", 0) == 2) { ZwDeleteValueKey(h, &a); ZwDeleteValueKey(h, &b); }
+    ZwClose(h);
 }
 
 // Antes de registrarse en dxgkrnl.  Si dice que no, el driver no se carga y Windows sigue con BasicDisplay.
@@ -126,7 +166,15 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
     arranque = T5Param(L"Arranque", 0);
     T5Log("---- T500Display: carga a los %u s de encender (Arranque %u, Paso %u, Fallos %u) ----", s, arranque, paso, fallos);
     if (fallos >= 3) { T5Log("tres cortes seguidos: no se carga hasta reinstalarlo"); return FALSE; }
-    if (paso) {
+    if (paso && T5Param(L"Completa", 0) == 2) {
+        const ULONG n = T5Param(L"CompletaCortes", 0) + 1;
+        g_SinCompleta = TRUE;
+        Guardar(L"CompletaCortes", n);
+        T5Log("la vez anterior, con la tarjeta entera, no acabo bien (van %u): esta vez, la pantalla de siempre", n);
+        if (n >= 3) { Guardar(L"Completa", 0); T5Log("tres seguidas: se quita la tarjeta entera"); }
+        MarcaQuitar();
+    }
+    else if (paso) {
         T5Log("la vez anterior no acabo bien: esta vez no se carga");
         Guardar(L"Fallos", fallos + 1);
         T5Paso(0);

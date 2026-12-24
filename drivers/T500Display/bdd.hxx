@@ -59,6 +59,9 @@ ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 BOOLEAN T5Paso(_In_ ULONG N);
 VOID T5Una(_In_ PCWSTR Nombre);
 VOID T5Estable(VOID);
+ULONG T5Completa(VOID);
+VOID T5Dll(_In_ DEVICE_OBJECT* Pdo);
+extern BOOLEAN g_Completa;
 BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
 
 // SM-T500 (dpu.cxx)

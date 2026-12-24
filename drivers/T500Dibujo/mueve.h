@@ -66,7 +66,8 @@ static VOID KFuera(VOID)
     if (g_KF) { ObDereferenceObject(g_KF); ZwClose(g_KH); g_KF = NULL; }
     if (g_Pfn) { ExFreePoolWithTag(g_Pfn, TAG); g_Pfn = NULL; }
 }
-static VOID GpuAcaba(VOID) { T500GPU_ESPERA e = { 0, 1000 }; KPide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0); }       /* todo lo mandado hasta ahora */
+static VOID GpuAcaba(ULONG N) { T500GPU_ESPERA e = { N, 1000 }; KPide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0); }       /* hasta ese trabajo; 0: todo lo mandado hasta ahora */
+static ULONG GpuUltimo(VOID) { T500GPU_CUENTA c = { 0 }; KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &c, sizeof(c)); return c.Mandado; }
 
 /* las paginas de una imagen de T500Gpu, puestas en el nucleo la primera vez que hacen falta */
 static PUCHAR Mira(DATOS *d)
@@ -125,7 +126,7 @@ static VOID Copia(const ORDEN *o)
     VISTA s = { 0 }, d = { 0 };
     BOOLEAN bien = a->Paso >= a->Ancho * 4 && (!de || de->Paso >= de->Ancho * 4) && Ve(&d, a, o->DirA) && (!de || Ve(&s, de, o->DirDe));
     if (InterlockedIncrement(&g_VistoCopia) <= 30) DI("%s %dx%d a %dx%d, %u trozos: %s", de ? "copiar" : "color", sw, sh, dw, dh, o->N, bien ? "bien" : "NO SE VEN SUS PAGINAS");
-    if (bien && de && de->Nombre) GpuAcaba();
+    if (bien && de && de->Nombre) GpuAcaba(o->Pag);
     if (bien && dw > 0 && dh > 0 && (!de || (sw > 0 && sh > 0))) for (ULONG i = 0; i < o->N; i++) {
         const LONG x0 = max(max(l[i].left, o->RA.left), 0), x1 = min(min(l[i].right, o->RA.right), (LONG)a->Ancho), y1 = min(min(l[i].bottom, o->RA.bottom), (LONG)a->Alto);
         for (LONG y = max(max(l[i].top, o->RA.top), 0); y < y1 && x1 > x0; y++) {

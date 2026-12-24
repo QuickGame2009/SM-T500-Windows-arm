@@ -1,5 +1,5 @@
 # completa.ps1 - prueba de T500Display como tarjeta entera (pantalla + Adreno), con vuelta atras sola.
-param([switch]$Quitar, [switch]$Dejar, [switch]$Traza)
+param([switch]$Quitar, [switch]$Dejar, [switch]$Traza, [switch]$Fija, [switch]$Mira)
 $ErrorActionPreference = 'Continue'
 $id = 'ACPI\SMTA0007\0'
 $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
@@ -15,6 +15,7 @@ function Vuelve {
     $c = Clase
     Remove-ItemProperty $c UserModeDriverName, InstalledDisplayDrivers -ErrorAction SilentlyContinue
     Remove-ItemProperty $una T500Completa -ErrorAction SilentlyContinue
+    Set-ItemProperty $par CompletaCortes 0 -Type DWord -ErrorAction SilentlyContinue
 }
 function Guarda {
     foreach ($f in 'T500Completa.log', 'T500Display.log', 'T500Gpu.log') { Add-Content $sal "---- $f"; if (Test-Path "$env:windir\$f") { Get-Content "$env:windir\$f" -Tail 1500 | Add-Content $sal } }
@@ -36,12 +37,20 @@ function Lanza($n, $o, $s) {
     if (Test-Path "$PSScriptRoot\$n.txt") { Get-Content "$PSScriptRoot\$n.txt" | Add-Content $sal }
 }
 
+if ($Mira) {
+    Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal -ErrorAction SilentlyContinue
+    Di "pantalla: $(Estado); Completa $((Get-ItemProperty $par).Completa), cortes $((Get-ItemProperty $par).CompletaCortes)"
+    foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName)" } } catch { } }
+    Lanza 'cubos-m' '/mueve 8' 25; Lanza 'cubos' '/adreno 3' 40; Foto 1; Guarda; 'LISTO.  Mandame resultado.zip.'; exit
+}
+if ($Quitar -and (Get-ItemProperty $par).Completa -eq 2) { 'La Adreno deja de llevar la pantalla, tambien al encender.' }
 if ($Quitar) { Add-Content $sal ''; Di 'quitar'; $p = (Get-ItemProperty (Clase)).UserModeDriverName; Vuelve; if ($p -or -not ((Estado) -match '^OK')) { Reinicia }; Di "pantalla: $(Estado)"; Guarda; 'LISTO.  Si la prueba se corto, mandame resultado.zip.'; exit }
 
 if ([Environment]::TickCount64 -lt 135000 -and [Environment]::TickCount -gt 0 -and [Environment]::TickCount -lt 135000) { $e = [int](135 - [Environment]::TickCount / 1000); "Recien encendida: espero $e s"; Start-Sleep $e }
 if (-not (Test-Path "$env:windir\T500Gpu\a630_sqe.fw")) { 'Falta T500Gpu: instala antes gpu-8.'; exit }
 'Guarda lo que tengas abierto y cierra los programas.'
-if ($Dejar) { 'La pantalla se apagara unos segundos y luego la llevara la Adreno, hasta que reinicies o ejecutes quitar-completa.cmd.' }
+if ($Fija) { 'Se instala la Adreno como tarjeta de pantalla.  La pantalla se apagara unas cuantas veces mientras se mide como va mas fluida (unos 3 minutos).  Al acabar, reinicia.' }
+elseif ($Dejar) { 'La pantalla se apagara unos segundos y luego la llevara la Adreno, hasta que reinicies o ejecutes quitar-completa.cmd.' }
 else { 'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.' }
 if ($Traza) { 'Esta prueba dura unos 5 minutos: la pantalla se apagara y volvera 9 veces.  Es normal.' }
 'Si se queda negra, NO toques nada durante 3 minutos.  Si ni asi vuelve, manten pulsado el boton de encendido y enciendela otra vez.'
@@ -66,7 +75,7 @@ if ((GpuVersion) -ne $trae) {
 if ((GpuVersion) -ne $trae) {
     Write-Host ''
     Write-Host 'HAY QUE REINICIAR: algun programa tenia cogida la GPU.  No se ha cambiado nada de la pantalla.' -ForegroundColor Yellow
-    Write-Host 'Reinicia la tablet y ejecuta otra vez probar-completa.cmd.' -ForegroundColor Yellow
+    Write-Host 'Reinicia la tablet y ejecuta otra vez el mismo archivo.' -ForegroundColor Yellow
     exit
 }
 Remove-Item "$env:windir\T500Completa.log" -ErrorAction SilentlyContinue
@@ -115,6 +124,32 @@ if (-not $Traza) {
     Lanza 'cubos3' '/adreno /2d' 60
     Start-Sleep 5
     Foto 3
+}
+if ($Fija) {         # medir de que forma va mas fluida, y dejarla fija
+    $op = "$env:windir\T500Gpu\opciones.txt"; $mejor = $null; $top = -1.0; $k = 0
+    foreach ($o in 'normal', 'sysmem', 'notile', 'sysmem,notile') {
+        $k++; Set-Content $op $o -Encoding ASCII
+        Set-ItemProperty $par Completa 1 -Type DWord
+        Reinicia; Start-Sleep 6
+        Remove-Item "$PSScriptRoot\cubos-m$k.txt" -ErrorAction SilentlyContinue
+        $p = Start-Process "$PSScriptRoot\T500CuboD3D.exe" -ArgumentList "/prueba cubos-m$k.txt /mueve 8" -WorkingDirectory $PSScriptRoot -PassThru; $null = $p.Handle
+        if (-not $p.WaitForExit(25000)) { $p.Kill() }
+        $t = Get-Content "$PSScriptRoot\cubos-m$k.txt" -ErrorAction SilentlyContinue | Select-Object -Last 1
+        Di "$o : $t"
+        if ($t -match 'VENTANA: ([\d.]+)') { $v = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture); if ($v -gt $top * 1.05) { $top = $v; $mejor = $o } }
+    }
+    if ($mejor -and $mejor -ne 'normal') { Set-Content $op $mejor -Encoding ASCII } else { Remove-Item $op -ErrorAction SilentlyContinue }
+    Di "se queda: $mejor ($top imagenes por segundo)"
+    if ((Estado) -match '^OK' -and $top -gt 0) {
+        Remove-ItemProperty $una T500Completa -ErrorAction SilentlyContinue
+        Set-ItemProperty $par CompletaCortes 0 -Type DWord
+        Set-ItemProperty $par Completa 2 -Type DWord
+        Di 'fija al encender'
+        Guarda
+        Write-Host 'INSTALADA.  Mandame resultado.zip y REINICIA la tablet: ya tiene que encender con la Adreno.' -ForegroundColor Green
+        'Para quitarla: quitar-completa.cmd.'
+    } else { Di 'algo no ha ido bien: no se deja fija'; Vuelve; Reinicia; Guarda; 'NO SE HA INSTALADO.  Mandame resultado.zip.' }
+    exit
 }
 if ($Dejar) {
     Di 'se queda puesta'

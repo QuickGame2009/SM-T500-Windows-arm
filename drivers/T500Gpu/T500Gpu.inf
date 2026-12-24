@@ -4,7 +4,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ManufacturerName%
 CatalogFile = T500Gpu.cat
-DriverVer   = 12/24/2026,1.3.1.0
+DriverVer   = 12/24/2026,1.4.0.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -36,7 +36,7 @@ AddService = T500Gpu,%SPSVCINST_ASSOCSERVICE%, T500Gpu_Service_Inst
 [T500Gpu_Service_Inst]
 DisplayName    = %T500Gpu.SVCDESC%
 ServiceType    = 1
-StartType      = 3
+StartType      = 1
 ErrorControl   = 1
 ServiceBinary  = %13%\T500Gpu.sys
 AddReg         = T500Gpu_Params_AddReg

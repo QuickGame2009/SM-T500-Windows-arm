@@ -36,10 +36,11 @@ DriverEntry(
 
     if (!T5Permiso(pRegistryPath)) return STATUS_UNSUCCESSFUL;
 
-    // Completa: tarjeta entera con la Adreno.  De momento vale para UNA carga: al siguiente arranque vuelve la de siempre.
-    if (T5Param(L"Completa", 0))
+    // Completa: tarjeta entera con la Adreno.  1: solo esta carga.  2: siempre, salvo que la vez anterior se cortara (T5Permiso) o que T500Gpu no este.
+    const ULONG Cual = T5Completa();
+    if (Cual)
     {
-        T5Una(L"Completa");
+        if (Cual == 1) T5Una(L"Completa");
         g_Completa = TRUE; g_Modo = 3;
         NTSTATUS StC = CompletaEntrada(pDriverObject, pRegistryPath);
         T5Log("tarjeta entera, registro en dxgkrnl: %08X", StC);
@@ -137,6 +138,7 @@ BddDdiAddDevice(
     }
     *ppDeviceContext = NULL;
     T5Log("AddDevice");
+    T5Dll(pPhysicalDeviceObject);
 
     BASIC_DISPLAY_DRIVER* pBDD = new(BDD_POOL_TYPE::NonPaged) BASIC_DISPLAY_DRIVER(pPhysicalDeviceObject);
     if (pBDD == NULL)
@@ -220,6 +222,7 @@ BddDdiSetPowerState(
     _In_  POWER_ACTION       ActionType)
 {
     PAGED_CODE();
+    if (ActionType >= PowerActionShutdown && ActionType <= PowerActionShutdownOff) T5Paso(0);     // apagado o reinicio normal: no es un corte
     BDD_ASSERT_CHK(pDeviceContext != NULL);
 
     BASIC_DISPLAY_DRIVER* pBDD = reinterpret_cast<BASIC_DISPLAY_DRIVER*>(pDeviceContext);

@@ -64,6 +64,23 @@ static int CreaTarjeta(ID3D11Device **d, ID3D11DeviceContext **c, bool lista, ID
     if (lista) Apunta("DIRECT3D EN LA ADRENO: nivel %X", (unsigned)sale);
     return 0;
 }
+// /mueve N: una ventana normal que no para de moverse N segundos; cuenta las veces que Windows recompone el escritorio
+#include <dwmapi.h>
+static int Mueve(int seg)
+{
+    WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500Mueve"; wc.hInstance = GetModuleHandleA(nullptr); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassA(&wc);
+    HWND w = CreateWindowA("T500Mueve", "Midiendo la fluidez...", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 1100, 700, nullptr, nullptr, wc.hInstance, nullptr);
+    CreateWindowA("STATIC", "Esta ventana se mueve sola unos segundos.", WS_CHILD | WS_VISIBLE, 40, 40, 600, 60, w, nullptr, wc.hInstance, nullptr);
+    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); const double t0 = Hora() + 1; int n = 0, lentas = 0; double antes = t0, peor = 0; MSG m; HRESULT h = S_OK;
+    for (;;) {
+        while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+        const double t = Hora(); if (t - t0 > seg || g_Fin) break;
+        if (t > t0) { const double d = t - antes; if (n) { if (d > .025) lentas++; if (d > peor) peor = d; } n++; antes = t; }
+        SetWindowPos(w, nullptr, 450 + (int)(400 * sin(t * 3)), 200 + (int)(150 * cos(t * 2)), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        h = DwmFlush(); if (FAILED(h)) break;
+    }
+    Apunta("MOVER UNA VENTANA: %.1f imagenes por segundo, %d de %d a tirones, la peor %.0f ms (%08lX)", n / (double)seg, lentas, n, peor * 1000, (unsigned long)h); DestroyWindow(w); return 0;
+}
 #include "compartir.h"
 #include "dosd.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
@@ -72,6 +89,7 @@ int main(int n, char **a)
 {
     int cubos = 3; bool warp = false, compara = false, tarjeta = false, compartir = false, llave = false, adreno = false, dosd = false; IDXGIAdapter1 *ad = nullptr; unsigned long long abre = 0; HRESULT h; char tit[200];
     for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/2d")) dosd = true; else if (!strcmp(a[i], "/tarjeta")) tarjeta = true; else if (!strcmp(a[i], "/compartir")) compartir = true; else if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/llave")) llave = true; else if (!strcmp(a[i], "/abre") && i + 1 < n) abre = strtoull(a[++i], nullptr, 16); else if (!strcmp(a[i], "/hasta") && i + 1 < n) g_Hasta = atoi(a[++i]); else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
+    for (int i = 1; i + 1 < n; i++) if (!strcmp(a[i], "/mueve")) return Mueve(std::max(1, atoi(a[i + 1])));
     AddVectoredExceptionHandler(1, Revienta);
     if (abre) return Abre(abre, llave);
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }

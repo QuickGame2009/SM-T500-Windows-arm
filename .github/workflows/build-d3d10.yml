@@ -97,7 +97,7 @@ jobs:
         run: |
           $f = "$pwd\apps\T500CuboD3D\T500CuboD3D.cpp"
           cd C:\m\sal
-          C:\m\py\Scripts\python -m ziglang c++ -target x86_64-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ld2d1 -ldwrite -ldxgi -ld3dcompiler_47 -lgdi32 -luser32 -ldbghelp
+          C:\m\py\Scripts\python -m ziglang c++ -target x86_64-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ld2d1 -ldwrite -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -luser32 -ldbghelp
           if ($LASTEXITCODE) { throw "no compila la prueba" }
           $mal = 0
           foreach ($p in "soft2d /2d", "softpipe", "freedreno", "fd2d /2d", "warp /warp", "comparafd /compara") {

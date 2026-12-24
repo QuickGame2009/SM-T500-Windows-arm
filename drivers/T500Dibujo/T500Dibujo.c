@@ -39,7 +39,7 @@ C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 
 #define PRIVADO  32768                  /* lo que acompana a un paquete de memoria: las paginas que se ponen */
 #define PRIVADO_P 4096                  /* y a uno de presentar */
-typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
+typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; volatile ULONG Trabajo; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
 /* lo que se hace de verdad, en orden, cuando le toca al paquete */
 enum { O_COPIA = 1, O_COLOR, O_PAGINAS, O_FUERA };
 typedef struct {
@@ -485,12 +485,14 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     DATOS *de = l && !p->Flags.ColorFill ? l[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation : NULL, *ad = l ? l[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation : NULL;
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
+    if (p->Flags.Flip && de && de->Nombre) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo) */
     if (p->Flags.Flip) return STATUS_SUCCESS;       /* sin paquete: lo pide luego con SetVidPnSourceAddress.  Con uno, Windows no lo pedia nunca (completa-6) */
     if (ad && (de || p->Flags.ColorFill) && caben) {
         D3DDDI_PATCHLOCATIONLIST *q = p->pPatchLocationListOut;
         if (p->PatchLocationListOutSize < 2) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
         RtlZeroMemory(o, sizeof(*o));
         o->Magia = MAGIA; o->Tipo = de ? O_COPIA : O_COLOR; o->De = de; o->A = ad; o->RDe = p->SrcRect; o->RA = p->DstRect; o->Color = p->Color;
+        if (de && de->Nombre) o->Pag = GpuUltimo();
         if (de) o->DirDe = l[DXGK_PRESENT_SOURCE_INDEX].PhysicalAddress.QuadPart;
         o->DirA = l[DXGK_PRESENT_DESTINATION_INDEX].PhysicalAddress.QuadPart;
         __try { if (n) RtlCopyMemory(o + 1, p->pDstSubRects + desde, n * sizeof(RECT)); }
@@ -686,7 +688,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
 #endif
     Log("---- T500Dibujo, a los %u s de encender ----", s);
     /* de momento solo se carga a mano: si algo va mal, al reiniciar Windows arranca sin el */
+#ifndef T500_COMPLETA
     if (s < 120) { Log("no se carga al encender"); return STATUS_DEVICE_NOT_READY; }
+#endif
     if (!Prepara()) { Log("sin memoria"); return STATUS_INSUFFICIENT_RESOURCES; }
     InitializeListHead(&g_Puertas);
     ExInitializeFastMutex(&g_Llave);

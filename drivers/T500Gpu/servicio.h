@@ -1,7 +1,7 @@
 /*
  * servicio.h - T500Gpu para los programas: memoria, trabajos y esperas (drivers/common/t500gpu.h).  Lo incluye T500Gpu.c.
  *
- * La GPU se enciende con el primer trabajo, baja a 19,2 MHz tras 100 ms sin nada que hacer y se apaga a los 2 s.  Al arrancar Windows no se
+ * La GPU se enciende con el primer trabajo, baja a 19,2 MHz tras 100 ms sin nada que hacer y se apaga a los 10 s.  Al arrancar Windows no se
  * toca.  Un hilo vigila: si un trabajo no avanza en 3 s, se apaga la GPU y se dan por acabados los pendientes.  Se mira si ha acabado
  * leyendo la RAM, sin interrupcion.  Limitacion de esta version: todos los programas comparten las tablas de memoria de la GPU.
  */
@@ -11,7 +11,8 @@
 #define VA_PAGS  ((0x100000000ull - VA_INI) >> 12)
 #define MAX_BO   65536u
 #define MAX_MEM  (900u << 20)
-#define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
+#define VEL_ALTA (g_Cuelgues ? 3u : 4u)     /* g_Vel: 900 MHz; si se ha parado alguna vez, 745 */
+#define APAGA_MS 10000u
 
 typedef struct { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; } MEM;                 /* la memoria */
 typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
@@ -33,8 +34,26 @@ static volatile LONG g_Fin;
 static PVOID g_Hilo;
 
 static ULONG64 Ahora(VOID) { return KeQueryInterruptTime() / 10000; }
+/* cuanto trabaja la GPU: cada trabajo apunta su principio y su final (reloj de 19,2 MHz) */
+#define RELOJES 64u
+#define RELOJ(n) (0x400u + ((n) % RELOJES) * 16)
+static ULONG g_Contado; static ULONG64 g_Ocupada, g_FinAntes;
+static PUCHAR g_Tsens; static ULONG64 g_CalorMs, g_SubeMs;
 static ULONG Hecho(VOID) { return g_T[5].Va ? *(volatile ULONG *)(g_T[5].Va + 0x200) : g_Mandado; }
 static BOOLEAN Acabado(ULONG N) { return (LONG)(Hecho() - N) >= 0; }
+static VOID Contar(VOID)                /* con el candado */
+{
+    const ULONG h = Hecho();
+    if (!g_T[5].Va || !g_Encendida) { g_Contado = h; return; }
+    if (h - g_Contado > RELOJES - 8) g_Contado = h - (RELOJES - 8);
+    while (g_Contado != h) {
+        const volatile ULONG64 *r = (const volatile ULONG64 *)(g_T[5].Va + RELOJ(++g_Contado));
+        ULONG64 a = r[0]; const ULONG64 b = r[1];
+        if (a < g_FinAntes) a = g_FinAntes;
+        if (b > a && b - a < 19200000ull * 4) g_Ocupada += b - a;
+        g_FinAntes = b;
+    }
+}
 
 /* ---------------- memoria ---------------- */
 static BOOLEAN TablasServicio(VOID)
@@ -231,6 +250,8 @@ static NTSTATUS Abre(WDFFILEOBJECT F, T500GPU_MEM *S)
 static VOID ApagarGpu(VOID)             /* con el candado */
 {
     if (!g_Encendida) return;
+    Contar();
+    if (g_Vel[g_VelAhora].Nivel > 256) RpmRecurso(0x78637772, 0, 0x6C766C76, 256);      /* la tension, otra vez a la normal */
     OrdenesParar(); Apagar(); Desmapear();
     g_Encendida = FALSE;
 }
@@ -250,8 +271,9 @@ static BOOLEAN EncenderGpu(VOID)        /* con el candado */
         *(volatile ULONG *)(g_T[5].Va + 0x200) = hecho;
         g_Encendida = TRUE;
         g_Alta = Velocidad(&g_Vel[VEL_ALTA]);
+        if (!g_Alta) { VelocidadQuita(); g_Alta = Velocidad(&g_Vel[3]); }
         if (!g_Alta) { VelocidadQuita(); ok = Velocidad(&g_Vel[0]); }
-        g_Lenta = FALSE;
+        g_Lenta = FALSE; g_FinAntes = 0; g_Contado = hecho; g_SubeMs = Ahora();
     }
     if (!ok) { g_Callado = FALSE; Log("la GPU no se ha podido encender"); g_Encendida = TRUE; ApagarGpu(); }
     else if (primera) { DECLARE_CONST_UNICODE_STRING(nP, L"Paso"); primera = FALSE; ParamPon(&nP, 0); Log("---- GPU lista para los programas ----"); }
@@ -262,8 +284,18 @@ static BOOLEAN EncenderGpu(VOID)        /* con el candado */
 static VOID Marcha(BOOLEAN Lenta)       /* cambiar entre 19,2 MHz y la PLL, que sigue encendida */
 {
     if (g_Lenta == Lenta) return;
-    Rcg(0x101C, Lenta ? 0 : ((g_Vel[g_Alta ? VEL_ALTA : 0].Pll ? 3u : 2u) << 8) | 3);
+    if (Lenta) Rcg(0x101C, 0); else PonNucleo();
     g_Lenta = Lenta;
+}
+static VOID Calor(VOID)                 /* con el candado y la GPU en marcha: sensor 15 (cpugov.c) */
+{
+    ULONG v, freno = g_Freno; LONG t;
+    if (!g_Tsens) { PHYSICAL_ADDRESS pa; pa.QuadPart = 0x04411000; g_Tsens = (PUCHAR)MmMapIoSpaceEx(pa, 0x200, PAGE_READWRITE | PAGE_NOCACHE); if (!g_Tsens) return; }
+    v = READ_REGISTER_ULONG((volatile ULONG *)(g_Tsens + 0xA0 + 4 * 15));
+    if (!(v & (1u << 21))) return;
+    t = (LONG)(v & 0xFFF); if (t & 0x800) t |= ~0xFFF;
+    if (t >= 950) freno = 2; else if (t >= 850) freno = max(freno, 1); else if (t < 780) freno = 0;
+    if (freno != g_Freno) { g_Freno = freno; if (!g_Lenta) PonNucleo(); Log("calor: %d,%d C, nucleo a %u MHz", t / 10, t % 10, g_Vel[g_VelAhora].MHz * 2 / (2 + g_Freno)); }
 }
 static VOID Colgada(PCSTR Por)          /* con el candado */
 {
@@ -277,7 +309,7 @@ static VOID Colgada(PCSTR Por)          /* con el candado */
 /* ---------------- trabajos ---------------- */
 static NTSTATUS Manda(const T500GPU_TRABAJO *T, ULONG *Num)
 {
-    const ULONG hacen = T->N * 4 + 16;
+    const ULONG hacen = T->N * 4 + 32;
     ULONG libres = 0;
     NTSTATUS st = STATUS_SUCCESS;
     if (!T->N || T->N > T500GPU_MAX_IB) return STATUS_INVALID_PARAMETER;
@@ -293,9 +325,12 @@ static NTSTATUS Manda(const T500GPU_TRABAJO *T, ULONG *Num)
     if (libres < hacen) { Colgada("el anillo no se vacia"); st = STATUS_IO_DEVICE_ERROR; }
     else {
         if (Hecho() == g_Mandado) { g_AvanceMs = Ahora(); g_AvanceN = g_Mandado; }
+        Contar();
         Suceso(0x18, FALSE); Suceso(0x19, FALSE);
+        Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (1u << 30)); Pon(VA_NOTAS + RELOJ(g_Mandado + 1)); Pon(0);
         for (ULONG i = 0; i < T->N; i++) { Orden(0x3F, 3); Pon(T->Ib[i].Va); Pon(0); Pon(T->Ib[i].Bytes / 4); }
         g_Mandado++;
+        Orden(0x46, 4); Pon(0x04 | (1u << 30)); Pon(VA_NOTAS + RELOJ(g_Mandado) + 8); Pon(0); Pon(0);
         Orden(0x46, 4); Pon(0x04); Pon(VA_NOTAS + 0x200); Pon(0); Pon(g_Mandado);       /* al acabar y vaciar sus caches, apuntar el numero */
         __dsb(_ARM64_BARRIER_SY);
         GW(0x807, g_Wptr);
@@ -336,8 +371,16 @@ static VOID Vigila(PVOID C)
                 const ULONG64 t = Ahora();
                 if (h != g_AvanceN) { g_AvanceN = h; g_AvanceMs = t; }
                 if (h != g_Mandado) { if (t - g_AvanceMs > 3000) Colgada("un trabajo no acaba"); }
-                else if (t - g_UltimoMs > 2000) ApagarGpu();
+                else if (t - g_UltimoMs > APAGA_MS) ApagarGpu();
                 else if (t - g_UltimoMs > 100) Marcha(TRUE);
+                if (g_Encendida && !g_Lenta && t - g_CalorMs > 1000) { g_CalorMs = t; Calor(); }
+                if (g_Encendida && !g_Alta && t - g_SubeMs > 3000) {        /* al encender Windows, T500Rpm puede no estar todavia */
+                    g_SubeMs = t;
+                    g_Alta = Velocidad(&g_Vel[VEL_ALTA]) || Velocidad(&g_Vel[3]);
+                    if (!g_Alta) Velocidad(&g_Vel[0]);
+                    else if (g_Lenta) { g_Lenta = FALSE; Marcha(TRUE); }
+                    Log("otro intento de subir la velocidad: %s", g_Alta ? "bien" : "no");
+                }
             }
             sigue = g_Encendida;
             if (!sigue) KeClearEvent(&g_HayTrabajo);
@@ -400,6 +443,17 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             T500GPU_K k = { 0 };
             st = KAbre(*(ULONG *)e, &k);
             if (NT_SUCCESS(st)) { *(T500GPU_K *)s = k; sale = sizeof(k); }
+        }
+        break;
+    case IOCTL_T500GPU_K_ULTIMO:
+        if (WdfRequestGetRequestorMode(R) != KernelMode) { st = STATUS_ACCESS_DENIED; break; }
+        if (NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_CUENTA), &s, NULL))) {
+            T500GPU_CUENTA *c = (T500GPU_CUENTA *)s;
+            WdfWaitLockAcquire(g_Candado, NULL);
+            Contar();
+            c->Mandado = g_Mandado; c->MHz = g_Encendida ? g_Vel[g_VelAhora].MHz * 2 / (2 + g_Freno) : 0; c->Us = g_Ocupada * 10 / 192;
+            WdfWaitLockRelease(g_Candado);
+            sale = sizeof(*c);
         }
         break;
     case IOCTL_T500GPU_K_SUELTA:
