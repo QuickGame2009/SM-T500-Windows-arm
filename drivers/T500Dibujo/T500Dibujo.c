@@ -73,7 +73,7 @@ static TARJETA g_T;
 #define TJ(x) ((TARJETA *)(x))
 #endif
 static LONG g_Lineas;
-#define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 600) Log(__VA_ARGS__); } while (0)
+#define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 3000) Log(__VA_ARGS__); } while (0)
 static PVOID Pide(SIZE_T n) { PVOID p = ExAllocatePoolWithTag(NonPagedPoolNx, n, TAG); if (p) RtlZeroMemory(p, n); return p; }
 
 #include "mueve.h"
@@ -580,6 +580,7 @@ static PFILE_OBJECT Puerta(VOID)        /* devuelve una referencia */
     if (otra) Cierra(p); else DI("programa %u: T500Gpu a traves de la tarjeta", HandleToULong(pid));
     return f;
 }
+NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
 static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
 {
     T500D_ESCAPE *d = e->pPrivateDriverData;
@@ -591,6 +592,13 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
     ULONG entra, sale;
     UNREFERENCED_PARAMETER(a);
     if (e->PrivateDriverDataSize < sizeof(*d) || !d || d->Magia != MAGIA) return STATUS_INVALID_PARAMETER;
+    if (d->Codigo == T500D_DICE) {      /* un aviso de la DLL, al registro */
+        const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess());
+        d->Datos[200] = 0;
+        for (ULONG i = 0; d->Datos[i]; i++) if (d->Datos[i] < 32) d->Datos[i] = ' ';
+        DI("%s (%u): %s", n ? n : "?", HandleToULong(PsGetCurrentProcessId()), (const char *)d->Datos);
+        return STATUS_SUCCESS;
+    }
     entra = d->Entra; sale = d->Sale;
     if (entra > T500D_DATOS || sale > T500D_DATOS || d->Codigo < IOCTL_T500GPU_INFO || d->Codigo > IOCTL_T500GPU_ENVUELVE || (d->Codigo & 3)) return STATUS_INVALID_PARAMETER;
     f = Puerta();

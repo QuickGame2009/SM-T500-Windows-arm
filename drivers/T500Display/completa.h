@@ -91,7 +91,7 @@ static VOID PantallaPara(VOID)
 static NTSTATUS APIENTRY PArranca(IN_CONST_PVOID c, IN_PDXGK_START_INFO i, IN_PDXGKRNL_INTERFACE k, OUT_PULONG f, OUT_PULONG h)
 {
     ULONG cero1, cero2;
-    HANDLE hl;
+    HANDLE hl = NULL;
     NTSTATUS s = ((PDXGKDDI_START_DEVICE)BddFuncion(B_ARRANCA))(c, i, k, f, h);
     DI("la pantalla: %08X", s);
     if (!NT_SUCCESS(s)) return s;
