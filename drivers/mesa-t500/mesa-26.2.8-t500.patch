@@ -543,7 +543,7 @@ index 7a5c162..ca5bd01 100644
 +
 +#endif
 diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
-index fc917f2..abb8cf2 100644
+index fc917f2..cbfc476 100644
 --- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
 +++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
 @@ -69,6 +69,15 @@ struct ttn_compile {
@@ -626,7 +626,17 @@ index fc917f2..abb8cf2 100644
        assert(!dim);
        break;
  
-@@ -622,6 +645,9 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -587,7 +610,8 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+ 
+       switch (c->scan->system_value_semantic_name[index]) {
+       case TGSI_SEMANTIC_VERTEXID_NOBASE:
+-         load = nir_load_vertex_id_zero_base(b);
++         load = b->shader->options->vertex_id_zero_based ? nir_load_vertex_id_zero_base(b)
++                                                         : nir_isub(b, nir_load_vertex_id(b), nir_load_first_vertex(b));
+          break;
+       case TGSI_SEMANTIC_VERTEXID:
+          load = nir_load_vertex_id(b);
+@@ -622,6 +646,9 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
        case TGSI_SEMANTIC_CS_USER_DATA_AMD:
           load = nir_load_user_data_amd(b);
           break;
@@ -636,7 +646,7 @@ index fc917f2..abb8cf2 100644
        case TGSI_SEMANTIC_SAMPLEID:
           load = nir_load_sample_id(b);
           b->shader->info.fs.uses_sample_shading = true;
-@@ -652,6 +678,11 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -652,6 +679,11 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
            c->scan->input_semantic_name[index] == TGSI_SEMANTIC_PCOORD) {
           assert(!c->cap_point_is_sysval && c->input_var_point);
           return nir_src_for_ssa(nir_load_var(&c->build, c->input_var_point));
@@ -648,7 +658,7 @@ index fc917f2..abb8cf2 100644
        } else {
           /* Indirection on input arrays isn't supported by TTN. */
           assert(!dim);
-@@ -801,6 +832,8 @@ ttn_get_src(struct ttn_compile *c, struct tgsi_full_src_register *tgsi_fsrc,
+@@ -801,6 +833,8 @@ ttn_get_src(struct ttn_compile *c, struct tgsi_full_src_register *tgsi_fsrc,
  
     if (tgsi_src->File == TGSI_FILE_NULL) {
        return nir_imm_float(b, 0.0);
@@ -657,7 +667,7 @@ index fc917f2..abb8cf2 100644
     } else if (tgsi_src->File == TGSI_FILE_SAMPLER ||
                tgsi_src->File == TGSI_FILE_IMAGE ||
                tgsi_src->File == TGSI_FILE_BUFFER) {
-@@ -1473,6 +1506,188 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
+@@ -1473,6 +1507,188 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
                                  &qlv->def, 3);
  }
  
@@ -846,7 +856,7 @@ index fc917f2..abb8cf2 100644
  static enum glsl_base_type
  get_image_base_type(struct tgsi_full_instruction *tgsi_inst)
  {
-@@ -1805,6 +2020,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
+@@ -1805,6 +2021,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
     [TGSI_OPCODE_I64ABS] = nir_op_iabs,
  };
  
@@ -856,7 +866,7 @@ index fc917f2..abb8cf2 100644
  static void
  ttn_emit_instruction(struct ttn_compile *c)
  {
-@@ -1956,6 +2174,34 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1956,6 +2175,34 @@ ttn_emit_instruction(struct ttn_compile *c)
        dst = ttn_txq(c, src);
        break;
  
@@ -891,7 +901,7 @@ index fc917f2..abb8cf2 100644
     case TGSI_OPCODE_LOAD:
     case TGSI_OPCODE_STORE:
        dst = ttn_mem(c, src);
-@@ -1982,6 +2228,8 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1982,6 +2229,8 @@ ttn_emit_instruction(struct ttn_compile *c)
  
     case TGSI_OPCODE_BGNLOOP:
        nir_loop_add_continue_construct(nir_push_loop(&c->build));
@@ -900,7 +910,7 @@ index fc917f2..abb8cf2 100644
        break;
  
     case TGSI_OPCODE_BRK:
-@@ -1989,10 +2237,11 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1989,10 +2238,11 @@ ttn_emit_instruction(struct ttn_compile *c)
        break;
  
     case TGSI_OPCODE_CONT:
@@ -913,7 +923,7 @@ index fc917f2..abb8cf2 100644
        nir_pop_loop(&c->build, NULL);
        break;
  
-@@ -2131,10 +2380,10 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2131,10 +2381,10 @@ ttn_add_output_stores(struct ttn_compile *c)
              store_value = nir_channel(b, store_value, 0);
           }
           if (var->data.location == VARYING_SLOT_CLIP_DIST0)
@@ -927,7 +937,7 @@ index fc917f2..abb8cf2 100644
              else
                 store_mask = 0;
           }
-@@ -2150,8 +2399,8 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2150,8 +2400,8 @@ ttn_add_output_stores(struct ttn_compile *c)
           nir_def *zero = nir_imm_zero(b, 1, 32);
           unsigned offset = var->data.location == VARYING_SLOT_CLIP_DIST1 ? 4 : 0;
           unsigned size = var->data.location == VARYING_SLOT_CLIP_DIST1 ?
@@ -938,7 +948,7 @@ index fc917f2..abb8cf2 100644
           for (unsigned i = offset; i < size; i++) {
              /* deref the array member and store each component */
              nir_deref_instr *component_deref = nir_build_deref_array_imm(b, deref, i);
-@@ -2176,6 +2425,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2176,6 +2426,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
     ASSERTED int ret;
  
     ret = tgsi_parse_init(&parser, tgsi_tokens);
@@ -946,7 +956,7 @@ index fc917f2..abb8cf2 100644
     assert(ret == TGSI_PARSE_OK);
  
     while (!tgsi_parse_end_of_tokens(&parser)) {
-@@ -2188,7 +2438,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2188,7 +2439,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
           break;
  
        case TGSI_TOKEN_TYPE_INSTRUCTION:
@@ -961,7 +971,7 @@ index fc917f2..abb8cf2 100644
              /* We have to be conservative and add output stores before each return.
               * Hopefully stores will be optimized out later if not actually required */
              ttn_add_output_stores(c);
-@@ -2329,6 +2585,25 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2329,6 +2586,25 @@ ttn_compile_init(const void *tgsi_tokens,
        case TGSI_PROPERTY_NUM_CLIPDIST_ENABLED:
           s->info.clip_distance_array_size = value;
           break;
@@ -987,7 +997,7 @@ index fc917f2..abb8cf2 100644
        case TGSI_PROPERTY_LEGACY_MATH_RULES:
           s->info.use_legacy_math_rules = value;
           break;
-@@ -2361,9 +2636,17 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2361,9 +2637,17 @@ ttn_compile_init(const void *tgsi_tokens,
  
     c->num_samp_types = scan.file_max[TGSI_FILE_SAMPLER_VIEW] + 1;
     c->samp_types = rzalloc_array(c, nir_alu_type, c->num_samp_types);
@@ -1006,7 +1016,7 @@ index fc917f2..abb8cf2 100644
  
     nir_validate_shader(c->build.shader, "TTN: after parsing TGSI and creating the NIR shader");
  
-@@ -2461,7 +2744,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2461,7 +2745,7 @@ lower_clipdistance_to_array(nir_shader *nir)
     nir_variable *dist0 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST0);
     nir_variable *dist1 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST1);
     /* resize VARYING_SLOT_CLIP_DIST0 to the full array size */
@@ -1015,7 +1025,7 @@ index fc917f2..abb8cf2 100644
     struct set *deletes = _mesa_set_create(NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
     nir_foreach_function_impl(impl, nir) {
        bool func_progress = false;
-@@ -2485,7 +2768,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2485,7 +2769,7 @@ lower_clipdistance_to_array(nir_shader *nir)
              uint32_t wrmask = nir_intrinsic_write_mask(intr);
              unsigned offset = var == dist1 ? 4 : 0;
              /* iterate over the store's writemask for components */
@@ -1076,9 +1086,18 @@ index 6e5af75..8cb80ed 100644
  };
  
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..3e55eab 100644
+index ee7b54e..d1aac33 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
+           !(ctx->dirty_shader[stage] & FD_DIRTY_CONST)) {
+          struct fd_constbuf_stateobj *cb = &ctx->constbuf[stage];
+          const unsigned num_ubos = util_last_bit(cb->enabled_mask);
+-         for (unsigned i = 1; i < num_ubos; i++) {
++         for (unsigned i = 0; i < num_ubos; i++) {      /* tambien el 0: en Direct3D es un buffer como los demas */
+             if (cb->cb[i].buffer == prsc) {
+                fd_dirty_shader_resource(ctx, prsc, stage,
+                                         FD_DIRTY_SHADER_CONST, false);
 @@ -192,7 +192,11 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
        ((prsc->target == PIPE_BUFFER) ? FD_BO_HINT_BUFFER : FD_BO_HINT_IMAGE) |
        COND(rsc->layout.tile_mode, FD_BO_NOMAP) |
