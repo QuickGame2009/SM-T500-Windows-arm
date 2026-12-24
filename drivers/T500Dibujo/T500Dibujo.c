@@ -475,6 +475,8 @@ static NTSTATUS APIENTRY Dibuja(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r)
     return Vacio(&r->pDmaBuffer, r->DmaSize);
 }
 static NTSTATUS APIENTRY DibujaK(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r) { UNREFERENCED_PARAMETER(a); return Vacio(&r->pDmaBuffer, r->DmaSize); }
+NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
+static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess()); return n && !_stricmp(n, "dwm.exe"); }     /* la unica que cambia la imagen de la pantalla */
 static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
 {
     static LONG visto;
@@ -486,7 +488,7 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
     if (p->Flags.Flip && de && de->Nombre) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo) */
-    if (p->Flags.RedirectedFlip) {                  /* una ventana cambia de imagen (Edge, juegos): la compone dwm, que se entera cuando acaba este paquete */
+    if ((p->Flags.Value & (1u << 13)) || (p->Flags.Flip && !EsDwm())) {       /* una ventana cambia de imagen (Edge, juegos; el 13 es RedirectedFlip): la compone dwm, que se entera cuando acaba este paquete */
         static LONG redir;
         if (de && de->Nombre) de->Trabajo = GpuUltimo();
         if (InterlockedIncrement(&redir) < 20) DI("programa %u: ventana que cambia de imagen, avisos %X, %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0);
@@ -627,7 +629,6 @@ static NTSTATUS EnvuelveImagen(TARJETA *t, D3DKMT_HANDLE h, ULONG *Sale)
     if (InterlockedIncrement(&visto) <= 40) DI("programa %u: imagen de Windows de %ux%u para la GPU: %08X, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Ancho, d->Alto, s, Sale[0]);
     return s;
 }
-NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
 static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
 {
     T500D_ESCAPE *d = e->pPrivateDriverData;

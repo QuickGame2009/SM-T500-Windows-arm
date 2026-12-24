@@ -36,7 +36,7 @@ static int Cambia(IDXGIAdapter1 *ad)
                     DXGI_PRESENT_PARAMETERS p = {}; RECT r = { 0, 0, 800, 500 }; if (n && f.compo) { p.DirtyRectsCount = 1; p.pDirtyRects = &r; }
                     h = sc->Present1(n ? f.cada : 0, f.avisos, &p);
                 }
-                t0 = Hora() - t0; const HRESULT hf = h; Sleep(150); DwmFlush(); HDC dc = GetDC(nullptr); v = GetPixel(dc, 700, 450); ReleaseDC(nullptr, dc); h = hf;
+                t0 = Hora() - t0; const HRESULT hf = h; Sleep(500); DwmFlush(); HDC dc = GetDC(nullptr); v = GetPixel(dc, 700, 450); ReleaseDC(nullptr, dc); h = hf;
             }
         }
         const bool ve = GetRValue(v) > 245 && abs(GetGValue(v) - 128) < 8 && GetBValue(v) < 8, ok = SUCCEEDED(h) && ve; if (!ok) mal++;
