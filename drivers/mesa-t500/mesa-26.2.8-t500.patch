@@ -1543,6 +1543,31 @@ index 17f7292..edbf92b 100644
  #elif defined(_MSC_VER)
     __debugbreak();
  #else
+diff --git a/src/gallium/frontends/d3d10umd/Debug.h b/src/gallium/frontends/d3d10umd/Debug.h
+index efdf318..e186040 100644
+--- a/src/gallium/frontends/d3d10umd/Debug.h
++++ b/src/gallium/frontends/d3d10umd/Debug.h
+@@ -8,6 +8,7 @@
+ #endif
+ 
+ #include <windows.h>
++#include <stdlib.h>
+ #include "util/u_debug.h"
+ 
+ #ifdef __cplusplus
+@@ -63,8 +64,12 @@ AssertFail(const char *expr, const char *file, unsigned line, const char *functi
+ #if 0 && !defined(NDEBUG)
+ #define LOG_ENTRYPOINT() DebugPrintf("%s\n", __func__)
+ #else
++#ifdef T500_FALSA
++#define LOG_ENTRYPOINT() do { static int si = -1; if (si < 0) si = getenv("T500_TRAZA") != NULL; if (si) DebugPrintf("%s\n", __func__); } while (0)
++#else
+ #define LOG_ENTRYPOINT() (void)0
+ #endif
++#endif
+ 
+ #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
+ 
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
 index 80e8a4e..462e8c4 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
@@ -2211,7 +2236,7 @@ index df6ffa1..3b3f026 100644
  
  
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-index 653cb96..a67df1b 100644
+index 653cb96..af7d6ac 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 @@ -584,6 +584,9 @@ dcl_ps_input(struct Shader_xlate *sx,
@@ -2276,6 +2301,20 @@ index 653cb96..a67df1b 100644
              }
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
+@@ -2301,6 +2313,13 @@ Shader_tgsi_translate(const unsigned *code,
+    if (st_debug & ST_DEBUG_TGSI) {
+       tgsi_dump(tokens, 0);
+    }
++#ifdef T500_FALSA
++   if (getenv("T500_TRAZA")) {
++      fflush(stderr);
++      tgsi_dump_to_file(tokens, 0, stderr);
++      fflush(stderr);
++   }
++#endif
+ 
+    return tokens;
+ }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
 index 7c7f2c2..ebe1d18 100644
 --- a/src/gallium/frontends/d3d10umd/State.h

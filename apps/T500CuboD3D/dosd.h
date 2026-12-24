@@ -4,6 +4,7 @@
 #include <dwrite.h>
 enum { D2_N = 20, D2_L = 192 };
 static const char *const g_D2[D2_N] = { "circulo", "borde redondeado", "curvas", "hueco", "rayas", "sin suavizar", "letras", "foto", "capa con forma", "degradado", "giro y escala", "recorte", "borde fino", "forma preparada", "icono de 16", "muchas formas", "muestras 4", "muestras 4 forma", "letras en gris", "rectangulos" };
+static int g_Hasta = 999;
 #define D2(x) do { h = (x); if (FAILED(h)) { Apunta("  %s: %08lX", #x, (unsigned long)h); return false; } } while (0)
 
 static bool Forma(ID2D1Factory1 *f, ID2D1PathGeometry1 **g, bool hueco)
@@ -58,7 +59,7 @@ static int DosD(ID3D11Device *d, ID3D11DeviceContext *c)
     ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = d->GetFeatureLevel(); const int col = 10, an = col * D2_L, al = (D2_N + col - 1) / col * 2 * D2_L; int mal = 0;
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &fl, 1, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
     unsigned char *A = (unsigned char *)calloc(D2_L * D2_L, 4), *B = (unsigned char *)calloc(D2_L * D2_L, 4), *M = (unsigned char *)calloc(an * al, 4);
-    for (int k = g_Desde; k < D2_N; k++) {
+    for (int k = g_Desde; k < D2_N && k <= g_Hasta; k++) {
         memset(A, 0, D2_L * D2_L * 4); memset(B, 0, D2_L * D2_L * 4);
         const bool a = Dibuja2D(d, c, k, A), b = Dibuja2D(wd, wc, k, B); int nm = 0, mx = 0;
         for (int i = 0; i < D2_L * D2_L; i++) { int e = 0; for (int j = 0; j < 3; j++) e = std::max(e, abs(A[i * 4 + j] - B[i * 4 + j])); if (e > 24) nm++; mx = std::max(mx, e); }
