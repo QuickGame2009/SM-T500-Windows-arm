@@ -398,7 +398,7 @@ static NTSTATUS APIENTRY Estandar(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_GETSTANDARD
     }
     if (!d.Ancho || !d.Alto || d.Ancho > 8192 || d.Alto > 8192) return STATUS_INVALID_PARAMETER;
     d.Paso = (d.Ancho * 4 + 63) & ~63u;
-    d.Tam = d.Paso * d.Alto;
+    d.Tam = d.Paso * ((d.Alto + 3) & ~3u);      /* freedreno pide filas de 4 en 4: sin ellas no abre la imagen */
     d.Dxgi = d.Formato == D3DDDIFMT_A8R8G8B8 ? 87 : d.Formato == D3DDDIFMT_X8R8G8B8 ? 88 : d.Formato == D3DDDIFMT_A8B8G8R8 ? 28 : d.Formato == D3DDDIFMT_R5G6B5 ? 85 : 0;
     d.Clase = c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_GDISURFACE ? 16 + c->pCreateGdiSurfaceData->Type : c->StandardAllocationType;
     if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_SHADOWSURFACE) c->pCreateShadowSurfaceData->Pitch = d.Paso;
