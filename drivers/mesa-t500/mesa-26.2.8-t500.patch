@@ -1607,10 +1607,18 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..462e8c4 100644
+index 80e8a4e..3e27456 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
-@@ -48,6 +48,7 @@
+@@ -40,6 +40,7 @@
+ #include "Resource.h"
+ #include "Shader.h"
+ #include "State.h"
++#include "Traza.h"
+ #include "Format.h"
+ 
+ #include "Debug.h"
+@@ -48,6 +49,7 @@
  #include "util/u_framebuffer.h"
  
  
@@ -1618,7 +1626,7 @@ index 80e8a4e..462e8c4 100644
  static void APIENTRY DestroyDevice(D3D10DDI_HDEVICE hDevice);
  static void APIENTRY RelocateDeviceFuncs(D3D10DDI_HDEVICE hDevice,
                                  __in struct D3D10DDI_DEVICEFUNCS *pDeviceFunctions);
-@@ -151,11 +152,22 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -151,12 +153,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pDevice->pDXGIBaseCallbacks = pCreateData->DXGIBaseDDI.pDXGIBaseCallbacks;
  
     pDevice->draw_so_target = NULL;
@@ -1639,9 +1647,12 @@ index 80e8a4e..462e8c4 100644
 +   }
 +
     st_debug_parse();
++   TrazaIni();
++   T5T("dispositivo %p", pDevice);
  
     /*
-@@ -343,6 +355,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+     * Fill in the D3D10 DDI functions
+@@ -343,6 +358,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -1654,7 +1665,7 @@ index 80e8a4e..462e8c4 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +373,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +376,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -1669,7 +1680,7 @@ index 80e8a4e..462e8c4 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +440,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +443,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -1705,7 +1716,7 @@ index 80e8a4e..462e8c4 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +477,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +480,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -1714,10 +1725,18 @@ index 80e8a4e..462e8c4 100644
  
  
 diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
-index 3bf231e..dca654e 100644
+index 3bf231e..2e30ac0 100644
 --- a/src/gallium/frontends/d3d10umd/Draw.cpp
 +++ b/src/gallium/frontends/d3d10umd/Draw.cpp
-@@ -64,6 +64,10 @@ update_velems(Device *pDevice)
+@@ -33,6 +33,7 @@
+ 
+ #include "Draw.h"
+ #include "State.h"
++#include "Traza.h"
+ #include "Shader.h"
+ 
+ #include "Debug.h"
+@@ -64,6 +65,10 @@ update_velems(Device *pDevice)
        for (unsigned i = 0; i < state->count; i++)
           state->velems[i].src_stride = pDevice->vertex_strides[state->velems[i].vertex_buffer_index];
        cso_set_vertex_elements(pDevice->cso, state);
@@ -1728,7 +1747,7 @@ index 3bf231e..dca654e 100644
     }
  
     pDevice->velems_changed = false;
-@@ -76,9 +80,16 @@ update_velems(Device *pDevice)
+@@ -76,9 +81,16 @@ update_velems(Device *pDevice)
   * state are incorrect and we need to remap them back to the correct
   * state.
   */
@@ -1745,7 +1764,7 @@ index 3bf231e..dca654e 100644
     if (pDevice->bound_empty_gs && pDevice->bound_vs &&
         pDevice->bound_vs->state.tokens) {
        Shader *gs = pDevice->bound_empty_gs;
-@@ -105,7 +116,19 @@ ResolveState(Device *pDevice)
+@@ -105,7 +117,19 @@ ResolveState(Device *pDevice)
     update_velems(pDevice);
  
     if (pDevice->vbuffers_changed) {
@@ -1766,11 +1785,51 @@ index 3bf231e..dca654e 100644
        pDevice->vbuffers_changed = false;
     }
  }
+@@ -161,6 +185,8 @@ Draw(D3D10DDI_HDEVICE hDevice,   // IN
+                     pDevice->primitive,
+                     StartVertexLocation,
+                     VertexCount);
++   if (t500_traza)
++      TrazaDibujo(pDevice, "Draw", VertexCount, StartVertexLocation, 0, 1);
+ }
+ 
+ 
+@@ -213,6 +239,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+    info.restart_index = restart_index;
+ 
+    pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
++   if (t500_traza)
++      TrazaDibujo(pDevice, "Indexed", IndexCount, StartIndexLocation, BaseVertexLocation, 1);
+ 
+    if (null_ib) {
+       pipe_resource_reference(&null_ib, NULL);
+@@ -255,6 +283,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
+                               VertexCountPerInstance,
+                               StartInstanceLocation,
+                               InstanceCount);
++   if (t500_traza)
++      TrazaDibujo(pDevice, "DrawInstanced", VertexCountPerInstance, StartVertexLocation, 0, InstanceCount);
+ }
+ 
+ 
+@@ -316,6 +346,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+    info.restart_index = restart_index;
+ 
+    pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
++   if (t500_traza)
++      TrazaDibujo(pDevice, "IndexedInstanced", IndexCountPerInstance, StartIndexLocation, BaseVertexLocation, InstanceCount);
+ 
+    if (null_ib) {
+       pipe_resource_reference(&null_ib, NULL);
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..0abf3db 100644
+index ea61523..e33cbbf 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-@@ -38,6 +38,9 @@
+@@ -35,9 +35,13 @@
+ #include "DxgiFns.h"
+ #include "Format.h"
+ #include "State.h"
++#include "Traza.h"
  
  #include "Debug.h"
  
@@ -1780,9 +1839,11 @@ index ea61523..0abf3db 100644
  #include "util/format/u_format.h"
  
  
-@@ -62,6 +65,22 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -61,7 +65,24 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+    struct Device *device = CastDevice(pPresentData->hDevice);
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
++   T5T("PRESENTA %p", pSrcResource->resource);
     device->pipe->flush(device->pipe, NULL, 0);
 +   device->tanda++;
 +   if (d3d10_tarjeta) {
@@ -1803,7 +1864,7 @@ index ea61523..0abf3db 100644
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
-@@ -114,8 +133,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+@@ -114,8 +135,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -1825,7 +1886,7 @@ index ea61523..0abf3db 100644
     return S_OK;
  }
  
-@@ -185,6 +216,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +218,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -1845,7 +1906,7 @@ index ea61523..0abf3db 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +300,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +302,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {
@@ -1874,11 +1935,55 @@ index ea61523..0abf3db 100644
  
     return S_OK;
  }
+diff --git a/src/gallium/frontends/d3d10umd/InputAssembly.cpp b/src/gallium/frontends/d3d10umd/InputAssembly.cpp
+index d36a070..286803e 100644
+--- a/src/gallium/frontends/d3d10umd/InputAssembly.cpp
++++ b/src/gallium/frontends/d3d10umd/InputAssembly.cpp
+@@ -35,6 +35,7 @@
+ 
+ #include "InputAssembly.h"
+ #include "State.h"
++#include "Traza.h"
+ 
+ #include "Debug.h"
+ #include "Format.h"
+@@ -132,6 +133,7 @@ IaSetVertexBuffers(D3D10DDI_HDEVICE hDevice,
+       struct pipe_vertex_buffer *vb = &pDevice->vertex_buffers[StartBuffer + i];
+       struct pipe_resource *resource = CastPipeResource(phBuffers[i]);
+       Resource *res = CastResource(phBuffers[i]);
++      T5T("vertices %u: %p, paso %u, en %u", StartBuffer + i, resource, resource ? pStrides[i] : 0, resource ? pOffsets[i] : 0);
+       struct pipe_stream_output_target *so_target =
+          res ? res->so_target : NULL;
+ 
+@@ -283,6 +285,7 @@ CreateElementLayout(
+       ve->src_offset          = pVertexElement->AlignedByteOffset;
+       ve->vertex_buffer_index = pVertexElement->InputSlot;
+       ve->src_format          = FormatTranslate(pVertexElement->Format, false);
++      T5T("elemento %p.%u: hueco %u, en %u, f%d, clase %d", pElementLayout, pVertexElement->InputRegister, pVertexElement->InputSlot, pVertexElement->AlignedByteOffset, ve->src_format, (int)pVertexElement->InputSlotClass);
+ 
+       switch (pVertexElement->InputSlotClass) {
+       case D3D10_DDI_INPUT_PER_VERTEX_DATA:
+@@ -353,6 +356,7 @@ IaSetInputLayout(D3D10DDI_HDEVICE hDevice,               // IN
+ 
+    Device *pDevice = CastDevice(hDevice);
+    pDevice->element_layout = CastElementLayout(hInputLayout);
++   T5T("pon elementos %p", pDevice->element_layout);
+    pDevice->velems_changed = true;
+ 
+ }
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
-index 2a38864..f61a419 100644
+index 2a38864..7b3483f 100644
 --- a/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 +++ b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
-@@ -157,6 +157,15 @@ DestroyRenderTargetView(D3D10DDI_HDEVICE hDevice,                       // IN
+@@ -33,6 +33,7 @@
+ 
+ #include "OutputMerger.h"
+ #include "State.h"
++#include "Traza.h"
+ 
+ #include "Debug.h"
+ #include "Format.h"
+@@ -157,6 +158,15 @@ DestroyRenderTargetView(D3D10DDI_HDEVICE hDevice,                       // IN
  }
  
  
@@ -1894,7 +1999,15 @@ index 2a38864..f61a419 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -230,6 +239,14 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
+@@ -178,6 +188,7 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
+    struct pipe_context *pipe = CastPipeContext(hDevice);
+    struct pipe_surface *surface = CastPipeRenderTargetView(hRenderTargetView);
+    union pipe_color_union clear_color;
++   T5T("borra %p: %g %g %g %g", surface->texture, pColorRGBA[0], pColorRGBA[1], pColorRGBA[2], pColorRGBA[3]);
+ 
+    /*
+     * DX10 always uses float clear color but gallium does not.
+@@ -230,6 +241,14 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
        clear_color.f[3] = pColorRGBA[3];
     }
  
@@ -1909,7 +2022,15 @@ index 2a38864..f61a419 100644
     pipe->clear_render_target(pipe,
                               surface,
                               &clear_color,
-@@ -376,6 +393,13 @@ ClearDepthStencilView(D3D10DDI_HDEVICE hDevice,                      // IN
+@@ -368,6 +387,7 @@ ClearDepthStencilView(D3D10DDI_HDEVICE hDevice,                      // IN
+    struct pipe_context *pipe = CastPipeContext(hDevice);
+    struct pipe_surface *surface = CastPipeDepthStencilView(hDepthStencilView);
+ 
++   T5T("borra z %p: %x %g %u", surface->texture, Flags, Depth, Stencil);
+    unsigned flags = 0;
+    if (Flags & D3D10_DDI_CLEAR_DEPTH) {
+       flags |= PIPE_CLEAR_DEPTH;
+@@ -376,6 +396,13 @@ ClearDepthStencilView(D3D10DDI_HDEVICE hDevice,                      // IN
        flags |= PIPE_CLEAR_STENCIL;
     }
  
@@ -1923,7 +2044,31 @@ index 2a38864..f61a419 100644
     pipe->clear_depth_stencil(pipe,
                               surface,
                               flags,
-@@ -724,6 +748,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -602,6 +629,7 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
+    state.alpha_to_coverage = pBlendDesc->AlphaToCoverageEnable;
+ 
+    pBlendState->handle = pipe->create_blend_state(pipe, &state);
++   T5T("mezcla %p: %d, %d %d %d, %d %d %d, mascara %x, a2c %d", pBlendState->handle, state.rt[0].blend_enable, state.rt[0].rgb_func, state.rt[0].rgb_src_factor, state.rt[0].rgb_dst_factor, state.rt[0].alpha_func, state.rt[0].alpha_src_factor, state.rt[0].alpha_dst_factor, state.rt[0].colormask, state.alpha_to_coverage);
+ }
+ 
+ 
+@@ -661,6 +689,7 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
+    }
+ 
+    pBlendState->handle = pipe->create_blend_state(pipe, &state);
++   T5T("mezcla %p: %d, %d %d %d, %d %d %d, mascara %x, a2c %d", pBlendState->handle, state.rt[0].blend_enable, state.rt[0].rgb_func, state.rt[0].rgb_src_factor, state.rt[0].rgb_dst_factor, state.rt[0].alpha_func, state.rt[0].alpha_src_factor, state.rt[0].alpha_dst_factor, state.rt[0].colormask, state.alpha_to_coverage);
+ }
+ 
+ 
+@@ -710,6 +739,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+    struct pipe_context *pipe = CastPipeContext(hDevice);
+    void *state = CastPipeBlendState(hState);
+ 
++   T5T("pon mezcla %p, %g %g %g %g, muestras %x", state, pBlendFactor[0], pBlendFactor[1], pBlendFactor[2], pBlendFactor[3], SampleMask);
+    pipe->bind_blend_state(pipe, state);
+ 
+    struct pipe_blend_color color;
+@@ -724,6 +754,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
  }
  
  
@@ -1943,15 +2088,17 @@ index 2a38864..f61a419 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -779,6 +816,7 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
+@@ -778,7 +821,9 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
+    pDevice->fb.width = width;
     pDevice->fb.height = height;
  
++   T5T("destino %p %ux%u, %u, z %p", pDevice->fb.cbufs[0].texture, width, height, pDevice->fb.nr_cbufs, pDevice->fb.zsbuf.texture);
     pipe->set_framebuffer_state(pipe, &pDevice->fb);
 +   PonProfundidad(pDevice);
  }
  
  
-@@ -945,6 +983,10 @@ CreateDepthStencilState(
+@@ -945,6 +990,10 @@ CreateDepthStencilState(
  
     pDepthStencilState->handle =
        pipe->create_depth_stencil_alpha_state(pipe, &state);
@@ -1962,7 +2109,7 @@ index 2a38864..f61a419 100644
  }
  
  
-@@ -968,6 +1010,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
+@@ -968,6 +1017,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
     DepthStencilState *pDepthStencilState = CastDepthStencilState(hDepthStencilState);
  
     pipe->delete_depth_stencil_alpha_state(pipe, pDepthStencilState->handle);
@@ -1973,7 +2120,7 @@ index 2a38864..f61a419 100644
  }
  
  
-@@ -989,12 +1035,12 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
+@@ -989,12 +1042,13 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
     LOG_ENTRYPOINT();
  
     struct pipe_context *pipe = CastPipeContext(hDevice);
@@ -1984,15 +2131,40 @@ index 2a38864..f61a419 100644
     psr.ref_value[1] = StencilRef;
  
 -   pipe->bind_depth_stencil_alpha_state(pipe, state);
++   T5T("pon profundidad %p, plantilla %u", CastPipeDepthStencilState(hState), StencilRef);
 +   CastDevice(hDevice)->dss = CastDepthStencilState(hState);
 +   PonProfundidad(CastDevice(hDevice));
     pipe->set_stencil_ref(pipe, psr);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Rasterizer.cpp b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
-index a0262da..5e88d86 100644
+index a0262da..a0c7ba7 100644
 --- a/src/gallium/frontends/d3d10umd/Rasterizer.cpp
 +++ b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
-@@ -219,6 +219,7 @@ CreateRasterizerState(
+@@ -33,6 +33,7 @@
+ 
+ #include "Rasterizer.h"
+ #include "State.h"
++#include "Traza.h"
+ 
+ #include "Debug.h"
+ 
+@@ -79,6 +80,7 @@ SetViewports(D3D10DDI_HDEVICE hDevice,                                        //
+       states[i].translate[0] = half_width + x;
+       states[i].translate[1] = half_height + y;
+       states[i].translate[2] = z;
++      T5T("vista %u: %g %g, %gx%g, %g a %g", i, x, y, width, height, pViewport->MinDepth, pViewport->MaxDepth);
+    }
+    if (ClearViewports) {
+       memset(states + NumViewports, 0,
+@@ -116,6 +118,7 @@ SetScissorRects(D3D10DDI_HDEVICE hDevice,                            // IN
+ 
+    for (UINT i = 0; i < NumScissorRects; ++i) {
+       const D3D10_DDI_RECT *pRect = &pRects[i];
++      T5T("recorte %u: %d %d %d %d", i, (int)pRect->left, (int)pRect->top, (int)pRect->right, (int)pRect->bottom);
+       /* gallium scissor values are unsigned so lets make
+       * sure that we don't overflow */
+       states[i].minx = pRect->left   < 0 ? 0 : pRect->left;
+@@ -219,6 +222,7 @@ CreateRasterizerState(
     state.line_smooth = (pRasterizerDesc->AntialiasedLineEnable ? 1 : 0);
     state.offset_units = (float)pRasterizerDesc->DepthBias;
     state.offset_scale = pRasterizerDesc->SlopeScaledDepthBias;
@@ -2000,11 +2172,30 @@ index a0262da..5e88d86 100644
     state.offset_clamp = pRasterizerDesc->DepthBiasClamp;
     state.multisample = /* pRasterizerDesc->MultisampleEnable */ 0;
     state.half_pixel_center = 1;
+@@ -236,6 +240,7 @@ CreateRasterizerState(
+    state.line_rectangular = 0;
+ 
+    pRasterizerState->handle = pipe->create_rasterizer_state(pipe, &state);
++   T5T("trazado %p: ccw %d, cara %d, recorte %d, z %d, muestras %d", pRasterizerState->handle, state.front_ccw, state.cull_face, state.scissor, state.depth_clip_near, (int)pRasterizerDesc->MultisampleEnable);
+ }
+ 
+ 
+@@ -283,5 +288,6 @@ SetRasterizerState(D3D10DDI_HDEVICE hDevice,                   // IN
+    struct pipe_context *pipe = CastPipeContext(hDevice);
+    void *state = CastPipeRasterizerState(hRasterizerState);
+ 
++   T5T("pon trazado %p", state);
+    pipe->bind_rasterizer_state(pipe, state);
+ }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..0bb29f6 100644
+index 65729f1..621a36a 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
-@@ -37,6 +37,8 @@
+@@ -34,9 +34,12 @@
+ #include "Resource.h"
+ #include "Format.h"
+ #include "State.h"
++#include "Traza.h"
  #include "Query.h"
  
  #include "Debug.h"
@@ -2013,7 +2204,7 @@ index 65729f1..0bb29f6 100644
  
  #include "util/u_math.h"
  #include "util/u_rect.h"
-@@ -151,7 +153,7 @@ translate_texture_target( D3D10DDIRESOURCE_TYPE ResourceDimension,
+@@ -151,7 +154,7 @@ translate_texture_target( D3D10DDIRESOURCE_TYPE ResourceDimension,
  }
  
  
@@ -2022,7 +2213,7 @@ index 65729f1..0bb29f6 100644
  subResourceBox(struct pipe_resource *resource, // IN
                   UINT SubResource,  // IN
                   unsigned *pLevel, // OUT
-@@ -179,6 +181,72 @@ subResourceBox(struct pipe_resource *resource, // IN
+@@ -179,6 +182,72 @@ subResourceBox(struct pipe_resource *resource, // IN
  }
  
  
@@ -2095,7 +2286,7 @@ index 65729f1..0bb29f6 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -307,8 +375,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -307,8 +376,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -2108,7 +2299,7 @@ index 65729f1..0bb29f6 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +389,18 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -318,6 +390,18 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -2127,7 +2318,7 @@ index 65729f1..0bb29f6 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +501,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +502,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -2199,7 +2390,7 @@ index 65729f1..0bb29f6 100644
  }
  
  
-@@ -462,6 +606,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +607,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -2225,7 +2416,7 @@ index 65729f1..0bb29f6 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -691,6 +854,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +855,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -2233,19 +2424,40 @@ index 65729f1..0bb29f6 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +930,7 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +931,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
++   T5T("copia %p en %u %u <- %p %d %d %dx%d", dst_resource, DstX, DstY, src_resource, src_box.x, src_box.y, src_box.width, src_box.height);
 +   LimpiaSiEsDeWindows(CastDevice(hDevice), src_resource);
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
-index df6ffa1..3b3f026 100644
+index df6ffa1..0938476 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
 +++ b/src/gallium/frontends/d3d10umd/Shader.cpp
-@@ -219,6 +219,8 @@ SetSamplers(mesa_shader_stage shader_type,     // IN
+@@ -34,6 +34,7 @@
+ #include "Shader.h"
+ #include "ShaderParse.h"
+ #include "State.h"
++#include "Traza.h"
+ #include "Query.h"
+ 
+ #include "Debug.h"
+@@ -169,6 +170,11 @@ SetConstantBuffers(mesa_shader_stage shader_type,    // IN
+       struct pipe_constant_buffer cb;
+       memset(&cb, 0, sizeof cb);
+       cb.buffer = CastPipeResource(phBuffers[i]);
++      if (t500_traza) {
++         TrazaDi("constantes %d.%u: %p %u", (int)shader_type, StartBuffer + i, cb.buffer, cb.buffer ? cb.buffer->width0 : 0);
++         if (shader_type == MESA_SHADER_VERTEX)
++            TrazaConstantes(StartBuffer + i, cb.buffer);
++      }
+       cb.buffer_offset = 0;
+       cb.buffer_size = cb.buffer ? cb.buffer->width0 : 0;
+       pipe->set_constant_buffer(pipe,
+@@ -219,6 +225,8 @@ SetSamplers(mesa_shader_stage shader_type,     // IN
   * ----------------------------------------------------------------------
   */
  
@@ -2254,7 +2466,7 @@ index df6ffa1..3b3f026 100644
  static void
  SetShaderResources(mesa_shader_stage shader_type,                  // IN
                     D3D10DDI_HDEVICE hDevice,                                   // IN
-@@ -235,7 +237,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+@@ -235,7 +243,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
     for (UINT i = 0; i < NumViews; i++) {
        struct pipe_sampler_view *sampler_view =
              CastPipeShaderResourceView(phShaderResourceViews[i]);
@@ -2263,7 +2475,7 @@ index df6ffa1..3b3f026 100644
           sampler_views[Offset + i] = sampler_view;
        } else {
           if (sampler_view) {
-@@ -249,8 +251,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+@@ -249,8 +257,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
      * XXX: Now that the semantics are actually the same in gallium, should
      * probably think about not updating all always... It should just work.
      */
@@ -2272,6 +2484,62 @@ index df6ffa1..3b3f026 100644
 +   pipe->set_sampler_views(pipe, shader_type, 0, d3d10_max_views, 0, sampler_views);
  }
  
+ 
+@@ -493,6 +500,7 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
+    state.border_color.f[3] = pSamplerDesc->BorderColor[3];
+ 
+    pSamplerState->handle = pipe->create_sampler_state(pipe, &state);
++   T5T("muestrador %p: %d %d %d, %d %d %d, lod %g a %g", pSamplerState->handle, state.wrap_s, state.wrap_t, state.wrap_r, state.min_img_filter, state.mag_img_filter, state.min_mip_filter, state.min_lod, state.max_lod);
+ }
+ 
+ 
+@@ -550,6 +558,7 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
+    pShader->state.tokens = Shader_tgsi_translate(pCode, pShader->output_mapping);
+ 
+    pShader->handle = pipe->create_vs_state(pipe, &pShader->state);
++   TrazaShader("VS", pShader->handle, pShader->state.tokens);
+ 
+ }
+ 
+@@ -581,6 +590,7 @@ VsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+       state = pDevice->empty_vs;
+    }
+ 
++   T5T("vs %p", state);
+    pipe->bind_vs_state(pipe, state);
+ }
+ 
+@@ -686,6 +696,7 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
+    pShader->state.tokens = Shader_tgsi_translate(pShaderCode, pShader->output_mapping);
+ 
+    pShader->handle = pipe->create_gs_state(pipe, &pShader->state);
++   TrazaShader("GS", pShader->handle, pShader->state.tokens);
+ }
+ 
+ 
+@@ -713,6 +724,7 @@ GsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+ 
+    assert(pipe->bind_gs_state);
+ 
++   T5T("gs %p", state);
+    if (pShader && !pShader->state.tokens) {
+       pDevice->bound_empty_gs = pShader;
+    } else {
+@@ -1003,6 +1015,7 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
+                                                  pShader->output_mapping);
+ 
+    pShader->handle = pipe->create_fs_state(pipe, &pShader->state);
++   TrazaShader("PS", pShader->handle, pShader->state.tokens);
+ 
+ }
+ 
+@@ -1032,6 +1045,7 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+       state = pDevice->empty_fs;
+    }
+ 
++   T5T("ps %p", state);
+    pipe->bind_fs_state(pipe, state);
+ }
  
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 index 653cb96..af7d6ac 100644
@@ -2428,6 +2696,232 @@ index 7c7f2c2..ebe1d18 100644
  };
  
  
+diff --git a/src/gallium/frontends/d3d10umd/Traza.cpp b/src/gallium/frontends/d3d10umd/Traza.cpp
+new file mode 100644
+index 0000000..5098adf
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Traza.cpp
+@@ -0,0 +1,188 @@
++/* Para buscar fallos: si existe C:\T500Traza, apunta alli los primeros dibujos del escritorio (dwm.exe) y guarda lo que cambia cada uno.
++ * Lo usa apps/prueba-completa (completa.ps1 -Traza).  Sin esa carpeta no hace nada. */
++#include "Traza.h"
++#include "State.h"
++#include "Debug.h"
++#include <stdio.h>
++#include <stdarg.h>
++extern "C" {
++#include "tgsi/tgsi_dump.h"
++#include "util/format/u_format.h"
++#include "util/u_inlines.h"
++}
++
++#define DIR "C:\\T500Traza\\"
++enum { FRANJA_X = 0, FRANJA_Y = 1120, FRANJA_AN = 1120, FRANJA_AL = 80, MAX_FOTOS = 700, MAX_DIBUJOS = 9000, SEGUNDOS = 25 };
++
++bool t500_traza;
++static FILE *g_f;
++static unsigned g_n, g_fotos;
++static ULONGLONG g_ini;
++static struct pipe_resource *g_cb[2];           /* las constantes 1 (y 0) del shader de vertices: sin referencia, solo mientras esten puestas */
++static struct { struct pipe_resource *r; unsigned h; } g_visto[64];
++
++void
++TrazaIni(void)
++{
++   static bool hecho;
++   char q[MAX_PATH] = "", *p;
++   if (hecho)
++      return;
++   hecho = true;
++   if (GetFileAttributesA(DIR ".") == INVALID_FILE_ATTRIBUTES)
++      return;
++   GetModuleFileNameA(NULL, q, sizeof q);
++   p = strrchr(q, '\\');
++   if (!p || _stricmp(p + 1, "dwm.exe"))
++      return;
++   g_f = fopen(DIR "traza.txt", "w");
++   t500_traza = g_f != NULL;
++   DebugPrintf("traza: %d\n", (int)t500_traza);
++}
++
++void
++TrazaDi(const char *f, ...)
++{
++   va_list a;
++   char b[1024];
++   if (!t500_traza)
++      return;
++   va_start(a, f);
++   vsnprintf(b, sizeof b, f, a);
++   va_end(a);
++   fprintf(g_f, "%s\n", b);
++}
++
++void
++TrazaShader(const char *q, void *h, const struct tgsi_token *t)
++{
++   if (!t500_traza || !t)
++      return;
++   char *b = (char *)malloc(1 << 17);
++   if (!b)
++      return;
++   b[0] = 0;
++   tgsi_dump_str(t, 0, b, 1 << 17);
++   fprintf(g_f, "%s %p\n%s\n", q, h, b);
++   free(b);
++}
++
++void
++TrazaConstantes(unsigned i, struct pipe_resource *r)
++{
++   if (t500_traza && i < 2)
++      g_cb[i] = r;
++}
++
++static void
++Bytes(struct pipe_context *pipe, const char *q, struct pipe_resource *r, unsigned de, unsigned n)
++{
++   struct pipe_transfer *t;
++   if (!r || de >= r->width0)
++      return;
++   n = MIN2(n, r->width0 - de);
++   const unsigned *p = (const unsigned *)pipe_buffer_map_range(pipe, r, de, n, PIPE_MAP_READ, &t);
++   if (!p)
++      return;
++   fprintf(g_f, "  %s:", q);
++   for (unsigned i = 0; i < n / 4; i++)
++      fprintf(g_f, " %08x", p[i]);
++   fprintf(g_f, "\n");
++   pipe_buffer_unmap(pipe, t);
++}
++
++static bool
++Foto(struct Device *d, const struct pipe_surface *s)
++{
++   struct pipe_resource *r = s->texture;
++   struct pipe_transfer *t;
++   struct pipe_box c;
++   unsigned x = 0, y = 0, an = r->width0, al = r->height0, h = 2166136261u, k, bp = util_format_get_blocksize(r->format);
++   char nm[100];
++   if (an == 2000 && al == 1200) { x = FRANJA_X; y = FRANJA_Y; an = FRANJA_AN; al = FRANJA_AL; }
++   else if (an * al > 1100 * 1100) return false;
++   if (g_fotos >= MAX_FOTOS || s->level || (bp != 4 && bp != 1) || r->nr_samples > 1)
++      return false;
++   u_box_2d_zslice(x, y, s->first_layer, an, al, &c);
++   const unsigned char *p = (const unsigned char *)d->pipe->texture_map(d->pipe, r, 0, PIPE_MAP_READ, &c, &t);
++   if (!p)
++      return false;
++   for (unsigned j = 0; j < al; j++)
++      for (unsigned i = 0; i < an * bp; i++)
++         h = (h ^ p[j * t->stride + i]) * 16777619u;
++   for (k = 0; k < 64 && g_visto[k].r && g_visto[k].r != r; k++)
++      ;
++   if (k == 64)
++      k = g_n % 64;
++   const bool cambia = g_visto[k].r != r || g_visto[k].h != h;
++   g_visto[k].r = r;
++   g_visto[k].h = h;
++   if (cambia) {
++      snprintf(nm, sizeof nm, DIR "%05u.bmp", g_n);
++      if (FILE *f = fopen(nm, "wb")) {
++         const unsigned paso = (an * bp + 3) & ~3u;
++         BITMAPFILEHEADER fh = { 0x4D42, (DWORD)(54 + paso * al), 0, 0, (DWORD)(bp == 1 ? 1078 : 54) };
++         BITMAPINFOHEADER bh = { 40, (LONG)an, -(LONG)al, 1, (WORD)(bp * 8) };
++         fwrite(&fh, 14, 1, f);
++         fwrite(&bh, 40, 1, f);
++         if (bp == 1)
++            for (unsigned i = 0; i < 256; i++) { unsigned v = i * 0x010101; fwrite(&v, 4, 1, f); }
++         for (unsigned j = 0; j < al; j++)
++            fwrite(p + j * t->stride, 1, paso, f);
++         fclose(f);
++         g_fotos++;
++      }
++   }
++   d->pipe->texture_unmap(d->pipe, t);
++   return cambia;
++}
++
++void
++TrazaDibujo(struct Device *d, const char *q, unsigned n, unsigned de, int base, unsigned veces)
++{
++   if (!t500_traza)
++      return;
++   if (!g_ini)
++      g_ini = GetTickCount64();
++   g_n++;
++   const struct pipe_surface *s = &d->fb.cbufs[0];
++   fprintf(g_f, "#%u %s prim %d, %u desde %u base %d x%u -> %p %ux%u f%d, z %p f%d\n", g_n, q, d->primitive, n, de, base, veces, s->texture, d->fb.width, d->fb.height,
++           s->texture ? s->format : 0, d->fb.zsbuf.texture, d->fb.zsbuf.texture ? d->fb.zsbuf.format : 0);
++   for (unsigned i = 0; i < 6; i++)
++      if (const struct pipe_sampler_view *v = d->sampler_views[MESA_SHADER_FRAGMENT][i])
++         fprintf(g_f, "  t%u: %p %ux%u f%d muestrador %p\n", i, v->texture, v->texture ? v->texture->width0 : 0, v->texture ? v->texture->height0 : 0, v->format, d->samplers[MESA_SHADER_FRAGMENT][i]);
++   if (s->texture && Foto(d, s)) {
++      fprintf(g_f, "  CAMBIA\n");
++      if (n <= 800) {
++         unsigned a = de, z = de + n;
++         if (q[0] == 'I' && d->index_buffer) {
++            struct pipe_transfer *t;
++            const unsigned o = d->ib_offset + de * d->index_size;
++            const unsigned char *p = (const unsigned char *)pipe_buffer_map_range(d->pipe, d->index_buffer, o, n * d->index_size, PIPE_MAP_READ, &t);
++            if (p) {
++               a = ~0u; z = 0;
++               fprintf(g_f, "  indices:");
++               for (unsigned i = 0; i < n; i++) {
++                  const unsigned v = d->index_size == 2 ? ((const unsigned short *)p)[i] : ((const unsigned *)p)[i];
++                  if (v != d->restart_index) { a = MIN2(a, v); z = MAX2(z, v + 1); }
++                  fprintf(g_f, " %u", v);
++               }
++               fprintf(g_f, "\n");
++               pipe_buffer_unmap(d->pipe, t);
++            }
++         }
++         for (unsigned i = 0; i < 2; i++)
++            if (!d->vertex_buffers[i].is_user_buffer && d->vertex_buffers[i].buffer.resource && z > a) {
++               fprintf(g_f, "  vertices %u: paso %u, desde %d\n", i, d->vertex_strides[i], (int)a + base);
++               Bytes(d->pipe, "v", d->vertex_buffers[i].buffer.resource, d->vertex_buffers[i].buffer_offset + (a + base) * d->vertex_strides[i], MIN2(z - a, 400u) * d->vertex_strides[i]);
++            }
++      }
++      Bytes(d->pipe, "c0", g_cb[0], 0, 256);
++      Bytes(d->pipe, "c1", g_cb[1], 0, 2048);
++   }
++   if (g_n >= MAX_DIBUJOS || GetTickCount64() - g_ini > SEGUNDOS * 1000) {
++      fprintf(g_f, "FIN\n");
++      fclose(g_f);
++      t500_traza = false;
++   }
++}
+diff --git a/src/gallium/frontends/d3d10umd/Traza.h b/src/gallium/frontends/d3d10umd/Traza.h
+new file mode 100644
+index 0000000..3134c8b
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Traza.h
+@@ -0,0 +1,14 @@
++#ifndef TRAZA_H
++#define TRAZA_H
++#include "DriverIncludes.h"
++struct Device;
++struct pipe_resource;
++struct tgsi_token;
++extern bool t500_traza;
++void TrazaIni(void);
++void TrazaDi(const char *f, ...);
++void TrazaShader(const char *q, void *h, const struct tgsi_token *t);
++void TrazaConstantes(unsigned i, struct pipe_resource *r);
++void TrazaDibujo(struct Device *d, const char *q, unsigned n, unsigned de, int base, unsigned veces);
++#define T5T(...) do { if (t500_traza) TrazaDi(__VA_ARGS__); } while (0)
++#endif
+diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
+index 614db91..4572b1e 100644
+--- a/src/gallium/frontends/d3d10umd/meson.build
++++ b/src/gallium/frontends/d3d10umd/meson.build
+@@ -23,6 +23,7 @@ libd3d10umd = static_library(
+     'ShaderDump.cpp',
+     'ShaderParse.c',
+     'ShaderTGSI.c',
++    'Traza.cpp',
+     'D3DKMT.cpp',
+   ),
+   c_args : _c_args_d3d10umd,
 diff --git a/src/gallium/frontends/wgl/stw_framebuffer.c b/src/gallium/frontends/wgl/stw_framebuffer.c
 index 79f4705..a9529bd 100644
 --- a/src/gallium/frontends/wgl/stw_framebuffer.c

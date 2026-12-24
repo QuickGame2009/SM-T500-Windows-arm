@@ -1,5 +1,5 @@
 # completa.ps1 - prueba de T500Display como tarjeta entera (pantalla + Adreno), con vuelta atras sola.
-param([switch]$Quitar, [switch]$Dejar)
+param([switch]$Quitar, [switch]$Dejar, [switch]$Traza)
 $ErrorActionPreference = 'Continue'
 $id = 'ACPI\SMTA0007\0'
 $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
@@ -23,7 +23,7 @@ function Guarda {
         ForEach-Object { '{0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace '\s+', ' ') } | Add-Content $sal
     $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
     Remove-Item "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
-    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", "$PSScriptRoot\traza.etl" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\traza.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item C:\T500Traza -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
 }
 function Foto($n) {
     try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
@@ -80,6 +80,7 @@ $c = Clase
 New-ItemProperty $c UserModeDriverName -PropertyType MultiString -Value '<>', 'T500D3D.dll', 'T500D3D.dll' -Force | Out-Null
 New-ItemProperty $c InstalledDisplayDrivers -PropertyType MultiString -Value 'T500D3D' -Force | Out-Null
 Set-ItemProperty $par Completa 1 -Type DWord
+if ($Traza) { New-Item -ItemType Directory C:\T500Traza -Force | Out-Null; Remove-Item C:\T500Traza\*.bmp, C:\T500Traza\traza.txt -ErrorAction SilentlyContinue; icacls C:\T500Traza /grant '*S-1-1-0:(OI)(CI)F' | Out-Null }
 Di 'cambio a la tarjeta entera'
 $etl = "$PSScriptRoot\traza.etl"
 Remove-Item "$PSScriptRoot\traza*" -ErrorAction SilentlyContinue
@@ -87,18 +88,20 @@ logman start T500Traza -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o
 Reinicia
 logman stop T500Traza -ets | Out-Null
 Di "tarjeta entera: $(Estado)"
-Start-Sleep 12
+if ($Traza) { Start-Sleep 30 } else { Start-Sleep 12 }
 Foto 1
 $m = Get-Process dwm -ErrorAction SilentlyContinue
 foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName)" } } catch { } }
 Di "dwm: $($m.Count) abiertos, desde $($m[0].StartTime)"
-$env:T500_DICE = '1'
-Lanza 'cubos' '/adreno 3' 40
-Foto 2
-Lanza 'cubos2' '/compartir' 40
-Lanza 'cubos3' '/adreno /2d' 60
-Start-Sleep 5
-Foto 3
+if (-not $Traza) {
+    $env:T500_DICE = '1'
+    Lanza 'cubos' '/adreno 3' 40
+    Foto 2
+    Lanza 'cubos2' '/compartir' 40
+    Lanza 'cubos3' '/adreno /2d' 60
+    Start-Sleep 5
+    Foto 3
+}
 if ($Dejar) {
     Di 'se queda puesta'
     Guarda
@@ -122,4 +125,5 @@ Guarda
 $r = Read-Host 'Como se veia mientras tanto? (1 = bien, 2 = negra, 3 = rara o a trozos, 4 = no se)'
 Di "se veia: $r"
 Guarda
+if ($Traza) { Remove-Item C:\T500Traza -Recurse -Force -ErrorAction SilentlyContinue }
 'HECHO.  Mandame resultado.zip.'
