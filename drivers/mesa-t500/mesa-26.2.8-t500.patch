@@ -100,7 +100,7 @@ index d2baf58..805f959 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..78fa3eb
+index 0000000..5383a78
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
 @@ -0,0 +1,283 @@
@@ -205,7 +205,7 @@ index 0000000..78fa3eb
 +drmOpenWithType(const char *name, const char *busid, int type)
 +{
 +   if (gpu == INVALID_HANDLE_VALUE && !k_tarjeta) {
-+      gpu = CreateFileA("\\\\.\\T500Gpu", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++      if (!getenv("T500_POR_TARJETA")) gpu = CreateFileA("\\\\.\\T500Gpu", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 +      if ((gpu == INVALID_HANDLE_VALUE && !por_tarjeta()) || !pide(IOCTL_T500GPU_INFO, NULL, 0, &info, sizeof(info)) || info.Version != T500GPU_VERSION) {
 +         fprintf(stderr, "T500Gpu: no contesta (%lu)\n", GetLastError());
 +         if (gpu != INVALID_HANDLE_VALUE) CloseHandle(gpu);
