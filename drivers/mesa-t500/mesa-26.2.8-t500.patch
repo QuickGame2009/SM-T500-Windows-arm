@@ -1691,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..93fc9a8 100644
+index 80e8a4e..b361a54 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1736,7 +1736,18 @@ index 80e8a4e..93fc9a8 100644
  
     /*
      * Fill in the D3D10 DDI functions
-@@ -343,6 +358,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -294,7 +309,9 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+    pCreateData->DXGIBaseDDI.pDXGIDDIBaseFunctions->pfnBlt =
+       _Blt;
+ 
+-   if (0) {
++   if (d3d10_tarjeta) {
++      /* La tarjeta de verdad comparte sus imagenes con dwm.  Con NO_REDIRECTION, Windows rechaza cada imagen de una ventana
++       * (C01E0342 en D3DKMTPresent) y las de DirectComposition pierden el dispositivo (Edge): medido el 24-dic */
+       return S_OK;
+    } else {
+       // Tell DXGI to not use the shared resource presentation path when
+@@ -343,6 +360,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -1749,7 +1760,7 @@ index 80e8a4e..93fc9a8 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +376,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +378,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -1764,7 +1775,7 @@ index 80e8a4e..93fc9a8 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +443,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +445,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -1800,7 +1811,7 @@ index 80e8a4e..93fc9a8 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +480,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +482,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -1808,7 +1819,7 @@ index 80e8a4e..93fc9a8 100644
  }
  
  
-@@ -494,6 +545,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -494,6 +547,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        }
  #endif
     }
@@ -1822,7 +1833,7 @@ index 80e8a4e..93fc9a8 100644
  }
  
  
-@@ -517,8 +575,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +577,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -3286,10 +3297,10 @@ index 7c7f2c2..f440520 100644
  
 diff --git a/src/gallium/frontends/d3d10umd/Traza.cpp b/src/gallium/frontends/d3d10umd/Traza.cpp
 new file mode 100644
-index 0000000..b0384b3
+index 0000000..8953228
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Traza.cpp
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,225 @@
 +/* Para buscar fallos: si existe C:\T500Traza, apunta alli los primeros dibujos del escritorio (dwm.exe) y guarda lo que cambia cada uno.
 + * Lo usa apps/prueba-completa (completa.ps1 -Traza).  Sin esa carpeta no hace nada. */
 +#include "Traza.h"
@@ -3323,7 +3334,11 @@ index 0000000..b0384b3
 +      return;
 +   GetModuleFileNameA(NULL, q, sizeof q);
 +   p = strrchr(q, '\\');
++#ifdef T500_FALSA
++   if (!p || (_stricmp(p + 1, "dwm.exe") && _stricmp(p + 1, "T500CuboD3D.exe")))
++#else
 +   if (!p || _stricmp(p + 1, "dwm.exe"))
++#endif
 +      return;
 +   g_f = fopen(DIR "traza.txt", "w");
 +   t500_traza = g_f != NULL;

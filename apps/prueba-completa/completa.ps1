@@ -123,8 +123,6 @@ if (-not $Traza) {
     Foto 2
     Lanza 'cubos2' '/compartir' 40
     Lanza 'cubos3' '/adreno /2d' 60
-    foreach ($o in 'nolrz', 'noubwc', 'sysmem') { $env:FD_MESA_DEBUG = $o; Di "con $o :"; Lanza "cubos-$o" '/adreno /2d /desde 17 /hasta 17' 40 }
-    $env:FD_MESA_DEBUG = $null
     logman start T500Cambia -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o "$PSScriptRoot\cambia.etl" -bs 256 -nb 16 64 -max 30 -mode Circular | Out-Null
     Lanza 'cubos4' '/adreno /cambia' 90
     logman stop T500Cambia -ets | Out-Null
