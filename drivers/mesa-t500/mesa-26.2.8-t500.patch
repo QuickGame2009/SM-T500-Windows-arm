@@ -1691,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..9ae0ad5 100644
+index 80e8a4e..1f73e98 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1818,13 +1818,27 @@ index 80e8a4e..9ae0ad5 100644
  }
  
  
-@@ -517,8 +571,19 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +571,33 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
 -   /* XXX: Disable MSAA */
 +   struct pipe_screen *screen = CastPipeContext(hDevice)->screen;
-+   const enum pipe_format color = FormatTranslate(Format, false), prof = FormatTranslate(Format, true);
++   /* Windows exige que un formato sin tipo diga lo mismo que los de su familia (si no, 887A0020) */
++   static const struct { DXGI_FORMAT sin, con; } familia[] = {
++      { DXGI_FORMAT_R32G32B32A32_TYPELESS, DXGI_FORMAT_R32G32B32A32_FLOAT }, { DXGI_FORMAT_R32G32B32_TYPELESS, DXGI_FORMAT_R32G32B32_FLOAT },
++      { DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_FLOAT }, { DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_FLOAT },
++      { DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT }, { DXGI_FORMAT_R10G10B10A2_TYPELESS, DXGI_FORMAT_R10G10B10A2_UNORM },
++      { DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM }, { DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R16G16_FLOAT },
++      { DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT }, { DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT },
++      { DXGI_FORMAT_R8G8_TYPELESS, DXGI_FORMAT_R8G8_UNORM }, { DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R16_FLOAT }, { DXGI_FORMAT_R8_TYPELESS, DXGI_FORMAT_R8_UNORM },
++      { DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM }, { DXGI_FORMAT_B8G8R8X8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM },
++   };
++   DXGI_FORMAT f = Format;
++   for (unsigned i = 0; i < ARRAYSIZE(familia); i++)
++      if (familia[i].sin == Format)
++         f = familia[i].con;
++   const enum pipe_format color = FormatTranslate(f, false), prof = FormatTranslate(f, true);
 +
     *pNumQualityLevels = 0;
 +   if (SampleCount != 1 && SampleCount != 2 && SampleCount != 4)
