@@ -171,7 +171,6 @@ jobs:
           }
           if ($mal) { throw 'algo falla' }
       - name: Publicar en la rama paquetes-mesa
-        if: always()
         shell: pwsh
         run: |
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"

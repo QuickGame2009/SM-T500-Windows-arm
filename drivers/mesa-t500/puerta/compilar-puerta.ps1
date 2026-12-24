@@ -12,8 +12,8 @@ $f = @{
 Set-Content "$w\vacio.cpp" ' '
 $o = @("call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" $anf || exit /b 1", 'cl /nologo /c /Fovacio_a.obj vacio.cpp || exit /b 1', 'cl /nologo /c /arm64EC /Fovacio_x.obj vacio.cpp || exit /b 1')
 foreach ($n in $f.Keys) {
-    foreach ($a in 'arm64', 'x64') { Set-Content "$w\$($n)_$a.def" (@("LIBRARY $n", 'EXPORTS') + @($f[$n] | ForEach-Object { "$_=$($n)_$a.$_" })) }
-    $o += "link /nologo /dll /noentry /machine:arm64x /defArm64Native:$($n)_arm64.def /def:$($n)_x64.def vacio_a.obj vacio_x.obj /out:$n.dll || exit /b 1"
+    foreach ($a in 'arm64', 'x64') { Set-Content "$w\$($n)_$a.def" (@("LIBRARY $n", 'EXPORTS') + @($f[$n] | ForEach-Object { "$_ = $($n)_$a.$_" })); Set-Content "$w\$($n)_$a.lib.def" (@("LIBRARY $($n)_$a", 'EXPORTS') + $f[$n]); $o += "link /nologo /lib /machine:$a /def:$($n)_$a.lib.def /out:$($n)_$a.lib || exit /b 1" }
+    $o += "link /nologo /dll /noentry /machine:arm64x /defArm64Native:$($n)_arm64.def /def:$($n)_x64.def vacio_a.obj vacio_x.obj $($n)_arm64.lib $($n)_x64.lib /out:$n.dll || exit /b 1"
 }
 Set-Content "$w\h.cmd" (@('@echo off', "cd /d $w") + $o)
 cmd /c "$w\h.cmd"; if ($LASTEXITCODE) { throw 'no se enlaza la puerta' }
