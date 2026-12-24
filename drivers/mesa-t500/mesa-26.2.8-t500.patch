@@ -724,10 +724,19 @@ index 79f4705..a9529bd 100644
     }
  
 diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-index cafc790..7d67c19 100644
+index cafc790..6f54b8e 100644
 --- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
 +++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-@@ -55,6 +55,41 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+@@ -27,6 +27,8 @@
+  **************************************************************************/
+ 
+ 
++#include <stdio.h>
++#include <stdlib.h>
+ #include "util/u_debug.h"
+ #include "target-helpers/inline_debug_helper.h"
+ #include "llvmpipe/lp_public.h"
+@@ -55,6 +57,41 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
     ReleaseDC(hWnd, hDC);
  }
  
@@ -769,13 +778,17 @@ index cafc790..7d67c19 100644
  struct pipe_screen *
  d3d10_create_screen(void)
  {
-@@ -63,6 +98,10 @@ d3d10_create_screen(void)
+@@ -63,6 +100,14 @@ d3d10_create_screen(void)
     struct pipe_screen *screen = NULL;
     struct sw_winsys *winsys;
  
 +   driver = debug_get_option("GALLIUM_DRIVER", "freedreno");
-+   if (strcmp(driver, "freedreno") == 0 && (screen = t500_screen()) != NULL)
-+      return screen;
++   if (strcmp(driver, "freedreno") == 0) {
++      screen = t500_screen();
++      if (getenv("T500_DICE")) { fprintf(stderr, "Direct3D 10 con %s\n", screen ? screen->get_name(screen) : "la CPU: no se puede usar la GPU"); fflush(stderr); }
++      if (screen)
++         return screen;
++   }
 +
     winsys = gdi_create_sw_winsys(d3d10_gdi_acquire_hdc, d3d10_gdi_release_hdc);
     if(!winsys)

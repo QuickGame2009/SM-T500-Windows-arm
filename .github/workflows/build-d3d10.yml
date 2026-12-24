@@ -6,7 +6,7 @@ on:
     paths: ["drivers/mesa-t500/**", ".github/workflows/build-d3d10.yml"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   mesa:
@@ -80,3 +80,14 @@ jobs:
         with:
           name: mesa-arm64
           path: C:\m\sal
+      - name: Publicar en la rama paquetes-mesa
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          $rama = "paquetes-mesa-$env:GITHUB_REF_NAME" -replace '[^A-Za-z0-9._-]', '-'
+          git checkout -q --orphan $rama
+          git rm -rq --cached .
+          Compress-Archive C:\m\sal\*.dll mesa-arm64.zip -Force
+          git add -f mesa-arm64.zip
+          git commit -qm "Mesa de $env:GITHUB_SHA"
+          git push -qf origin "HEAD:refs/heads/$rama"
