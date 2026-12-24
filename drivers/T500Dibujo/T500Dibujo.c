@@ -19,6 +19,7 @@
 #include <ntstrsafe.h>
 #include <dispmprt.h>
 #pragma warning(pop)
+#pragma warning(disable: 4201)
 #ifdef T500_COMPLETA                    /* dentro de T500Display (completa.c): la tarjeta entera, con la pantalla */
 #define T500_LOG L"\\SystemRoot\\T500Completa.log"
 #else
@@ -609,7 +610,7 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
     return irp ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 static VOID Vacia(TARJETA *t) { KIRQL q; KeAcquireSpinLock(&t->Candado, &q); t->Saca = t->Mete; t->Ultima = t->Mandada; KeReleaseSpinLock(&t->Candado, q); }
-static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); VaciaTJ(a); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); Vacia(TJ(a)); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY TdrSigue(IN_CONST_HANDLE a) { UNREFERENCED_PARAMETER(a); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY TdrInfo(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_COLLECTDBGINFO b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY MotorEstado(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYENGINESTATUS e) { UNREFERENCED_PARAMETER(a); e->EngineStatus.Value = 0; e->EngineStatus.Responsive = 1; return STATUS_SUCCESS; }
