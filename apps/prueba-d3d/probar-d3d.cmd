@@ -1,26 +1,32 @@
 @echo off
 rem Prueba Direct3D 10 en la GPU de la tablet.  No instala nada ni toca el driver de pantalla.  Hace falta tener puesto gpu-8 (instalar-gpu.cmd).
 cd /d "%~dp0"
-del resultado-d3d.txt gpu*.* cpu*.* errores.txt 2>nul
+del resultado-d3d.txt gpu*.* cpu*.* escenas*.* 2>nul
 sc query T500Gpu | find "RUNNING" >nul || (echo T500Gpu no esta en marcha: instala antes gpu-8. & pause & exit /b 1)
 set T500_DICE=1
-echo Prueba 1 de 3: 3 cubos con la GPU...
-start "" /wait cmd /c "T500CuboD3D.exe 3 /prueba gpu3.txt 2>> gpu3.err"
-echo Prueba 2 de 3: 100 cubos con la GPU...
-start "" /wait cmd /c "T500CuboD3D.exe 100 /prueba gpu100.txt 2>> gpu100.err"
-echo Prueba 3 de 3: 3 cubos con la CPU, para comparar...
-start "" /wait cmd /c "T500CuboD3D.exe 3 /warp /prueba cpu3.txt 2>> cpu3.err"
-for %%p in (gpu3 gpu100 cpu3) do (
-    echo ---- %%p>> resultado-d3d.txt
-    type %%p.err >> resultado-d3d.txt 2>nul
-    type %%p.txt >> resultado-d3d.txt 2>nul
-    if exist %%p.txt.bmp (powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; $b=[Drawing.Image]::FromFile((Resolve-Path '%%p.txt.bmp').Path); $b.Save((Join-Path $pwd '%%p.jpg'),[Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose()" & del %%p.txt.bmp) else (echo No ha llegado a guardar la imagen>> resultado-d3d.txt)
-)
+echo Prueba 1 de 4: 3 cubos con la GPU...
+call :prueba gpu3 3
+echo Prueba 2 de 4: 100 cubos con la GPU...
+call :prueba gpu100 100
+echo Prueba 3 de 4: 3 cubos con la CPU, para comparar...
+call :prueba cpu3 3 /warp
+echo Prueba 4 de 4: 11 escenas, con la GPU y con la CPU...
+call :prueba escenas /compara
 powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error';StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue | Where-Object Message -match 'T500CuboD3D' | ForEach-Object Message" >> resultado-d3d.txt
 echo ---- T500Gpu.log>> resultado-d3d.txt
-powershell -NoProfile -Command "Get-Content $env:SystemRoot\T500Gpu.log -Tail 40" >> resultado-d3d.txt
+powershell -NoProfile -Command "Get-Content $env:SystemRoot\T500Gpu.log -Tail 25" >> resultado-d3d.txt
 type resultado-d3d.txt
 echo.
-echo HECHO.  Mandame resultado-d3d.txt, gpu3.jpg y cpu3.jpg.  Ahora se abre la ventana de los cubos (Esc para salir).
+echo HECHO.  Mandame resultado-d3d.txt, gpu3.jpg y escenas.png.  Ahora se abre la ventana de los cubos (Esc para salir).
 start "" T500CuboD3D.exe 3
 pause
+exit /b
+:prueba
+start "" /wait cmd /c "T500CuboD3D.exe %2 %3 /prueba %1.txt 2>> %1.err"
+echo ---- %1 >> resultado-d3d.txt
+type %1.err >> resultado-d3d.txt 2>nul
+type %1.txt >> resultado-d3d.txt 2>nul
+set F=Jpeg& set X=jpg
+if %1==escenas (set F=Png& set X=png)
+if exist %1.txt.bmp (powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; $b=[Drawing.Image]::FromFile((Resolve-Path '%1.txt.bmp').Path); $b.Save((Join-Path $pwd '%1.%X%'),[Drawing.Imaging.ImageFormat]::%F%); $b.Dispose()" & del %1.txt.bmp) else (echo No ha llegado a guardar la imagen>> resultado-d3d.txt)
+exit /b
