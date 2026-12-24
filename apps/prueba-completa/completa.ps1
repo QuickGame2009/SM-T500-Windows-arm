@@ -48,10 +48,23 @@ $dll = "$env:windir\System32\T500D3D.dll"
 if (Test-Path $dll) { Remove-Item "$dll.viejo*" -ErrorAction SilentlyContinue; Move-Item $dll "$dll.viejo$(Get-Random)" -ErrorAction SilentlyContinue }
 Copy-Item "$PSScriptRoot\T500D3D.dll" $dll -Force
 if (-not (Test-Path $dll)) { 'No puedo copiar la DLL: reinicia y prueba otra vez.'; exit }
-Di 'T500Gpu nuevo'
 & "$PSScriptRoot\T500Instalar.exe" quitar ROOT\T500Dibujo | Out-Null
-& "$PSScriptRoot\T500Instalar.exe" quitar ROOT\T500Gpu | Out-Null
-& "$PSScriptRoot\T500Instalar.exe" instalar "$PSScriptRoot\T500Gpu\T500Gpu.inf" ROOT\T500Gpu | ForEach-Object { Di $_ }
+function Gpu { Get-PnpDevice -Class System -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.Service -eq 'T500Gpu' -and $_.Status -eq 'OK' } | Select-Object -First 1 }
+function GpuVersion { $g = Gpu; if ($g) { (Get-PnpDeviceProperty -InstanceId $g.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data } else { 'no esta' } }
+$trae = [regex]::Match((Get-Content "$PSScriptRoot\T500Gpu\T500Gpu.inf" -Raw), 'DriverVer\s*=\s*[\d/]+\s*,\s*([\d.]+)').Groups[1].Value
+Di "T500Gpu: puesto $(GpuVersion), aqui $trae"
+if ((GpuVersion) -ne $trae) {
+    & "$PSScriptRoot\T500Instalar.exe" quitar ROOT\T500Gpu | Out-Null
+    & "$PSScriptRoot\T500Instalar.exe" instalar "$PSScriptRoot\T500Gpu\T500Gpu.inf" ROOT\T500Gpu | ForEach-Object { Di $_ }
+    Start-Sleep 2
+    Di "T500Gpu: puesto $(GpuVersion)"
+}
+if ((GpuVersion) -ne $trae) {
+    Write-Host ''
+    Write-Host 'HAY QUE REINICIAR: algun programa tenia cogida la GPU.  No se ha cambiado nada de la pantalla.' -ForegroundColor Yellow
+    Write-Host 'Reinicia la tablet y ejecuta otra vez probar-completa.cmd.' -ForegroundColor Yellow
+    exit
+}
 Remove-Item "$env:windir\T500Completa.log" -ErrorAction SilentlyContinue
 Di 'T500Display nuevo, como siempre'
 pnputil /add-driver "$PSScriptRoot\T500Display\T500Display.inf" /install | ForEach-Object { if ($_.Trim()) { Di $_.Trim() } }
