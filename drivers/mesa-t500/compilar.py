@@ -16,7 +16,15 @@ U = lambda p: p.replace('\\', '/')
 W = U(os.path.join(trabajo, arq)); os.makedirs(W + '/lib/pkgconfig', exist_ok=True); os.makedirs(salida, exist_ok=True)
 zig = [U(sys.executable), '-m', 'ziglang']
 def run(*a, **k): print('+', *a, flush=True); subprocess.run(list(a), check=True, **k)
-comp, drm = U(AQUI) + '/compat', U(AQUI) + '/drm/include'
+def pon(f, t):          # solo se toca lo que cambia: ninja mira las fechas, y asi vale lo compilado otro dia
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    if not os.path.exists(f) or open(f, 'rb').read() != t: open(f, 'wb').write(t)
+P = U(trabajo) + '/propio'
+for c in ('compat', 'drm'):
+    for r, _, fs in os.walk(os.path.join(AQUI, c)):
+        for f in fs: pon(os.path.join(P, os.path.relpath(os.path.join(r, f), AQUI)), open(os.path.join(r, f), 'rb').read())
+pon(P + '/pkgconfig.py', open(os.path.join(AQUI, 'pkgconfig.py'), 'rb').read())
+comp, drm = P + '/compat', P + '/drm/include'
 extra = ['-target', triple, '-L' + W + '/lib', '-I' + comp, '-include', comp + '/falta.h']
 s = 'LIBRARY api-ms-win-core-synch-l1-2-0.dll\nEXPORTS\n' + ''.join(n + (sufijo + str(b) if sufijo else '') + '\n' for n, b in (('WaitOnAddress', 16), ('WakeByAddressSingle', 4), ('WakeByAddressAll', 4)))
 open(W + '/s.def', 'w').write(s)
@@ -24,14 +32,13 @@ run(*zig, 'dlltool', '-m', maq, *(['-k'] if sufijo else []), '-d', W + '/s.def',
 run(*zig, 'cc', *extra, '-O2', '-c', comp + '/falta.c', '-o', W + '/falta.o'); run(*zig, 'ar', 'rcs', W + '/lib/libdrm.a', W + '/falta.o')
 open(W + '/lib/pkgconfig/libdrm.pc', 'w').write(f'Name: libdrm\nDescription: solo cabeceras\nVersion: 2.4.133\nLibs: -L{W}/lib -ldrm\nCflags: -I{drm}\n')
 lista = lambda l: '[' + ', '.join("'" + x + "'" for x in l) + ']'
-if not shutil.which('llvm-windres') and not shutil.which('windres'): pass
-open(W + '/cruz.ini', 'w').write(f"""[binaries]
+pon(W + '/cruz.ini', f"""[binaries]
 c = {lista(zig + ['cc'] + extra)}
 cpp = {lista(zig + ['c++'] + extra)}
 ar = {lista(zig + ['ar'])}
 ranlib = {lista(zig + ['ranlib'])}
 dlltool = {lista(zig + ['dlltool'])}
-pkg-config = {lista([U(sys.executable), U(AQUI) + '/pkgconfig.py', W + '/lib/pkgconfig/libdrm.pc'])}
+pkg-config = {lista([U(sys.executable), P + '/pkgconfig.py', W + '/lib/pkgconfig/libdrm.pc'])}
 [properties]
 needs_exe_wrapper = true
 [host_machine]
@@ -39,10 +46,10 @@ system = 'windows'
 cpu_family = '{fam}'
 cpu = '{fam}'
 endian = 'little'
-""")
+""".encode())
 nat = []
 if os.name == 'nt':
-    open(W + '/nativo.ini', 'w').write(f"[binaries]\nc = {lista(zig + ['cc'])}\ncpp = {lista(zig + ['c++'])}\nar = {lista(zig + ['ar'])}\n"); nat = ['--native-file', W + '/nativo.ini']
+    pon(W + '/nativo.ini', f"[binaries]\nc = {lista(zig + ['cc'])}\ncpp = {lista(zig + ['c++'])}\nar = {lista(zig + ['ar'])}\n".encode()); nat = ['--native-file', W + '/nativo.ini']
 op = 'gallium-drivers=freedreno,softpipe vulkan-drivers= platforms=windows egl=disabled gles1=disabled gles2=disabled llvm=disabled buildtype=release video-codecs= freedreno-kmds=msm zlib=disabled zstd=disabled xmlconfig=disabled shader-cache=disabled gallium-va=disabled gallium-mediafoundation=disabled'
 objetivo = ['src/gallium/targets/libgl-gdi/opengl32.dll']
 if wdk:
@@ -50,9 +57,9 @@ if wdk:
     for h in 'd3d10umddi.h d3dkmddi.h d3dkmdt.h d3dkmthk.h d3dukmdt.h d3dumddi.h dxgiddi.h dxmini.h wmidata.h d3d10tokenizedprogramformat.hpp d3d11tokenizedprogramformat.hpp'.split():
         v = [f for d in ('um', 'shared', 'km') for f in glob.glob(os.path.join(wdk, d, h))]
         if not v: sys.exit('falta ' + h)
-        shutil.copy(v[0], os.path.join(mesa, 'include', 'winddk', h))
+        shutil.copy2(v[0], os.path.join(mesa, 'include', 'winddk', h))
 b = W + '/b'
-run(sys.executable, '-m', 'mesonbuild.mesonmain', 'setup', b, mesa, '--cross-file', W + '/cruz.ini', *nat, '--default-library=static', *('-D' + x for x in op.split()))
+if not os.path.exists(b + '/build.ninja'): run(sys.executable, '-m', 'mesonbuild.mesonmain', 'setup', b, mesa, '--cross-file', W + '/cruz.ini', *nat, '--default-library=static', *('-D' + x for x in op.split()))
 run(sys.executable, '-m', 'ninja', '-k', '0', '-C', b, *objetivo)
 for d in glob.glob(b + '/src/gallium/targets/*/*.dll'): shutil.copy(d, salida)
 print(os.listdir(salida))

@@ -21,27 +21,61 @@ jobs:
           path: C:\toolchain-cache
           key: toolchain-vs2022-arm64-wdk22621-v2
           fail-on-cache-miss: true
+      - name: Lo compilado otras veces
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\hecho
+          key: mesa-hecho-v1-${{ github.run_id }}
+          restore-keys: mesa-hecho-v1-
       - name: Preparar
         shell: pwsh
         run: |
           tar -C C:\ -xf C:\toolchain-cache\toolchain.tar
-          pip install meson ninja mako pyyaml packaging ziglang==0.17.1
           choco install winflexbison3 -y --no-progress
-          curl.exe -fLo mesa.tar.xz https://archive.mesa3d.org/mesa-26.2.8.tar.xz
-          if ($LASTEXITCODE) { throw "no se descarga Mesa" }
-          mkdir C:\m | Out-Null
-          7z x mesa.tar.xz -so | 7z x -si -ttar -oC:\m | Out-Null
-          Move-Item C:\m\mesa-26.2.8 C:\m\mesa
+          if (Test-Path C:\hecho\m.tar) { tar -C C:\ -xf C:\hecho\m.tar; Remove-Item C:\hecho\m.tar; "vale lo de otras veces" }
+          if (-not (Test-Path C:\m\mesa\.git)) {
+            mkdir C:\m -Force | Out-Null
+            curl.exe -fLo mesa.tar.xz https://archive.mesa3d.org/mesa-26.2.8.tar.xz
+            if ($LASTEXITCODE) { throw "no se descarga Mesa" }
+            7z x mesa.tar.xz -so | 7z x -si -ttar -oC:\m | Out-Null
+            Move-Item C:\m\mesa-26.2.8 C:\m\mesa
+            cd C:\m\mesa
+            git init -q; git config core.autocrlf false; git config core.safecrlf false; git config user.name x; git config user.email x@x
+            git add -Af .; git commit -qm base; git tag base
+            python -m venv C:\m\py
+            C:\m\py\Scripts\python -m pip install -q meson ninja mako pyyaml packaging ziglang==0.17.1
+          }
           cd C:\m\mesa
-          git init -q; git config core.autocrlf false
           (Get-Content "$env:GITHUB_WORKSPACE\drivers\mesa-t500\mesa-26.2.8-t500.patch" -Raw).Replace("`r`n", "`n") | Set-Content C:\m\p.patch -NoNewline
-          git apply --whitespace=nowarn C:\m\p.patch
+          # se cambia solo lo que el parche nuevo tenga distinto, para que lo demas conserve su fecha
+          $env:GIT_INDEX_FILE = "C:\m\indice"
+          git read-tree base; git apply --cached --whitespace=nowarn C:\m\p.patch
           if ($LASTEXITCODE) { throw "el parche no entra" }
+          $t = git write-tree; $c = git commit-tree $t -p base -m t500
+          $env:GIT_INDEX_FILE = $null
+          git update-index -q --refresh
+          git reset -q --hard $c
       - name: Compilar
         shell: pwsh
+        env:
+          ZIG_GLOBAL_CACHE_DIR: C:\m\zig
         run: |
-          python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal arm64 "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0"
+          $env:Path = "C:\m\py\Scripts;$env:Path"
+          C:\m\py\Scripts\python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal arm64 "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0"
           if ($LASTEXITCODE) { throw "no compila" }
+      - name: Guardar lo compilado (sin las cabeceras de Microsoft)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem C:\m\mesa\include\winddk -Exclude README.txt, winddk_compat.h | Remove-Item
+          mkdir C:\hecho -Force | Out-Null
+          tar --format=pax -C C:\ -cf C:\hecho\m.tar m
+          "{0:N0} MB" -f ((Get-Item C:\hecho\m.tar).Length / 1MB)
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: C:\hecho
+          key: mesa-hecho-v1-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         with:
           name: mesa-arm64
