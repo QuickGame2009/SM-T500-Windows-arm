@@ -135,6 +135,10 @@ jobs:
           }
           New-Item -ItemType Directory C:\T500Traza -Force | Out-Null; Set-Content C:\T500Traza\apunta.txt si; $env:GALLIUM_DRIVER = "freedreno"
           $q = Start-Process .\T500CuboD3D.exe -ArgumentList "/2d /desde 17 /hasta 17 /prueba traza17.txt" -PassThru; if (-not $q.WaitForExit(120000)) { $q.Kill() }; Copy-Item C:\T500Traza\traza.txt .\traza-rayas.txt -ErrorAction SilentlyContinue
+          "---- medidor (t500_mide.c)"; Set-Content C:\T500Traza\mide.txt si; Remove-Item C:\T500Traza\apunta.txt
+          C:\m\py\Scripts\python -m ziglang cc -target ${{ matrix.arq == 'x86-falsa' && 'x86' || 'x86_64' }}-windows-gnu -O2 -s -o T500Cubo.exe "$env:GITHUB_WORKSPACE\apps\T500Cubo\T500Cubo.c" -lopengl32 -lgdi32 -luser32
+          $q = Start-Process .\T500Cubo.exe -ArgumentList 100 -PassThru; Start-Sleep 36; "vivo: $(-not $q.HasExited), responde: $($q.Responding), titulo: $((Get-Process -Id $q.Id).MainWindowTitle)"; $q.Kill()
+          Get-ChildItem C:\T500Traza\mide-*.txt | ForEach-Object { $_.Name; $l = Get-Content $_; $l | Where-Object { $_ -notmatch '^\d' }; $l | Where-Object { $_ -match '^\d' } | Select-Object -First 25 }
           "---- softpipe, escena 2"; $env:GALLIUM_DRIVER = "softpipe"
           $q = Start-Process .\T500CuboD3D.exe -ArgumentList "/compara /desde 2 /prueba softtex.txt" -PassThru; if (-not $q.WaitForExit(60000)) { $q.Kill() }; Get-Content softtex.txt -TotalCount 8 -ErrorAction SilentlyContinue
           if ($mal) { throw "falla la prueba" }
