@@ -38,7 +38,7 @@ static HRESULT Shader(const char *f, const char *perfil, ID3DBlob **b)
 #define VP(x) do { h = (x); if (FAILED(h)) { Apunta("  no va: %s (%08lX)", #x, (unsigned long)h); return false; } } while (0)
 
 // Pinta la escena k en out (RGBA).  k == numero de escenas: mezcla, profundidad, plantilla, recorte, indices y repeticiones
-static volatile int g_Turno;
+static volatile int g_Turno; static int g_Desde;
 static bool PintaEscena(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned char *out)
 {
     HRESULT h; const int N = sizeof(ESCENAS) / sizeof(*ESCENAS); const bool mez = k == N;
@@ -89,7 +89,7 @@ static DWORD WINAPI Vigila(void *yo)
 {
     for (int v = g_Turno, n = 0;; n++) { Sleep(1000); if (v != g_Turno) { v = g_Turno; n = 0; } if (n >= 40) break; }
     Apunta("ESTA ESCENA NO ACABA:"); const HANDLE y = GetCurrentProcess(); SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES); SymInitialize(y, ".", TRUE);
-    for (int vez = 0; vez < 3; vez++, Sleep(500)) {
+    for (int vez = 0; vez < 2; vez++, Sleep(500)) {
         CONTEXT c = {}; c.ContextFlags = CONTEXT_FULL; SuspendThread(yo); GetThreadContext(yo, &c); STACKFRAME64 f = {}; f.AddrPC.Mode = f.AddrStack.Mode = f.AddrFrame.Mode = AddrModeFlat;
 #ifdef _M_ARM64
         const DWORD maq = IMAGE_FILE_MACHINE_ARM64; f.AddrPC.Offset = c.Pc; f.AddrStack.Offset = c.Sp; f.AddrFrame.Offset = c.Fp;
@@ -97,7 +97,7 @@ static DWORD WINAPI Vigila(void *yo)
         const DWORD maq = IMAGE_FILE_MACHINE_AMD64; f.AddrPC.Offset = c.Rip; f.AddrStack.Offset = c.Rsp; f.AddrFrame.Offset = c.Rbp;
 #endif
         Apunta(" ----");
-        for (int i = 0; i < 24 && StackWalk64(maq, y, yo, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; i++) ApuntaDir((void *)f.AddrPC.Offset);
+        for (int i = 0; i < 14 && StackWalk64(maq, y, yo, &f, &c, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && f.AddrPC.Offset; i++) ApuntaDir((void *)f.AddrPC.Offset);
         ResumeThread(yo);
     }
     ExitProcess(3);
@@ -108,7 +108,7 @@ static int Compara(ID3D11Device *d, ID3D11DeviceContext *c)
     static unsigned char A[LE * LE * 4], B[LE * LE * 4]; static unsigned hoja[LE * 2][LE * (N + 1)];
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
     HANDLE yo; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &yo, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(nullptr, 0, Vigila, yo, 0, nullptr);
-    for (int k = 0; k <= N; k++) {
+    for (int k = g_Desde; k <= N; k++) {
         g_Turno = g_Turno + 1;
         const char *q = k < N ? ESCENAS[k].nombre : "mezcla y profundidad"; Apunta("escena %d: %s", k, q);
         memset(A, 0, sizeof(A)); if (!PintaEscena(wd, wc, k, B)) { Apunta("  WARP no puede"); continue; }

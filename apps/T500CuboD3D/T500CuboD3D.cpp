@@ -53,7 +53,7 @@ static LRESULT CALLBACK Ventana(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == W
 int main(int n, char **a)
 {
     int cubos = 3; bool warp = false, compara = false; HRESULT h; char tit[200];
-    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
+    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
     AddVectoredExceptionHandler(1, Revienta);
     WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500CuboD3D"; wc.hInstance = GetModuleHandleA(nullptr); wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassA(&wc);
     RECT rc = { 0, 0, 944, 661 }; AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);

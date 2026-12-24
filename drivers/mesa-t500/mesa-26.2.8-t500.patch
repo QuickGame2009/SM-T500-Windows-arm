@@ -1211,7 +1211,7 @@ index 17f7292..80d2108 100644
     __debugbreak();
  #else
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..80098df 100644
+index 80e8a4e..65c54e5 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -48,6 +48,7 @@
@@ -1222,7 +1222,15 @@ index 80e8a4e..80098df 100644
  static void APIENTRY DestroyDevice(D3D10DDI_HDEVICE hDevice);
  static void APIENTRY RelocateDeviceFuncs(D3D10DDI_HDEVICE hDevice,
                                  __in struct D3D10DDI_DEVICEFUNCS *pDeviceFunctions);
-@@ -355,11 +356,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -151,6 +152,7 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+    pDevice->pDXGIBaseCallbacks = pCreateData->DXGIBaseDDI.pDXGIBaseCallbacks;
+ 
+    pDevice->draw_so_target = NULL;
++   pDevice->velems_changed = true;
+ 
+    if (0) {
+       DebugPrintf("pDevice = %p\n", pDevice);
+@@ -355,11 +357,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -1236,6 +1244,51 @@ index 80e8a4e..80098df 100644
 +                           d3d10_max_views, 0, sampler_views);
  
     pipe->destroy(pipe);
+ }
+diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
+index 3bf231e..fd618ff 100644
+--- a/src/gallium/frontends/d3d10umd/Draw.cpp
++++ b/src/gallium/frontends/d3d10umd/Draw.cpp
+@@ -64,6 +64,10 @@ update_velems(Device *pDevice)
+       for (unsigned i = 0; i < state->count; i++)
+          state->velems[i].src_stride = pDevice->vertex_strides[state->velems[i].vertex_buffer_index];
+       cso_set_vertex_elements(pDevice->cso, state);
++   } else {
++      struct cso_velems_state nada;         /* sin IaSetInputLayout: que no se quede sin estado */
++      memset(&nada, 0, sizeof nada);
++      cso_set_vertex_elements(pDevice->cso, &nada);
+    }
+ 
+    pDevice->velems_changed = false;
+@@ -76,6 +80,8 @@ update_velems(Device *pDevice)
+  * state are incorrect and we need to remap them back to the correct
+  * state.
+  */
++bool d3d10_vb_en_gpu;         /* lo pone quien crea la pantalla */
++
+ static void
+ ResolveState(Device *pDevice)
+ {
+@@ -105,7 +111,19 @@ ResolveState(Device *pDevice)
+    update_velems(pDevice);
+ 
+    if (pDevice->vbuffers_changed) {
+-      cso_set_vertex_buffers(pDevice->cso, PIPE_MAX_ATTRIBS, pDevice->vertex_buffers);
++      if (d3d10_vb_en_gpu) {
++         /* la GPU no lee memoria del programa: los huecos van vacios (dan ceros) */
++         struct pipe_vertex_buffer vb[PIPE_MAX_ATTRIBS];
++         unsigned n = 0;
++         memset(vb, 0, sizeof vb);
++         for (unsigned i = 0; i < PIPE_MAX_ATTRIBS; i++)
++            if (!pDevice->vertex_buffers[i].is_user_buffer && pDevice->vertex_buffers[i].buffer.resource) {
++               vb[i] = pDevice->vertex_buffers[i];
++               n = i + 1;
++            }
++         cso_set_vertex_buffers(pDevice->cso, n, vb);
++      } else
++         cso_set_vertex_buffers(pDevice->cso, PIPE_MAX_ATTRIBS, pDevice->vertex_buffers);
+       pDevice->vbuffers_changed = false;
+    }
  }
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
 index df6ffa1..3b3f026 100644
@@ -1353,7 +1406,7 @@ index 79f4705..a9529bd 100644
     }
  
 diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-index cafc790..874cea8 100644
+index cafc790..2459532 100644
 --- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
 +++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
 @@ -27,6 +27,8 @@
@@ -1365,7 +1418,7 @@ index cafc790..874cea8 100644
  #include "util/u_debug.h"
  #include "target-helpers/inline_debug_helper.h"
  #include "llvmpipe/lp_public.h"
-@@ -55,6 +57,49 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+@@ -55,6 +57,50 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
     ReleaseDC(hWnd, hDC);
  }
  
@@ -1378,7 +1431,7 @@ index cafc790..874cea8 100644
 +#include "freedreno/driinfo_freedreno.h"
 +};
 +static driOptionCache fd_info, fd_opciones;
-+extern bool d3d10_face_sysval, d3d10_pos_sysval;
++extern bool d3d10_face_sysval, d3d10_pos_sysval, d3d10_vb_en_gpu;
 +extern unsigned d3d10_max_views;
 +struct renderonly;
 +struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
@@ -1407,6 +1460,7 @@ index cafc790..874cea8 100644
 +      s->flush_frontbuffer = t500_flush_front;
 +      d3d10_face_sysval = s->caps.fs_face_is_integer_sysval;
 +      d3d10_max_views = PIPE_MAX_SAMPLERS;      /* lo que cabe en fd_texture_stateobj */
++      d3d10_vb_en_gpu = true;
 +      d3d10_pos_sysval = s->caps.fs_position_is_sysval;
 +   }
 +   return s;
@@ -1415,7 +1469,7 @@ index cafc790..874cea8 100644
  struct pipe_screen *
  d3d10_create_screen(void)
  {
-@@ -63,6 +108,14 @@ d3d10_create_screen(void)
+@@ -63,6 +109,14 @@ d3d10_create_screen(void)
     struct pipe_screen *screen = NULL;
     struct sw_winsys *winsys;
  

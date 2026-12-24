@@ -100,8 +100,8 @@ jobs:
           C:\m\py\Scripts\python -m ziglang c++ -target x86_64-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -luser32 -ldbghelp
           if ($LASTEXITCODE) { throw "no compila la prueba" }
           $mal = 0
-          foreach ($p in "softpipe", "freedreno", "warp /warp", "comparasoft /compara", "comparafd /compara") {
-            $g, $o = $p.Split(" "); $env:GALLIUM_DRIVER = if ($g -match "soft") { "softpipe" } else { "freedreno" }; "---- $g"
+          foreach ($p in "softpipe", "freedreno", "warp /warp", "comparasoft /compara /desde 2", "comparafd /compara") {
+            $g, $o = $p.Split(" ", 2); $env:GALLIUM_DRIVER = if ($g -match "soft") { "softpipe" } else { "freedreno" }; "---- $g"
             $q = Start-Process .\T500CuboD3D.exe -ArgumentList "$o 3 /prueba $g.txt" -PassThru -RedirectStandardError "$g.err"
             $null = $q.Handle
             if (-not $q.WaitForExit(240000)) { $q.Kill(); "NO ACABA"; $mal = 1 } elseif ($q.ExitCode) { "salida $($q.ExitCode)"; $mal = 1 }
