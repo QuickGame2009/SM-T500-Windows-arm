@@ -1691,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..120debc 100644
+index 80e8a4e..93fc9a8 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1822,7 +1822,7 @@ index 80e8a4e..120debc 100644
  }
  
  
-@@ -517,8 +575,33 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +575,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -1842,6 +1842,12 @@ index 80e8a4e..120debc 100644
 +   for (unsigned i = 0; i < ARRAYSIZE(familia); i++)
 +      if (familia[i].sin == Format)
 +         f = familia[i].con;
++   if (f == Format) {                   /* y tiene que cuadrar con CheckFormatSupport */
++      UINT caps;
++      CheckFormatSupport(hDevice, Format, &caps);
++      if (caps == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED || !(caps & D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET))
++         return;
++   }
 +   const enum pipe_format color = FormatTranslate(f, false), prof = FormatTranslate(f, true);
 +
     *pNumQualityLevels = 0;
