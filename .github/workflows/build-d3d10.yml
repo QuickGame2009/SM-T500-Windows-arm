@@ -25,15 +25,29 @@ jobs:
           path: C:\toolchain-cache
           key: toolchain-vs2022-arm64-wdk22621-v2
           fail-on-cache-miss: true
+      - name: Las DLL, si no ha cambiado nada de Mesa
+        id: dll
+        uses: actions/cache@v4
+        with:
+          path: C:\m\sal
+          key: mesa-dll-v1-${{ matrix.arq }}.-${{ hashFiles('drivers/mesa-t500/*.patch', 'drivers/mesa-t500/*.py', 'drivers/mesa-t500/compat/**', 'drivers/mesa-t500/drm/**') }}
+      - name: Zig, para los programas de prueba
+        if: steps.dll.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          python -m venv C:\m\py
+          C:\m\py\Scripts\python -m pip install -q ziglang==0.17.1
       - name: Lo compilado otras veces
+        if: steps.dll.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: C:\hecho
-          key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mesa-hecho-v3-${{ matrix.arq }}.-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            mesa-hecho-v3-${{ matrix.arq }}.-
             mesa-hecho-v2-${{ matrix.arq }}-
-            mesa-hecho-v1-
       - name: Preparar
+        if: steps.dll.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           tar -C C:\ -xf C:\toolchain-cache\toolchain.tar
@@ -62,6 +76,7 @@ jobs:
           git update-index -q --refresh
           git reset -q --hard $c
       - name: Compilar
+        if: steps.dll.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           ZIG_GLOBAL_CACHE_DIR: C:\m\zig
@@ -72,7 +87,7 @@ jobs:
           C:\m\py\Scripts\python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal $arq "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0" $falsa
           if ($LASTEXITCODE) { throw "no compila" }
       - name: Guardar lo compilado (sin las cabeceras de Microsoft)
-        if: always()
+        if: always() && steps.dll.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           Get-ChildItem C:\m\mesa\include\winddk -Exclude README.txt, winddk_compat.h | Remove-Item
@@ -80,10 +95,10 @@ jobs:
           tar --format=pax -C C:\ -cf C:\hecho\m.tar m
           "{0:N0} MB" -f ((Get-Item C:\hecho\m.tar).Length / 1MB)
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.dll.outputs.cache-hit != 'true'
         with:
           path: C:\hecho
-          key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mesa-hecho-v3-${{ matrix.arq }}.-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Programas de prueba
         if: ${{ !contains(matrix.arq, 'falsa') }}
         shell: pwsh
