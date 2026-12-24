@@ -138,7 +138,7 @@ jobs:
           "---- medidor (t500_mide.c)"; Set-Content C:\T500Traza\mide.txt si; Remove-Item C:\T500Traza\apunta.txt
           C:\m\py\Scripts\python -m ziglang cc -target ${{ matrix.arq == 'x86-falsa' && 'x86' || 'x86_64' }}-windows-gnu -O2 -s -o T500Cubo.exe "$env:GITHUB_WORKSPACE\apps\T500Cubo\T500Cubo.c" -lopengl32 -lgdi32 -luser32
           $env:T500_NUEVAS = 1
-          $q = Start-Process .\T500Cubo.exe -ArgumentList 100 -PassThru -RedirectStandardError nuevas.txt; Start-Sleep 26; "vivo: $(-not $q.HasExited), responde: $($q.Responding), titulo: $((Get-Process -Id $q.Id).MainWindowTitle)"; $q.Kill()
+          $q = Start-Process .\T500Cubo.exe -ArgumentList 100 -PassThru -RedirectStandardError nuevas.txt; Start-Sleep 46; "vivo: $(-not $q.HasExited), responde: $($q.Responding), titulo: $((Get-Process -Id $q.Id).MainWindowTitle)"; $q.Kill()
           Get-ChildItem C:\T500Traza\mide-*.txt | ForEach-Object { $_.Name; $l = Get-Content $_; $l | Where-Object { $_ -notmatch '^\d' }; $l | Where-Object { $_ -match '^\d' } | Select-Object -First 25 }
           Get-Content nuevas.txt | Select-Object -First 40; $env:T500_NUEVAS = $null
           "---- softpipe, escena 2"; $env:GALLIUM_DRIVER = "softpipe"

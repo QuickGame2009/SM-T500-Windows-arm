@@ -504,10 +504,10 @@ index 0000000..4169889
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
 diff --git a/src/freedreno/drm/t500/t500_mide.c b/src/freedreno/drm/t500/t500_mide.c
 new file mode 100644
-index 0000000..f82872b
+index 0000000..81eeb49
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.c
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,186 @@
 +/*
 + * t500_mide.c - en que se va el tiempo de un programa.  Solo si existe C:\T500Traza\mide.txt (mirar-juego.cmd).
 + * Cada 10 s apunta en C:\T500Traza\mide-programa-numero.txt los fotogramas, las cuentas de freedreno, lo que se le pide al driver y
@@ -528,6 +528,15 @@ index 0000000..f82872b
 +static volatile LONG fotos; static volatile LONG64 us_leer, us_gdi, cuentas[8], cuentas_antes[8];
 +static volatile LONG ancho, alto; static DWORD principal;
 +static HANDLE libro;
++
++/* la tanda con mas dibujos */
++static struct { unsigned w, h, muestras, dibujos, motivo; bool directo; } mayor;
++void
++t500_tanda(unsigned w, unsigned h, unsigned muestras, unsigned dibujos, unsigned motivo, bool directo)
++{
++   if (dibujos < mayor.dibujos) return;
++   mayor.w = w; mayor.h = h; mayor.muestras = muestras; mayor.dibujos = dibujos; mayor.motivo = motivo; mayor.directo = directo;
++}
 +
 +typedef struct { uintptr_t ip, de; DWORD hilo; unsigned n; } PUNTO;
 +#define PUNTOS 8192
@@ -628,10 +637,11 @@ index 0000000..f82872b
 +      if (vueltas) {
 +         DWORD w; int l; const LONG f = InterlockedExchange(&fotos, 0); const double d = f ? f : 1;
 +#define PON(...) (l = snprintf(t, sizeof(t), __VA_ARGS__), WriteFile(libro, t, l < (int)sizeof(t) ? l : (int)sizeof(t) - 1, &w, NULL))
-+         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "directo a la RAM" : t500_modo == 2 ? "por trozos" : "automatico", f, f / seg, ancho, alto, principal);
++         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "por turnos" : t500_modo == 2 ? "directo a la RAM" : "automatico", f, f / seg, ancho, alto, principal);
 +         PON("por fotograma: esperar y leer la imagen %.2f ms, darsela a Windows %.2f ms\r\n", InterlockedExchange64(&us_leer, 0) / d / 1000, InterlockedExchange64(&us_gdi, 0) / d / 1000);
 +         static const char *que[8] = { "dibujos", "tandas", "en la RAM", "por trozos", "sin dibujo", "recargadas", "subidas aparte", "subidas con copia" };
 +         for (unsigned i = 0; i < 8; i++) { const LONG64 v = cuentas[i]; PON("%s %.1f%s", que[i], (v - cuentas_antes[i]) / d, i == 7 ? "\r\n" : "; "); cuentas_antes[i] = v; }
++         PON("la tanda mayor: %ux%u, %u muestras, %u dibujos, motivo %X, %s\r\n", mayor.w, mayor.h, mayor.muestras, mayor.dibujos, mayor.motivo, mayor.directo ? "directo a la RAM" : "por trozos"); mayor.dibujos = 0;
 +         PON("al driver:"); for (unsigned i = 0; i < CLASES; i++) { const LONG q = InterlockedExchange(&pedidos[i].n, 0); const LONG64 u = InterlockedExchange64(&pedidos[i].us, 0); if (q) PON(" %s %.1f veces %.2f ms;", nombres[i] ? nombres[i] : "otra", q / d, u / d / 1000); }
 +         PON("\r\nhilos:"); for (unsigned i = 0; i < n; i++) if (uso[i] > 1000000 || ids[i] == principal) PON(" %lu %.0f%%;", ids[i], uso[i] / seg / 1e5);
 +         PON("\r\n");
@@ -668,11 +678,14 @@ index 0000000..f82872b
 +         const IMAGE_NT_HEADERS *nt = (const void *)((const char *)m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew); const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
 +         for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) if (!memcmp(s[i].Name, ".text", 5)) { mio0 = (uintptr_t)m + s[i].VirtualAddress; mio1 = mio0 + s[i].Misc.VirtualSize; }
 +         principal = GetCurrentThreadId();
++         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (const char *)(uintptr_t)t500_mide_hay, &m);     /* que no se descargue con el hilo dentro */
 +         if (libro != INVALID_HANDLE_VALUE && mio1) { t500_mide = 1; CloseHandle(CreateThread(NULL, 0, vigila, NULL, 0, NULL)); }
 +      }
 +   }
 +   return t500_mide > 0;
 +}
++void
++t500_dada(double gdi) { InterlockedExchangeAdd64(&us_gdi, (LONG64)gdi); }      /* desde el hilo que enseña */
 +void
 +t500_fotograma(const uint64_t *c, double leer, double gdi, unsigned w, unsigned h)
 +{
@@ -683,27 +696,28 @@ index 0000000..f82872b
 +}
 diff --git a/src/freedreno/drm/t500/t500_mide.h b/src/freedreno/drm/t500/t500_mide.h
 new file mode 100644
-index 0000000..e5eacad
+index 0000000..6d2e39a
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.h
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +#pragma once
 +#include <stdbool.h>
 +#include <stdint.h>
 +/* medir un programa (t500_mide.c) */
 +struct pipe_context;
-+extern int t500_mide, t500_modo;       /* modo: 0 lo que decida freedreno, 1 directo a la RAM, 2 por trozos */
++extern int t500_mide, t500_modo;       /* modo: 0 lo que decida freedreno, 1 esperando a la GPU para enseñar cada imagen, 2 siempre directo a la RAM */
 +bool t500_mide_hay(void);
 +double t500_us(void);
 +void t500_cuenta(unsigned clase, double us);
 +void t500_fotograma(const uint64_t *cuentas, double leer, double gdi, unsigned w, unsigned h);
++void t500_dada(double gdi);
 +void t500_cuentas(struct pipe_context *pctx, uint64_t *v);
 diff --git a/src/freedreno/drm/t500/t500_presenta.h b/src/freedreno/drm/t500/t500_presenta.h
 new file mode 100644
-index 0000000..7b25d2c
+index 0000000..47c1313
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_presenta.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,161 @@
 +#pragma once
 +#include <windows.h>
 +#include <stdio.h>
@@ -719,10 +733,100 @@ index 0000000..7b25d2c
 +static double t5_ms(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart * 1000. / f.QuadPart; }
 +static double t5_leer, t5_gdi, t5_ini;
 +static unsigned t5_n;
++#ifdef T500_APARTE
++/*
++ * Enseñar la imagen desde otro hilo: la GPU la copia a una de DOS memorias y el programa sigue con la siguiente mientras tanto.
++ * Solo cuando van seguidas: una suelta (un programa que no anima) se enseña al momento, como siempre.
++ */
++#define T5_DOS 2
++void *t500_imagen(struct pipe_resource *prsc, unsigned *paso);
++static struct { struct pipe_screen *pantalla; struct pipe_resource *copia; struct pipe_fence_handle *aviso; HWND w; bool lleno; } t5_i[T5_DOS];
++static CRITICAL_SECTION t5_cs; static CONDITION_VARIABLE t5_hay, t5_libre; static unsigned t5_pon, t5_saca, t5_llenos;
++static DWORD WINAPI
++t5_ensena(void *nada)
++{
++   for (;;) {
++      EnterCriticalSection(&t5_cs);
++      while (!t5_llenos) SleepConditionVariableCS(&t5_hay, &t5_cs, INFINITE);
++      const unsigned k = t5_saca; t5_saca = (k + 1) % T5_DOS;
++      LeaveCriticalSection(&t5_cs);
++      struct pipe_screen *s = t5_i[k].pantalla; struct pipe_resource *r = t5_i[k].copia; unsigned paso = 0;
++      s->fence_finish(s, NULL, t5_i[k].aviso, OS_TIMEOUT_INFINITE);
++      s->fence_reference(s, &t5_i[k].aviso, NULL);
++      const double a = t5_ms(); const void *p = t500_imagen(r, &paso);
++      HDC dc = p ? GetDCEx(t5_i[k].w, NULL, DCX_CACHE | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN) : NULL;      /* no el del programa, que lo puede estar usando */
++      if (dc) {
++         BITMAPINFO bi = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = paso / 4, .biHeight = -(LONG)r->height0, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
++         SetDIBitsToDevice(dc, 0, 0, r->width0, r->height0, 0, 0, 0, r->height0, p, &bi, DIB_RGB_COLORS);
++         ReleaseDC(t5_i[k].w, dc);
++      }
++      if (t500_mide > 0) t500_dada((t5_ms() - a) * 1000);
++      EnterCriticalSection(&t5_cs);
++      t5_i[k].lleno = false; t5_llenos--;
++      WakeAllConditionVariable(&t5_libre);
++      LeaveCriticalSection(&t5_cs);
++   }
++   return 0;
++}
++static bool
++t5_aparte(struct pipe_screen *s, struct pipe_context *ctx, struct pipe_resource *res, HDC dc)
++{
++   static SRWLOCK uno = SRWLOCK_INIT; static int listo = -1; static unsigned seguidas; static double antes;
++   HWND w = WindowFromDC(dc); const double t = t5_ms(); bool ok = false;
++   AcquireSRWLockExclusive(&uno);
++   seguidas = t - antes < 150 ? seguidas + 1 : 0; antes = t;
++   if (listo < 0) {
++      HMODULE m; HANDLE h = NULL; const char *e = getenv("T500_PRESENTA");
++      InitializeCriticalSection(&t5_cs); InitializeConditionVariable(&t5_hay); InitializeConditionVariable(&t5_libre);
++      if (!e && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (const char *)(uintptr_t)t5_ensena, &m)) h = CreateThread(NULL, 0, t5_ensena, NULL, 0, NULL);
++      listo = h != NULL; if (h) CloseHandle(h);
++   }
++   if (listo && w && seguidas > 8 && !(t500_mide > 0 && t500_modo == 1) && res->nr_samples <= 1) {
++      EnterCriticalSection(&t5_cs);
++      while (t5_i[t5_pon].lleno) SleepConditionVariableCS(&t5_libre, &t5_cs, INFINITE);
++      LeaveCriticalSection(&t5_cs);
++      const unsigned k = t5_pon; struct pipe_resource *r = t5_i[k].copia;
++      if (!r || t5_i[k].pantalla != s || r->width0 != res->width0 || r->height0 != res->height0) {
++         const struct pipe_resource c = { .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_B8G8R8A8_UNORM, .width0 = res->width0, .height0 = res->height0, .depth0 = 1, .array_size = 1,
++            .bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_LINEAR, .usage = PIPE_USAGE_STAGING, .flags = PIPE_RESOURCE_FLAG_MAP_COHERENT };
++         if (r && t5_i[k].pantalla == s) pipe_resource_reference(&t5_i[k].copia, NULL); else t5_i[k].copia = NULL;
++         t5_i[k].copia = s->resource_create(s, &c); t5_i[k].pantalla = s;
++      }
++      if (t5_i[k].copia) {
++         struct pipe_blit_info b = { 0 };
++         b.src.resource = res; b.src.format = util_format_linear(res->format); b.dst.resource = t5_i[k].copia; b.dst.format = t5_i[k].copia->format;
++         b.src.box.width = b.dst.box.width = res->width0; b.src.box.height = b.dst.box.height = res->height0; b.src.box.depth = b.dst.box.depth = 1;
++         b.mask = PIPE_MASK_RGBA; b.filter = PIPE_TEX_FILTER_NEAREST;
++         ctx->blit(ctx, &b);
++         ctx->flush(ctx, &t5_i[k].aviso, 0);
++         threaded_context_unwrap_sync(ctx);         /* que lo haya mandado ya el hilo de Mesa: el nuestro no puede pedirselo */
++         t5_i[k].w = w;
++         EnterCriticalSection(&t5_cs);
++         t5_i[k].lleno = true; t5_llenos++; t5_pon = (k + 1) % T5_DOS;
++         WakeConditionVariable(&t5_hay);
++         LeaveCriticalSection(&t5_cs);
++         ok = true;
++      }
++   }
++   if (!ok && listo > 0) {         /* la de ahora, despues de las que falten */
++      EnterCriticalSection(&t5_cs);
++      while (t5_llenos) SleepConditionVariableCS(&t5_libre, &t5_cs, INFINITE);
++      LeaveCriticalSection(&t5_cs);
++   }
++   ReleaseSRWLockExclusive(&uno);
++   if (ok && t500_mide_hay()) { uint64_t v[8]; t500_cuentas(ctx, v); t500_fotograma(v, (t5_ms() - t) * 1000, 0, res->width0, res->height0); }
++   return ok;
++}
++#endif
++
 +static void
 +freedreno_wgl_present(struct pipe_screen *screen, struct pipe_context *ctx, struct pipe_resource *res, HDC hDC)
 +{
 +   static struct pipe_resource *bgra;
++#ifdef T500_APARTE
++   if (t5_aparte(screen, ctx, res, hDC))
++      return;
++#endif
 +   if (res->format != PIPE_FORMAT_B8G8R8A8_UNORM && res->format != PIPE_FORMAT_B8G8R8X8_UNORM && res->format != PIPE_FORMAT_B8G8R8A8_SRGB && res->format != PIPE_FORMAT_B8G8R8X8_SRGB) {
 +      /* Windows quiere azul, verde y rojo: que lo cambie la GPU */
 +      struct pipe_blit_info b = { 0 };
@@ -1608,30 +1712,30 @@ index 6e5af75..8cb80ed 100644
  };
  
 diff --git a/src/gallium/drivers/freedreno/freedreno_autotune.c b/src/gallium/drivers/freedreno/freedreno_autotune.c
-index aa8bf9a..88d9375 100644
+index aa8bf9a..d336a90 100644
 --- a/src/gallium/drivers/freedreno/freedreno_autotune.c
 +++ b/src/gallium/drivers/freedreno/freedreno_autotune.c
-@@ -189,6 +189,18 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
-    if (use_bypass)
-       return true;
+@@ -177,6 +177,18 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
+          return fallback_use_bypass(batch);
+    }
  
 +   /* SM-T500: con tan poca memoria interna (132 KB) salen decenas de trozos, y la GPU repasa todos los dibujos en cada uno.
-+    * Con muchos dibujos pequeños (Half-Life) tardaba 200 ms por imagen: mejor directo a la RAM. */
-+   if (batch->ctx->screen->gmemsize_bytes < 256 * 1024 && pfb->samples <= 1) {
++    * Con muchos dibujos pequeños (Half-Life) tardaba 170 ms por imagen, y directo a la RAM, 25. */
++   if (batch->ctx->screen->gmemsize_bytes < 256 * 1024) {
 +      unsigned bytes = pfb->zsbuf.texture ? util_format_get_blocksize(pfb->zsbuf.format) : 0;
 +      for (unsigned i = 0; i < pfb->nr_cbufs; i++)
 +         if (pfb->cbufs[i].texture)
 +            bytes += util_format_get_blocksize(pfb->cbufs[i].format);
-+      const uint64_t trozos = (uint64_t)pfb->width * pfb->height * bytes / batch->ctx->screen->gmemsize_bytes + 1;
++      const uint64_t trozos = (uint64_t)pfb->width * pfb->height * bytes * MAX2(pfb->samples, 1) / batch->ctx->screen->gmemsize_bytes + 1;
 +      if (trozos * batch->num_draws > 3000)
 +         return true;
 +   }
 +
-    if (history->num_results > 0) {
-       uint32_t total_samples = 0;
- 
+    struct fd_batch_history *history = get_history(at, batch);
+    if (!history)
+       return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..ce73498 100644
+index e642299..c1e4033 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -749,6 +749,21 @@ fail:
@@ -1647,7 +1751,7 @@ index e642299..ce73498 100644
 +   struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
 +   static int base = -1;
 +   if (base < 0) { base = fd_mesa_debug; ctx->stats_users++; }
-+   fd_mesa_debug = base | (t500_modo == 1 ? FD_DBG_SYSMEM : t500_modo == 2 ? FD_DBG_GMEM : 0);     /* se va cambiando mientras se mide */
++   fd_mesa_debug = base | (t500_modo == 2 ? FD_DBG_SYSMEM : 0);     /* se va cambiando mientras se mide */
 +   v[0] = ctx->stats.draw_calls; v[1] = ctx->stats.batch_total; v[2] = ctx->stats.batch_sysmem; v[3] = ctx->stats.batch_gmem;
 +   v[4] = ctx->stats.batch_nondraw; v[5] = ctx->stats.batch_restore; v[6] = ctx->stats.staging_uploads; v[7] = ctx->stats.shadow_uploads;
 +}
@@ -1656,8 +1760,25 @@ index e642299..ce73498 100644
  struct pipe_context *
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
+diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
+index 2ee9b0b..76230de 100644
+--- a/src/gallium/drivers/freedreno/freedreno_gmem.c
++++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
+@@ -731,6 +731,12 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+ 
+    if (FD_DBG(SYSMEM))
+       sysmem = true;
++#ifdef _WIN32
++   extern int t500_mide;
++   extern void t500_tanda(unsigned w, unsigned h, unsigned muestras, unsigned dibujos, unsigned motivo, bool directo);
++   if (t500_mide > 0 && !batch->nondraw)
++      t500_tanda(pfb->width, pfb->height, pfb->samples, batch->num_draws, batch->gmem_reason, sysmem);
++#endif
+ 
+    /* Layered rendering always needs bypass. */
+    for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..51beb6a 100644
+index ee7b54e..d340853 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -1738,10 +1859,27 @@ index ee7b54e..51beb6a 100644
        if (!rsc)
           return NULL;
  
-@@ -1570,6 +1591,30 @@ fail:
+@@ -1570,6 +1591,47 @@ fail:
     return NULL;
  }
  
++#ifdef _WIN32
++/* SM-T500: donde esta, para leerla con el procesador, una imagen lineal con cache que nadie mas esta usando (t500_presenta.h) */
++void *t500_imagen(struct pipe_resource *prsc, unsigned *paso);
++void *
++t500_imagen(struct pipe_resource *prsc, unsigned *paso)
++{
++   extern void t500_lee(uint32_t id);
++   struct fd_resource *rsc = fd_resource(prsc);
++   if (rsc->layout.tile_mode)
++      return NULL;
++   *paso = fd_resource_pitch(rsc, 0);
++   if (fd_bo_is_cached(rsc->bo))
++      t500_lee(rsc->bo->handle);
++   return (char *)fd_bo_map(rsc->bo) + fd_resource_offset(rsc, 0, 0);
++}
++#endif
++
 +/* SM-T500: cambiar de sitio la memoria de unas imagenes iguales (r[0] se queda con la de r[1], y asi; la ultima con la de la primera), sin copiar */
 +void fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n);
 +void
@@ -3984,10 +4122,10 @@ index 3a194b3..0ebdecb 100644
    link_args : gallium_wgl_link_args,
    name_prefix : '',
 diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
-index ade8397..772c70f 100644
+index ade8397..713c92c 100644
 --- a/src/gallium/targets/wgl/wgl.c
 +++ b/src/gallium/targets/wgl/wgl.c
-@@ -73,6 +73,25 @@ static bool use_d3d12 = false;
+@@ -73,6 +73,28 @@ static bool use_d3d12 = false;
  static bool use_zink = false;
  #endif
  
@@ -4007,13 +4145,16 @@ index ade8397..772c70f 100644
 +struct pipe_screen *fd_screen_create(int fd, const struct pipe_screen_config *config, struct renderonly *ro);
 +int drmOpenWithType(const char *name, const char *busid, int type);
 +
++#define T500_APARTE
++#include "util/u_threaded_context.h"
++#include "util/os_time.h"
 +#include "freedreno/drm/t500/t500_presenta.h"
 +#endif
 +
  static const char *created_driver_name = NULL;
  
  /* this must outlive later option lookups, which reuse the getenv buffer on windows */
-@@ -104,6 +123,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
+@@ -104,6 +126,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
           use_zink = true;
     }
  #endif
@@ -4033,7 +4174,7 @@ index ade8397..772c70f 100644
  #ifdef GALLIUM_SOFTPIPE
     if (strcmp(driver, "softpipe") == 0) {
        screen = softpipe_create_screen(winsys);
-@@ -131,6 +163,9 @@ wgl_screen_create(HDC hDC)
+@@ -131,6 +166,9 @@ wgl_screen_create(HDC hDC)
  #ifdef GALLIUM_ZINK
        sw_only ? "" : "zink",
  #endif
@@ -4043,7 +4184,7 @@ index ade8397..772c70f 100644
  #if defined(GALLIUM_LLVMPIPE)
        "llvmpipe",
  #endif
-@@ -187,6 +222,13 @@ wgl_present(struct pipe_screen *screen,
+@@ -187,6 +225,13 @@ wgl_present(struct pipe_screen *screen,
     }
  #endif
  

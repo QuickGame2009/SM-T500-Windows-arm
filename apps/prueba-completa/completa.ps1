@@ -26,7 +26,7 @@ function Guarda {
     $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
     Remove-Item "$PSScriptRoot\resultado.zip", "$PSScriptRoot\dibujos" -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path C:\T500Traza) { Copy-Item C:\T500Traza "$PSScriptRoot\dibujos" -Recurse; Di "dibujos apuntados: $(@(Get-ChildItem "$PSScriptRoot\dibujos").Count) archivos" }
-    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\cambia.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item "$PSScriptRoot\dibujos" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", "$PSScriptRoot\cambia*.etl" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item "$PSScriptRoot\dibujos" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
 }
 function Foto($n) {
     try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
@@ -57,6 +57,7 @@ if ($Traza) { 'Esta prueba dura unos 5 minutos: la pantalla se apagara y volvera
 'Si se queda negra, NO toques nada durante 3 minutos.  Si ni asi vuelve, manten pulsado el boton de encendido y enciendela otra vez.'
 Read-Host 'Pulsa Intro para empezar'
 Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal, "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
+if (Test-Path C:\T500Traza\mide.txt) { Remove-Item C:\T500Traza -Recurse -Force -ErrorAction SilentlyContinue }      # de medir-juego
 foreach ($c in Get-ChildItem "$PSScriptRoot\T500Gpu\*.cer", "$PSScriptRoot\T500Display\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
 foreach ($d in 'System32', 'SysWOW64') {      # primero las que llevan el codigo; T500D3D.dll y T500GL.dll, las ultimas (en System32 solo reparten entre ARM64 y x64)
     foreach ($f in Get-ChildItem "$PSScriptRoot\$d\*.dll" | Sort-Object { $_.Name -notmatch '_' }, Name) {
