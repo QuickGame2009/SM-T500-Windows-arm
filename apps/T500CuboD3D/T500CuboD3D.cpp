@@ -1,5 +1,5 @@
 // T500CuboD3D - cubos girando con Direct3D 11 (nivel 10_0), para probar libgallium_d3d10.dll: el Direct3D 10 de Mesa sobre la GPU de la tablet.
-// T500CuboD3D [N] [/warp] [/prueba archivo.txt]     sin /warp usa libgallium_d3d10.dll, que tiene que estar al lado; /warp, el de Windows por CPU.
+// T500CuboD3D [N] [/warp] [/compara] [/prueba archivo.txt]     sin /warp usa libgallium_d3d10.dll, que tiene que estar al lado; /warp, el de Windows por CPU.
 // Se le pasa a Windows como "dibujante por software" (D3D_DRIVER_TYPE_SOFTWARE), asi que no hace falta un driver de pantalla nuevo.
 #include <windows.h>
 #include <dbghelp.h>
@@ -45,12 +45,13 @@ static LONG CALLBACK Revienta(EXCEPTION_POINTERS *e)
 static void Mul(float *r, const float *a, const float *b) { float t[16]; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { t[i * 4 + j] = 0; for (int k = 0; k < 4; k++) t[i * 4 + j] += a[i * 4 + k] * b[k * 4 + j]; } memcpy(r, t, 64); }
 static double Hora() { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart / f.QuadPart; }
 static LRESULT CALLBACK Ventana(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_DESTROY) { g_Fin = true; PostQuitMessage(0); return 0; } if (m == WM_KEYDOWN && w == VK_ESCAPE) DestroyWindow(h); return DefWindowProcA(h, m, w, l); }
+#include "pruebas.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
 
 int main(int n, char **a)
 {
-    int cubos = 3; bool warp = false; HRESULT h; char tit[200];
-    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
+    int cubos = 3; bool warp = false, compara = false; HRESULT h; char tit[200];
+    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
     AddVectoredExceptionHandler(1, Revienta);
     WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500CuboD3D"; wc.hInstance = GetModuleHandleA(nullptr); wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassA(&wc);
     RECT rc = { 0, 0, 944, 661 }; AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
@@ -65,6 +66,7 @@ int main(int n, char **a)
     if (FAILED(h)) { sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; Apunta("con BGRA no (%08lX): pruebo con RGBA", (unsigned long)h); h = D3D11CreateDeviceAndSwapChain(nullptr, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, sw, 0, fl, 1, D3D11_SDK_VERSION, &sd, &sc, &d, &sale, &c); }
     if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
     Apunta("dispositivo creado: nivel %X, %s", (unsigned)sale, warp ? "WARP (CPU)" : "libgallium_d3d10");
+    if (compara) return Compara(d, c);
     VA(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb)); D3D11_TEXTURE2D_DESC bd; bb->GetDesc(&bd);
     VA(d->CreateRenderTargetView(bb, nullptr, &rt));
     D3D11_TEXTURE2D_DESC zd = bd; zd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; zd.BindFlags = D3D11_BIND_DEPTH_STENCIL; zd.MipLevels = zd.ArraySize = 1; zd.MiscFlags = 0; zd.Usage = D3D11_USAGE_DEFAULT; zd.CPUAccessFlags = 0;
