@@ -3,13 +3,17 @@ name: Compilar Mesa (Direct3D 10 y OpenGL)
 on:
   workflow_dispatch:
   push:
-    paths: ["drivers/mesa-t500/**", ".github/workflows/build-d3d10.yml"]
+    paths: ["drivers/mesa-t500/**", "apps/T500CuboD3D/**", ".github/workflows/build-d3d10.yml"]
 
 permissions:
   contents: write
 
 jobs:
   mesa:
+    strategy:
+      fail-fast: false
+      matrix:
+        arq: [arm64, x64-falsa]        # x64-falsa: sin GPU, para probar con el Direct3D de Windows que nada revienta
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
@@ -25,8 +29,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: C:\hecho
-          key: mesa-hecho-v1-${{ github.run_id }}
-          restore-keys: mesa-hecho-v1-
+          key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mesa-hecho-v2-${{ matrix.arq }}-
+            mesa-hecho-v1-
       - name: Preparar
         shell: pwsh
         run: |
@@ -60,8 +66,10 @@ jobs:
         env:
           ZIG_GLOBAL_CACHE_DIR: C:\m\zig
         run: |
+          $arq, $falsa = "${{ matrix.arq }}".Split('-')
+          Remove-Item C:\m\sal -Recurse -ErrorAction SilentlyContinue
           $env:Path = "C:\m\py\Scripts;$env:Path"
-          C:\m\py\Scripts\python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal arm64 "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0"
+          C:\m\py\Scripts\python drivers\mesa-t500\compilar.py C:\m\mesa C:\m\t C:\m\sal $arq "C:\Program Files (x86)\Windows Kits\10\Include\10.0.22621.0" $falsa
           if ($LASTEXITCODE) { throw "no compila" }
       - name: Guardar lo compilado (sin las cabeceras de Microsoft)
         if: always()
@@ -75,12 +83,42 @@ jobs:
         if: always()
         with:
           path: C:\hecho
-          key: mesa-hecho-v1-${{ github.run_id }}
+          key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         with:
-          name: mesa-arm64
+          name: mesa-${{ matrix.arq }}
           path: C:\m\sal
+      - name: Probar con el Direct3D de Windows
+        if: matrix.arq == 'x64-falsa'
+        shell: pwsh
+        env:
+          ZIG_GLOBAL_CACHE_DIR: C:\m\zig
+          T500_DICE: 1
+        run: |
+          $f = "$pwd\apps\T500CuboD3D\T500CuboD3D.cpp"
+          cd C:\m\sal
+          C:\m\py\Scripts\python -m ziglang c++ -target x86_64-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -luser32 -ldbghelp
+          if ($LASTEXITCODE) { throw "no compila la prueba" }
+          $mal = 0
+          foreach ($g in "softpipe", "freedreno", "warp") {
+            $env:GALLIUM_DRIVER = $g; "---- $g"
+            $q = Start-Process .\T500CuboD3D.exe -ArgumentList ($(if ($g -eq "warp") { "/warp " }) + "3 /prueba $g.txt") -PassThru -RedirectStandardError "$g.err"
+            $null = $q.Handle
+            if (-not $q.WaitForExit(240000)) { $q.Kill(); "NO ACABA"; $mal = 1 } elseif ($q.ExitCode) { "salida $($q.ExitCode)"; $mal = 1 }
+            Get-Content "$g.err", "$g.txt" -ErrorAction SilentlyContinue
+          }
+          if ($mal) { throw "falla la prueba" }
+      - name: Imagenes de la prueba en la rama paquetes-mesa-prueba
+        if: always() && matrix.arq == 'x64-falsa'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout -q --orphan paquetes-mesa-prueba
+          git rm -rq --cached .
+          Get-ChildItem C:\m\sal\* -Include *.txt, *.err, *.bmp | Compress-Archive -DestinationPath prueba.zip -Force
+          git add -f prueba.zip; git commit -qm "Prueba de $env:GITHUB_SHA"; git push -qf origin HEAD:refs/heads/paquetes-mesa-prueba
       - name: Publicar en la rama paquetes-mesa
+        if: matrix.arq == 'arm64'
         shell: pwsh
         run: |
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"

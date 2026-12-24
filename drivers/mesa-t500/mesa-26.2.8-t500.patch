@@ -724,7 +724,7 @@ index 79f4705..a9529bd 100644
     }
  
 diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-index cafc790..6f54b8e 100644
+index cafc790..01e931b 100644
 --- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
 +++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
 @@ -27,6 +27,8 @@
@@ -736,13 +736,14 @@ index cafc790..6f54b8e 100644
  #include "util/u_debug.h"
  #include "target-helpers/inline_debug_helper.h"
  #include "llvmpipe/lp_public.h"
-@@ -55,6 +57,41 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+@@ -55,6 +57,43 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
     ReleaseDC(hWnd, hDC);
  }
  
 +/* SM-T500: la GPU de la tablet, con freedreno */
 +#include "util/xmlconfig.h"
 +#include "util/driconf.h"
++#include "compiler/glsl_types.h"
 +#include "freedreno/drm/t500/t500_presenta.h"
 +static const driOptionDescription fd_driconf[] = {
 +#include "freedreno/driinfo_freedreno.h"
@@ -769,6 +770,7 @@ index cafc790..6f54b8e 100644
 +   if (fd < 0)
 +      return NULL;
 +   driParseOptionInfo(&fd_info, fd_driconf, ARRAY_SIZE(fd_driconf));
++   glsl_type_singleton_init_or_ref();      /* con OpenGL lo hace el frontend; aqui no lo hacia nadie */
 +   s = fd_screen_create(fd, &config, NULL);
 +   if (s)
 +      s->flush_frontbuffer = t500_flush_front;
@@ -778,7 +780,7 @@ index cafc790..6f54b8e 100644
  struct pipe_screen *
  d3d10_create_screen(void)
  {
-@@ -63,6 +100,14 @@ d3d10_create_screen(void)
+@@ -63,6 +102,14 @@ d3d10_create_screen(void)
     struct pipe_screen *screen = NULL;
     struct sw_winsys *winsys;
  
