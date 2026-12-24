@@ -1253,7 +1253,7 @@ index 6e5af75..8cb80ed 100644
  };
  
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..4218e7f 100644
+index ee7b54e..b78f745 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -1311,7 +1311,7 @@ index ee7b54e..4218e7f 100644
        if (!rsc)
           return NULL;
  
-@@ -1570,6 +1583,29 @@ fail:
+@@ -1570,6 +1583,30 @@ fail:
     return NULL;
  }
  
@@ -1319,6 +1319,7 @@ index ee7b54e..4218e7f 100644
 +void fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n);
 +void
 +fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n)
++   in_dt
 +{
 +   struct fd_context *ctx = fd_context(pctx);
 +
