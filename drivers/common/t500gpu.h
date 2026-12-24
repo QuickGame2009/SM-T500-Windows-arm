@@ -8,6 +8,8 @@
 #define IOCTL_T500GPU_MANDA   T500GPU_IOCTL(3)      /* entra T500GPU_TRABAJO, sale ULONG (numero de trabajo) */
 #define IOCTL_T500GPU_ESPERA  T500GPU_IOCTL(4)      /* entra T500GPU_ESPERA; STATUS_TIMEOUT -> ERROR_TIMEOUT */
 #define IOCTL_T500GPU_CACHE   T500GPU_IOCTL(5)      /* entra ULONG (id): antes de leer con el procesador lo que haya escrito la GPU en memoria con cache */
+#define IOCTL_T500GPU_COMPARTE T500GPU_IOCTL(6)     /* entra ULONG (id), sale ULONG (nombre): para que la abra otro programa */
+#define IOCTL_T500GPU_ABRE     T500GPU_IOCTL(7)     /* entra T500GPU_MEM con el nombre en Id, sale T500GPU_MEM.  Misma memoria y misma Va */
 
 typedef struct { unsigned int Version, Gpu, Chip, Gmem, GmemBase, MHz, Trabajo, Cuelgues; } T500GPU_INFO;     /* Trabajo: el ultimo acabado */
 #define T500GPU_CON_CACHE 1u           /* para leer el resultado con el procesador; no vale para escribir en ella */

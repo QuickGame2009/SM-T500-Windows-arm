@@ -13,7 +13,8 @@
 #define MAX_MEM  (900u << 20)
 #define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
 
-typedef struct { PMDL Mdl; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Va, Tam, Hasta; BOOLEAN Suelta, Cache; } BO;
+typedef struct { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache; } MEM;                 /* la memoria */
+typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
 VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
 static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
 static BO **g_Bo;                       /* por numero; el 0 no se usa */
@@ -51,7 +52,7 @@ static VOID OlvidaTraducciones(VOID)
     SW(CTX(0x618), 0); SW(CTX(0x7F0), 0);
     for (ULONG i = 0; i < 1000 && (SR(CTX(0x7F4)) & 1); i++) KeStallExecutionProcessor(1);
 }
-static BOOLEAN PonerEnGpu(BO *B)
+static BOOLEAN PonerEnGpu(MEM *B)
 {
     const PFN_NUMBER *pfn = MmGetMdlPfnArray(B->Mdl);
     const ULONG n = B->Tam >> 12;
@@ -73,20 +74,26 @@ static BOOLEAN PonerEnGpu(BO *B)
     B->Va = VA_INI + (p << 12);
     return TRUE;
 }
+static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
+{
+    if (--m->Refs) return;
+    if (m->Va) {
+        const ULONG p = (m->Va - VA_INI) >> 12, n = m->Tam >> 12;
+        for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = 0;
+        OlvidaTraducciones();
+        RtlClearBits(&g_Mapa, p, n + 1);
+        g_Mem -= m->Tam;
+    }
+    MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl);
+    ExFreePoolWithTag(m, ETIQ);
+}
 /* Con el candado y la GPU acabada con ella */
 static VOID Destruir(ULONG Id)
 {
     BO *b = g_Bo[Id];
-    if (b->Va) {
-        const ULONG p = (b->Va - VA_INI) >> 12, n = b->Tam >> 12;
-        for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = 0;
-        OlvidaTraducciones();
-        RtlClearBits(&g_Mapa, p, n + 1);
-    }
-    MmFreePagesFromMdl(b->Mdl); ExFreePool(b->Mdl);
-    g_Mem -= b->Tam;
     g_Bo[Id] = NULL;
     if (Id < g_BoPista) g_BoPista = Id;
+    SueltaMem(b->M);
     ExFreePoolWithTag(b, ETIQ);
 }
 static VOID Soltar(ULONG Id)            /* con el candado */
@@ -95,7 +102,7 @@ static VOID Soltar(ULONG Id)            /* con el candado */
     if (b->User) {
         KAPC_STATE a;
         KeStackAttachProcess(b->Proc, &a);
-        MmUnmapLockedPages(b->User, b->Mdl);
+        MmUnmapLockedPages(b->User, b->M->Mdl);
         KeUnstackDetachProcess(&a);
         b->User = NULL;
     }
@@ -105,33 +112,69 @@ static VOID Soltar(ULONG Id)            /* con el candado */
 }
 static VOID Limpiar(VOID) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->Suelta && Acabado(g_Bo[i]->Hasta)) Destruir(i); }      /* con el candado */
 
-static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *M)      /* en el proceso del programa */
+/* Con el candado: pone la memoria en el proceso que llama y le da un numero */
+static NTSTATUS Entregar(MEM *M, WDFFILEOBJECT F, T500GPU_MEM *S)
 {
-    PHYSICAL_ADDRESS cero, alto; BO *b; ULONG id = 0; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
+    ULONG id = 0; BO *b;
+    for (ULONG i = g_BoPista; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
+    if (!id) for (ULONG i = 1; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
+    b = id ? (BO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*b), ETIQ) : NULL;
+    if (!b) return STATUS_INSUFFICIENT_RESOURCES;
+    __try { b->User = MmMapLockedPagesSpecifyCache(M->Mdl, UserMode, M->Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { b->User = NULL; }
+    if (!b->User) { ExFreePoolWithTag(b, ETIQ); return STATUS_INSUFFICIENT_RESOURCES; }
+    b->M = M; M->Refs++;
+    b->Dueno = F;
+    b->Proc = PsGetCurrentProcess(); ObReferenceObject(b->Proc);
+    g_Bo[id] = b; g_BoPista = id + 1;
+    S->Dir = (ULONG64)(ULONG_PTR)b->User; S->Tam = M->Tam; S->Marcas = M->Cache ? T500GPU_CON_CACHE : 0; S->Id = id; S->Va = M->Va;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del programa */
+{
+    PHYSICAL_ADDRESS cero, alto; MEM *m; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll;
-    if (!M->Tam || (M->Tam & 0xFFF) || M->Tam > (256u << 20) || (M->Marcas & ~T500GPU_CON_CACHE)) return STATUS_INVALID_PARAMETER;
-    b = (BO *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*b), ETIQ);
-    if (!b) return st;
-    b->Tam = M->Tam; b->Dueno = F; b->Cache = M->Marcas != 0;
-    b->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, M->Tam, M->Marcas ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
-    if (!b->Mdl) { ExFreePoolWithTag(b, ETIQ); return st; }
-    __try {
-        b->User = MmMapLockedPagesSpecifyCache(b->Mdl, UserMode, M->Marcas ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
-        if (b->User && M->Marcas) T500Olvidar(b->User, b->Tam);     /* los ceros, a la RAM ya: que no caigan luego encima de lo que escriba la GPU */
-    } __except (EXCEPTION_EXECUTE_HANDLER) { if (b->User) MmUnmapLockedPages(b->User, b->Mdl); b->User = NULL; }
+    if (!S->Tam || (S->Tam & 0xFFF) || S->Tam > (256u << 20) || (S->Marcas & ~T500GPU_CON_CACHE)) return STATUS_INVALID_PARAMETER;
+    m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ);
+    if (!m) return st;
+    m->Tam = S->Tam; m->Cache = S->Marcas != 0; m->Refs = 1;
+    m->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
+    if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); return st; }
     WdfWaitLockAcquire(g_Candado, NULL);
-    if (b->User && g_Mem + M->Tam <= MAX_MEM) {
-        for (ULONG i = g_BoPista; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
-        if (!id) for (ULONG i = 1; i < MAX_BO; i++) if (!g_Bo[i]) { id = i; break; }
-        if (id && PonerEnGpu(b)) {
-            b->Proc = PsGetCurrentProcess(); ObReferenceObject(b->Proc);
-            g_Bo[id] = b; g_BoPista = id + 1; g_Mem += b->Tam;
-            M->Dir = (ULONG64)(ULONG_PTR)b->User; M->Id = id; M->Va = b->Va;
-            st = STATUS_SUCCESS;
+    if (g_Mem + m->Tam <= MAX_MEM && PonerEnGpu(m)) {
+        g_Mem += m->Tam;
+        st = Entregar(m, F, S);
+        if (NT_SUCCESS(st) && m->Cache) { __try { T500Olvidar((PVOID)(ULONG_PTR)S->Dir, m->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { } }     /* los ceros, a la RAM ya: que no caigan luego encima de lo que escriba la GPU */
+    }
+    SueltaMem(m);
+    WdfWaitLockRelease(g_Candado);
+    return st;
+}
+static NTSTATUS Comparte(WDFFILEOBJECT F, ULONG Id, ULONG *Nombre)
+{
+    NTSTATUS st = STATUS_INVALID_HANDLE;
+    static ULONG semilla;
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (Id && Id < MAX_BO && g_Bo[Id] && !g_Bo[Id]->Suelta && g_Bo[Id]->Dueno == F) {
+        MEM *m = g_Bo[Id]->M;
+        if (!semilla) semilla = (ULONG)KeQueryPerformanceCounter(NULL).QuadPart ^ (ULONG)((ULONG_PTR)m >> 4);
+        while (!m->Nombre) {
+            ULONG n = (RtlRandomEx(&semilla) << 1) ^ RtlRandomEx(&semilla);
+            for (ULONG i = 1; n && i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == n) n = 0;
+            m->Nombre = n;
         }
+        *Nombre = m->Nombre;
+        st = STATUS_SUCCESS;
     }
     WdfWaitLockRelease(g_Candado);
-    if (!NT_SUCCESS(st)) { if (b->User) MmUnmapLockedPages(b->User, b->Mdl); MmFreePagesFromMdl(b->Mdl); ExFreePool(b->Mdl); ExFreePoolWithTag(b, ETIQ); }
+    return st;
+}
+static NTSTATUS Abre(WDFFILEOBJECT F, T500GPU_MEM *S)
+{
+    NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (S->Id) for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == S->Id) { st = Entregar(g_Bo[i]->M, F, S); break; }
+    WdfWaitLockRelease(g_Candado);
     return st;
 }
 
@@ -280,6 +323,20 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
         }
         break;
+    case IOCTL_T500GPU_ABRE:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_MEM), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_MEM), &s, NULL))) {
+            T500GPU_MEM m = *(T500GPU_MEM *)e;
+            st = Abre(f, &m);
+            if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
+        }
+        break;
+    case IOCTL_T500GPU_COMPARTE:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(ULONG), &s, NULL))) {
+            ULONG n = 0;
+            st = Comparte(f, *(ULONG *)e, &n);
+            if (NT_SUCCESS(st)) { *(ULONG *)s = n; sale = sizeof(n); }
+        }
+        break;
     case IOCTL_T500GPU_SUELTA:
         if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL))) {
             const ULONG id = *(ULONG *)e;
@@ -292,8 +349,8 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
         if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL))) {
             const ULONG id = *(ULONG *)e;
             WdfWaitLockAcquire(g_Candado, NULL);
-            if (!id || id >= MAX_BO || !g_Bo[id] || !g_Bo[id]->Cache || !g_Bo[id]->User || g_Bo[id]->Dueno != f || g_Bo[id]->Proc != PsGetCurrentProcess()) st = STATUS_INVALID_HANDLE;
-            else { __try { T500Olvidar(g_Bo[id]->User, g_Bo[id]->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); } }
+            if (!id || id >= MAX_BO || !g_Bo[id] || !g_Bo[id]->M->Cache || !g_Bo[id]->User || g_Bo[id]->Dueno != f || g_Bo[id]->Proc != PsGetCurrentProcess()) st = STATUS_INVALID_HANDLE;
+            else { __try { T500Olvidar(g_Bo[id]->User, g_Bo[id]->M->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); } }
             WdfWaitLockRelease(g_Candado);
         }
         break;

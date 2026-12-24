@@ -22,16 +22,18 @@
 #define T500_LOG L"\\SystemRoot\\T500Dibujo.log"
 #define T500_LOG_OPC FILE_WRITE_THROUGH
 #include "../common/t500log.h"
+#include "../common/t500gpu.h"
+#include "../common/t500dibujo.h"
 
 C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 #define TAG   'biDT'
-#define MAGIA 0x35443354
+#define MAGIA T500D_MAGIA
 #define APERTURA (512ull << 20)
 #define TROZO 4096                      /* paquete de ordenes */
 #define COLA  128
 
-typedef struct { ULONG Magia, Tam, Ancho, Alto, Paso, Formato, Id, Libre; } DATOS;      /* lo que acompana a cada memoria */
-typedef struct { ULONG Magia, Version; } INFO;
+typedef T500D_MEM DATOS;
+typedef T500D_INFO INFO;
 typedef struct { UINT Valla; BOOLEAN Expulsar; } ENTRADA;
 typedef struct {
     DXGKRNL_INTERFACE K;
@@ -172,7 +174,7 @@ static NTSTATUS APIENTRY Para(IN_CONST_PVOID Ctx)
     return STATUS_SUCCESS;
 }
 
-static VOID APIENTRY Descarga(VOID) { DI("---- T500Dibujo descargado ----"); }
+static VOID APIENTRY Descarga(VOID);
 static NTSTATUS APIENTRY Io(IN_CONST_PVOID a, IN_ULONG b, IN_PVIDEO_REQUEST_PACKET c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
 static BOOLEAN APIENTRY Interrupcion(IN_CONST_PVOID a, IN_ULONG b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return FALSE; }
 static VOID APIENTRY Dpc(IN_CONST_PVOID Ctx) { TARJETA *t = (TARJETA *)Ctx; t->K.DxgkCbNotifyDpc(t->K.DeviceHandle); }
@@ -323,7 +325,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;
-        DI("memoria: %u bytes, %ux%u, formato %u", d->Tam, d->Ancho, d->Alto, d->Formato);
+        DI("programa %u: memoria de %u bytes, %ux%u, formato %u, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Tam, d->Ancho, d->Alto, d->Dxgi, d->Nombre);
         continue;
 mal:
         while (i--) ExFreePoolWithTag(c->pAllocationInfo[i].hAllocation, TAG);
@@ -427,7 +429,89 @@ static NTSTATUS APIENTRY Manda(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SUBMITCOMMAN
 static NTSTATUS APIENTRY Expulsa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PREEMPTCOMMAND p) { return Mete((TARJETA *)a, p->PreemptionFenceId, TRUE); }
 static NTSTATUS APIENTRY Cancela(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_CANCELCOMMAND b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY Valla(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYCURRENTFENCE f) { f->CurrentFence = ((TARJETA *)a)->Ultima; return STATUS_SUCCESS; }
-static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(e); return STATUS_NOT_SUPPORTED; }
+
+/* ---- T500Gpu a traves de la tarjeta: un \\Device\\T500Gpu abierto por cada programa que lo pide ---- */
+typedef struct { LIST_ENTRY L; HANDLE Pid, H; PFILE_OBJECT F; } PUERTA;
+static LIST_ENTRY g_Puertas;
+static FAST_MUTEX g_Llave;
+static PUERTA *Busca(HANDLE Pid)        /* con la llave */
+{
+    for (LIST_ENTRY *l = g_Puertas.Flink; l != &g_Puertas; l = l->Flink) if (CONTAINING_RECORD(l, PUERTA, L)->Pid == Pid) return CONTAINING_RECORD(l, PUERTA, L);
+    return NULL;
+}
+static VOID Cierra(PUERTA *p) { ObDereferenceObject(p->F); ZwClose(p->H); ExFreePoolWithTag(p, TAG); }
+/* al acabar un programa, en su propio proceso: T500Gpu le quita la memoria que le quede */
+static VOID AlAcabar(HANDLE Padre, HANDLE Pid, BOOLEAN Nace)
+{
+    PUERTA *p;
+    UNREFERENCED_PARAMETER(Padre);
+    if (Nace) return;
+    ExAcquireFastMutex(&g_Llave);
+    p = Busca(Pid);
+    if (p) RemoveEntryList(&p->L);
+    ExReleaseFastMutex(&g_Llave);
+    if (p) Cierra(p);
+}
+static PFILE_OBJECT Puerta(VOID)        /* devuelve una referencia */
+{
+    const HANDLE pid = PsGetCurrentProcessId();
+    UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Device\\T500Gpu");
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    PUERTA *p, *otra;
+    PFILE_OBJECT f = NULL;
+    NTSTATUS s;
+    ExAcquireFastMutex(&g_Llave);
+    p = Busca(pid);
+    if (p) { f = p->F; ObReferenceObject(f); }
+    ExReleaseFastMutex(&g_Llave);
+    if (f) return f;
+    p = Pide(sizeof(*p));
+    if (!p) return NULL;
+    p->Pid = pid;
+    InitializeObjectAttributes(&oa, &n, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    s = ZwCreateFile(&p->H, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(s)) { DI("programa %u: no puedo abrir T500Gpu (%08X)", HandleToULong(pid), s); ExFreePoolWithTag(p, TAG); return NULL; }
+    s = ObReferenceObjectByHandle(p->H, 0, *IoFileObjectType, KernelMode, (PVOID *)&p->F, NULL);
+    if (!NT_SUCCESS(s)) { ZwClose(p->H); ExFreePoolWithTag(p, TAG); return NULL; }
+    ExAcquireFastMutex(&g_Llave);
+    otra = Busca(pid);                  /* otro hilo del mismo programa ha llegado antes */
+    f = otra ? otra->F : p->F;
+    ObReferenceObject(f);
+    if (!otra) InsertTailList(&g_Puertas, &p->L);
+    ExReleaseFastMutex(&g_Llave);
+    if (otra) Cierra(p); else DI("programa %u: T500Gpu a traves de la tarjeta", HandleToULong(pid));
+    return f;
+}
+static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
+{
+    T500D_ESCAPE *d = e->pPrivateDriverData;
+    PFILE_OBJECT f;
+    PDEVICE_OBJECT dev;
+    IO_STATUS_BLOCK io = { 0 };
+    KEVENT ev;
+    PIRP irp;
+    ULONG entra, sale;
+    UNREFERENCED_PARAMETER(a);
+    if (e->PrivateDriverDataSize < sizeof(*d) || !d || d->Magia != MAGIA) return STATUS_INVALID_PARAMETER;
+    entra = d->Entra; sale = d->Sale;
+    if (entra > T500D_DATOS || sale > T500D_DATOS || d->Codigo < IOCTL_T500GPU_INFO || d->Codigo > IOCTL_T500GPU_ABRE || (d->Codigo & 3)) return STATUS_INVALID_PARAMETER;
+    f = Puerta();
+    if (!f) return STATUS_DEVICE_NOT_READY;
+    dev = IoGetRelatedDeviceObject(f);
+    KeInitializeEvent(&ev, NotificationEvent, FALSE);
+    irp = IoBuildDeviceIoControlRequest(d->Codigo, dev, entra ? d->Datos : NULL, entra, sale ? d->Datos : NULL, sale, FALSE, &ev, &io);
+    if (irp) {
+        NTSTATUS s;
+        IoGetNextIrpStackLocation(irp)->FileObject = f;
+        s = IoCallDriver(dev, irp);
+        if (s == STATUS_PENDING) { KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL); s = io.Status; }
+        d->Estado = s;
+        d->Hechos = NT_SUCCESS(s) ? (ULONG)io.Information : 0;
+    }
+    ObDereferenceObject(f);
+    return irp ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
 static VOID Vacia(TARJETA *t) { KIRQL q; KeAcquireSpinLock(&t->Candado, &q); t->Saca = t->Mete; t->Ultima = t->Mandada; KeReleaseSpinLock(&t->Candado, q); }
 static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); Vacia((TARJETA *)a); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY TdrSigue(IN_CONST_HANDLE a) { UNREFERENCED_PARAMETER(a); return STATUS_SUCCESS; }
@@ -437,6 +521,14 @@ static NTSTATUS APIENTRY MotorReset(IN_CONST_HANDLE a, INOUT_PDXGKARG_RESETENGIN
 static NTSTATUS APIENTRY MotorGrupo(IN_CONST_HANDLE a, INOUT_DXGKARG_QUERYDEPENDENTENGINEGROUP g) { UNREFERENCED_PARAMETER(a); g->DependentNodeOrdinalMask = 1ull << g->NodeOrdinal; return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY CtrlInt(IN_CONST_HANDLE a, IN_CONST_DXGK_INTERRUPT_TYPE b, BOOLEAN c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY EnergiaPide(IN_CONST_HANDLE a, LPCGUID b, PVOID c, SIZE_T d, PVOID e, SIZE_T f, PSIZE_T g) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); UNREFERENCED_PARAMETER(d); UNREFERENCED_PARAMETER(e); UNREFERENCED_PARAMETER(f); UNREFERENCED_PARAMETER(g); return STATUS_NOT_SUPPORTED; }
+
+static BOOLEAN g_Avisado;
+static VOID APIENTRY Descarga(VOID)
+{
+    if (g_Avisado) PsSetCreateProcessNotifyRoutine(AlAcabar, TRUE);
+    while (!IsListEmpty(&g_Puertas)) Cierra(CONTAINING_RECORD(RemoveHeadList(&g_Puertas), PUERTA, L));
+    DI("---- T500Dibujo descargado ----");
+}
 
 DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
@@ -448,6 +540,11 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
     Log("---- T500Dibujo, a los %u s de encender ----", s);
     /* de momento solo se carga a mano: si algo va mal, al reiniciar Windows arranca sin el */
     if (s < 120) { Log("no se carga al encender"); return STATUS_DEVICE_NOT_READY; }
+    InitializeListHead(&g_Puertas);
+    ExInitializeFastMutex(&g_Llave);
+    st = PsSetCreateProcessNotifyRoutine(AlAcabar, FALSE);
+    if (!NT_SUCCESS(st)) { Log("sin avisos de programas: %08X", st); return st; }
+    g_Avisado = TRUE;
     RtlZeroMemory(&d, sizeof(d));
     d.Version = DXGKDDI_INTERFACE_VERSION;
     d.DxgkDdiAddDevice = Anade;
@@ -499,5 +596,6 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
     d.DxgkDdiGetNodeMetadata = Nodo;
     st = DxgkInitialize(Drv, Clave, &d);
     Log("registro en dxgkrnl (version %X): %08X", (ULONG)d.Version, st);
+    if (!NT_SUCCESS(st)) PsSetCreateProcessNotifyRoutine(AlAcabar, TRUE);
     return st;
 }
