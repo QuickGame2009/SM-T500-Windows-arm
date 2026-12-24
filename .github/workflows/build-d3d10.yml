@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arq: [arm64, x64, x86, x64-falsa]        # x64-falsa: sin GPU, para probar con el Direct3D de Windows que nada revienta
+        arq: [arm64, x64, x86, x64-falsa, x86-falsa]        # x64-falsa: sin GPU, para probar con el Direct3D de Windows que nada revienta
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
@@ -85,7 +85,7 @@ jobs:
           path: C:\hecho
           key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Programas de prueba
-        if: matrix.arq != 'x64-falsa'
+        if: ${{ !contains(matrix.arq, 'falsa') }}
         shell: pwsh
         env:
           ZIG_GLOBAL_CACHE_DIR: C:\m\zig
@@ -100,7 +100,7 @@ jobs:
           name: mesa-${{ matrix.arq }}
           path: C:\m\sal
       - name: Probar con el Direct3D de Windows
-        if: matrix.arq == 'x64-falsa'
+        if: contains(matrix.arq, 'falsa')
         shell: pwsh
         env:
           ZIG_GLOBAL_CACHE_DIR: C:\m\zig
@@ -108,10 +108,10 @@ jobs:
         run: |
           $f = "$pwd\apps\T500CuboD3D\T500CuboD3D.cpp"
           cd C:\m\sal
-          C:\m\py\Scripts\python -m ziglang c++ -target x86_64-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ld2d1 -ldwrite -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -luser32 -ldbghelp
+          C:\m\py\Scripts\python -m ziglang c++ -target ${{ matrix.arq == 'x86-falsa' && 'x86' || 'x86_64' }}-windows-gnu -O2 -o T500CuboD3D.exe $f -ld3d11 -ld2d1 -ldwrite -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -luser32 -ldbghelp
           if ($LASTEXITCODE) { throw "no compila la prueba" }
           $mal = 0
-          foreach ($p in "soft2d /2d", "softpipe", "freedreno", "fd2d /2d", "warp /warp", "comparafd /compara", "cambia /cambia") {
+          foreach ($p in "softcompara /compara", "soft2d /2d", "softpipe", "freedreno", "fd2d /2d", "warp /warp", "comparafd /compara", "cambia /cambia") {
             $g, $o = $p.Split(" ", 2); $env:GALLIUM_DRIVER = if ($g -match "soft") { "softpipe" } else { "freedreno" }; "---- $g"
             $q = Start-Process .\T500CuboD3D.exe -ArgumentList "$o 3 /prueba $g.txt" -PassThru -RedirectStandardError "$g.err"
             $null = $q.Handle
@@ -161,7 +161,7 @@ jobs:
           foreach ($a in 'arm64', 'x64', 'x86') {
             $d = "C:\p\$a"; mkdir $d | Out-Null; Copy-Item "C:\d\mesa-$a\*.exe" $d
             Copy-Item $(if ($a -eq 'x86') { 'C:\s\SysWOW64\T500D3D.dll' } else { 'C:\s\System32\T500D3D.dll' }) "$d\libgallium_d3d10.dll"
-            foreach ($p in @('T500Cubo.exe', '3 /prueba gl.txt', 'gl'), @('T500CuboD3D.exe', '/compara 3 /prueba d3d.txt', 'd3d')) {
+            foreach ($p in @('T500Cubo.exe', '3 /prueba gl.txt', 'gl'), @('T500CuboD3D.exe', '/compara 3 /hasta 0 /prueba d3d.txt', 'd3d')) {
               "---- $a $($p[2])"
               $q = Start-Process "$d\$($p[0])" -ArgumentList $p[1] -WorkingDirectory $d -PassThru -RedirectStandardError "$d\$($p[2]).err"; $null = $q.Handle
               if (-not $q.WaitForExit(240000)) { "NO ACABA: $($q.MainWindowTitle)"; $q.Kill(); $mal = 1 } elseif ($q.ExitCode) { 'salida {0:X8}' -f $q.ExitCode; $mal = 1 }
