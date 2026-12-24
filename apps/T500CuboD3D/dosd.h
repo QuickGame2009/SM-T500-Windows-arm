@@ -2,8 +2,8 @@
 #include <d2d1_2.h>
 #include <d2d1_1helper.h>
 #include <dwrite.h>
-enum { D2_N = 20, D2_L = 192 };
-static const char *const g_D2[D2_N] = { "circulo", "borde redondeado", "curvas", "hueco", "rayas", "sin suavizar", "letras", "foto", "capa con forma", "degradado", "giro y escala", "recorte", "borde fino", "forma preparada", "icono de 16", "muchas formas", "muestras 4", "muestras 4 forma", "letras en gris", "rectangulos" };
+enum { D2_N = 21, D2_L = 192 };
+static const char *const g_D2[D2_N] = { "circulo", "borde redondeado", "curvas", "hueco", "rayas", "sin suavizar", "letras", "foto", "capa con forma", "degradado", "giro y escala", "recorte", "borde fino", "forma preparada", "icono de 16", "muchas formas", "muestras 4", "muestras 4 forma", "letras en gris", "rectangulos", "100 imagenes" };
 static int g_Hasta = 999;
 #define D2(x) do { h = (x); if (FAILED(h)) { Apunta("  %s: %08lX", #x, (unsigned long)h); return false; } } while (0)
 
@@ -45,6 +45,11 @@ static bool Dibuja2D(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned ch
     case 13: { if (!Forma(f, &g, true)) return false; ID2D1DeviceContext1 *x1 = nullptr; ID2D1GeometryRealization *gr; if (FAILED(x->QueryInterface(__uuidof(ID2D1DeviceContext1), (void **)&x1))) { Apunta("  sin ID2D1DeviceContext1"); break; } D2(x1->CreateFilledGeometryRealization(g, .25f, &gr)); x1->DrawGeometryRealization(gr, n); break; }
     case 14: { if (!Forma(f, &g, true)) return false; for (int i = 0; i < 9; i++) { const D2D1_MATRIX_3X2_F mt = { .09f + i * .02f, 0, 0, .09f + i * .02f, 8.f + i % 3 * 60, 8.f + i / 3 * 60 }; x->SetTransform(&mt); x->FillGeometry(g, i & 1 ? n : r, nullptr); } break; }
     case 15: for (int i = 0; i < 300; i++) { const D2D1_ELLIPSE e = { { 8.f + i % 20 * 9, 10.f + i / 20 * 12 }, 3 + i % 3 * 1.f, 4 }; x->FillEllipse(&e, i % 3 ? n : r); } break;
+    case 20: for (int i = 0; i < 100; i++) {      // muchas subidas seguidas a la GPU: si se pierde un envio, faltan imagenes
+        unsigned px[16 * 16]; for (int j = 0; j < 256; j++) px[j] = 0xFF000000 | (i * 2 + 40) << 16 | (j & 15) * 15 << 8 | (255 - i * 2);
+        ID2D1Bitmap *q; D2D1_BITMAP_PROPERTIES p = { { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96, 96 }; D2(x->CreateBitmap({ 16, 16 }, px, 64, &p, &q));
+        const D2D1_RECT_F z = { i % 10 * 19.f, i / 10 * 19.f, i % 10 * 19.f + 16, i / 10 * 19.f + 16 }; x->DrawBitmap(q, &z, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr); q->Release();
+    } break;
     case 19: for (int i = 0; i < 40; i++) { const D2D1_RECT_F q = { i * 4.3f, i * 4.1f, i * 4.3f + 20, i * 4.1f + 7.5f }; x->FillRectangle(&q, i & 1 ? n : r); } break;
     }
     D2(x->EndDraw(nullptr, nullptr)); x->SetTarget(nullptr);

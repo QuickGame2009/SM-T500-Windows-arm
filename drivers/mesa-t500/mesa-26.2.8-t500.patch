@@ -84,6 +84,24 @@ index 3a243b6..5f540e9 100644
  
  #ifdef HAVE_VALGRIND
  #include <memcheck.h>
+diff --git a/src/freedreno/drm/freedreno_ringbuffer_sp.c b/src/freedreno/drm/freedreno_ringbuffer_sp.c
+index 7f50fcc..3c66c51 100644
+--- a/src/freedreno/drm/freedreno_ringbuffer_sp.c
++++ b/src/freedreno/drm/freedreno_ringbuffer_sp.c
+@@ -347,6 +347,13 @@ fd_submit_sp_flush(struct fd_submit *submit, int in_fence_fd, bool use_fence_fd)
+       flush_deferred_submits(dev);
+    }
+ 
++#ifdef _WIN32
++   /* SM-T500: en cada envio caben 64 (T500GPU_MAX_IB) */
++   if (!list_is_empty(&dev->deferred_submits) &&
++       dev->deferred_cmds + fd_ringbuffer_cmd_count(submit->primary) + 1 > 64)
++      flush_deferred_submits(dev);
++#endif
++
+    list_addtail(&fd_submit_ref(submit)->node, &dev->deferred_submits);
+ 
+    if (!dev->deferred_submits_fence)
 diff --git a/src/freedreno/drm/meson.build b/src/freedreno/drm/meson.build
 index d2baf58..805f959 100644
 --- a/src/freedreno/drm/meson.build
@@ -100,10 +118,10 @@ index d2baf58..805f959 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..2516420
+index 0000000..6b0807b
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,345 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -376,12 +394,16 @@ index 0000000..2516420
 +      DWORD f = 0;
 +      if (s->flags & MSM_SUBMIT_FENCE_FD_IN) return -EINVAL;
 +      for (unsigned i = 0; i < s->nr_cmds; i++) {
-+         if (t.N == T500GPU_MAX_IB) return -E2BIG;
++         if (t.N == T500GPU_MAX_IB) {           /* no caben: en varios trabajos (freedreno_ringbuffer_sp.c procura que no pase) */
++            MemoryBarrier();
++            if (!pide(IOCTL_T500GPU_MANDA, &t, sizeof(t), &f, sizeof(f))) { t500_apunta("t500: trabajo partido, no aceptado\n"); return -EIO; }
++            t.N = 0;
++         }
 +         t.Ib[t.N].Va = bos[b[m[i].submit_idx].handle].va + m[i].submit_offset;
 +         t.Ib[t.N++].Bytes = m[i].size;
 +      }
 +      MemoryBarrier();
-+      if (!pide(IOCTL_T500GPU_MANDA, &t, sizeof(t), &f, sizeof(f))) { fprintf(stderr, "T500Gpu: no acepta el trabajo (%lu)\n", GetLastError()); return -EIO; }
++      if (!pide(IOCTL_T500GPU_MANDA, &t, sizeof(t), &f, sizeof(f))) { t500_apunta("t500: trabajo no aceptado\n"); fprintf(stderr, "T500Gpu: no acepta el trabajo (%lu)\n", GetLastError()); return -EIO; }
 +      s->fence = f; s->fence_fd = -1;
 +      return 0;
 +   }

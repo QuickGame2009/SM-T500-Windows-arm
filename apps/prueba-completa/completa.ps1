@@ -5,6 +5,7 @@ $id = 'ACPI\SMTA0007\0'
 $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
 $una = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
 $sal = "$PSScriptRoot\resultado-completa.txt"
+try { Add-Type -Name Sueno -Namespace T500 -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [T500.Sueno]::SetThreadExecutionState([uint32]2147483651) | Out-Null } catch { }      # que no se duerma durante la prueba
 function Di($t) { $l = '{0:HH:mm:ss} {1}' -f (Get-Date), $t; Write-Host $l; Add-Content $sal $l }
 function Clase { "HKLM:\SYSTEM\CurrentControlSet\Control\Class\" + (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Enum\$id").Driver }
 function Estado { $d = Get-PnpDevice -InstanceId $id -ErrorAction SilentlyContinue; "$($d.Status) $($d.Problem)" }
