@@ -50,6 +50,8 @@ ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_RE
 ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ, L"\\Registry\\Machine\\SOFTWARE\\T500Display"), Nombre, Defecto); }
 
 // Al encender, Windows a veces no deja vaciar el registro al disco.  Entonces la marca de "a medio cargar" va en un fichero.
+extern "C" NTSYSAPI NTSTATUS NTAPI ZwDeleteFile(_In_ POBJECT_ATTRIBUTES);
+extern "C" NTSYSAPI NTSTATUS NTAPI ZwFlushBuffersFile(_In_ HANDLE, _Out_ PIO_STATUS_BLOCK);
 static UNICODE_STRING g_Marca = RTL_CONSTANT_STRING(L"\\SystemRoot\\T500Display.paso");
 static NTSTATUS MarcaPoner(VOID)
 {
