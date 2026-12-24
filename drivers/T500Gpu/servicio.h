@@ -13,7 +13,7 @@
 #define MAX_MEM  (900u << 20)
 #define VEL_ALTA 3u                     /* g_Vel: 745 MHz */
 
-typedef struct { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache; } MEM;                 /* la memoria */
+typedef struct { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; } MEM;                 /* la memoria */
 typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
 VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
 static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
@@ -84,7 +84,7 @@ static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
         RtlClearBits(&g_Mapa, p, n + 1);
         g_Mem -= m->Tam;
     }
-    MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl);
+    if (m->Ajena) { MmUnlockPages(m->Mdl); IoFreeMdl(m->Mdl); } else { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
     ExFreePoolWithTag(m, ETIQ);
 }
 /* Con el candado y la GPU acabada con ella */
@@ -147,6 +147,36 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
         if (NT_SUCCESS(st) && m->Cache) { __try { T500Olvidar((PVOID)(ULONG_PTR)S->Dir, m->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { } }     /* los ceros, a la RAM ya: que no caigan luego encima de lo que escriba la GPU */
     }
     SueltaMem(m);
+    WdfWaitLockRelease(g_Candado);
+    return st;
+}
+static NTSTATUS Envuelve(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del programa: su memoria, tambien para la GPU */
+{
+    MEM *m; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
+    if (!S->Dir || !S->Tam || ((S->Dir | S->Tam) & 0xFFF) || S->Tam > (256u << 20) || S->Marcas) return STATUS_INVALID_PARAMETER;
+    m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ);
+    if (!m) return st;
+    m->Tam = S->Tam; m->Refs = 1; m->Ajena = TRUE;
+    m->Mdl = IoAllocateMdl((PVOID)(ULONG_PTR)S->Dir, m->Tam, FALSE, FALSE, NULL);
+    if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); return st; }
+    __try { MmProbeAndLockPages(m->Mdl, UserMode, IoWriteAccess); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); IoFreeMdl(m->Mdl); ExFreePoolWithTag(m, ETIQ); return st; }
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (PonerEnGpu(m)) { g_Mem += m->Tam; st = Entregar(m, F, S); }
+    SueltaMem(m);
+    WdfWaitLockRelease(g_Candado);
+    return st;
+}
+static NTSTATUS KAbre(ULONG Nombre, T500GPU_K *K)
+{
+    NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (Nombre) for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == Nombre) {
+        MEM *m = g_Bo[i]->M;
+        m->Refs++; K->Mem = m; K->Mdl = m->Mdl; K->Tam = m->Tam; K->Cache = m->Cache;
+        st = STATUS_SUCCESS;
+        break;
+    }
     WdfWaitLockRelease(g_Candado);
     return st;
 }
@@ -328,6 +358,29 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             T500GPU_MEM m = *(T500GPU_MEM *)e;
             st = Abre(f, &m);
             if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
+        }
+        break;
+    case IOCTL_T500GPU_ENVUELVE:
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_MEM), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_MEM), &s, NULL))) {
+            T500GPU_MEM m = *(T500GPU_MEM *)e;
+            st = Envuelve(f, &m);
+            if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
+        }
+        break;
+    case IOCTL_T500GPU_K_ABRE:
+        if (WdfRequestGetRequestorMode(R) != KernelMode) { st = STATUS_ACCESS_DENIED; break; }
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(ULONG), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_K), &s, NULL))) {
+            T500GPU_K k = { 0 };
+            st = KAbre(*(ULONG *)e, &k);
+            if (NT_SUCCESS(st)) { *(T500GPU_K *)s = k; sale = sizeof(k); }
+        }
+        break;
+    case IOCTL_T500GPU_K_SUELTA:
+        if (WdfRequestGetRequestorMode(R) != KernelMode) { st = STATUS_ACCESS_DENIED; break; }
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_K), &e, NULL))) {
+            WdfWaitLockAcquire(g_Candado, NULL);
+            SueltaMem((MEM *)((T500GPU_K *)e)->Mem);
+            WdfWaitLockRelease(g_Candado);
         }
         break;
     case IOCTL_T500GPU_COMPARTE:

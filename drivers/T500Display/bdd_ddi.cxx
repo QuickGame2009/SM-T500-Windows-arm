@@ -10,6 +10,14 @@
 #include "BDD.hxx"
 
 
+// Para la tarjeta entera (completa.h): lo de la pantalla, por el mismo orden que su lista B_*
+extern "C" NTSTATUS CompletaEntrada(DRIVER_OBJECT* Drv, UNICODE_STRING* Clave);
+extern "C" PVOID BddFuncion(ULONG n)
+{
+    static const PVOID f[] = { (PVOID)BddDdiAddDevice, (PVOID)BddDdiRemoveDevice, (PVOID)BddDdiStartDevice, (PVOID)BddDdiStopDevice, (PVOID)BddDdiResetDevice, (PVOID)BddDdiDispatchIoRequest, (PVOID)BddDdiInterruptRoutine, (PVOID)BddDdiDpcRoutine, (PVOID)BddDdiQueryChildRelations, (PVOID)BddDdiQueryChildStatus, (PVOID)BddDdiQueryDeviceDescriptor, (PVOID)BddDdiSetPowerState, (PVOID)BddDdiSetPointerPosition, (PVOID)BddDdiSetPointerShape, (PVOID)BddDdiIsSupportedVidPn, (PVOID)BddDdiRecommendFunctionalVidPn, (PVOID)BddDdiEnumVidPnCofuncModality, (PVOID)BddDdiSetVidPnSourceVisibility, (PVOID)BddDdiCommitVidPn, (PVOID)BddDdiUpdateActiveVidPnPresentPath, (PVOID)BddDdiRecommendMonitorModes, (PVOID)BddDdiQueryVidPnHWCapability, (PVOID)BddDdiStopDeviceAndReleasePostDisplayOwnership, (PVOID)BddDdiSystemDisplayEnable, (PVOID)BddDdiSystemDisplayWrite, (PVOID)BddDdiGetScanLine };
+    return n < ARRAYSIZE(f) ? f[n] : NULL;
+}
+
 #pragma code_seg(push)
 #pragma code_seg("INIT")
 // BEGIN: Init Code
@@ -27,6 +35,19 @@ DriverEntry(
     PAGED_CODE();
 
     if (!T5Permiso(pRegistryPath)) return STATUS_UNSUCCESSFUL;
+
+    // Completa: tarjeta entera con la Adreno.  De momento vale para UNA carga: al siguiente arranque vuelve la de siempre.
+    if (T5Param(L"Completa", 0))
+    {
+        T5Una(L"Completa");
+        g_Completa = TRUE; g_Modo = 3;
+        NTSTATUS StC = CompletaEntrada(pDriverObject, pRegistryPath);
+        T5Log("tarjeta entera, registro en dxgkrnl: %08X", StC);
+        if (NT_SUCCESS(StC)) return StC;
+        g_Completa = FALSE;
+        T5Paso(0);
+        return StC;
+    }
 
     // Initialize DDI function pointers and dxgkrnl
     KMDDOD_INITIALIZATION_DATA InitialData = {0};

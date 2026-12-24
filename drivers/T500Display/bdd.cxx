@@ -10,6 +10,7 @@
 
 #include "BDD.hxx"
 
+static BASIC_DISPLAY_DRIVER* g_Bdd;
 static BOOLEAN g_Estable;      // ya se ha apuntado que va bien (T5Estable)
 
 
@@ -98,6 +99,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StartDevice(_In_  DXGK_START_INFO*   pDxgkStartIn
         return STATUS_UNSUCCESSFUL;
     }
     m_Flags.DriverStarted = TRUE;
+    g_Bdd = this;
     g_Estable = FALSE;
     DpuAbrir(&m_DxgkInterface, &m_CurrentModes[0].DispInfo);
     DpuTumbar(&m_CurrentModes[0].DispInfo);
@@ -122,6 +124,7 @@ NTSTATUS BASIC_DISPLAY_DRIVER::StopDevice(VOID)
     }
     else T5Log("parar: Windows no ha pintado nada");
     m_Flags.DriverStarted = FALSE;
+    g_Bdd = NULL;
     T5Paso(0);
 
     return STATUS_SUCCESS;
@@ -467,6 +470,28 @@ NTSTATUS BASIC_DISPLAY_DRIVER::SetPointerShape(_In_ CONST DXGKARG_SETPOINTERSHAP
 
     return STATUS_NOT_IMPLEMENTED;
 }
+// Una imagen entera de Windows, a la pantalla
+BOOLEAN BASIC_DISPLAY_DRIVER::Ensena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al)
+{
+    PAGED_CODE();
+    const CURRENT_BDD_MODE* m = &m_CurrentModes[0];
+    static LONG visto;
+    if (!DpuActiva() || !m->Flags.FrameBufferIsActive) return FALSE;
+    if (An < m->SrcModeWidth || Al < m->SrcModeHeight)
+    {
+        if (visto++ < 5) T5Log("imagen de %ux%u para un modo de %ux%u, giro %u", An, Al, m->SrcModeWidth, m->SrcModeHeight, (ULONG)m->Rotation);
+        return FALSE;
+    }
+    DXGKARG_PRESENT_DISPLAYONLY p = {};
+    RECT r = { 0, 0, (LONG)m->SrcModeWidth, (LONG)m->SrcModeHeight };
+    p.pSource = Va; p.BytesPerPixel = 4; p.Pitch = Paso; p.Flags.Rotate = 1; p.NumDirtyRects = 1; p.pDirtyRect = &r;
+    g_MdlDirecto = Mdl;
+    const NTSTATUS St = PresentDisplayOnly(&p);
+    g_MdlDirecto = NULL;
+    return NT_SUCCESS(St);
+}
+extern "C" BOOLEAN BddEnsena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al) { return g_Bdd ? g_Bdd->Ensena(Mdl, Va, Paso, An, Al) : FALSE; }
+
 NTSTATUS BASIC_DISPLAY_DRIVER::PresentDisplayOnly(_In_ CONST DXGKARG_PRESENT_DISPLAYONLY* pPresentDisplayOnly)
 {
     PAGED_CODE();

@@ -194,6 +194,7 @@
     <ClCompile Include="..\memory.cxx" />
     <ClCompile Include="..\registro.cxx" />
     <ClCompile Include="..\dpu.cxx" />
+    <ClCompile Include="..\completa.c" />
     <MARMASM Include="..\limpiar.asm" Condition="'$(Platform)'=='ARM64'" />
     <ResourceCompile Include="..\sampledisplay.rc" />
   </ItemGroup>

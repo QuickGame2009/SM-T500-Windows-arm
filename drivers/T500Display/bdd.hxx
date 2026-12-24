@@ -57,11 +57,14 @@ VOID T5Log(_In_ PCSTR Fmt, ...);
 ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto);
 BOOLEAN T5Paso(_In_ ULONG N);
+VOID T5Una(_In_ PCWSTR Nombre);
 VOID T5Estable(VOID);
 BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio);
 
 // SM-T500 (dpu.cxx)
 extern ULONG g_Modo;
+extern BOOLEAN g_Completa;      // la tarjeta entera (completa.c)
+extern PMDL g_MdlDirecto;       // con ella: las paginas de la imagen, que el rotador lee tal cual
 BOOLEAN DpuActiva(VOID);
 extern BOOLEAN g_Horizontal;
 ULONG DpuGiro(_In_ ULONG Giro);
@@ -271,6 +274,7 @@ public:
     VOID ResetDevice(VOID);
 
 
+    BOOLEAN Ensena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al);      // completa.h
     const CURRENT_BDD_MODE* GetCurrentMode(UINT SourceId) const
     {
         return (SourceId < MAX_VIEWS)?&m_CurrentModes[SourceId]:NULL;

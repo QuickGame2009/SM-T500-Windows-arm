@@ -99,6 +99,7 @@ static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
     return ok;
 }
 
+VOID T5Una(_In_ PCWSTR Nombre) { Guardar(Nombre, 0); }
 BOOLEAN T5Paso(_In_ ULONG N) { if (!N) MarcaQuitar(); return Guardar(L"Paso", N); }
 
 // Lleva un rato pintando sin problemas: la proxima vez se puede cargar otra vez.

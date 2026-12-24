@@ -19,7 +19,11 @@
 #include <ntstrsafe.h>
 #include <dispmprt.h>
 #pragma warning(pop)
+#ifdef T500_COMPLETA                    /* dentro de T500Display (completa.c): la tarjeta entera, con la pantalla */
+#define T500_LOG L"\\SystemRoot\\T500Completa.log"
+#else
 #define T500_LOG L"\\SystemRoot\\T500Dibujo.log"
+#endif
 #define T500_LOG_OPC FILE_WRITE_THROUGH
 #include "../common/t500log.h"
 #include "../common/t500gpu.h"
@@ -32,9 +36,20 @@ C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 #define TROZO 4096                      /* paquete de ordenes */
 #define COLA  128
 
-typedef T500D_MEM DATOS;
+#define PRIVADO  32768                  /* lo que acompana a un paquete de memoria: las paginas que se ponen */
+#define PRIVADO_P 4096                  /* y a uno de presentar */
+typedef struct { T500D_MEM; T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
+/* lo que se hace de verdad, en orden, cuando le toca al paquete */
+enum { O_COPIA = 1, O_COLOR, O_PAGINAS, O_FUERA };
+typedef struct {
+    ULONG Magia, Tam, Tipo, N;          /* N: rectangulos o paginas, detras */
+    DATOS *De, *A;
+    ULONG64 DirDe, DirA;                /* en la apertura, si no son de T500Gpu */
+    RECT RDe, RA;
+    ULONG Color, Pag;
+} ORDEN;
 typedef T500D_INFO INFO;
-typedef struct { UINT Valla; BOOLEAN Expulsar; } ENTRADA;
+typedef struct { UINT Valla; BOOLEAN Expulsar; const UCHAR *Datos; UINT Tam; } ENTRADA;
 typedef struct {
     DXGKRNL_INTERFACE K;
     PDEVICE_OBJECT Pdo;
@@ -50,9 +65,17 @@ typedef struct {
 } TARJETA;
 typedef struct { TARJETA *T; HANDLE Rt; } APARATO;
 
+#ifdef T500_COMPLETA
+static TARJETA g_T;
+#define TJ(x) ((void)(x), &g_T)
+#else
+#define TJ(x) ((TARJETA *)(x))
+#endif
 static LONG g_Lineas;
 #define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 600) Log(__VA_ARGS__); } while (0)
 static PVOID Pide(SIZE_T n) { PVOID p = ExAllocatePoolWithTag(NonPagedPoolNx, n, TAG); if (p) RtlZeroMemory(p, n); return p; }
+
+#include "mueve.h"
 
 /* ---- la cola: un hilo da por hechos los paquetes, en orden ---- */
 static BOOLEAN Avisa(PVOID c)
@@ -94,6 +117,7 @@ static VOID Hilo(PVOID c)
             if (hay) e = t->Cola[t->Saca++ % COLA];
             KeReleaseSpinLock(&t->Candado, q);
             if (!hay) break;
+            if (e.Tam) Ejecuta(e.Datos, e.Tam);
             Acaba(t, e);
         }
         if (t->Fin) break;
@@ -101,7 +125,7 @@ static VOID Hilo(PVOID c)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-static NTSTATUS Mete(TARJETA *t, UINT Valla, BOOLEAN Expulsar)
+static NTSTATUS Mete(TARJETA *t, UINT Valla, BOOLEAN Expulsar, const VOID *Datos, UINT Tam)
 {
     KIRQL q;
     BOOLEAN cabe;
@@ -109,6 +133,8 @@ static NTSTATUS Mete(TARJETA *t, UINT Valla, BOOLEAN Expulsar)
     cabe = t->Mete - t->Saca < COLA;
     if (cabe) {
         t->Cola[t->Mete % COLA].Valla = Valla;
+        t->Cola[t->Mete % COLA].Datos = Datos;
+        t->Cola[t->Mete % COLA].Tam = Tam;
         t->Cola[t->Mete++ % COLA].Expulsar = Expulsar;
         if (!Expulsar) t->Mandada = Valla;
     }
@@ -134,7 +160,7 @@ static NTSTATUS APIENTRY Quita(IN_CONST_PVOID Ctx) { DI("tarjeta quitada"); ExFr
 
 static NTSTATUS APIENTRY Arranca(IN_CONST_PVOID Ctx, IN_PDXGK_START_INFO Ini, IN_PDXGKRNL_INTERFACE K, OUT_PULONG Fuentes, OUT_PULONG Hijos)
 {
-    TARJETA *t = (TARJETA *)Ctx;
+    TARJETA *t = TJ(Ctx);
     DXGK_DEVICE_INFO di;
     OBJECT_ATTRIBUTES oa;
     HANDLE h;
@@ -161,7 +187,7 @@ static NTSTATUS APIENTRY Arranca(IN_CONST_PVOID Ctx, IN_PDXGK_START_INFO Ini, IN
 
 static NTSTATUS APIENTRY Para(IN_CONST_PVOID Ctx)
 {
-    TARJETA *t = (TARJETA *)Ctx;
+    TARJETA *t = TJ(Ctx);
     if (t->Hilo) {
         t->Fin = TRUE;
         KeSetEvent(&t->Hay, 0, FALSE);
@@ -177,7 +203,7 @@ static NTSTATUS APIENTRY Para(IN_CONST_PVOID Ctx)
 static VOID APIENTRY Descarga(VOID);
 static NTSTATUS APIENTRY Io(IN_CONST_PVOID a, IN_ULONG b, IN_PVIDEO_REQUEST_PACKET c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
 static BOOLEAN APIENTRY Interrupcion(IN_CONST_PVOID a, IN_ULONG b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return FALSE; }
-static VOID APIENTRY Dpc(IN_CONST_PVOID Ctx) { TARJETA *t = (TARJETA *)Ctx; t->K.DxgkCbNotifyDpc(t->K.DeviceHandle); }
+static VOID APIENTRY Dpc(IN_CONST_PVOID Ctx) { TARJETA *t = TJ(Ctx); t->K.DxgkCbNotifyDpc(t->K.DeviceHandle); }
 static NTSTATUS APIENTRY HijosRel(IN_CONST_PVOID a, PDXGK_CHILD_DESCRIPTOR b, ULONG c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY HijoEstado(IN_CONST_PVOID a, PDXGK_CHILD_STATUS b, BOOLEAN c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
 static NTSTATUS APIENTRY HijoDescr(IN_CONST_PVOID a, ULONG b, PDXGK_DEVICE_DESCRIPTOR c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
@@ -219,6 +245,10 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         c.SupportNonVGA = TRUE;
         c.SupportSmoothRotation = TRUE;
         c.SupportPerEngineTDR = 1;
+#ifdef T500_COMPLETA
+        c.MaxQueuedFlipOnVSync = 1;
+        c.SchedulingCaps.VSyncPowerSaveAware = 1;
+#endif
         RtlZeroMemory(q->pOutputData, q->OutputDataSize);
         RtlCopyMemory(q->pOutputData, &c, min(sizeof(c), q->OutputDataSize));
         return STATUS_SUCCESS;
@@ -233,7 +263,7 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         if (!d) return STATUS_SUCCESS;
         o->PagingBufferSegmentId = 0;                   /* paquetes en memoria normal, seguida */
         o->PagingBufferSize = TROZO;
-        o->PagingBufferPrivateDataSize = 0;
+        o->PagingBufferPrivateDataSize = PRIVADO;
         RtlZeroMemory(&d[0], sizeof(d[0]));
         d[0].Flags.Aperture = TRUE;
         d[0].Flags.CacheCoherent = TRUE;
@@ -274,7 +304,7 @@ static NTSTATUS APIENTRY Crea(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEDEVICE c)
 {
     APARATO *a = Pide(sizeof(*a));
     if (!a) return STATUS_NO_MEMORY;
-    a->T = (TARJETA *)Ad;
+    a->T = TJ(Ad);
     a->Rt = c->hDevice;
     c->hDevice = a;
     DI("programa %u: dispositivo (sistema %u, gdi %u)", HandleToULong(PsGetCurrentProcessId()), c->Flags.SystemDevice, c->Flags.GdiDevice);
@@ -289,7 +319,7 @@ static NTSTATUS APIENTRY CreaCtx(IN_CONST_HANDLE Ap, INOUT_PDXGKARG_CREATECONTEX
     *a = *(APARATO *)Ap;
     c->ContextInfo.DmaBufferSegmentSet = 0;
     c->ContextInfo.DmaBufferSize = TROZO;
-    c->ContextInfo.DmaBufferPrivateDataSize = 0;
+    c->ContextInfo.DmaBufferPrivateDataSize = PRIVADO_P;
     c->ContextInfo.AllocationListSize = c->Flags.GdiContext ? DXGK_ALLOCATION_LIST_SIZE_GDICONTEXT : 64;
     c->ContextInfo.PatchLocationListSize = c->Flags.GdiContext ? DXGK_ALLOCATION_LIST_SIZE_GDICONTEXT : 128;
     c->hContext = a;
@@ -304,13 +334,13 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
     for (UINT i = 0; i < c->NumAllocations; i++) {
         DXGK_ALLOCATIONINFO *n = &c->pAllocationInfo[i];
         DATOS *d;
-        if (n->PrivateDriverDataSize < sizeof(DATOS) || !n->pPrivateDriverData) { DI("memoria sin datos (%u bytes)", n->PrivateDriverDataSize); goto mal; }
+        if (n->PrivateDriverDataSize < sizeof(T500D_MEM) || !n->pPrivateDriverData) { DI("memoria sin datos (%u bytes)", n->PrivateDriverDataSize); goto mal; }
         d = Pide(sizeof(*d));
         if (!d) goto mal;
-        RtlCopyMemory(d, n->pPrivateDriverData, sizeof(*d));
+        RtlCopyMemory(d, n->pPrivateDriverData, sizeof(T500D_MEM));
         if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2) { ExFreePoolWithTag(d, TAG); goto mal; }
         n->Alignment = 0;
-        n->Size = (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+        n->Size = d->Nombre ? PAGE_SIZE : (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);     /* las de T500Gpu ya tienen las suyas */
         n->PitchAlignedSize = 0;
         n->HintedBank.Value = 0;
         n->PreferredSegment.Value = 0;
@@ -321,14 +351,14 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->MaximumRenamingListLength = 0;
         n->Flags.Value = 0;
         n->Flags.CpuVisible = 1;
-        n->Flags.Cached = 1;
+        n->Flags.Cached = 0;                /* la GPU no ve la cache */
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;
         DI("programa %u: memoria de %u bytes, %ux%u, formato %u, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Tam, d->Ancho, d->Alto, d->Dxgi, d->Nombre);
         continue;
 mal:
-        while (i--) ExFreePoolWithTag(c->pAllocationInfo[i].hAllocation, TAG);
+        while (i--) MemFuera(c->pAllocationInfo[i].hAllocation);
         return STATUS_INVALID_PARAMETER;
     }
     return STATUS_SUCCESS;
@@ -336,7 +366,7 @@ mal:
 static NTSTATUS APIENTRY SueltaMem(IN_CONST_HANDLE Ad, IN_CONST_PDXGKARG_DESTROYALLOCATION c)
 {
     UNREFERENCED_PARAMETER(Ad);
-    for (UINT i = 0; i < c->NumAllocations; i++) ExFreePoolWithTag(c->pAllocationList[i], TAG);
+    for (UINT i = 0; i < c->NumAllocations; i++) MemFuera(c->pAllocationList[i]);
     return STATUS_SUCCESS;
 }
 static NTSTATUS APIENTRY Describe(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_DESCRIBEALLOCATION c)
@@ -354,7 +384,7 @@ static NTSTATUS APIENTRY Describe(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_DESCRIBEALL
 }
 static NTSTATUS APIENTRY Estandar(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_GETSTANDARDALLOCATIONDRIVERDATA c)
 {
-    DATOS d = { MAGIA };
+    T500D_MEM d = { MAGIA };
     UNREFERENCED_PARAMETER(Ad);
     switch (c->StandardAllocationType) {
     case D3DKMDT_STANDARDALLOCATION_SHAREDPRIMARYSURFACE: d.Ancho = c->pCreateSharedPrimarySurfaceData->Width; d.Alto = c->pCreateSharedPrimarySurfaceData->Height; d.Formato = c->pCreateSharedPrimarySurfaceData->Format; break;
@@ -366,13 +396,15 @@ static NTSTATUS APIENTRY Estandar(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_GETSTANDARD
     if (!d.Ancho || !d.Alto || d.Ancho > 8192 || d.Alto > 8192) return STATUS_INVALID_PARAMETER;
     d.Paso = (d.Ancho * 4 + 63) & ~63u;
     d.Tam = d.Paso * d.Alto;
+    d.Dxgi = d.Formato == D3DDDIFMT_A8R8G8B8 ? 87 : d.Formato == D3DDDIFMT_X8R8G8B8 ? 88 : d.Formato == D3DDDIFMT_A8B8G8R8 ? 28 : d.Formato == D3DDDIFMT_R5G6B5 ? 85 : 0;
+    d.Clase = c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_GDISURFACE ? 16 + c->pCreateGdiSurfaceData->Type : c->StandardAllocationType;
     if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_SHADOWSURFACE) c->pCreateShadowSurfaceData->Pitch = d.Paso;
     if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_STAGINGSURFACE) c->pCreateStagingSurfaceData->Pitch = d.Paso;
     if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_GDISURFACE) c->pCreateGdiSurfaceData->Pitch = d.Paso;
     if (c->pAllocationPrivateDriverData) {
         if (c->AllocationPrivateDriverDataSize < sizeof(d)) return STATUS_BUFFER_TOO_SMALL;
         RtlCopyMemory(c->pAllocationPrivateDriverData, &d, sizeof(d));
-        DI("memoria estandar %u: %ux%u", c->StandardAllocationType, d.Ancho, d.Alto);
+        DI("programa %u: memoria estandar %u: %ux%u, formato %u", HandleToULong(PsGetCurrentProcessId()), d.Clase, d.Ancho, d.Alto, d.Formato);
     } else c->AllocationPrivateDriverDataSize = sizeof(d);
     if (!c->pResourcePrivateDriverData) c->ResourcePrivateDriverDataSize = 0;
     return STATUS_SUCCESS;
@@ -393,10 +425,33 @@ static NTSTATUS APIENTRY CierraMem(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_CLOSEALL
 static NTSTATUS APIENTRY Pagina(IN_CONST_HANDLE a, IN_PDXGKARG_BUILDPAGINGBUFFER p)
 {
     static LONG visto;
+    const UINT cab = sizeof(ORDEN);
+    ORDEN *o = p->pDmaBufferPrivateData;
     UNREFERENCED_PARAMETER(a);
-    /* solo hay apertura: Windows junta o suelta paginas y no hay nada que copiar */
-    if (p->Operation != DXGK_OPERATION_MAP_APERTURE_SEGMENT && p->Operation != DXGK_OPERATION_UNMAP_APERTURE_SEGMENT && InterlockedIncrement(&visto) < 20) DI("memoria: operacion %u", p->Operation);
-    return STATUS_SUCCESS;
+    if (p->Operation != DXGK_OPERATION_MAP_APERTURE_SEGMENT && p->Operation != DXGK_OPERATION_UNMAP_APERTURE_SEGMENT) {
+        if (InterlockedIncrement(&visto) < 40) DI("memoria: operacion %u", p->Operation);
+        return STATUS_SUCCESS;
+    }
+    if (p->DmaSize < 16 || p->DmaBufferPrivateDataSize < cab + 64) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+    RtlZeroMemory(o, cab);
+    o->Magia = MAGIA;
+    if (p->Operation == DXGK_OPERATION_MAP_APERTURE_SEGMENT) {      /* las paginas se apuntan ya: su lista puede no durar */
+        const PFN_NUMBER *pfn = MmGetMdlPfnArray(p->MapApertureSegment.pMdl) + p->MapApertureSegment.MdlOffset;
+        const ULONG total = (ULONG)p->MapApertureSegment.NumberOfPages, desde = p->MultipassOffset;
+        const ULONG caben = (p->DmaBufferPrivateDataSize - cab) / 4, n = min(total - desde, caben);
+        ULONG *l = (ULONG *)(o + 1);
+        for (ULONG i = 0; i < n; i++) l[i] = (ULONG)pfn[desde + i];
+        o->Tipo = O_PAGINAS; o->N = n; o->Pag = (ULONG)p->MapApertureSegment.OffsetInPages + desde;
+        o->Tam = (cab + n * 4 + 15) & ~15u;
+        p->MultipassOffset = desde + n;
+    } else {
+        o->Tipo = O_FUERA; o->N = (ULONG)p->UnmapApertureSegment.NumberOfPages; o->Pag = (ULONG)p->UnmapApertureSegment.OffsetInPages;
+        o->Tam = cab;
+    }
+    p->pDmaBufferPrivateData = (PUCHAR)o + min(o->Tam, p->DmaBufferPrivateDataSize);
+    RtlZeroMemory(p->pDmaBuffer, 16);
+    p->pDmaBuffer = (PUCHAR)p->pDmaBuffer + 16;
+    return p->Operation == DXGK_OPERATION_MAP_APERTURE_SEGMENT && p->MultipassOffset < p->MapApertureSegment.NumberOfPages ? STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER : STATUS_SUCCESS;
 }
 
 /* ---- ordenes ---- */
@@ -420,15 +475,56 @@ static NTSTATUS APIENTRY DibujaK(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r) { U
 static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
 {
     static LONG visto;
+    const UINT caben = p->DmaBufferPrivateDataSize > sizeof(ORDEN) + 16 ? (p->DmaBufferPrivateDataSize - (UINT)sizeof(ORDEN) - 16) / sizeof(RECT) : 0;
+    const UINT desde = p->MultipassOffset, n = min(p->SubRectCnt - min(desde, p->SubRectCnt), caben);
+    ORDEN *o = p->pDmaBufferPrivateData;
+    const DXGK_ALLOCATIONLIST *l = p->pAllocationList;
+    DATOS *de = l && !p->Flags.ColorFill ? l[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation : NULL, *ad = l ? l[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation : NULL;
     UNREFERENCED_PARAMETER(a);
-    if (InterlockedIncrement(&visto) < 20) DI("programa %u: presentar, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
+    if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
+    if (ad && (de || p->Flags.ColorFill) && caben) {
+        D3DDDI_PATCHLOCATIONLIST *q = p->pPatchLocationListOut;
+        if (p->PatchLocationListOutSize < 2) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+        RtlZeroMemory(o, sizeof(*o));
+        o->Magia = MAGIA; o->Tipo = de ? O_COPIA : O_COLOR; o->De = de; o->A = ad; o->RDe = p->SrcRect; o->RA = p->DstRect; o->Color = p->Color;
+        if (de) o->DirDe = l[DXGK_PRESENT_SOURCE_INDEX].PhysicalAddress.QuadPart;
+        o->DirA = l[DXGK_PRESENT_DESTINATION_INDEX].PhysicalAddress.QuadPart;
+        __try { if (n) RtlCopyMemory(o + 1, p->pDstSubRects + desde, n * sizeof(RECT)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return STATUS_INVALID_PARAMETER; }
+        if (!p->SubRectCnt) { *(RECT *)(o + 1) = p->DstRect; o->N = 1; } else o->N = n;
+        o->Tam = (ULONG)(sizeof(ORDEN) + o->N * sizeof(RECT) + 15) & ~15u;
+        p->pDmaBufferPrivateData = (PUCHAR)o + o->Tam;
+        RtlZeroMemory(q, 2 * sizeof(*q));           /* para que Windows las tenga puestas y nos diga donde (Parchea) */
+        if (de) { q->AllocationIndex = DXGK_PRESENT_SOURCE_INDEX; q->DriverId = 1; q++; }
+        q->AllocationIndex = DXGK_PRESENT_DESTINATION_INDEX; q->DriverId = 2; q++;
+        p->pPatchLocationListOut = q;
+        p->MultipassOffset = desde + n;
+        if (p->SubRectCnt > desde + n) { (void)Vacio(&p->pDmaBuffer, p->DmaSize); return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER; }
+    }
     return Vacio(&p->pDmaBuffer, p->DmaSize);
 }
-static NTSTATUS APIENTRY Parchea(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PATCH b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
-static NTSTATUS APIENTRY Manda(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SUBMITCOMMAND s) { return Mete((TARJETA *)a, s->SubmissionFenceId, FALSE); }
-static NTSTATUS APIENTRY Expulsa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PREEMPTCOMMAND p) { return Mete((TARJETA *)a, p->PreemptionFenceId, TRUE); }
+static NTSTATUS APIENTRY Parchea(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PATCH p)
+{
+    PUCHAR d = p->pDmaBufferPrivateData;
+    UNREFERENCED_PARAMETER(a);
+    if (!d || !p->pPatchLocationList) return STATUS_SUCCESS;
+    for (UINT i = 0; i < p->PatchLocationListSubmissionLength; i++) {
+        const D3DDDI_PATCHLOCATIONLIST *q = &p->pPatchLocationList[p->PatchLocationListSubmissionStart + i];
+        const ULONG64 dir = q->AllocationIndex < p->AllocationListSize ? (ULONG64)p->pAllocationList[q->AllocationIndex].PhysicalAddress.QuadPart : 0;
+        for (UINT x = p->DmaBufferPrivateDataSubmissionStartOffset; x + sizeof(ORDEN) <= p->DmaBufferPrivateDataSubmissionEndOffset; ) {
+            ORDEN *o = (ORDEN *)(d + x);
+            if (o->Magia != MAGIA || o->Tam < sizeof(ORDEN)) break;
+            if (o->Tipo == O_COPIA || o->Tipo == O_COLOR) { if (q->DriverId == 1) o->DirDe = dir; else if (q->DriverId == 2) o->DirA = dir; }
+            x += o->Tam;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY Manda(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SUBMITCOMMAND s) { return Mete(TJ(a), s->SubmissionFenceId, FALSE, s->pDmaBufferPrivateData ? (const UCHAR *)s->pDmaBufferPrivateData + s->DmaBufferPrivateDataSubmissionStartOffset : NULL,
+    s->pDmaBufferPrivateData ? s->DmaBufferPrivateDataSubmissionEndOffset - s->DmaBufferPrivateDataSubmissionStartOffset : 0); }
+static NTSTATUS APIENTRY Expulsa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PREEMPTCOMMAND p) { return Mete(TJ(a), p->PreemptionFenceId, TRUE, NULL, 0); }
 static NTSTATUS APIENTRY Cancela(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_CANCELCOMMAND b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
-static NTSTATUS APIENTRY Valla(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYCURRENTFENCE f) { f->CurrentFence = ((TARJETA *)a)->Ultima; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY Valla(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYCURRENTFENCE f) { f->CurrentFence = TJ(a)->Ultima; return STATUS_SUCCESS; }
 
 /* ---- T500Gpu a traves de la tarjeta: un \\Device\\T500Gpu abierto por cada programa que lo pide ---- */
 typedef struct { LIST_ENTRY L; HANDLE Pid, H; PFILE_OBJECT F; } PUERTA;
@@ -495,7 +591,7 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
     UNREFERENCED_PARAMETER(a);
     if (e->PrivateDriverDataSize < sizeof(*d) || !d || d->Magia != MAGIA) return STATUS_INVALID_PARAMETER;
     entra = d->Entra; sale = d->Sale;
-    if (entra > T500D_DATOS || sale > T500D_DATOS || d->Codigo < IOCTL_T500GPU_INFO || d->Codigo > IOCTL_T500GPU_ABRE || (d->Codigo & 3)) return STATUS_INVALID_PARAMETER;
+    if (entra > T500D_DATOS || sale > T500D_DATOS || d->Codigo < IOCTL_T500GPU_INFO || d->Codigo > IOCTL_T500GPU_ENVUELVE || (d->Codigo & 3)) return STATUS_INVALID_PARAMETER;
     f = Puerta();
     if (!f) return STATUS_DEVICE_NOT_READY;
     dev = IoGetRelatedDeviceObject(f);
@@ -513,33 +609,44 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
     return irp ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 static VOID Vacia(TARJETA *t) { KIRQL q; KeAcquireSpinLock(&t->Candado, &q); t->Saca = t->Mete; t->Ultima = t->Mandada; KeReleaseSpinLock(&t->Candado, q); }
-static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); Vacia((TARJETA *)a); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); VaciaTJ(a); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY TdrSigue(IN_CONST_HANDLE a) { UNREFERENCED_PARAMETER(a); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY TdrInfo(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_COLLECTDBGINFO b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY MotorEstado(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYENGINESTATUS e) { UNREFERENCED_PARAMETER(a); e->EngineStatus.Value = 0; e->EngineStatus.Responsive = 1; return STATUS_SUCCESS; }
-static NTSTATUS APIENTRY MotorReset(IN_CONST_HANDLE a, INOUT_PDXGKARG_RESETENGINE r) { TARJETA *t = (TARJETA *)a; DI("Windows reinicia el motor"); Vacia(t); r->LastAbortedFenceId = t->Mandada; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY MotorReset(IN_CONST_HANDLE a, INOUT_PDXGKARG_RESETENGINE r) { TARJETA *t = TJ(a); DI("Windows reinicia el motor"); Vacia(t); r->LastAbortedFenceId = t->Mandada; return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY MotorGrupo(IN_CONST_HANDLE a, INOUT_DXGKARG_QUERYDEPENDENTENGINEGROUP g) { UNREFERENCED_PARAMETER(a); g->DependentNodeOrdinalMask = 1ull << g->NodeOrdinal; return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY CtrlInt(IN_CONST_HANDLE a, IN_CONST_DXGK_INTERRUPT_TYPE b, BOOLEAN c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY EnergiaPide(IN_CONST_HANDLE a, LPCGUID b, PVOID c, SIZE_T d, PVOID e, SIZE_T f, PSIZE_T g) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); UNREFERENCED_PARAMETER(d); UNREFERENCED_PARAMETER(e); UNREFERENCED_PARAMETER(f); UNREFERENCED_PARAMETER(g); return STATUS_NOT_SUPPORTED; }
 
 static BOOLEAN g_Avisado;
+#ifdef T500_COMPLETA
+#include "../T500Display/completa.h"
+#endif
 static VOID APIENTRY Descarga(VOID)
 {
     if (g_Avisado) PsSetCreateProcessNotifyRoutine(AlAcabar, TRUE);
     while (!IsListEmpty(&g_Puertas)) Cierra(CONTAINING_RECORD(RemoveHeadList(&g_Puertas), PUERTA, L));
+    KFuera();
     DI("---- T500Dibujo descargado ----");
 }
 
+#ifdef T500_COMPLETA
+NTSTATUS CompletaEntrada(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
+#else
 DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
+#endif
 {
     DRIVER_INITIALIZATION_DATA d;
     ULONG s = (ULONG)(KeQueryInterruptTime() / 10000000);
     NTSTATUS st;
+#ifndef T500_COMPLETA
     ExInitializeDriverRuntime(DrvRtPoolNxOptIn);
+#endif
     Log("---- T500Dibujo, a los %u s de encender ----", s);
     /* de momento solo se carga a mano: si algo va mal, al reiniciar Windows arranca sin el */
     if (s < 120) { Log("no se carga al encender"); return STATUS_DEVICE_NOT_READY; }
+    if (!Prepara()) { Log("sin memoria"); return STATUS_INSUFFICIENT_RESOURCES; }
     InitializeListHead(&g_Puertas);
     ExInitializeFastMutex(&g_Llave);
     st = PsSetCreateProcessNotifyRoutine(AlAcabar, FALSE);
@@ -594,6 +701,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
     d.DxgkDdiSetPowerComponentFState = EnergiaParte;
     d.DxgkDdiPowerRuntimeControlRequest = EnergiaPide;
     d.DxgkDdiGetNodeMetadata = Nodo;
+#ifdef T500_COMPLETA
+    PonPantalla(&d);
+#endif
     st = DxgkInitialize(Drv, Clave, &d);
     Log("registro en dxgkrnl (version %X): %08X", (ULONG)d.Version, st);
     if (!NT_SUCCESS(st)) PsSetCreateProcessNotifyRoutine(AlAcabar, TRUE);

@@ -52,7 +52,9 @@ VOID T500Olvidar(PVOID P, SIZE_T N);
 #define ENTRE_IMG  0xA00000
 #define MAX_RECT   64
 
-BOOLEAN g_Horizontal;
+BOOLEAN g_Horizontal, g_Completa;
+PMDL g_MdlDirecto;
+static volatile ULONG64 g_DirPedida, g_DirVista;      // con la tarjeta entera: la imagen de Windows que se ha pedido y la que se ve
 ULONG g_Modo, g_TiemposPanel, g_TiemposMonitor;
 
 static PUCHAR   g_Mdss, g_Img[2];
@@ -365,8 +367,15 @@ BOOLEAN DpuInterrupcion(VOID)
         g_VsT = KeQueryPerformanceCounter(NULL).QuadPart;
         if (g_Avisar) {
             DXGKARGCB_NOTIFY_INTERRUPT_DATA d = {};
-            d.InterruptType = DXGK_INTERRUPT_DISPLAYONLY_VSYNC;
-            d.DisplayOnlyVsync.VidPnTargetId = 0;
+            if (g_Completa) {
+                if (g_DirVista != g_DirPedida && (g_Vid.Estado == VIDEO_SOLO || Cogida())) g_DirVista = g_DirPedida;
+                d.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
+                d.CrtcVsync.VidPnTargetId = 0;
+                d.CrtcVsync.PhysicalAddress.QuadPart = (LONGLONG)g_DirVista;
+            } else {
+                d.InterruptType = DXGK_INTERRUPT_DISPLAYONLY_VSYNC;
+                d.DisplayOnlyVsync.VidPnTargetId = 0;
+            }
             g_Avisos++;
             g_Dxgk->DxgkCbNotifyInterrupt(g_Dxgk->DeviceHandle, &d);
         }
@@ -374,6 +383,9 @@ BOOLEAN DpuInterrupcion(VOID)
     }
     return TRUE;
 }
+
+extern "C" VOID DpuDireccion(ULONG64 Dir) { g_DirPedida = Dir; }
+extern "C" VOID DpuAvisarC(BOOLEAN Si) { DpuAvisar(Si); }
 
 VOID DpuLinea(_Inout_ DXGKARG_GETSCANLINE* P)
 {
@@ -563,7 +575,7 @@ static NTSTATUS PorPartes(PUCHAR Dst, ULONG o, ULONG N, BOOLEAN Alfa, const UCHA
     const BOOLEAN lado = DeLado(Giro);
     const LONG lw = Alfa ? (LONG)(lado ? g_Alto : g_Ancho) : Sw, lh = Alfa ? (LONG)(lado ? g_Ancho : g_Alto) : Sh, dw = Alfa ? (LONG)g_Ancho : Mw, dh = Alfa ? (LONG)g_Alto : Mh;
     const LONG pasoM = ALIN(lw * 4, 64);
-    BOOLEAN rot = g_EscModo && g_Rot.Listo, directo = rot && !Alfa && g_EscModo == 2;
+    BOOLEAN rot = g_EscModo && g_Rot.Listo, directo = rot && !Alfa && (g_EscModo == 2 || g_MdlDirecto);
     NTSTATUS st = STATUS_SUCCESS;
     ULONG64 puntos = 0;
     PMDL mdl = NULL;
@@ -587,14 +599,17 @@ static NTSTATUS PorPartes(PUCHAR Dst, ULONG o, ULONG N, BOOLEAN Alfa, const UCHA
         const SIZE_T tam = (SIZE_T)Paso * (Sh - 1) + (SIZE_T)Sw * 4;
         const ULONG np = (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(Src, tam);
         desde = BYTE_OFFSET(Src);
+        if (g_MdlDirecto && !((desde | Paso) & 15) && np <= 4096) RotPaginas(2, MmGetMdlPfnArray(g_MdlDirecto), np);
+        else {
         if (!((desde | Paso) & 15) && np <= 4096) mdl = Fijar(Src, tam);
         if (mdl) RotPaginas(2, MmGetMdlPfnArray(mdl), np);
         else directo = FALSE;
+        }
     }
     g_Tr.Src = Src; g_Tr.Paso = Paso; g_Tr.Sw = Sw; g_Tr.Sh = Sh; g_Tr.Lw = lw; g_Tr.Lh = lh; g_Tr.PasoM = pasoM; g_Tr.Limpiar = rot;
     g_Tr.Tipo = directo ? T_LIMPIAR : T_MEDIO;
     g_Tr.N = Tiras(g_Junta, N, g_Tira, MAX_TIRAS, lw, lh);
-    st = CopiarTodo(puntos);
+    if (!(directo && g_MdlDirecto)) st = CopiarTodo(puntos);       // la GPU ya la ha dejado en la RAM
     if (NT_SUCCESS(st) && rot) {
         ROT r = {};
         r.Src = directo ? ROT_VENTANA(2) + desde : ROT_VENTANA(1); r.PasoS = directo ? Paso : pasoM; r.SrcAn = lw; r.SrcAl = lh;
