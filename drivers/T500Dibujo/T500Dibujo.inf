@@ -1,0 +1,52 @@
+; T500Dibujo.inf - la Adreno 610 del SM-T500 como tarjeta grafica que solo dibuja (ver T500Dibujo.c)
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%Quien%
+DriverVer=12/24/2026, 0.1.0.0
+CatalogFile=T500Dibujo.cat
+PnpLockdown=1
+
+[DestinationDirs]
+Ficheros = 13
+
+[SourceDisksNames]
+0=%Disco%
+
+[SourceDisksFiles]
+T500Dibujo.sys=0
+
+[Manufacturer]
+%Quien%=Modelos,NTarm64
+
+[Modelos.NTarm64]
+%Nombre% = Instala, ROOT\T500Dibujo
+
+[Instala]
+FeatureScore=FB
+CopyFiles = Ficheros
+AddReg = Ajustes
+
+[Ficheros]
+T500Dibujo.sys
+
+; La DLL de Direct3D (Mesa) la copia instalar-dibujo.cmd en System32.  La primera es la de Direct3D 9: no hay.
+[Ajustes]
+HKR,,UserModeDriverName,%REG_MULTI_SZ%,"<>","T500D3D.dll","T500D3D.dll"
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,"T500D3D"
+
+[Instala.Services]
+AddService = T500Dibujo,0x00000002,Servicio
+
+[Servicio]
+ServiceType = 1
+StartType = 3
+ErrorControl = 0
+ServiceBinary = %13%\T500Dibujo.sys
+
+[Strings]
+Quien="SM-T500 Windows"
+Disco="T500Dibujo"
+Nombre="Adreno 610 (SM-T500)"
+REG_MULTI_SZ = 0x00010000

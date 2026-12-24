@@ -1,0 +1,495 @@
+/* T500Dibujo - la Adreno 610 del SM-T500 como tarjeta grafica de Windows que solo dibuja (WDDM 1.3 "render only", sin pantalla).
+ *
+ * Es la primera fase del driver de pantalla completo: T500Display sigue llevando la pantalla.  Quien dibuja de verdad es la DLL de Direct3D
+ * (Mesa, T500D3D.dll), que manda los trabajos a T500Gpu; este driver le da a Windows lo que pide para reconocer la tarjeta: memoria por
+ * apertura, contextos y una cola que da por acabado cada paquete en orden.
+ * Los pasos siguen el ejemplo render-only-sample de Microsoft (licencia MIT, graphics-driver-samples).
+ */
+#define DXGKDDI_INTERFACE_VERSION 0x4002        /* WDDM 1.3: que las estructuras tengan el tamano de esa version */
+#include <ntddk.h>
+#include <windef.h>
+#include <ntddvdeo.h>
+#include <d3dkmddi.h>
+#include <d3dkmthk.h>
+#include <ntstrsafe.h>
+#include <dispmprt.h>
+#define T500_LOG L"\\SystemRoot\\T500Dibujo.log"
+#define T500_LOG_OPC FILE_WRITE_THROUGH
+#include "../common/t500log.h"
+
+C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
+#define TAG   'biDT'
+#define MAGIA 0x35443354
+#define APERTURA (512ull << 20)
+#define TROZO 4096                      /* paquete de ordenes */
+#define COLA  128
+
+typedef struct { ULONG Magia, Tam, Ancho, Alto, Paso, Formato, Id, Libre; } DATOS;      /* lo que acompana a cada memoria */
+typedef struct { ULONG Magia, Version; } INFO;
+typedef struct { UINT Valla; BOOLEAN Expulsar; } ENTRADA;
+typedef struct {
+    DXGKRNL_INTERFACE K;
+    PDEVICE_OBJECT Pdo;
+    PETHREAD Hilo;
+    KEVENT Hay;
+    KSPIN_LOCK Candado;
+    ENTRADA Cola[COLA];
+    ULONG Mete, Saca;
+    BOOLEAN Fin, Marcha;
+    UINT Ultima, Mandada;
+    volatile LONG Lineas, Trabajos;
+    DXGKARGCB_NOTIFY_INTERRUPT_DATA Aviso;
+} TARJETA;
+typedef struct { TARJETA *T; HANDLE Rt; } APARATO;
+
+static LONG g_Lineas;
+#define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 600) Log(__VA_ARGS__); } while (0)
+static PVOID Pide(SIZE_T n) { PVOID p = ExAllocatePoolWithTag(NonPagedPoolNx, n, TAG); if (p) RtlZeroMemory(p, n); return p; }
+
+/* ---- la cola: un hilo da por hechos los paquetes, en orden ---- */
+static BOOLEAN Avisa(PVOID c)
+{
+    TARJETA *t = c;
+    t->K.DxgkCbNotifyInterrupt(t->K.DeviceHandle, &t->Aviso);
+    return t->K.DxgkCbQueueDpc(t->K.DeviceHandle);
+}
+
+static VOID Acaba(TARJETA *t, ENTRADA e)
+{
+    BOOLEAN b = FALSE;
+    NTSTATUS s;
+    RtlZeroMemory(&t->Aviso, sizeof(t->Aviso));
+    if (e.Expulsar) {
+        t->Aviso.InterruptType = DXGK_INTERRUPT_DMA_PREEMPTED;
+        t->Aviso.DmaPreempted.PreemptionFenceId = e.Valla;
+        t->Aviso.DmaPreempted.LastCompletedFenceId = t->Ultima;
+    } else {
+        t->Ultima = e.Valla;
+        t->Aviso.InterruptType = DXGK_INTERRUPT_DMA_COMPLETED;
+        t->Aviso.DmaCompleted.SubmissionFenceId = e.Valla;
+    }
+    s = t->K.DxgkCbSynchronizeExecution(t->K.DeviceHandle, Avisa, t, 0, &b);
+    if (InterlockedIncrement(&t->Trabajos) <= 5) DI("acabado %u%s: %08X", e.Valla, e.Expulsar ? " (expulsar)" : "", s);
+}
+
+static VOID Hilo(PVOID c)
+{
+    TARJETA *t = c;
+    KIRQL q;
+    for (;;) {
+        KeWaitForSingleObject(&t->Hay, Executive, KernelMode, FALSE, NULL);
+        for (;;) {
+            ENTRADA e = { 0 };
+            BOOLEAN hay;
+            KeAcquireSpinLock(&t->Candado, &q);
+            hay = t->Saca != t->Mete;
+            if (hay) e = t->Cola[t->Saca++ % COLA];
+            KeReleaseSpinLock(&t->Candado, q);
+            if (!hay) break;
+            Acaba(t, e);
+        }
+        if (t->Fin) break;
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static NTSTATUS Mete(TARJETA *t, UINT Valla, BOOLEAN Expulsar)
+{
+    KIRQL q;
+    BOOLEAN cabe;
+    KeAcquireSpinLock(&t->Candado, &q);
+    cabe = t->Mete - t->Saca < COLA;
+    if (cabe) {
+        t->Cola[t->Mete % COLA].Valla = Valla;
+        t->Cola[t->Mete++ % COLA].Expulsar = Expulsar;
+        if (!Expulsar) t->Mandada = Valla;
+    }
+    KeReleaseSpinLock(&t->Candado, q);
+    KeSetEvent(&t->Hay, IO_NO_INCREMENT, FALSE);
+    return cabe ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* ---- la tarjeta ---- */
+static NTSTATUS APIENTRY Anade(IN_CONST_PDEVICE_OBJECT Pdo, OUT_PPVOID Ctx)
+{
+    TARJETA *t = Pide(sizeof(*t));
+    if (!t) return STATUS_NO_MEMORY;
+    t->Pdo = (PDEVICE_OBJECT)Pdo;
+    KeInitializeEvent(&t->Hay, SynchronizationEvent, FALSE);
+    KeInitializeSpinLock(&t->Candado);
+    *Ctx = t;
+    DI("tarjeta anadida");
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY Quita(IN_CONST_PVOID Ctx) { DI("tarjeta quitada"); ExFreePoolWithTag((PVOID)Ctx, TAG); return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY Arranca(IN_CONST_PVOID Ctx, IN_PDXGK_START_INFO Ini, IN_PDXGKRNL_INTERFACE K, OUT_PULONG Fuentes, OUT_PULONG Hijos)
+{
+    TARJETA *t = (TARJETA *)Ctx;
+    DXGK_DEVICE_INFO di;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    NTSTATUS s;
+    UNREFERENCED_PARAMETER(Ini);
+    RtlCopyMemory(&t->K, K, min(sizeof(t->K), K->Size));
+    *Fuentes = 0;
+    *Hijos = 0;
+    RtlZeroMemory(&di, sizeof(di));
+    s = t->K.DxgkCbGetDeviceInformation(t->K.DeviceHandle, &di);
+    DI("arrancar: interfaz %u bytes (aqui %u), informacion %08X", K->Size, (ULONG)sizeof(t->K), s);
+    t->Fin = FALSE;
+    t->Mete = t->Saca = 0;
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    s = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, t);
+    if (!NT_SUCCESS(s)) return s;
+    s = ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&t->Hilo, NULL);
+    ZwClose(h);
+    if (!NT_SUCCESS(s)) { t->Hilo = NULL; t->Fin = TRUE; KeSetEvent(&t->Hay, 0, FALSE); return s; }
+    t->Marcha = TRUE;
+    DI("en marcha");
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY Para(IN_CONST_PVOID Ctx)
+{
+    TARJETA *t = (TARJETA *)Ctx;
+    if (t->Hilo) {
+        t->Fin = TRUE;
+        KeSetEvent(&t->Hay, 0, FALSE);
+        KeWaitForSingleObject(t->Hilo, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(t->Hilo);
+        t->Hilo = NULL;
+    }
+    t->Marcha = FALSE;
+    DI("parada, %d paquetes", t->Trabajos);
+    return STATUS_SUCCESS;
+}
+
+static VOID APIENTRY Descarga(VOID) { DI("---- T500Dibujo descargado ----"); }
+static NTSTATUS APIENTRY Io(IN_CONST_PVOID a, IN_ULONG b, IN_PVIDEO_REQUEST_PACKET c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
+static BOOLEAN APIENTRY Interrupcion(IN_CONST_PVOID a, IN_ULONG b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return FALSE; }
+static VOID APIENTRY Dpc(IN_CONST_PVOID Ctx) { TARJETA *t = (TARJETA *)Ctx; t->K.DxgkCbNotifyDpc(t->K.DeviceHandle); }
+static NTSTATUS APIENTRY HijosRel(IN_CONST_PVOID a, PDXGK_CHILD_DESCRIPTOR b, ULONG c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY HijoEstado(IN_CONST_PVOID a, PDXGK_CHILD_STATUS b, BOOLEAN c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
+static NTSTATUS APIENTRY HijoDescr(IN_CONST_PVOID a, ULONG b, PDXGK_DEVICE_DESCRIPTOR c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_NOT_SUPPORTED; }
+static NTSTATUS APIENTRY Energia(IN_CONST_PVOID a, ULONG u, DEVICE_POWER_STATE e, POWER_ACTION p) { UNREFERENCED_PARAMETER(a); DI("energia: parte %X, D%u, accion %u", u, e - 1, p); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY EnergiaParte(IN_CONST_HANDLE a, UINT b, UINT c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
+static VOID APIENTRY Reinicia(IN_CONST_PVOID a) { UNREFERENCED_PARAMETER(a); }
+static NTSTATUS APIENTRY Interfaz(IN_CONST_PVOID a, IN_PQUERY_INTERFACE b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_NOT_SUPPORTED; }
+static VOID APIENTRY Etw(BOOLEAN a, ULONG b, UCHAR c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); }
+
+static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAPTERINFO q)
+{
+    UNREFERENCED_PARAMETER(a);
+    switch (q->Type) {
+    case DXGKQAITYPE_UMDRIVERPRIVATE: {
+        INFO i = { MAGIA, 1 };
+        if (q->OutputDataSize < sizeof(i)) return STATUS_BUFFER_TOO_SMALL;
+        RtlCopyMemory(q->pOutputData, &i, sizeof(i));
+        return STATUS_SUCCESS;
+    }
+    case DXGKQAITYPE_DRIVERCAPS: {
+        DXGK_DRIVERCAPS c;
+        RtlZeroMemory(&c, sizeof(c));
+        DI("capacidades: %u bytes (aqui %u)", q->OutputDataSize, (ULONG)sizeof(c));
+        c.HighestAcceptableAddress.QuadPart = -1;
+        c.PresentationCaps.SupportSoftwareDeviceBitmaps = TRUE;
+        c.PresentationCaps.NoScreenToScreenBlt = TRUE;
+        c.PresentationCaps.NoOverlapScreenBlt = TRUE;
+        c.PresentationCaps.MaxTextureWidthShift = 3;
+        c.PresentationCaps.MaxTextureHeightShift = 3;
+        c.FlipCaps.FlipOnVSyncMmIo = TRUE;
+        c.SchedulingCaps.MultiEngineAware = 1;
+        c.SchedulingCaps.PreemptionAware = 1;
+        c.MemoryManagementCaps.CrossAdapterResource = 1;
+        c.GpuEngineTopology.NbAsymetricProcessingNodes = 1;
+        c.WDDMVersion = DXGKDDI_WDDMv1_3;
+        c.PreemptionCaps.GraphicsPreemptionGranularity = D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        c.PreemptionCaps.ComputePreemptionGranularity = D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        c.SupportNonVGA = TRUE;
+        c.SupportSmoothRotation = TRUE;
+        c.SupportPerEngineTDR = 1;
+        RtlZeroMemory(q->pOutputData, q->OutputDataSize);
+        RtlCopyMemory(q->pOutputData, &c, min(sizeof(c), q->OutputDataSize));
+        return STATUS_SUCCESS;
+    }
+    case DXGKQAITYPE_QUERYSEGMENT3: {
+        DXGK_QUERYSEGMENTOUT3 *o = q->pOutputData;
+        DXGK_SEGMENTDESCRIPTOR3 *d;
+        if (q->OutputDataSize < sizeof(*o)) return STATUS_BUFFER_TOO_SMALL;
+        d = o->pSegmentDescriptor;
+        o->NbSegment = 1;
+        DI("segmentos: %s", d ? "describir" : "cuantos");
+        if (!d) return STATUS_SUCCESS;
+        o->PagingBufferSegmentId = 0;                   /* paquetes en memoria normal, seguida */
+        o->PagingBufferSize = TROZO;
+        o->PagingBufferPrivateDataSize = 0;
+        RtlZeroMemory(&d[0], sizeof(d[0]));
+        d[0].Flags.Aperture = TRUE;
+        d[0].Flags.CacheCoherent = TRUE;
+        d[0].Flags.CpuVisible = TRUE;
+        d[0].BaseAddress.QuadPart = 0;
+        d[0].CpuTranslatedAddress.QuadPart = 0xFFFFFFFE00000000;       /* no se usa: la CPU va a las paginas */
+        d[0].Size = APERTURA;
+        d[0].CommitLimit = APERTURA;
+        return STATUS_SUCCESS;
+    }
+    case DXGKQAITYPE_NUMPOWERCOMPONENTS:
+        if (q->OutputDataSize < sizeof(UINT)) return STATUS_BUFFER_TOO_SMALL;
+        *(UINT *)q->pOutputData = 0;
+        return STATUS_SUCCESS;
+    case DXGKQAITYPE_HISTORYBUFFERPRECISION: {
+        DXGKARG_HISTORYBUFFERPRECISION *h = q->pOutputData;
+        for (UINT i = 0; i < q->OutputDataSize / sizeof(*h); i++) h[i].PrecisionBits = 64;
+        return STATUS_SUCCESS;
+    }
+    default:
+        DI("pregunta %u sin respuesta (%u bytes)", q->Type, q->OutputDataSize);
+        return STATUS_NOT_SUPPORTED;
+    }
+}
+
+static NTSTATUS APIENTRY Nodo(IN_CONST_HANDLE a, UINT n, OUT_PDXGKARG_GETNODEMETADATA m)
+{
+    UNREFERENCED_PARAMETER(a);
+    if (n) return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(m, sizeof(*m));
+    m->EngineType = DXGK_ENGINE_TYPE_3D;
+    RtlStringCbCopyW(m->FriendlyName, sizeof(m->FriendlyName), L"3D");
+    return STATUS_SUCCESS;
+}
+
+/* ---- programas ---- */
+static NTSTATUS APIENTRY Crea(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEDEVICE c)
+{
+    APARATO *a = Pide(sizeof(*a));
+    if (!a) return STATUS_NO_MEMORY;
+    a->T = (TARJETA *)Ad;
+    a->Rt = c->hDevice;
+    c->hDevice = a;
+    DI("programa %u: dispositivo (sistema %u, gdi %u)", HandleToULong(PsGetCurrentProcessId()), c->Flags.SystemDevice, c->Flags.GdiDevice);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY Destruye(IN_CONST_HANDLE a) { ExFreePoolWithTag((PVOID)a, TAG); return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY CreaCtx(IN_CONST_HANDLE Ap, INOUT_PDXGKARG_CREATECONTEXT c)
+{
+    APARATO *a = Pide(sizeof(*a));
+    if (!a) return STATUS_NO_MEMORY;
+    *a = *(APARATO *)Ap;
+    c->ContextInfo.DmaBufferSegmentSet = 0;
+    c->ContextInfo.DmaBufferSize = TROZO;
+    c->ContextInfo.DmaBufferPrivateDataSize = 0;
+    c->ContextInfo.AllocationListSize = c->Flags.GdiContext ? DXGK_ALLOCATION_LIST_SIZE_GDICONTEXT : 64;
+    c->ContextInfo.PatchLocationListSize = c->Flags.GdiContext ? DXGK_ALLOCATION_LIST_SIZE_GDICONTEXT : 128;
+    c->hContext = a;
+    DI("programa %u: contexto (sistema %u, gdi %u, nodo %u)", HandleToULong(PsGetCurrentProcessId()), c->Flags.SystemContext, c->Flags.GdiContext, c->NodeOrdinal);
+    return STATUS_SUCCESS;
+}
+
+/* ---- memoria ---- */
+static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCATION c)
+{
+    UNREFERENCED_PARAMETER(Ad);
+    for (UINT i = 0; i < c->NumAllocations; i++) {
+        DXGK_ALLOCATIONINFO *n = &c->pAllocationInfo[i];
+        DATOS *d;
+        if (n->PrivateDriverDataSize < sizeof(DATOS) || !n->pPrivateDriverData) { DI("memoria sin datos (%u bytes)", n->PrivateDriverDataSize); goto mal; }
+        d = Pide(sizeof(*d));
+        if (!d) goto mal;
+        RtlCopyMemory(d, n->pPrivateDriverData, sizeof(*d));
+        if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2) { ExFreePoolWithTag(d, TAG); goto mal; }
+        n->Alignment = 0;
+        n->Size = (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+        n->PitchAlignedSize = 0;
+        n->HintedBank.Value = 0;
+        n->PreferredSegment.Value = 0;
+        n->PreferredSegment.SegmentId0 = 1;
+        n->SupportedReadSegmentSet = 1;
+        n->SupportedWriteSegmentSet = 1;
+        n->EvictionSegmentSet = 0;
+        n->MaximumRenamingListLength = 0;
+        n->Flags.Value = 0;
+        n->Flags.CpuVisible = 1;
+        n->Flags.Cached = 1;
+        n->pAllocationUsageHint = NULL;
+        n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
+        n->hAllocation = d;
+        DI("memoria: %u bytes, %ux%u, formato %u", d->Tam, d->Ancho, d->Alto, d->Formato);
+        continue;
+mal:
+        while (i--) ExFreePoolWithTag(c->pAllocationInfo[i].hAllocation, TAG);
+        return STATUS_INVALID_PARAMETER;
+    }
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY SueltaMem(IN_CONST_HANDLE Ad, IN_CONST_PDXGKARG_DESTROYALLOCATION c)
+{
+    UNREFERENCED_PARAMETER(Ad);
+    for (UINT i = 0; i < c->NumAllocations; i++) ExFreePoolWithTag(c->pAllocationList[i], TAG);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY Describe(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_DESCRIBEALLOCATION c)
+{
+    DATOS *d = c->hAllocation;
+    UNREFERENCED_PARAMETER(Ad);
+    c->Width = d->Ancho;
+    c->Height = d->Alto;
+    c->Format = (D3DDDIFORMAT)d->Formato;
+    c->MultisampleMethod.NumSamples = 0;
+    c->MultisampleMethod.NumQualityLevels = 0;
+    c->RefreshRate.Numerator = 60;
+    c->RefreshRate.Denominator = 1;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY Estandar(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_GETSTANDARDALLOCATIONDRIVERDATA c)
+{
+    DATOS d = { MAGIA };
+    UNREFERENCED_PARAMETER(Ad);
+    switch (c->StandardAllocationType) {
+    case D3DKMDT_STANDARDALLOCATION_SHAREDPRIMARYSURFACE: d.Ancho = c->pCreateSharedPrimarySurfaceData->Width; d.Alto = c->pCreateSharedPrimarySurfaceData->Height; d.Formato = c->pCreateSharedPrimarySurfaceData->Format; break;
+    case D3DKMDT_STANDARDALLOCATION_SHADOWSURFACE: d.Ancho = c->pCreateShadowSurfaceData->Width; d.Alto = c->pCreateShadowSurfaceData->Height; d.Formato = c->pCreateShadowSurfaceData->Format; break;
+    case D3DKMDT_STANDARDALLOCATION_STAGINGSURFACE: d.Ancho = c->pCreateStagingSurfaceData->Width; d.Alto = c->pCreateStagingSurfaceData->Height; d.Formato = D3DDDIFMT_A8R8G8B8; break;
+    case D3DKMDT_STANDARDALLOCATION_GDISURFACE: d.Ancho = c->pCreateGdiSurfaceData->Width; d.Alto = c->pCreateGdiSurfaceData->Height; d.Formato = c->pCreateGdiSurfaceData->Format; break;
+    default: DI("memoria estandar %u: no", c->StandardAllocationType); return STATUS_NOT_SUPPORTED;
+    }
+    if (!d.Ancho || !d.Alto || d.Ancho > 8192 || d.Alto > 8192) return STATUS_INVALID_PARAMETER;
+    d.Paso = (d.Ancho * 4 + 63) & ~63u;
+    d.Tam = d.Paso * d.Alto;
+    if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_SHADOWSURFACE) c->pCreateShadowSurfaceData->Pitch = d.Paso;
+    if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_STAGINGSURFACE) c->pCreateStagingSurfaceData->Pitch = d.Paso;
+    if (c->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_GDISURFACE) c->pCreateGdiSurfaceData->Pitch = d.Paso;
+    if (c->pAllocationPrivateDriverData) {
+        if (c->AllocationPrivateDriverDataSize < sizeof(d)) return STATUS_BUFFER_TOO_SMALL;
+        RtlCopyMemory(c->pAllocationPrivateDriverData, &d, sizeof(d));
+        DI("memoria estandar %u: %ux%u", c->StandardAllocationType, d.Ancho, d.Alto);
+    } else c->AllocationPrivateDriverDataSize = sizeof(d);
+    if (!c->pResourcePrivateDriverData) c->ResourcePrivateDriverDataSize = 0;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY AbreMem(IN_CONST_HANDLE Ap, IN_CONST_PDXGKARG_OPENALLOCATION c)
+{
+    APARATO *a = (APARATO *)Ap;
+    for (UINT i = 0; i < c->NumAllocations; i++) {
+        DXGKARGCB_GETHANDLEDATA g = { 0 };
+        g.hObject = c->pOpenAllocation[i].hAllocation;
+        g.Type = DXGK_HANDLE_ALLOCATION;
+        c->pOpenAllocation[i].hDeviceSpecificAllocation = a->T->K.DxgkCbGetHandleData(&g);      /* los mismos datos para todos */
+    }
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY CierraMem(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_CLOSEALLOCATION b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY Pagina(IN_CONST_HANDLE a, IN_PDXGKARG_BUILDPAGINGBUFFER p)
+{
+    static LONG visto;
+    UNREFERENCED_PARAMETER(a);
+    /* solo hay apertura: Windows junta o suelta paginas y no hay nada que copiar */
+    if (p->Operation != DXGK_OPERATION_MAP_APERTURE_SEGMENT && p->Operation != DXGK_OPERATION_UNMAP_APERTURE_SEGMENT && InterlockedIncrement(&visto) < 20) DI("memoria: operacion %u", p->Operation);
+    return STATUS_SUCCESS;
+}
+
+/* ---- ordenes ---- */
+static NTSTATUS Vacio(VOID **Dma, UINT Tam)
+{
+    if (Tam < 16) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+    RtlZeroMemory(*Dma, 16);
+    *Dma = (PUCHAR)*Dma + 16;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS APIENTRY Dibuja(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r)
+{
+    UNREFERENCED_PARAMETER(a);
+    if (r->PatchLocationListInSize > r->PatchLocationListOutSize) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
+    __try { RtlCopyMemory(r->pPatchLocationListOut, r->pPatchLocationListIn, r->PatchLocationListInSize * sizeof(*r->pPatchLocationListIn)); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return STATUS_INVALID_PARAMETER; }
+    r->pPatchLocationListOut += r->PatchLocationListInSize;
+    return Vacio(&r->pDmaBuffer, r->DmaSize);
+}
+static NTSTATUS APIENTRY DibujaK(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r) { UNREFERENCED_PARAMETER(a); return Vacio(&r->pDmaBuffer, r->DmaSize); }
+static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
+{
+    static LONG visto;
+    UNREFERENCED_PARAMETER(a);
+    if (InterlockedIncrement(&visto) < 20) DI("programa %u: presentar, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
+    return Vacio(&p->pDmaBuffer, p->DmaSize);
+}
+static NTSTATUS APIENTRY Parchea(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PATCH b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY Manda(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SUBMITCOMMAND s) { return Mete((TARJETA *)a, s->SubmissionFenceId, FALSE); }
+static NTSTATUS APIENTRY Expulsa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_PREEMPTCOMMAND p) { return Mete((TARJETA *)a, p->PreemptionFenceId, TRUE); }
+static NTSTATUS APIENTRY Cancela(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_CANCELCOMMAND b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY Valla(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYCURRENTFENCE f) { f->CurrentFence = ((TARJETA *)a)->Ultima; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(e); return STATUS_NOT_SUPPORTED; }
+static VOID Vacia(TARJETA *t) { KIRQL q; KeAcquireSpinLock(&t->Candado, &q); t->Saca = t->Mete; t->Ultima = t->Mandada; KeReleaseSpinLock(&t->Candado, q); }
+static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); Vacia((TARJETA *)a); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY TdrSigue(IN_CONST_HANDLE a) { UNREFERENCED_PARAMETER(a); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY TdrInfo(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_COLLECTDBGINFO b) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY MotorEstado(IN_CONST_HANDLE a, INOUT_PDXGKARG_QUERYENGINESTATUS e) { UNREFERENCED_PARAMETER(a); e->EngineStatus.Value = 0; e->EngineStatus.Responsive = 1; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY MotorReset(IN_CONST_HANDLE a, INOUT_PDXGKARG_RESETENGINE r) { TARJETA *t = (TARJETA *)a; DI("Windows reinicia el motor"); Vacia(t); r->LastAbortedFenceId = t->Mandada; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY MotorGrupo(IN_CONST_HANDLE a, INOUT_DXGKARG_QUERYDEPENDENTENGINEGROUP g) { UNREFERENCED_PARAMETER(a); g->DependentNodeOrdinalMask = 1ull << g->NodeOrdinal; return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY CtrlInt(IN_CONST_HANDLE a, IN_CONST_DXGK_INTERRUPT_TYPE b, BOOLEAN c) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY EnergiaPide(IN_CONST_HANDLE a, IN_CONST_LPCGUID b, PVOID c, SIZE_T d, PVOID e, SIZE_T f, PSIZE_T g) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(b); UNREFERENCED_PARAMETER(c); UNREFERENCED_PARAMETER(d); UNREFERENCED_PARAMETER(e); UNREFERENCED_PARAMETER(f); UNREFERENCED_PARAMETER(g); return STATUS_NOT_SUPPORTED; }
+
+DRIVER_INITIALIZE DriverEntry;
+NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Clave)
+{
+    DRIVER_INITIALIZATION_DATA d;
+    ULONG s = (ULONG)(KeQueryInterruptTime() / 10000000);
+    NTSTATUS st;
+    ExInitializeDriverRuntime(DrvRtPoolNxOptIn);
+    Log("---- T500Dibujo, a los %u s de encender ----", s);
+    /* de momento solo se carga a mano: si algo va mal, al reiniciar Windows arranca sin el */
+    if (s < 120) { Log("no se carga al encender"); return STATUS_DEVICE_NOT_READY; }
+    RtlZeroMemory(&d, sizeof(d));
+    d.Version = DXGKDDI_INTERFACE_VERSION;
+    d.DxgkDdiAddDevice = Anade;
+    d.DxgkDdiStartDevice = Arranca;
+    d.DxgkDdiStopDevice = Para;
+    d.DxgkDdiRemoveDevice = Quita;
+    d.DxgkDdiDispatchIoRequest = Io;
+    d.DxgkDdiInterruptRoutine = Interrupcion;
+    d.DxgkDdiDpcRoutine = Dpc;
+    d.DxgkDdiQueryChildRelations = HijosRel;
+    d.DxgkDdiQueryChildStatus = HijoEstado;
+    d.DxgkDdiQueryDeviceDescriptor = HijoDescr;
+    d.DxgkDdiSetPowerState = Energia;
+    d.DxgkDdiResetDevice = Reinicia;
+    d.DxgkDdiUnload = Descarga;
+    d.DxgkDdiQueryInterface = Interfaz;
+    d.DxgkDdiControlEtwLogging = Etw;
+    d.DxgkDdiQueryAdapterInfo = Pregunta;
+    d.DxgkDdiCreateDevice = Crea;
+    d.DxgkDdiCreateAllocation = CreaMem;
+    d.DxgkDdiDestroyAllocation = SueltaMem;
+    d.DxgkDdiDescribeAllocation = Describe;
+    d.DxgkDdiGetStandardAllocationDriverData = Estandar;
+    d.DxgkDdiPatch = Parchea;
+    d.DxgkDdiSubmitCommand = Manda;
+    d.DxgkDdiPreemptCommand = Expulsa;
+    d.DxgkDdiBuildPagingBuffer = Pagina;
+    d.DxgkDdiResetFromTimeout = TdrReset;
+    d.DxgkDdiRestartFromTimeout = TdrSigue;
+    d.DxgkDdiEscape = Escapa;
+    d.DxgkDdiCollectDbgInfo = TdrInfo;
+    d.DxgkDdiQueryCurrentFence = Valla;
+    d.DxgkDdiControlInterrupt = CtrlInt;
+    d.DxgkDdiDestroyDevice = Destruye;
+    d.DxgkDdiOpenAllocation = AbreMem;
+    d.DxgkDdiCloseAllocation = CierraMem;
+    d.DxgkDdiRender = Dibuja;
+    d.DxgkDdiPresent = Ensena;
+    d.DxgkDdiCreateContext = CreaCtx;
+    d.DxgkDdiDestroyContext = Destruye;
+    d.DxgkDdiRenderKm = DibujaK;
+    d.DxgkDdiQueryDependentEngineGroup = MotorGrupo;
+    d.DxgkDdiQueryEngineStatus = MotorEstado;
+    d.DxgkDdiResetEngine = MotorReset;
+    d.DxgkDdiCancelCommand = Cancela;
+    d.DxgkDdiSetPowerComponentFState = EnergiaParte;
+    d.DxgkDdiPowerRuntimeControlRequest = EnergiaPide;
+    d.DxgkDdiGetNodeMetadata = Nodo;
+    st = DxgkInitialize(Drv, Clave, &d);
+    Log("registro en dxgkrnl (version %X): %08X", (ULONG)d.Version, st);
+    return st;
+}
