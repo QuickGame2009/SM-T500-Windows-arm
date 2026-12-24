@@ -69,6 +69,22 @@ index 6c64e64..c532990 100644
     int dup_fd = os_dupfd_cloexec(fd);
     struct fd_device *dev = fd_device_new(dup_fd);
     if (dev)
+diff --git a/src/freedreno/drm/freedreno_pipe.c b/src/freedreno/drm/freedreno_pipe.c
+index 53b7228..5a2f6c2 100644
+--- a/src/freedreno/drm/freedreno_pipe.c
++++ b/src/freedreno/drm/freedreno_pipe.c
+@@ -61,7 +61,11 @@ fd_pipe_new2(struct fd_device *dev, enum fd_pipe_id id, uint32_t prio)
+     * pipe creation/destroy is not a high frequency event.
+     */
+    pipe->control_mem = fd_bo_new(dev, sizeof(*pipe->control),
++#ifdef _WIN32
++                                 _FD_BO_NOSYNC,      /* SM-T500: la GPU no avisa a la cache del procesador; con cache se leian numeros viejos */
++#else
+                                  FD_BO_CACHED_COHERENT | _FD_BO_NOSYNC,
++#endif
+                                  "pipe-control");
+    pipe->control = fd_bo_map(pipe->control_mem);
+ 
 diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
 index 3a243b6..5f540e9 100644
 --- a/src/freedreno/drm/freedreno_priv.h
@@ -118,10 +134,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..cb4e031
+index 0000000..4169889
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,364 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -246,7 +262,16 @@ index 0000000..cb4e031
 +pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
 +{
 +   if (c == IOCTL_T500GPU_INFO) { T500GPU_INFO i = { T500GPU_VERSION, 610, 0x06010000, 0x21000, 0x100000, 745 }; *(T500GPU_INFO *)s = i; }
-+   else if (c == IOCTL_T500GPU_NUEVA) { T500GPU_MEM *m = s; m->Dir = (uintptr_t)VirtualAlloc(NULL, m->Tam, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); m->Id = f_id++; m->Va = f_va; f_va += m->Tam; }
++   else if (c == IOCTL_T500GPU_NUEVA && getenv("T500_NUEVAS") && f_id > 3000 && f_id < 3030) {      /* quien pide memoria a mitad de todo */
++      void *v[24]; const unsigned n = CaptureStackBackTrace(1, 24, v, NULL); HMODULE h = LoadLibraryA("dbghelp.dll"); static bool ya;
++      BOOL(WINAPI *ini)(HANDLE, const char *, BOOL) = (void *)GetProcAddress(h, "SymInitialize"), (WINAPI *de)(HANDLE, DWORD64, DWORD64 *, void *) = (void *)GetProcAddress(h, "SymFromAddr");
++      struct { ULONG t, i; ULONG64 r[2]; ULONG idx, tam; ULONG64 base; ULONG f; ULONG64 val, dir; ULONG reg, amb, tag, nl, ml; char nombre[200]; } y;
++      if (!ya) { ini(GetCurrentProcess(), ".", TRUE); ya = true; }
++      fprintf(stderr, "NUEVA %u: %u bytes, marcas %u:", f_id, ((T500GPU_MEM *)s)->Tam, ((T500GPU_MEM *)s)->Marcas);
++      for (unsigned i = 0; i < n; i++) { memset(&y, 0, sizeof(y)); y.t = 88; y.ml = 199; DWORD64 d; fprintf(stderr, " < %s", de(GetCurrentProcess(), (DWORD64)(uintptr_t)v[i], &d, &y) ? y.nombre : "?"); }
++      fprintf(stderr, "\n"); fflush(stderr);
++      goto nueva;
++   } else if (c == IOCTL_T500GPU_NUEVA) nueva: { T500GPU_MEM *m = s; m->Dir = (uintptr_t)VirtualAlloc(NULL, m->Tam, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); m->Id = f_id++; m->Va = f_va; f_va += m->Tam; }
 +   else if (c == IOCTL_T500GPU_MANDA) {
 +      const T500GPU_TRABAJO *t = e; const char *d = getenv("T5G_DIR"); char n[300]; uint32_t h[2] = { t->N, 0 }; FILE *f;
 +      *(DWORD *)s = ++f_n;
