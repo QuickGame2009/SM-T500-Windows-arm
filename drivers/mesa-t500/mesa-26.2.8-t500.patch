@@ -100,10 +100,10 @@ index d2baf58..805f959 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..5383a78
+index 0000000..02d9df5
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,312 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -121,6 +121,10 @@ index 0000000..5383a78
 +#include "drm-uapi/msm_drm.h"
 +#include "t500gpu.h"
 +#include "t500dibujo.h"
++
++void t500_apunta(const char *t);
++uint32_t t500_envuelve(void *dir, uint32_t tam, uint32_t *id);
++void t500_suelta(uint32_t id);
 +
 +#define MAX_BO 65536
 +static struct { void *dir; uint32_t va, tam; bool cache; } bos[MAX_BO];     /* por id del driver */
@@ -166,7 +170,20 @@ index 0000000..5383a78
 +   memcpy(s, d.Datos, d.Hechos < ns ? d.Hechos : ns);
 +   return true;
 +}
++/* una linea al registro del driver: en dwm y compania no hay otro sitio donde escribir */
++void
++t500_apunta(const char *t)
++{
++   static LONG lineas;
++   T500D_ESCAPE d = { T500D_MAGIA, T500D_DICE };
++   K_ESCAPE x = { .datos = &d, .tam = sizeof(d) };
++   if (InterlockedIncrement(&lineas) > 300 || (!k_tarjeta && !por_tarjeta())) return;
++   strncpy((char *)d.Datos, t, 199);
++   x.h = k_tarjeta;
++   k_escape(&x);
++}
 +#else
++void t500_apunta(const char *t) { }
 +/* Para probar en un PC, sin GPU: la memoria es de verdad, los trabajos se guardan en T5G_DIR (los lee a_t5g.py) y se dan por hechos */
 +static void *f_dir(uint32_t va) { for (int i = 1; i < MAX_BO; i++) if (bos[i].dir && va - bos[i].va < bos[i].tam) return (char *)bos[i].dir + (va - bos[i].va); abort(); }
 +static uint32_t f_id = 1, f_va = 0x40000000, f_n;
@@ -200,6 +217,18 @@ index 0000000..5383a78
 +static UINT k_tarjeta;
 +static bool por_tarjeta(void) { return false; }
 +#endif
++
++/* paginas de este programa (sin cache) para la GPU: devuelve un nombre, como los de GEM_FLINK; *id, para t500_suelta */
++uint32_t
++t500_envuelve(void *dir, uint32_t tam, uint32_t *id)
++{
++   T500GPU_MEM m = { .Dir = (uintptr_t)dir, .Tam = tam }; DWORD n = 0;
++   if (!pide(IOCTL_T500GPU_ENVUELVE, &m, sizeof(m), &m, sizeof(m))) return 0;
++   *id = m.Id;
++   pide(IOCTL_T500GPU_COMPARTE, &m.Id, sizeof(DWORD), &n, sizeof(n));
++   return n;
++}
++void t500_suelta(uint32_t id) { DWORD i = id; pide(IOCTL_T500GPU_SUELTA, &i, sizeof(i), NULL, 0); }
 +
 +int
 +drmOpenWithType(const char *name, const char *busid, int type)
@@ -464,25 +493,26 @@ index 0000000..8440569
 +}
 diff --git a/src/freedreno/drm/t500/t500dibujo.h b/src/freedreno/drm/t500/t500dibujo.h
 new file mode 100644
-index 0000000..48ea66d
+index 0000000..2bee474
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500dibujo.h
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,10 @@
 +/* t500dibujo.h - lo que comparten T500Dibujo (la tarjeta grafica) y la DLL de Direct3D (nuestro Mesa). */
 +#pragma once
 +#define T500D_MAGIA 0x35443354u
 +/* lo que acompana a cada memoria compartida.  Nombre: el de T500Gpu (IOCTL_T500GPU_ABRE); 0 si no tiene.  Dxgi: DXGI_FORMAT; Formato: D3DDDIFORMAT */
-+typedef struct { unsigned int Magia, Tam, Ancho, Alto, Paso, Formato, Nombre, Dxgi, Marcas, Libre[3]; } T500D_MEM;
++typedef struct { unsigned int Magia, Tam, Ancho, Alto, Paso, Formato, Nombre, Dxgi, Marcas, Clase, Libre[2]; } T500D_MEM;      /* Clase: las que pide Windows: 1 a 3, o 16 + tipo de GDI */
 +typedef struct { unsigned int Magia, Version; } T500D_INFO;
 +/* D3DKMTEscape: las mismas ordenes que \\.\T500Gpu, a traves de la tarjeta, para los programas que no pueden abrir el dispositivo */
 +#define T500D_DATOS 1000
++#define T500D_DICE  0xD1CEu           /* Codigo: Datos es una linea para el registro del driver */
 +typedef struct { unsigned int Magia, Codigo, Entra, Sale; int Estado; unsigned int Hechos; unsigned char Datos[T500D_DATOS]; } T500D_ESCAPE;
 diff --git a/src/freedreno/drm/t500/t500gpu.h b/src/freedreno/drm/t500/t500gpu.h
 new file mode 100644
-index 0000000..3691953
+index 0000000..09c6b8a
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500gpu.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,24 @@
 +/* t500gpu.h - lo que un programa le pide a T500Gpu (\\.\T500Gpu).  Lo usan el driver y nuestro Mesa (freedreno). */
 +#pragma once
 +#define T500GPU_VERSION 2u
@@ -495,6 +525,11 @@ index 0000000..3691953
 +#define IOCTL_T500GPU_CACHE   T500GPU_IOCTL(5)      /* entra ULONG (id): antes de leer con el procesador lo que haya escrito la GPU en memoria con cache */
 +#define IOCTL_T500GPU_COMPARTE T500GPU_IOCTL(6)     /* entra ULONG (id), sale ULONG (nombre): para que la abra otro programa */
 +#define IOCTL_T500GPU_ABRE     T500GPU_IOCTL(7)     /* entra T500GPU_MEM con el nombre en Id, sale T500GPU_MEM.  Misma memoria y misma Va */
++#define IOCTL_T500GPU_ENVUELVE T500GPU_IOCTL(8)     /* entra T500GPU_MEM con Dir y Tam (paginas enteras del programa, sin cache), sale T500GPU_MEM: la GPU ve esas mismas paginas */
++/* solo para otros drivers */
++#define IOCTL_T500GPU_K_ABRE   T500GPU_IOCTL(9)     /* entra ULONG (nombre), sale T500GPU_K: las paginas, sujetas hasta K_SUELTA */
++#define IOCTL_T500GPU_K_SUELTA T500GPU_IOCTL(10)    /* entra T500GPU_K */
++typedef struct { void *Mem, *Mdl; unsigned int Tam, Cache; } T500GPU_K;
 +
 +typedef struct { unsigned int Version, Gpu, Chip, Gmem, GmemBase, MHz, Trabajo, Cuelgues; } T500GPU_INFO;     /* Trabajo: el ultimo acabado */
 +#define T500GPU_CON_CACHE 1u           /* para leer el resultado con el procesador; no vale para escribir en ella */
@@ -1218,7 +1253,7 @@ index 6e5af75..8cb80ed 100644
  };
  
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..d1aac33 100644
+index ee7b54e..4218e7f 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -1276,6 +1311,36 @@ index ee7b54e..d1aac33 100644
        if (!rsc)
           return NULL;
  
+@@ -1570,6 +1583,29 @@ fail:
+    return NULL;
+ }
+ 
++/* SM-T500: cambiar de sitio la memoria de unas imagenes iguales (r[0] se queda con la de r[1], y asi; la ultima con la de la primera), sin copiar */
++void fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n);
++void
++fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n)
++{
++   struct fd_context *ctx = fd_context(pctx);
++
++   pctx->flush(pctx, NULL, 0);
++   for (unsigned i = 0; i < n; i++)
++      fd_bc_invalidate_resource(fd_resource(r[i]), false);
++   fd_screen_lock(ctx->screen);
++   for (unsigned i = 0; i + 1 < n; i++) {
++      struct fd_resource *a = fd_resource(r[i]), *b = fd_resource(r[i + 1]);
++      SWAP(a->bo, b->bo);
++      SWAP(a->valid, b->valid);
++   }
++   for (unsigned i = 0; i < n; i++)
++      fd_resource(r[i])->seqno = seqno_next_u16(&ctx->screen->rsc_seqno);
++   fd_screen_unlock(ctx->screen);
++   for (unsigned i = 0; i < n; i++)
++      rebind_resource(fd_resource(r[i]));
++}
++
+ bool
+ fd_render_condition_check(struct pipe_context *pctx)
+ {
 diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
 index 2a61330..6f4e11a 100644
 --- a/src/gallium/drivers/freedreno/freedreno_screen.c
@@ -1392,10 +1457,13 @@ index 63104c0..b1ada82 100644
     pOpenData->pAdapterFuncs->pfnCalcPrivateDeviceSize = CalcPrivateDeviceSize;
     pOpenData->pAdapterFuncs->pfnCreateDevice = CreateDevice;
 diff --git a/src/gallium/frontends/d3d10umd/Debug.cpp b/src/gallium/frontends/d3d10umd/Debug.cpp
-index 17f7292..872be5f 100644
+index 17f7292..49e2857 100644
 --- a/src/gallium/frontends/d3d10umd/Debug.cpp
 +++ b/src/gallium/frontends/d3d10umd/Debug.cpp
-@@ -2,6 +2,7 @@
+@@ -1,7 +1,10 @@
+ #include "Debug.h"
++extern bool d3d10_tarjeta;
++extern "C" void t500_apunta(const char *t);
  
  #include <stdarg.h>
  #include <stdio.h>
@@ -1403,17 +1471,18 @@ index 17f7292..872be5f 100644
  
  
  #if MESA_DEBUG
-@@ -34,6 +35,9 @@ DebugPrintf(const char *format, ...)
+@@ -34,6 +37,10 @@ DebugPrintf(const char *format, ...)
      va_end(ap);
  
      OutputDebugStringA(buf);
 +    static int dice = -1;
 +    if (dice < 0) dice = getenv("T500_DICE") != NULL;
 +    if (dice) { fputs(buf, stderr); fflush(stderr); }
++    if (d3d10_tarjeta) t500_apunta(buf);
  }
  
  
-@@ -72,7 +76,7 @@ AssertFail(const char *expr,
+@@ -72,7 +79,7 @@ AssertFail(const char *expr,
  {
     DebugPrintf("%s:%u:%s: Assertion `%s' failed.\n", file, line, function, expr);
  #if defined(__GNUC__)
@@ -1528,10 +1597,20 @@ index 3bf231e..fd618ff 100644
     }
  }
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..0a0c719 100644
+index ea61523..3035f1b 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-@@ -62,6 +62,17 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -38,6 +38,9 @@
+ 
+ #include "Debug.h"
+ 
++void subResourceBox(struct pipe_resource *resource, UINT SubResource, unsigned *pLevel, struct pipe_box *pBox);
++extern "C" void fd_rota_recursos(struct pipe_context *pctx, struct pipe_resource **r, unsigned n);
++
+ #include "util/format/u_format.h"
+ 
+ 
+@@ -62,6 +65,17 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
     device->pipe->flush(device->pipe, NULL, 0);
@@ -1549,6 +1628,76 @@ index ea61523..0a0c719 100644
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
+@@ -114,8 +128,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+ HRESULT APIENTRY
+ _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
+ {
+-   LOG_UNSUPPORTED_ENTRYPOINT();
++   LOG_ENTRYPOINT();
+ 
++   if (d3d10_tarjeta) {
++      Device *device = CastDevice(SetDisplayMode->hDevice);
++      Resource *r = CastResource(SetDisplayMode->hResource);
++      D3DDDICB_SETDISPLAYMODE s;
++      memset(&s, 0, sizeof s);
++      if (!r->en_windows)
++         return E_INVALIDARG;
++      s.hPrimaryAllocation = r->hAlloc;
++      HRESULT hr = device->KTCallbacks.pfnSetDisplayModeCb(device->hDevice, &s);
++      DebugPrintf("SetDisplayMode: %08lx, %d\n", hr, s.PrivateDriverFormatAttribute);
++      return hr;
++   }
+    return S_OK;
+ }
+ 
+@@ -185,6 +211,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+ 
+    struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
+ 
++   /* las que se presentan tienen que cambiar de memoria de verdad: Windows esta ensenando la primera */
++   if (d3d10_tarjeta && CastResource(RotateResourceIdentities->pResources[0])->en_windows && RotateResourceIdentities->Resources <= 16) {
++      const unsigned n = RotateResourceIdentities->Resources;
++      struct pipe_resource *r[16];
++      D3DKMT_HANDLE h = CastResource(RotateResourceIdentities->pResources[0])->hAlloc;
++      for (unsigned i = 0; i < n; i++) r[i] = CastPipeResource(RotateResourceIdentities->pResources[i]);
++      for (unsigned i = 0; i + 1 < n; i++)
++         CastResource(RotateResourceIdentities->pResources[i])->hAlloc = CastResource(RotateResourceIdentities->pResources[i + 1])->hAlloc;
++      CastResource(RotateResourceIdentities->pResources[n - 1])->hAlloc = h;
++      fd_rota_recursos(pipe, r, n);
++      return S_OK;
++   }
++
+    assert(resource0);
+    LOG_UNSUPPORTED(resource0->last_level);
+ 
+@@ -256,7 +295,26 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+ HRESULT APIENTRY
+ _Blt(DXGI_DDI_ARG_BLT *Blt)
+ {
+-   LOG_UNSUPPORTED_ENTRYPOINT();
++   LOG_ENTRYPOINT();
++
++   struct pipe_context *pipe = CastPipeDevice(Blt->hDevice);
++   Resource *d = CastResource(Blt->hDstResource), *o = CastResource(Blt->hSrcResource);
++   struct pipe_blit_info b;
++   struct pipe_box cs, cd;
++   unsigned ls, ld;
++
++   if (Blt->Rotate != DXGI_DDI_MODE_ROTATION_IDENTITY && Blt->Rotate != DXGI_DDI_MODE_ROTATION_UNSPECIFIED)
++      DebugPrintf("Blt: giro %d sin hacer\n", Blt->Rotate);
++   memset(&b, 0, sizeof b);
++   subResourceBox(o->resource, Blt->SrcSubresource, &ls, &cs);
++   subResourceBox(d->resource, Blt->DstSubresource, &ld, &cd);
++   cd.x = Blt->DstLeft; cd.y = Blt->DstTop;
++   cd.width = Blt->DstRight - Blt->DstLeft; cd.height = Blt->DstBottom - Blt->DstTop;
++   b.src.resource = o->resource; b.src.level = ls; b.src.box = cs; b.src.format = o->resource->format;
++   b.dst.resource = d->resource; b.dst.level = ld; b.dst.box = cd; b.dst.format = d->resource->format;
++   b.mask = PIPE_MASK_RGBA;
++   b.filter = cs.width == cd.width && cs.height == cd.height ? PIPE_TEX_FILTER_NEAREST : PIPE_TEX_FILTER_LINEAR;
++   pipe->blit(pipe, &b);
+ 
+    return S_OK;
+ }
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 index 2a38864..f61a419 100644
 --- a/src/gallium/frontends/d3d10umd/OutputMerger.cpp
@@ -1676,7 +1825,7 @@ index a0262da..5e88d86 100644
     state.multisample = /* pRasterizerDesc->MultisampleEnable */ 0;
     state.half_pixel_center = 1;
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..d84feed 100644
+index 65729f1..68cda4c 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -37,6 +37,8 @@
@@ -1688,10 +1837,22 @@ index 65729f1..d84feed 100644
  
  #include "util/u_math.h"
  #include "util/u_rect.h"
-@@ -179,6 +181,54 @@ subResourceBox(struct pipe_resource *resource, // IN
+@@ -151,7 +153,7 @@ translate_texture_target( D3D10DDIRESOURCE_TYPE ResourceDimension,
  }
  
  
+-static void
++void
+ subResourceBox(struct pipe_resource *resource, // IN
+                  UINT SubResource,  // IN
+                  unsigned *pLevel, // OUT
+@@ -179,6 +181,60 @@ subResourceBox(struct pipe_resource *resource, // IN
+ }
+ 
+ 
++extern "C" uint32_t t500_envuelve(void *dir, uint32_t tam, uint32_t *id);
++extern "C" void t500_suelta(uint32_t id);
++
 +/* ---- memoria que Windows conoce: compartida entre programas o para presentar ---- */
 +static bool
 +ParaWindows(const D3D10DDIARG_CREATERESOURCE *r)
@@ -1701,7 +1862,7 @@ index 65729f1..d84feed 100644
 +}
 +
 +static HRESULT
-+DarAWindows(Device *pDevice, Resource *pResource, HANDLE hRT, bool primaria)
++DarAWindows(Device *pDevice, Resource *pResource, HANDLE hRT, const DXGI_DDI_PRIMARY_DESC *primaria)
 +{
 +   struct pipe_screen *screen = pDevice->pipe->screen;
 +   struct pipe_resource *res = pResource->resource;
@@ -1726,7 +1887,10 @@ index 65729f1..d84feed 100644
 +   memset(&a, 0, sizeof a);
 +   ai.pPrivateDriverData = &m;
 +   ai.PrivateDriverDataSize = sizeof m;
-+   ai.Flags.Primary = primaria;
++   if (primaria) {
++      ai.Flags.Primary = 1;
++      ai.VidPnSourceId = primaria->VidPnSourceId;
++   }
 +   a.hResource = hRT;
 +   a.NumAllocations = 1;
 +   a.pAllocationInfo = &ai;
@@ -1743,7 +1907,7 @@ index 65729f1..d84feed 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -307,8 +357,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -307,8 +363,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -1756,12 +1920,12 @@ index 65729f1..d84feed 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +371,18 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -318,6 +377,18 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
 +   if (windows) {
-+      HRESULT hr = DarAWindows(CastDevice(hDevice), pResource, hRTResource.handle, pCreateResource->pPrimaryDesc != NULL);
++      HRESULT hr = DarAWindows(CastDevice(hDevice), pResource, hRTResource.handle, pCreateResource->pPrimaryDesc);
 +      if (FAILED(hr)) {
 +         DebugPrintf("%s: no se puede compartir (%08lx)\n", __func__, hr);
 +         free(pResource->transfers);
@@ -1775,7 +1939,7 @@ index 65729f1..d84feed 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +483,47 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +489,70 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -1791,10 +1955,30 @@ index 65729f1..d84feed 100644
 +
 +   memset(pResource, 0, sizeof *pResource);
 +   if (pOpenResource->NumAllocations != 1 || pOpenResource->pOpenAllocationInfo[0].PrivateDriverDataSize < sizeof *m ||
-+       (m = (const T500D_MEM *)pOpenResource->pOpenAllocationInfo[0].pPrivateDriverData)->Magia != T500D_MAGIA || !m->Nombre) {
++       (m = (const T500D_MEM *)pOpenResource->pOpenAllocationInfo[0].pPrivateDriverData)->Magia != T500D_MAGIA) {
 +      DebugPrintf("%s: no es una imagen nuestra\n", __func__);
 +      SetError(hDevice, E_INVALIDARG);
 +      return;
++   }
++   uint32_t nombre = m->Nombre, id = 0;
++   void *dir = NULL;
++   Device *pDevice = CastDevice(hDevice);
++   if (!nombre) {                       /* la ha creado Windows (una ventana de GDI): la GPU usa sus mismas paginas */
++      D3DDDICB_LOCK l;
++      memset(&l, 0, sizeof l);
++      l.hAllocation = pOpenResource->pOpenAllocationInfo[0].hAllocation;
++      l.Flags.LockEntire = 1;
++      l.Flags.IgnoreSync = 1;
++      HRESULT hr = pDevice->KTCallbacks.pfnLockCb(pDevice->hDevice, &l);
++      if (SUCCEEDED(hr)) {
++         dir = l.pData;
++         nombre = t500_envuelve(dir, (m->Tam + 4095) & ~4095u, &id);
++      }
++      DebugPrintf("imagen de Windows, clase %u, %ux%u, formato %u: %08lx, %p, %08x\n", m->Clase, m->Ancho, m->Alto, m->Dxgi, hr, dir, nombre);
++      if (!nombre || !m->Dxgi) {
++         SetError(hDevice, E_OUTOFMEMORY);
++         return;
++      }
 +   }
 +   memset(&templat, 0, sizeof templat);
 +   templat.target = PIPE_TEXTURE_2D;
@@ -1806,12 +1990,15 @@ index 65729f1..d84feed 100644
 +   templat.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET | PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
 +   memset(&wh, 0, sizeof wh);
 +   wh.type = WINSYS_HANDLE_TYPE_SHARED;
-+   wh.handle = (HANDLE)(uintptr_t)m->Nombre;
++   wh.handle = (HANDLE)(uintptr_t)nombre;
 +   wh.stride = m->Paso;
 +   wh.modifier = 0;                     /* DRM_FORMAT_MOD_LINEAR */
 +   pResource->resource = screen->resource_from_handle(screen, &templat, &wh, 0);
++   if (id)
++      t500_suelta(id);
++   pResource->cerrada = dir;
 +   if (!pResource->resource) {
-+      DebugPrintf("%s: no se puede abrir %08x\n", __func__, m->Nombre);
++      DebugPrintf("%s: no se puede abrir %08x\n", __func__, nombre);
 +      SetError(hDevice, E_OUTOFMEMORY);
 +      return;
 +   }
@@ -1825,13 +2012,22 @@ index 65729f1..d84feed 100644
  }
  
  
-@@ -462,6 +566,15 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +595,24 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
 +   if (pResource->en_windows) {
 +      Device *pDevice = CastDevice(hDevice);
 +      D3DDDICB_DEALLOCATE d;
++      if (pResource->cerrada) {         /* antes, que la GPU la suelte */
++         D3DDDICB_UNLOCK u;
++         memset(&u, 0, sizeof u);
++         u.NumAllocations = 1;
++         u.phAllocations = &pResource->hAlloc;
++         pipe->flush(pipe, NULL, 0);
++         pipe_resource_reference(&pResource->resource, NULL);
++         pDevice->KTCallbacks.pfnUnlockCb(pDevice->hDevice, &u);
++      }
 +      memset(&d, 0, sizeof d);
 +      d.hResource = pResource->hRT;
 +      pipe->flush(pipe, NULL, 0);
@@ -1940,7 +2136,7 @@ index 653cb96..a67df1b 100644
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..4102f27 100644
+index 7c7f2c2..ca86b51 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -64,6 +64,7 @@ struct Shader
@@ -1960,7 +2156,7 @@ index 7c7f2c2..4102f27 100644
  };
  
  
-@@ -161,8 +164,15 @@ struct Resource
+@@ -161,8 +164,17 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -1969,6 +2165,8 @@ index 7c7f2c2..4102f27 100644
 +   bool en_windows;
 +   D3DKMT_HANDLE hAlloc;
 +   HANDLE hRT;
++   void *cerrada;         /* de Windows (GDI): sus paginas, a la vista mientras exista */
++   uint32_t envuelta;
  };
  
 +extern bool d3d10_tarjeta;             /* Windows ha cargado la DLL como la de la tarjeta, no como dibujante por software */
@@ -1976,7 +2174,7 @@ index 7c7f2c2..4102f27 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +283,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +285,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
