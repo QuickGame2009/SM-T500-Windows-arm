@@ -2,6 +2,8 @@
 #pragma once
 static ULONG *g_Pfn;                    /* pagina de la apertura -> pagina de la RAM; 0 = nada */
 static FAST_MUTEX g_LlaveK;
+static FAST_MUTEX g_LlaveP;             /* las paginas puestas y las imagenes que existen */
+static LIST_ENTRY g_Vivas;
 static HANDLE g_KH;                     /* \Device\T500Gpu, para el propio driver */
 static PFILE_OBJECT g_KF;
 static LONG g_VistoCopia;
@@ -9,12 +11,34 @@ static LONG g_VistoCopia;
 static BOOLEAN Prepara(VOID)
 {
     ExInitializeFastMutex(&g_LlaveK);
+    ExInitializeFastMutex(&g_LlaveP);
+    InitializeListHead(&g_Vivas);
     g_Pfn = Pide((SIZE_T)(APERTURA >> 12) * 4);
     return g_Pfn != NULL;
 }
+static NTSTATUS Pasa(PFILE_OBJECT f, ULONG Codigo, PVOID E, ULONG Ne, PVOID S, ULONG Ns, ULONG *Hechos)       /* una orden a T500Gpu */
+{
+    PDEVICE_OBJECT dev = IoGetRelatedDeviceObject(f); IO_STATUS_BLOCK io = { 0 }; KEVENT ev; PIRP irp; NTSTATUS s;
+    KeInitializeEvent(&ev, NotificationEvent, FALSE);
+    irp = IoBuildDeviceIoControlRequest(Codigo, dev, Ne ? E : NULL, Ne, Ns ? S : NULL, Ns, FALSE, &ev, &io);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    IoGetNextIrpStackLocation(irp)->FileObject = f;
+    s = IoCallDriver(dev, irp);
+    if (s == STATUS_PENDING) { KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL); s = io.Status; }
+    *Hechos = NT_SUCCESS(s) ? (ULONG)io.Information : 0;
+    return s;
+}
+static BOOLEAN Viva(DATOS *d)
+{
+    BOOLEAN r = FALSE;
+    ExAcquireFastMutex(&g_LlaveP);
+    for (LIST_ENTRY *l = g_Vivas.Flink; l != &g_Vivas && !r; l = l->Flink) r = CONTAINING_RECORD(l, DATOS, L) == d;
+    ExReleaseFastMutex(&g_LlaveP);
+    return r;
+}
 static NTSTATUS KPide(ULONG Codigo, PVOID E, ULONG Ne, PVOID S, ULONG Ns)       /* una orden a T500Gpu desde el driver */
 {
-    PDEVICE_OBJECT dev; IO_STATUS_BLOCK io = { 0 }; KEVENT ev; PIRP irp; NTSTATUS s;
+    IO_STATUS_BLOCK io = { 0 }; NTSTATUS s;
     ExAcquireFastMutex(&g_LlaveK);
     if (!g_KF) {
         UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Device\\T500Gpu"); OBJECT_ATTRIBUTES oa;
@@ -32,14 +56,10 @@ static NTSTATUS KPide(ULONG Codigo, PVOID E, ULONG Ne, PVOID S, ULONG Ns)       
             if (h) { ObDereferenceObject(f); ZwClose(h); }
         }
     } else ExReleaseFastMutex(&g_LlaveK);
-    dev = IoGetRelatedDeviceObject(g_KF);
-    KeInitializeEvent(&ev, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(Codigo, dev, E, Ne, S, Ns, FALSE, &ev, &io);
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
-    IoGetNextIrpStackLocation(irp)->FileObject = g_KF;
-    s = IoCallDriver(dev, irp);
-    if (s == STATUS_PENDING) { KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL); s = io.Status; }
-    return s;
+    {
+        ULONG hechos;
+        return Pasa(g_KF, Codigo, E, Ne, S, Ns, &hechos);
+    }
 }
 static VOID KFuera(VOID)
 {
@@ -65,6 +85,7 @@ static VOID PantallaOlvida(DATOS *d);
 static VOID MemFuera(PVOID h)
 {
     DATOS *d = h;
+    ExAcquireFastMutex(&g_LlaveP); RemoveEntryList(&d->L); ExReleaseFastMutex(&g_LlaveP);
 #ifdef T500_COMPLETA
     PantallaOlvida(d);
 #endif
@@ -139,8 +160,20 @@ static VOID Ejecuta(const UCHAR *Datos, UINT Tam)
         const ORDEN *o = (const ORDEN *)(Datos + x);
         if (o->Magia != MAGIA || o->Tam < sizeof(ORDEN) || x + o->Tam > Tam) break;
         switch (o->Tipo) {
-        case O_PAGINAS: for (ULONG i = 0; i < o->N && o->Pag + i < (APERTURA >> 12); i++) g_Pfn[o->Pag + i] = ((const ULONG *)(o + 1))[i]; break;
-        case O_FUERA: for (ULONG i = 0; i < o->N && o->Pag + i < (APERTURA >> 12); i++) g_Pfn[o->Pag + i] = 0; break;
+        case O_PAGINAS: case O_FUERA: {
+            const BOOLEAN pone = o->Tipo == O_PAGINAS;
+            ExAcquireFastMutex(&g_LlaveP);
+            for (ULONG i = 0; i < o->N && o->Pag + i < (APERTURA >> 12); i++) g_Pfn[o->Pag + i] = pone ? ((const ULONG *)(o + 1))[i] : 0;
+            for (LIST_ENTRY *l = g_Vivas.Flink; o->A && l != &g_Vivas; l = l->Flink) {
+                DATOS *d = CONTAINING_RECORD(l, DATOS, L);
+                if (d != o->A) continue;
+                if (!pone) d->Puesta = 0;
+                else { if (!o->Color) { d->Pag = o->Pag; d->Puesta = 0; } d->Puesta += o->N; }
+                break;
+            }
+            ExReleaseFastMutex(&g_LlaveP);
+            break;
+        }
         case O_COPIA: case O_COLOR:
             Copia(o);
 #ifdef T500_COMPLETA

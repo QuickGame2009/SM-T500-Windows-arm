@@ -26,7 +26,9 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     NoVe(&v);
     DpuDireccion(d->Dir);
     if (ok) g_Pan.Vistas++; else g_Pan.Mal++;
-    if (g_Pan.Vistas + g_Pan.Mal <= 12 || (ok && g_Pan.Vistas % 600 == 0) || (!ok && g_Pan.Mal < 20)) {
+    static LONG gpu;
+    if (d->Nombre) gpu++;
+    if (g_Pan.Vistas + g_Pan.Mal <= 4 || (d->Nombre && gpu <= 20) || (ok && g_Pan.Vistas % 600 == 0) || (!ok && g_Pan.Mal < 20)) {
         const LARGE_INTEGER c = KeQueryPerformanceCounter(NULL);
         DI("pantalla: %s %ux%u, formato %u, nombre %08X, en %llX: esperar a la GPU %u us, girar %u us; %d bien, %d mal", ok ? "imagen" : "NO SE PUEDE VER", d->Ancho, d->Alto, d->Dxgi, d->Nombre, d->Dir,
            (ULONG)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart), (ULONG)((c.QuadPart - b.QuadPart) * 1000000 / f.QuadPart), g_Pan.Vistas, g_Pan.Mal);

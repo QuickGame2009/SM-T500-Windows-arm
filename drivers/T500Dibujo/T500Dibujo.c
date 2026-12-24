@@ -39,7 +39,7 @@ C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 
 #define PRIVADO  32768                  /* lo que acompana a un paquete de memoria: las paginas que se ponen */
 #define PRIVADO_P 4096                  /* y a uno de presentar */
-typedef struct { T500D_MEM; T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
+typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
 /* lo que se hace de verdad, en orden, cuando le toca al paquete */
 enum { O_COPIA = 1, O_COLOR, O_PAGINAS, O_FUERA };
 typedef struct {
@@ -356,6 +356,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;
+        ExAcquireFastMutex(&g_LlaveP); InsertTailList(&g_Vivas, &d->L); ExReleaseFastMutex(&g_LlaveP);
         DI("programa %u: memoria de %u bytes, %ux%u, formato %u, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Tam, d->Ancho, d->Alto, d->Dxgi, d->Nombre);
         continue;
 mal:
@@ -378,7 +379,6 @@ static NTSTATUS APIENTRY Describe(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_DESCRIBEALL
     c->Height = d->Alto;
     c->Format = (D3DDDIFORMAT)d->Formato;
     c->PrivateDriverFormatAttribute = 0;
-    DI("describir: %ux%u, formato %u", d->Ancho, d->Alto, d->Formato);
     c->MultisampleMethod.NumSamples = 0;
     c->MultisampleMethod.NumQualityLevels = 0;
     c->RefreshRate.Numerator = 60;
@@ -444,11 +444,11 @@ static NTSTATUS APIENTRY Pagina(IN_CONST_HANDLE a, IN_PDXGKARG_BUILDPAGINGBUFFER
         const ULONG caben = (p->DmaBufferPrivateDataSize - cab) / 4, n = min(total - desde, caben);
         ULONG *l = (ULONG *)(o + 1);
         for (ULONG i = 0; i < n; i++) l[i] = (ULONG)pfn[desde + i];
-        o->Tipo = O_PAGINAS; o->N = n; o->Pag = (ULONG)p->MapApertureSegment.OffsetInPages + desde;
+        o->Tipo = O_PAGINAS; o->A = p->MapApertureSegment.hAllocation; o->Color = desde; o->N = n; o->Pag = (ULONG)p->MapApertureSegment.OffsetInPages + desde;
         o->Tam = (cab + n * 4 + 15) & ~15u;
         p->MultipassOffset = desde + n;
     } else {
-        o->Tipo = O_FUERA; o->N = (ULONG)p->UnmapApertureSegment.NumberOfPages; o->Pag = (ULONG)p->UnmapApertureSegment.OffsetInPages;
+        o->Tipo = O_FUERA; o->A = p->UnmapApertureSegment.hAllocation; o->N = (ULONG)p->UnmapApertureSegment.NumberOfPages; o->Pag = (ULONG)p->UnmapApertureSegment.OffsetInPages;
         o->Tam = cab;
     }
     p->pDmaBufferPrivateData = (PUCHAR)o + min(o->Tam, p->DmaBufferPrivateDataSize);
@@ -582,15 +582,43 @@ static PFILE_OBJECT Puerta(VOID)        /* devuelve una referencia */
     if (otra) Cierra(p); else DI("programa %u: T500Gpu a traves de la tarjeta", HandleToULong(pid));
     return f;
 }
+/* una imagen de Windows (GDI), para la GPU: sus paginas, sujetas aqui, a T500Gpu.  En el proceso que la tiene abierta */
+static NTSTATUS EnvuelveImagen(TARJETA *t, D3DKMT_HANDLE h, ULONG *Sale)
+{
+    DXGKARGCB_GETHANDLEDATA g = { 0 };
+    T500GPU_K k = { 0 }; T500GPU_MEM m = { 0 };
+    PFILE_OBJECT f; VISTA v = { 0 }; NTSTATUS s; DATOS *d; ULONG hechos;
+    static LONG visto;
+    g.hObject = h; g.Type = DXGK_HANDLE_ALLOCATION;
+    d = t->K.DxgkCbGetHandleData(&g);
+    if (!d || !Viva(d) || d->Nombre) return STATUS_INVALID_HANDLE;
+    k.Tam = (d->Tam + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    if (d->Puesta < k.Tam >> 12 || !Ve(&v, d, (ULONG64)d->Pag << 12)) return STATUS_DEVICE_NOT_READY;       /* aun no esta puesta */
+    s = STATUS_INSUFFICIENT_RESOURCES;
+    k.Mdl = IoAllocateMdl(v.Va, k.Tam, FALSE, FALSE, NULL);
+    if (k.Mdl) {
+        __try { MmProbeAndLockPages(k.Mdl, KernelMode, IoWriteAccess); s = STATUS_SUCCESS; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { s = GetExceptionCode(); IoFreeMdl(k.Mdl); k.Mdl = NULL; }
+    }
+    if (NT_SUCCESS(s)) {
+        f = Puerta();
+        s = f ? Pasa(f, IOCTL_T500GPU_K_ENVUELVE, &k, sizeof(k), &m, sizeof(m), &hechos) : STATUS_DEVICE_NOT_READY;
+        if (!NT_SUCCESS(s)) { MmUnlockPages(k.Mdl); IoFreeMdl(k.Mdl); }
+        else {
+            s = Pasa(f, IOCTL_T500GPU_COMPARTE, &m.Id, sizeof(ULONG), &Sale[0], sizeof(ULONG), &hechos);
+            Sale[1] = m.Id;
+        }
+        if (f) ObDereferenceObject(f);
+    }
+    NoVe(&v);
+    if (InterlockedIncrement(&visto) <= 40) DI("programa %u: imagen de Windows de %ux%u para la GPU: %08X, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Ancho, d->Alto, s, Sale[0]);
+    return s;
+}
 NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
 static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
 {
     T500D_ESCAPE *d = e->pPrivateDriverData;
     PFILE_OBJECT f;
-    PDEVICE_OBJECT dev;
-    IO_STATUS_BLOCK io = { 0 };
-    KEVENT ev;
-    PIRP irp;
     ULONG entra, sale;
     UNREFERENCED_PARAMETER(a);
     if (e->PrivateDriverDataSize < sizeof(*d) || !d || d->Magia != MAGIA) return STATUS_INVALID_PARAMETER;
@@ -601,23 +629,24 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
         DI("%s (%u): %s", n ? n : "?", HandleToULong(PsGetCurrentProcessId()), (const char *)d->Datos);
         return STATUS_SUCCESS;
     }
+    if (d->Codigo == T500D_ENVUELVE) {
+        ULONG r[2] = { 0, 0 };
+        d->Estado = EnvuelveImagen(TJ(a), *(ULONG *)d->Datos, r);
+        RtlCopyMemory(d->Datos, r, sizeof(r));
+        d->Hechos = sizeof(r);
+        return STATUS_SUCCESS;
+    }
     entra = d->Entra; sale = d->Sale;
     if (entra > T500D_DATOS || sale > T500D_DATOS || d->Codigo < IOCTL_T500GPU_INFO || d->Codigo > IOCTL_T500GPU_ENVUELVE || (d->Codigo & 3)) return STATUS_INVALID_PARAMETER;
     f = Puerta();
     if (!f) return STATUS_DEVICE_NOT_READY;
-    dev = IoGetRelatedDeviceObject(f);
-    KeInitializeEvent(&ev, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(d->Codigo, dev, entra ? d->Datos : NULL, entra, sale ? d->Datos : NULL, sale, FALSE, &ev, &io);
-    if (irp) {
-        NTSTATUS s;
-        IoGetNextIrpStackLocation(irp)->FileObject = f;
-        s = IoCallDriver(dev, irp);
-        if (s == STATUS_PENDING) { KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL); s = io.Status; }
-        d->Estado = s;
-        d->Hechos = NT_SUCCESS(s) ? (ULONG)io.Information : 0;
+    {
+        ULONG hechos = 0;
+        d->Estado = Pasa(f, d->Codigo, d->Datos, entra, d->Datos, sale, &hechos);
+        d->Hechos = hechos;
     }
     ObDereferenceObject(f);
-    return irp ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return STATUS_SUCCESS;
 }
 static VOID Vacia(TARJETA *t) { KIRQL q; KeAcquireSpinLock(&t->Candado, &q); t->Saca = t->Mete; t->Ultima = t->Mandada; KeReleaseSpinLock(&t->Candado, q); }
 static NTSTATUS APIENTRY TdrReset(IN_CONST_HANDLE a) { DI("Windows reinicia la tarjeta (TDR)"); Vacia(TJ(a)); return STATUS_SUCCESS; }

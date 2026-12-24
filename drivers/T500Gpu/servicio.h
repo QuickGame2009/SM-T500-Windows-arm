@@ -167,6 +167,25 @@ static NTSTATUS Envuelve(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso 
     WdfWaitLockRelease(g_Candado);
     return st;
 }
+static NTSTATUS KEnvuelve(WDFFILEOBJECT F, const T500GPU_K *K, T500GPU_MEM *S)
+{
+    MEM *m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ); NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
+    if (!m) return st;
+    m->Tam = K->Tam; m->Refs = 1; m->Ajena = TRUE; m->Mdl = (PMDL)K->Mdl;
+    WdfWaitLockAcquire(g_Candado, NULL);
+    if (PonerEnGpu(m)) { g_Mem += m->Tam; st = Entregar(m, F, S); }
+    if (NT_SUCCESS(st)) SueltaMem(m);
+    else {                              /* las paginas siguen siendo de quien llama */
+        if (m->Va) {
+            const ULONG p = (m->Va - VA_INI) >> 12, n = m->Tam >> 12;
+            for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = 0;
+            OlvidaTraducciones(); RtlClearBits(&g_Mapa, p, n + 1); g_Mem -= m->Tam;
+        }
+        ExFreePoolWithTag(m, ETIQ);
+    }
+    WdfWaitLockRelease(g_Candado);
+    return st;
+}
 static NTSTATUS KAbre(ULONG Nombre, T500GPU_K *K)
 {
     NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
@@ -364,6 +383,14 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
         if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_MEM), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_MEM), &s, NULL))) {
             T500GPU_MEM m = *(T500GPU_MEM *)e;
             st = Envuelve(f, &m);
+            if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
+        }
+        break;
+    case IOCTL_T500GPU_K_ENVUELVE:
+        if (WdfRequestGetRequestorMode(R) != KernelMode) { st = STATUS_ACCESS_DENIED; break; }
+        if (NT_SUCCESS(st = WdfRequestRetrieveInputBuffer(R, sizeof(T500GPU_K), &e, NULL)) && NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(T500GPU_MEM), &s, NULL))) {
+            const T500GPU_K k = *(T500GPU_K *)e; T500GPU_MEM m = { 0 };
+            st = KEnvuelve(f, &k, &m);
             if (NT_SUCCESS(st)) { *(T500GPU_MEM *)s = m; sale = sizeof(m); }
         }
         break;

@@ -14,6 +14,7 @@
 /* solo para otros drivers */
 #define IOCTL_T500GPU_K_ABRE   T500GPU_IOCTL(9)     /* entra ULONG (nombre), sale T500GPU_K: las paginas, sujetas hasta K_SUELTA */
 #define IOCTL_T500GPU_K_SUELTA T500GPU_IOCTL(10)    /* entra T500GPU_K */
+#define IOCTL_T500GPU_K_ENVUELVE T500GPU_IOCTL(11)  /* entra T500GPU_K con Mdl (paginas sujetas, sin cache: si sale bien se las queda) y Tam, sale T500GPU_MEM en el programa que llama */
 typedef struct { void *Mem, *Mdl; unsigned int Tam, Cache; } T500GPU_K;
 
 typedef struct { unsigned int Version, Gpu, Chip, Gmem, GmemBase, MHz, Trabajo, Cuelgues; } T500GPU_INFO;     /* Trabajo: el ultimo acabado */

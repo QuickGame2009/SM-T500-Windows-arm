@@ -6,5 +6,6 @@ typedef struct { unsigned int Magia, Tam, Ancho, Alto, Paso, Formato, Nombre, Dx
 typedef struct { unsigned int Magia, Version; } T500D_INFO;
 /* D3DKMTEscape: las mismas ordenes que \\.\T500Gpu, a traves de la tarjeta, para los programas que no pueden abrir el dispositivo */
 #define T500D_DATOS 1000
+#define T500D_ENVUELVE 0xA10Cu        /* Codigo: Datos entra el D3DKMT_HANDLE de una imagen de Windows que este puesta; sale su nombre en T500Gpu y el id con el que soltarla (IOCTL_T500GPU_SUELTA por aqui) */
 #define T500D_DICE  0xD1CEu           /* Codigo: Datos es una linea para el registro del driver */
 typedef struct { unsigned int Magia, Codigo, Entra, Sale; int Estado; unsigned int Hechos; unsigned char Datos[T500D_DATOS]; } T500D_ESCAPE;
