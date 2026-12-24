@@ -339,7 +339,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         d = Pide(sizeof(*d));
         if (!d) goto mal;
         RtlCopyMemory(d, n->pPrivateDriverData, sizeof(T500D_MEM));
-        if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2) { ExFreePoolWithTag(d, TAG); goto mal; }
+        if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2 || (ULONG64)d->Paso * d->Alto > d->Tam) { ExFreePoolWithTag(d, TAG); goto mal; }
         n->Alignment = 0;
         n->Size = d->Nombre ? PAGE_SIZE : (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);     /* las de T500Gpu ya tienen las suyas */
         n->PitchAlignedSize = 0;

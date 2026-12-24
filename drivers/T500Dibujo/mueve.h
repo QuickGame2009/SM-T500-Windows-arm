@@ -54,7 +54,7 @@ static PUCHAR Mira(DATOS *d)
     if (d->Nombre && !d->Mirado) {
         NTSTATUS s = KPide(IOCTL_T500GPU_K_ABRE, &d->Nombre, sizeof(ULONG), &d->K, sizeof(d->K));
         d->Mirado = TRUE;
-        if (NT_SUCCESS(s)) d->Va = MmMapLockedPagesSpecifyCache(d->K.Mdl, KernelMode, d->K.Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+        if (NT_SUCCESS(s) && d->K.Tam >= d->Tam) d->Va = MmMapLockedPagesSpecifyCache(d->K.Mdl, KernelMode, d->K.Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
         if (!d->Va) DI("no puedo mirar la imagen %08X (%08X)", d->Nombre, s);
     }
     return d->Va;
@@ -101,7 +101,7 @@ static VOID Copia(const ORDEN *o)
     DATOS *de = o->De, *a = o->A;
     const LONG dw = o->RA.right - o->RA.left, dh = o->RA.bottom - o->RA.top, sw = o->RDe.right - o->RDe.left, sh = o->RDe.bottom - o->RDe.top;
     VISTA s = { 0 }, d = { 0 };
-    BOOLEAN bien = Ve(&d, a, o->DirA) && (!de || Ve(&s, de, o->DirDe));
+    BOOLEAN bien = a->Paso >= a->Ancho * 4 && (!de || de->Paso >= de->Ancho * 4) && Ve(&d, a, o->DirA) && (!de || Ve(&s, de, o->DirDe));
     if (InterlockedIncrement(&g_VistoCopia) <= 30) DI("%s %dx%d a %dx%d, %u trozos: %s", de ? "copiar" : "color", sw, sh, dw, dh, o->N, bien ? "bien" : "NO SE VEN SUS PAGINAS");
     if (bien && de && de->Nombre) GpuAcaba();
     if (bien && dw > 0 && dh > 0 && (!de || (sw > 0 && sh > 0))) for (ULONG i = 0; i < o->N; i++) {
