@@ -2175,6 +2175,44 @@ index 2a38864..7b3483f 100644
 +   PonProfundidad(CastDevice(hDevice));
     pipe->set_stencil_ref(pipe, psr);
  }
+diff --git a/src/gallium/frontends/d3d10umd/Query.cpp b/src/gallium/frontends/d3d10umd/Query.cpp
+index 8e76023..3945ee9 100644
+--- a/src/gallium/frontends/d3d10umd/Query.cpp
++++ b/src/gallium/frontends/d3d10umd/Query.cpp
+@@ -143,6 +143,8 @@ DestroyQuery(D3D10DDI_HDEVICE hDevice, // IN
+    if (pQuery->handle) {
+       pipe->destroy_query(pipe, pQuery->handle);
+    }
++   if (pQuery->aviso)
++      pipe->screen->fence_reference(pipe->screen, &pQuery->aviso, NULL);
+ }
+ 
+ 
+@@ -205,6 +207,10 @@ QueryEnd(D3D10DDI_HDEVICE hDevice,  // IN
+ 
+    if (state) {
+       pipe->end_query(pipe, state);
++   } else if (pQuery->Type == D3D10DDI_QUERY_EVENT) {
++      if (pQuery->aviso)
++         pipe->screen->fence_reference(pipe->screen, &pQuery->aviso, NULL);
++      pipe->flush(pipe, &pQuery->aviso, PIPE_FLUSH_DEFERRED);
+    }
+ }
+ 
+@@ -253,6 +259,13 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
+ 
+    if (state) {
+       ret = pipe->get_query_result(pipe, state, wait, &result);
++   } else if (pQuery->Type == D3D10DDI_QUERY_EVENT) {
++      /* si se contesta que no, hay programas que se quedan preguntando para siempre */
++      ret = !pQuery->aviso || pipe->screen->fence_finish(pipe->screen, pipe, pQuery->aviso, 0);
++      result.b = true;
++   } else if (pQuery->Type == D3D10DDI_QUERY_TIMESTAMPDISJOINT) {
++      ret = true;
++      result.timestamp_disjoint.frequency = 1000000000;      /* PIPE_QUERY_TIMESTAMP va en nanosegundos */
+    } else {
+       LOG_UNSUPPORTED(true);
+       ret = true;
 diff --git a/src/gallium/frontends/d3d10umd/Rasterizer.cpp b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
 index a0262da..a0c7ba7 100644
 --- a/src/gallium/frontends/d3d10umd/Rasterizer.cpp
@@ -2686,7 +2724,7 @@ index 653cb96..af7d6ac 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..ebe1d18 100644
+index 7c7f2c2..9bd02d3 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -64,6 +64,7 @@ struct Shader
@@ -2759,6 +2797,14 @@ index 7c7f2c2..ebe1d18 100644
 +   void *sin_plantilla, *nada;      /* para cuando lo que hay puesto no tiene plantilla, o no hay profundidad */
  };
  
+ 
+@@ -388,6 +410,7 @@ struct Query
+ 
+    unsigned pipe_type;
+    struct pipe_query *handle;
++   struct pipe_fence_handle *aviso;   /* D3D10DDI_QUERY_EVENT, si el driver no tiene esa pregunta */
+    INT SeqNo;
+    UINT GetDataCount;
  
 diff --git a/src/gallium/frontends/d3d10umd/Traza.cpp b/src/gallium/frontends/d3d10umd/Traza.cpp
 new file mode 100644

@@ -58,6 +58,21 @@ static bool Dibuja2D(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned ch
     D2(d->CreateTexture2D(&td, nullptr, &l)); c->CopyResource(l, t); D2(c->Map(l, 0, D3D11_MAP_READ, 0, &mp)); for (int y = 0; y < D2_L; y++) memcpy(sal + y * D2_L * 4, (char *)mp.pData + y * mp.RowPitch, D2_L * 4); c->Unmap(l, 0); l->Release();
     x->Release(); dd->Release(); return true;
 }
+// "Has acabado?": hay programas (el teclado tactil) que preguntan sin parar hasta que la GPU diga que si
+static int Preguntas(ID3D11Device *d, ID3D11DeviceContext *c)
+{
+    ID3D11Query *q, *r, *t; D3D11_QUERY_DESC e = { D3D11_QUERY_EVENT, 0 }; int mal = 0; HRESULT h = d->CreateQuery(&e, &q); if (FAILED(h)) { Apunta("  sin D3D11_QUERY_EVENT: %08lX", (unsigned long)h); return 1; }
+    for (int i = 0; i < 3; i++) {
+        c->End(q); if (i == 1) c->Flush(); BOOL ya = FALSE; int n = 0; const double t0 = Hora(); while (Hora() - t0 < 2) { n++; h = c->GetData(q, &ya, sizeof(ya), i == 2 ? D3D11_ASYNC_GETDATA_DONOTFLUSH : 0); if (h == S_OK && ya) break; Sleep(0); }
+        const bool bien = h == S_OK && ya; if (!bien) mal++; Apunta("  has acabado? %d: %s, %d veces, %.2f ms (%08lX, %d)", i, bien ? "bien" : "NO CONTESTA", n, (Hora() - t0) * 1000, (unsigned long)h, ya);
+    }
+    e.Query = D3D11_QUERY_TIMESTAMP_DISJOINT; if (SUCCEEDED(d->CreateQuery(&e, &r))) {
+        e.Query = D3D11_QUERY_TIMESTAMP; d->CreateQuery(&e, &t); D3D11_QUERY_DATA_TIMESTAMP_DISJOINT j = {}; UINT64 v = 0; c->Begin(r); c->End(t); c->End(r); c->Flush();
+        const double t0 = Hora(); while (c->GetData(r, &j, sizeof(j), 0) != S_OK && Hora() - t0 < 2) Sleep(1); while (c->GetData(t, &v, sizeof(v), 0) != S_OK && Hora() - t0 < 2) Sleep(1);
+        if (!j.Frequency) mal++; Apunta("  reloj: %llu por segundo, ahora %llu", (unsigned long long)j.Frequency, (unsigned long long)v);
+    }
+    return mal;
+}
 // cada dibujo: arriba con la GPU, abajo con WARP (archivo.dosd.bmp)
 static int DosD(ID3D11Device *d, ID3D11DeviceContext *c)
 {
@@ -74,5 +89,5 @@ static int DosD(ID3D11Device *d, ID3D11DeviceContext *c)
     }
     char nm[MAX_PATH + 16]; snprintf(nm, sizeof(nm), "%s.dosd.bmp", g_Sal[0] ? g_Sal : "T500");
     if (FILE *q = fopen(nm, "wb")) { BITMAPFILEHEADER fh = { 0x4D42, (DWORD)(54 + an * al * 4), 0, 0, 54 }; BITMAPINFOHEADER bh = { 40, an, -al, 1, 32 }; fwrite(&fh, 14, 1, q); fwrite(&bh, 40, 1, q); fwrite(M, 4, an * al, q); fclose(q); }
-    Apunta("DIRECT2D: %d mal de %d", mal, D2_N); return mal;
+    Apunta("DIRECT2D: %d mal de %d", mal, D2_N); mal = Preguntas(d, c); Apunta("PREGUNTAS A LA GPU: %d mal", mal); return mal;
 }
