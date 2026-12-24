@@ -94,7 +94,6 @@ jobs:
         env:
           ZIG_GLOBAL_CACHE_DIR: C:\m\zig
           T500_DICE: 1
-          T500_FORMATOS: 1
         run: |
           $f = "$pwd\apps\T500CuboD3D\T500CuboD3D.cpp"
           cd C:\m\sal
