@@ -12,7 +12,7 @@ BOOLEAN BddEnsena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al);
 VOID DpuDireccion(ULONG64 Dir);         /* dpu.cxx: la direccion que se le dice a Windows cuando se este viendo lo ultimo que se ha pintado */
 VOID DpuAvisarC(BOOLEAN Si);
 
-static struct { DATOS *volatile Nueva; DATOS *Ahora; ULONG64 Dir; KMUTEX Llave; KEVENT Hay; PETHREAD Hilo; volatile BOOLEAN Fin; LONG Vistas, Mal; ULONG64 Us; } g_Pan;
+static struct { DATOS *volatile Nueva; DATOS *Ahora; ULONG64 Dir; KMUTEX Llave; KEVENT Hay; PETHREAD Hilo; volatile BOOLEAN Fin; volatile LONG Altas; LONG Vistas, Mal; ULONG64 Us; } g_Pan;
 
 static VOID Ensenala(DATOS *d)          /* con la llave */
 {
@@ -30,8 +30,8 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     if (d->Nombre) gpu++;
     if (g_Pan.Vistas + g_Pan.Mal <= 4 || (d->Nombre && gpu <= 20) || (ok && g_Pan.Vistas % 600 == 0) || (!ok && g_Pan.Mal < 20)) {
         const LARGE_INTEGER c = KeQueryPerformanceCounter(NULL);
-        DI("pantalla: %s %ux%u, formato %u, nombre %08X, en %llX: esperar a la GPU %u us, girar %u us; %d bien, %d mal", ok ? "imagen" : "NO SE PUEDE VER", d->Ancho, d->Alto, d->Dxgi, d->Nombre, d->Dir,
-           (ULONG)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart), (ULONG)((c.QuadPart - b.QuadPart) * 1000000 / f.QuadPart), g_Pan.Vistas, g_Pan.Mal);
+        DI("pantalla: %s %ux%u, formato %u, nombre %08X, en %llX: esperar a la GPU %u us, girar %u us; %d bien, %d mal, %d cambios", ok ? "imagen" : "NO SE PUEDE VER", d->Ancho, d->Alto, d->Dxgi, d->Nombre, d->Dir,
+           (ULONG)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart), (ULONG)((c.QuadPart - b.QuadPart) * 1000000 / f.QuadPart), g_Pan.Vistas, g_Pan.Mal, g_Pan.Altas);
     }
 }
 static VOID HiloPantalla(PVOID c)
@@ -73,7 +73,8 @@ static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDP
     if (KeGetCurrentIrql() == PASSIVE_LEVEL) DI("ensenar %ux%u, avisos %X, en %u:%llX", d->Ancho, d->Alto, p->Flags.Value, p->PrimarySegment, d->Dir);
     InterlockedExchangePointer((PVOID volatile *)&g_Pan.Nueva, d);
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL) KeSetEvent(&g_Pan.Hay, IO_VIDEO_INCREMENT, FALSE);
-    else g_T.K.DxgkCbQueueDpc(g_T.K.DeviceHandle);
+    if (KeGetCurrentIrql() > PASSIVE_LEVEL) InterlockedIncrement(&g_Pan.Altas);
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL) g_T.K.DxgkCbQueueDpc(g_T.K.DeviceHandle);
     return STATUS_SUCCESS;
 }
 static VOID APIENTRY PDpc(IN_CONST_PVOID c)
@@ -89,7 +90,7 @@ static VOID PantallaPara(VOID)
     KeWaitForSingleObject(g_Pan.Hilo, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(g_Pan.Hilo);
     g_Pan.Hilo = NULL; g_Pan.Nueva = g_Pan.Ahora = NULL;
-    DI("pantalla parada: %d imagenes, %d que no", g_Pan.Vistas, g_Pan.Mal);
+    DI("pantalla parada: %d imagenes, %d que no; %d cambios pedidos por Windows sin pasar por el modo", g_Pan.Vistas, g_Pan.Mal, g_Pan.Altas);
 }
 static NTSTATUS APIENTRY PArranca(IN_CONST_PVOID c, IN_PDXGK_START_INFO i, IN_PDXGKRNL_INTERFACE k, OUT_PULONG f, OUT_PULONG h)
 {

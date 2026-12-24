@@ -1684,7 +1684,7 @@ index 3bf231e..dca654e 100644
     }
  }
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..a3b979f 100644
+index ea61523..0abf3db 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 @@ -38,6 +38,9 @@
@@ -1697,7 +1697,7 @@ index ea61523..a3b979f 100644
  #include "util/format/u_format.h"
  
  
-@@ -62,6 +65,18 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -62,6 +65,22 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
     device->pipe->flush(device->pipe, NULL, 0);
@@ -1711,12 +1711,16 @@ index ea61523..a3b979f 100644
 +      p.hDstAllocation = pPresentData->hDstResource ? CastResource(pPresentData->hDstResource)->hAlloc : 0;
 +      p.pDXGIContext = pPresentData->pDXGIContext;
 +      p.hContext = device->hContext;
-+      return device->pDXGIBaseCallbacks->pfnPresentCb(device->hDevice, &p);
++      HRESULT hr = device->pDXGIBaseCallbacks->pfnPresentCb(device->hDevice, &p);
++      static LONG visto;
++      if (FAILED(hr) || (hr != S_OK && InterlockedIncrement(&visto) < 20))
++         DebugPrintf("presentar: %08lx\n", hr);
++      return hr;
 +   }
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
-@@ -114,8 +129,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+@@ -114,8 +133,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -1738,7 +1742,7 @@ index ea61523..a3b979f 100644
     return S_OK;
  }
  
-@@ -185,6 +212,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +216,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -1758,7 +1762,7 @@ index ea61523..a3b979f 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +296,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +300,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {
@@ -2253,7 +2257,7 @@ index 653cb96..a67df1b 100644
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..dd6298f 100644
+index 7c7f2c2..ebe1d18 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -64,6 +64,7 @@ struct Shader
@@ -2284,7 +2288,22 @@ index 7c7f2c2..dd6298f 100644
  };
  
  
-@@ -161,8 +168,19 @@ struct Resource
+@@ -142,11 +149,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+ }
+ 
+ 
++void DebugPrintf(const char *format, ...);
++
+ static inline void
+ SetError(D3D10DDI_HDEVICE hDevice, HRESULT hr)
+ {
+    if (FAILED(hr)) {
+       Device *pDevice = CastDevice(hDevice);
++      DebugPrintf("error para Direct3D: %08lx\n", hr);
+       pDevice->UMCallbacks.pfnSetErrorCb(pDevice->hRTCoreLayer, hr);
+    }
+ }
+@@ -161,8 +171,19 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -2304,7 +2323,7 @@ index 7c7f2c2..dd6298f 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +291,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +294,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;

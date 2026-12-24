@@ -485,6 +485,7 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     DATOS *de = l && !p->Flags.ColorFill ? l[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation : NULL, *ad = l ? l[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation : NULL;
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
+    if (p->Flags.Flip) return STATUS_SUCCESS;       /* sin paquete: lo pide luego con SetVidPnSourceAddress.  Con uno, Windows no lo pedia nunca (completa-6) */
     if (ad && (de || p->Flags.ColorFill) && caben) {
         D3DDDI_PATCHLOCATIONLIST *q = p->pPatchLocationListOut;
         if (p->PatchLocationListOutSize < 2) return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
