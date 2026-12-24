@@ -48,6 +48,7 @@ static void Mul(float *r, const float *a, const float *b) { float t[16]; for (in
 static double Hora() { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart / f.QuadPart; }
 static LRESULT CALLBACK Ventana(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_DESTROY) { g_Fin = true; PostQuitMessage(0); return 0; } if (m == WM_KEYDOWN && w == VK_ESCAPE) DestroyWindow(h); return DefWindowProcA(h, m, w, l); }
 #include "pruebas.h"
+#include "diezuno.h"
 // Busca la Adreno entre las tarjetas de Windows, sin decir que DLL usar: la elige Windows.
 static int CreaTarjeta(ID3D11Device **d, ID3D11DeviceContext **c, bool lista, IDXGIAdapter1 **sola = nullptr)
 {
@@ -95,21 +96,21 @@ int main(int n, char **a)
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }
     if (adreno && CreaTarjeta(nullptr, nullptr, true, &ad)) return 2;
     if (dosd) {     // con la Adreno (/adreno), con WARP (/warp) o con la DLL de al lado
-        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f = D3D_FEATURE_LEVEL_10_0; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
-        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &f, 1, D3D11_SDK_VERSION, &d, nullptr, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
-        DosD(d, c); return 0;
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
+        Apunta("nivel %X", (unsigned)sale); DosD(d, c); ComparaUno(d, c); return 0;
     }
     WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500CuboD3D"; wc.hInstance = GetModuleHandleA(nullptr); wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassA(&wc);
     RECT rc = { 0, 0, 944, 661 }; AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     HWND w = CreateWindowA("T500CuboD3D", "T500CuboD3D", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 60, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
     HMODULE sw = nullptr;
     if (!warp && !adreno && !(sw = LoadLibraryA("libgallium_d3d10.dll"))) return Mal("cargar libgallium_d3d10.dll", HRESULT_FROM_WIN32(GetLastError()));
-    DXGI_SWAP_CHAIN_DESC sd = {}; const D3D_FEATURE_LEVEL fl[] = { D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale;
+    DXGI_SWAP_CHAIN_DESC sd = {}; const D3D_FEATURE_LEVEL fl[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale;
     sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1; sd.OutputWindow = w; sd.Windowed = TRUE;
     ID3D11Device *d; ID3D11DeviceContext *c; IDXGISwapChain *sc; ID3D11Texture2D *bb, *z, *tx; ID3D11RenderTargetView *rt; ID3D11DepthStencilView *dv; ID3DBlob *vb, *pb, *er = nullptr; ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11InputLayout *il;
     ID3D11Buffer *v, *cb; ID3D11ShaderResourceView *sv; ID3D11SamplerState *ss; ID3D11RasterizerState *rs;
-    h = D3D11CreateDeviceAndSwapChain(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, sw, 0, fl, 1, D3D11_SDK_VERSION, &sd, &sc, &d, &sale, &c);
-    if (FAILED(h)) { sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; Apunta("con BGRA no (%08lX): pruebo con RGBA", (unsigned long)h); h = D3D11CreateDeviceAndSwapChain(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, sw, 0, fl, 1, D3D11_SDK_VERSION, &sd, &sc, &d, &sale, &c); }
+    h = D3D11CreateDeviceAndSwapChain(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, sw, 0, fl, 2, D3D11_SDK_VERSION, &sd, &sc, &d, &sale, &c);
+    if (FAILED(h)) { sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; Apunta("con BGRA no (%08lX): pruebo con RGBA", (unsigned long)h); h = D3D11CreateDeviceAndSwapChain(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, sw, 0, fl, 2, D3D11_SDK_VERSION, &sd, &sc, &d, &sale, &c); }
     if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
     Apunta("dispositivo creado: nivel %X, %s", (unsigned)sale, adreno ? "la tarjeta Adreno" : warp ? "WARP (CPU)" : "libgallium_d3d10");
     if (compara) return Compara(d, c);

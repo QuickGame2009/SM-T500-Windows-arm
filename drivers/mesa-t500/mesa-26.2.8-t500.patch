@@ -714,7 +714,7 @@ index 7a5c162..ca5bd01 100644
 +
 +#endif
 diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
-index fc917f2..933dd4b 100644
+index fc917f2..fbdfe11 100644
 --- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
 +++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
 @@ -69,6 +69,15 @@ struct ttn_compile {
@@ -775,7 +775,20 @@ index fc917f2..933dd4b 100644
              } else {
                 assert(!decl->Declaration.Semantic);
                 var->data.location = VERT_ATTRIB_GENERIC0 + idx;
-@@ -416,7 +437,7 @@ ttn_emit_declaration(struct ttn_compile *c)
+@@ -341,6 +362,12 @@ ttn_emit_declaration(struct ttn_compile *c)
+             var->data.index = 0;
+             var->data.interpolation =
+                ttn_translate_interp_mode(decl->Interp.Interpolate);
++            if (c->scan->processor == MESA_SHADER_FRAGMENT && decl->Interp.Interpolate != TGSI_INTERPOLATE_CONSTANT) {
++               var->data.centroid = decl->Interp.Location == TGSI_INTERPOLATE_LOC_CENTROID;
++               var->data.sample = decl->Interp.Location == TGSI_INTERPOLATE_LOC_SAMPLE;
++               if (var->data.sample)
++                  b->shader->info.fs.uses_sample_shading = true;
++            }
+ 
+             c->inputs[idx] = var;
+ 
+@@ -416,7 +443,7 @@ ttn_emit_declaration(struct ttn_compile *c)
                 } else if (b->shader->options->compact_arrays &&
                            var->data.location == VARYING_SLOT_CLIP_DIST0) {
                    var->type = glsl_array_type(glsl_float_type(),
@@ -784,7 +797,7 @@ index fc917f2..933dd4b 100644
                                                sizeof(float));
                    c->clipdist = var;
                 }
-@@ -574,8 +595,10 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -574,8 +601,10 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
        break;
  
     case TGSI_FILE_IMMEDIATE:
@@ -797,7 +810,7 @@ index fc917f2..933dd4b 100644
        assert(!dim);
        break;
  
-@@ -587,7 +610,8 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -587,7 +616,8 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
  
        switch (c->scan->system_value_semantic_name[index]) {
        case TGSI_SEMANTIC_VERTEXID_NOBASE:
@@ -807,7 +820,7 @@ index fc917f2..933dd4b 100644
           break;
        case TGSI_SEMANTIC_VERTEXID:
           load = nir_load_vertex_id(b);
-@@ -622,6 +646,9 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -622,6 +652,9 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
        case TGSI_SEMANTIC_CS_USER_DATA_AMD:
           load = nir_load_user_data_amd(b);
           break;
@@ -817,7 +830,7 @@ index fc917f2..933dd4b 100644
        case TGSI_SEMANTIC_SAMPLEID:
           load = nir_load_sample_id(b);
           b->shader->info.fs.uses_sample_shading = true;
-@@ -652,6 +679,11 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -652,6 +685,11 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
            c->scan->input_semantic_name[index] == TGSI_SEMANTIC_PCOORD) {
           assert(!c->cap_point_is_sysval && c->input_var_point);
           return nir_src_for_ssa(nir_load_var(&c->build, c->input_var_point));
@@ -829,7 +842,7 @@ index fc917f2..933dd4b 100644
        } else {
           /* Indirection on input arrays isn't supported by TTN. */
           assert(!dim);
-@@ -729,7 +761,7 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
+@@ -729,7 +767,7 @@ ttn_src_for_file_and_index(struct ttn_compile *c, unsigned file, unsigned index,
           nir_intrinsic_set_base(load, index);
           if (indirect) {
              offset = ttn_src_for_indirect(c, indirect);
@@ -838,7 +851,7 @@ index fc917f2..933dd4b 100644
           } else {
              offset = nir_imm_int(b, 0);
              nir_intrinsic_set_range(load, 1);
-@@ -801,6 +833,8 @@ ttn_get_src(struct ttn_compile *c, struct tgsi_full_src_register *tgsi_fsrc,
+@@ -801,6 +839,8 @@ ttn_get_src(struct ttn_compile *c, struct tgsi_full_src_register *tgsi_fsrc,
  
     if (tgsi_src->File == TGSI_FILE_NULL) {
        return nir_imm_float(b, 0.0);
@@ -847,7 +860,7 @@ index fc917f2..933dd4b 100644
     } else if (tgsi_src->File == TGSI_FILE_SAMPLER ||
                tgsi_src->File == TGSI_FILE_IMAGE ||
                tgsi_src->File == TGSI_FILE_BUFFER) {
-@@ -1473,6 +1507,193 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
+@@ -1473,6 +1513,210 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
                                  &qlv->def, 3);
  }
  
@@ -884,7 +897,7 @@ index fc917f2..933dd4b 100644
 +      if (!ms && !buf)
 +         s[n++] = nir_tex_src_for_ssa(nir_tex_src_lod, ttn_channel(b, src[0], X));
 +   } else {
-+      s[n++] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_trim_vector(b, src[0], ncoord));
++      s[n++] = nir_tex_src_for_ssa(nir_tex_src_coord, nir_trim_vector(b, src[0], ncoord - (op == TGSI_OPCODE_LODQ && array)));
 +   }
 +   switch (op) {
 +   case TGSI_OPCODE_SAMPLE_I:
@@ -894,6 +907,12 @@ index fc917f2..933dd4b 100644
 +         s[n++] = nir_tex_src_for_ssa(nir_tex_src_ms_index, op == TGSI_OPCODE_SAMPLE_I_MS ? ttn_channel(b, src[2], X) : nir_imm_int(b, 0));
 +      else if (!buf)
 +         s[n++] = nir_tex_src_for_ssa(nir_tex_src_lod, ttn_channel(b, src[0], W));
++      break;
++   case TGSI_OPCODE_GATHER4:
++      top = nir_texop_tg4;
++      break;
++   case TGSI_OPCODE_LODQ:
++      top = nir_texop_lod;
 +      break;
 +   case TGSI_OPCODE_SAMPLE_B:
 +      top = nir_texop_txb;
@@ -933,10 +952,10 @@ index fc917f2..933dd4b 100644
 +   t->sampler_dim = dim;
 +   t->is_array = array;
 +   t->is_shadow = shadow;
-+   t->coord_components = info ? 0 : ncoord;
++   t->coord_components = info ? 0 : ncoord - (op == TGSI_OPCODE_LODQ && array);
 +   t->texture_index = sview;
 +   t->sampler_index = info || ld ? 0 : inst->Src[2].Register.Index;
-+   t->dest_type = info ? nir_type_uint32 : sview < c->num_samp_types ? c->samp_types[sview] : nir_type_float32;
++   t->dest_type = op == TGSI_OPCODE_LODQ ? nir_type_float32 : info ? nir_type_uint32 : sview < c->num_samp_types ? c->samp_types[sview] : nir_type_float32;
 +   for (unsigned i = 0; i < n; i++)
 +      t->src[i] = s[i];
 +   nir_def_init(&t->instr, &t->def, nir_tex_instr_dest_size(t), 32);
@@ -953,6 +972,17 @@ index fc917f2..933dd4b 100644
 +         q->is_array = array;
 +         q->texture_index = sview;
 +         q->dest_type = nir_type_uint32;
++         nir_def_init(&q->instr, &q->def, 1, 32);
++         nir_builder_instr_insert(b, &q->instr);
++         niv = &q->def;
++      } else if (ms) {                  /* cuantas muestras (sampleinfo) */
++         nir_tex_instr *q = nir_tex_instr_create(b->shader, 0);
++         q->op = nir_texop_texture_samples;
++         q->can_speculate = true;
++         q->sampler_dim = dim;
++         q->is_array = array;
++         q->texture_index = sview;
++         q->dest_type = nir_type_int32;
 +         nir_def_init(&q->instr, &q->def, 1, 32);
 +         nir_builder_instr_insert(b, &q->instr);
 +         niv = &q->def;
@@ -1041,7 +1071,7 @@ index fc917f2..933dd4b 100644
  static enum glsl_base_type
  get_image_base_type(struct tgsi_full_instruction *tgsi_inst)
  {
-@@ -1805,6 +2026,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
+@@ -1805,6 +2049,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
     [TGSI_OPCODE_I64ABS] = nir_op_iabs,
  };
  
@@ -1051,7 +1081,19 @@ index fc917f2..933dd4b 100644
  static void
  ttn_emit_instruction(struct ttn_compile *c)
  {
-@@ -1956,6 +2180,34 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1948,14 +2195,46 @@ ttn_emit_instruction(struct ttn_compile *c)
+    case TGSI_OPCODE_TXB2:
+    case TGSI_OPCODE_TXF:
+    case TGSI_OPCODE_TG4:
+-   case TGSI_OPCODE_LODQ:
+       dst = ttn_tex(c, src);
+       break;
+ 
++   case TGSI_OPCODE_LODQ:
++      dst = tgsi_inst->Src[1].Register.File == TGSI_FILE_SAMPLER_VIEW ? ttn_sample(c, src) : ttn_tex(c, src);
++      break;
++
+    case TGSI_OPCODE_TXQ:
        dst = ttn_txq(c, src);
        break;
  
@@ -1063,6 +1105,7 @@ index fc917f2..933dd4b 100644
 +   case TGSI_OPCODE_SAMPLE_L:
 +   case TGSI_OPCODE_SAMPLE_I:
 +   case TGSI_OPCODE_SAMPLE_I_MS:
++   case TGSI_OPCODE_GATHER4:
 +   case TGSI_OPCODE_SVIEWINFO:
 +      dst = ttn_sample(c, src);
 +      break;
@@ -1086,7 +1129,7 @@ index fc917f2..933dd4b 100644
     case TGSI_OPCODE_LOAD:
     case TGSI_OPCODE_STORE:
        dst = ttn_mem(c, src);
-@@ -1982,6 +2234,8 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1982,6 +2261,8 @@ ttn_emit_instruction(struct ttn_compile *c)
  
     case TGSI_OPCODE_BGNLOOP:
        nir_loop_add_continue_construct(nir_push_loop(&c->build));
@@ -1095,7 +1138,7 @@ index fc917f2..933dd4b 100644
        break;
  
     case TGSI_OPCODE_BRK:
-@@ -1989,10 +2243,11 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1989,10 +2270,11 @@ ttn_emit_instruction(struct ttn_compile *c)
        break;
  
     case TGSI_OPCODE_CONT:
@@ -1108,7 +1151,7 @@ index fc917f2..933dd4b 100644
        nir_pop_loop(&c->build, NULL);
        break;
  
-@@ -2131,10 +2386,10 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2131,10 +2413,10 @@ ttn_add_output_stores(struct ttn_compile *c)
              store_value = nir_channel(b, store_value, 0);
           }
           if (var->data.location == VARYING_SLOT_CLIP_DIST0)
@@ -1122,7 +1165,7 @@ index fc917f2..933dd4b 100644
              else
                 store_mask = 0;
           }
-@@ -2150,8 +2405,8 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2150,8 +2432,8 @@ ttn_add_output_stores(struct ttn_compile *c)
           nir_def *zero = nir_imm_zero(b, 1, 32);
           unsigned offset = var->data.location == VARYING_SLOT_CLIP_DIST1 ? 4 : 0;
           unsigned size = var->data.location == VARYING_SLOT_CLIP_DIST1 ?
@@ -1133,7 +1176,7 @@ index fc917f2..933dd4b 100644
           for (unsigned i = offset; i < size; i++) {
              /* deref the array member and store each component */
              nir_deref_instr *component_deref = nir_build_deref_array_imm(b, deref, i);
-@@ -2176,6 +2431,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2176,6 +2458,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
     ASSERTED int ret;
  
     ret = tgsi_parse_init(&parser, tgsi_tokens);
@@ -1141,7 +1184,7 @@ index fc917f2..933dd4b 100644
     assert(ret == TGSI_PARSE_OK);
  
     while (!tgsi_parse_end_of_tokens(&parser)) {
-@@ -2188,7 +2444,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2188,7 +2471,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
           break;
  
        case TGSI_TOKEN_TYPE_INSTRUCTION:
@@ -1156,7 +1199,7 @@ index fc917f2..933dd4b 100644
              /* We have to be conservative and add output stores before each return.
               * Hopefully stores will be optimized out later if not actually required */
              ttn_add_output_stores(c);
-@@ -2329,6 +2591,25 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2329,6 +2618,25 @@ ttn_compile_init(const void *tgsi_tokens,
        case TGSI_PROPERTY_NUM_CLIPDIST_ENABLED:
           s->info.clip_distance_array_size = value;
           break;
@@ -1182,7 +1225,7 @@ index fc917f2..933dd4b 100644
        case TGSI_PROPERTY_LEGACY_MATH_RULES:
           s->info.use_legacy_math_rules = value;
           break;
-@@ -2361,9 +2642,17 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2361,9 +2669,17 @@ ttn_compile_init(const void *tgsi_tokens,
  
     c->num_samp_types = scan.file_max[TGSI_FILE_SAMPLER_VIEW] + 1;
     c->samp_types = rzalloc_array(c, nir_alu_type, c->num_samp_types);
@@ -1201,7 +1244,7 @@ index fc917f2..933dd4b 100644
  
     nir_validate_shader(c->build.shader, "TTN: after parsing TGSI and creating the NIR shader");
  
-@@ -2461,7 +2750,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2461,7 +2777,7 @@ lower_clipdistance_to_array(nir_shader *nir)
     nir_variable *dist0 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST0);
     nir_variable *dist1 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST1);
     /* resize VARYING_SLOT_CLIP_DIST0 to the full array size */
@@ -1210,7 +1253,7 @@ index fc917f2..933dd4b 100644
     struct set *deletes = _mesa_set_create(NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
     nir_foreach_function_impl(impl, nir) {
        bool func_progress = false;
-@@ -2485,7 +2774,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2485,7 +2801,7 @@ lower_clipdistance_to_array(nir_shader *nir)
              uint32_t wrmask = nir_intrinsic_write_mask(intr);
              unsigned offset = var == dist1 ? 4 : 0;
              /* iterate over the store's writemask for components */
@@ -1648,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..3e27456 100644
+index 80e8a4e..04f87f1 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1762,6 +1805,24 @@ index 80e8a4e..3e27456 100644
  
     pipe->flush(pipe, NULL, 0);
 +   CastDevice(hDevice)->tanda++;
+ }
+ 
+ 
+@@ -517,8 +568,16 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+ {
+    //LOG_ENTRYPOINT();
+ 
+-   /* XXX: Disable MSAA */
++   struct pipe_screen *screen = CastPipeContext(hDevice)->screen;
++   const enum pipe_format color = FormatTranslate(Format, false), prof = FormatTranslate(Format, true);
++
+    *pNumQualityLevels = 0;
++   if (SampleCount != 1 && SampleCount != 2 && SampleCount != 4)
++      return;
++   if ((color != PIPE_FORMAT_NONE && screen->is_format_supported(screen, color, PIPE_TEXTURE_2D, SampleCount, SampleCount, PIPE_BIND_RENDER_TARGET)) ||
++       (prof != PIPE_FORMAT_NONE && util_format_is_depth_or_stencil(prof) &&
++        screen->is_format_supported(screen, prof, PIPE_TEXTURE_2D, SampleCount, SampleCount, PIPE_BIND_DEPTH_STENCIL)))
++      *pNumQualityLevels = 1;
  }
  
  
@@ -2224,7 +2285,7 @@ index 8e76023..3945ee9 100644
        LOG_UNSUPPORTED(true);
        ret = true;
 diff --git a/src/gallium/frontends/d3d10umd/Rasterizer.cpp b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
-index a0262da..a0c7ba7 100644
+index a0262da..73ff3f3 100644
 --- a/src/gallium/frontends/d3d10umd/Rasterizer.cpp
 +++ b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
 @@ -33,6 +33,7 @@
@@ -2251,14 +2312,17 @@ index a0262da..a0c7ba7 100644
        /* gallium scissor values are unsigned so lets make
        * sure that we don't overflow */
        states[i].minx = pRect->left   < 0 ? 0 : pRect->left;
-@@ -219,6 +222,7 @@ CreateRasterizerState(
+@@ -219,8 +222,9 @@ CreateRasterizerState(
     state.line_smooth = (pRasterizerDesc->AntialiasedLineEnable ? 1 : 0);
     state.offset_units = (float)pRasterizerDesc->DepthBias;
     state.offset_scale = pRasterizerDesc->SlopeScaledDepthBias;
 +   state.offset_tri = state.offset_line = state.offset_point = pRasterizerDesc->DepthBias || pRasterizerDesc->SlopeScaledDepthBias != 0;
     state.offset_clamp = pRasterizerDesc->DepthBiasClamp;
-    state.multisample = /* pRasterizerDesc->MultisampleEnable */ 0;
+-   state.multisample = /* pRasterizerDesc->MultisampleEnable */ 0;
++   state.multisample = pRasterizerDesc->MultisampleEnable ? 1 : 0;       /* solo cambia como se pintan las lineas */
     state.half_pixel_center = 1;
+    state.bottom_edge_rule = 0;
+    state.clip_halfz = 1;
 @@ -236,6 +240,7 @@ CreateRasterizerState(
     state.line_rectangular = 0;
  
@@ -2275,7 +2339,7 @@ index a0262da..a0c7ba7 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..1188cd9 100644
+index 65729f1..5cb158d 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -2537,7 +2601,37 @@ index 65729f1..1188cd9 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -900,6 +1070,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -801,7 +971,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+                            UINT SrcSubResource,             // IN
+                            DXGI_FORMAT ResolveFormat)       // IN
+ {
+-   LOG_UNSUPPORTED_ENTRYPOINT();
++   LOG_ENTRYPOINT();
++
++   Device *pDevice = CastDevice(hDevice);
++   if (!CheckPredicate(pDevice))
++      return;
++
++   struct pipe_context *pipe = pDevice->pipe;
++   struct pipe_resource *dst = CastPipeResource(hDstResource), *src = CastPipeResource(hSrcResource);
++   struct pipe_blit_info b;
++   memset(&b, 0, sizeof b);
++   b.dst.resource = dst;
++   b.src.resource = src;
++   subResourceBox(dst, DstSubResource, &b.dst.level, &b.dst.box);
++   subResourceBox(src, SrcSubResource, &b.src.level, &b.src.box);
++   b.dst.box.width = b.src.box.width = MIN2(b.dst.box.width, b.src.box.width);
++   b.dst.box.height = b.src.box.height = MIN2(b.dst.box.height, b.src.box.height);
++   b.dst.box.depth = b.src.box.depth = 1;
++   b.dst.format = b.src.format = FormatTranslate(ResolveFormat, false);
++   b.mask = PIPE_MASK_RGBA;
++   b.filter = PIPE_TEX_FILTER_NEAREST;
++   T5T("juntar muestras %p <- %p (%u)", dst, src, src->nr_samples);
++   pipe->blit(pipe, &b);
+ }
+ 
+ 
+@@ -900,6 +1091,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
@@ -2546,7 +2640,7 @@ index 65729f1..1188cd9 100644
     void *map;
     if (pDstResource->buffer) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
-index df6ffa1..0938476 100644
+index df6ffa1..b524008 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
 +++ b/src/gallium/frontends/d3d10umd/Shader.cpp
 @@ -34,6 +34,7 @@
@@ -2653,11 +2747,173 @@ index df6ffa1..0938476 100644
     pipe->bind_fs_state(pipe, state);
  }
  
+@@ -1174,6 +1188,17 @@ CalcPrivateShaderResourceViewSize1(
+ }
+ 
+ 
++/* la forma de la vista: una textura de cubo tambien se puede leer como lista de imagenes, y al reves */
++static enum pipe_texture_target
++FormaDeVista(const struct pipe_resource *r, D3D10DDIRESOURCE_TYPE dim, unsigned cubos)
++{
++   if (dim == D3D10DDIRESOURCE_TEXTURECUBE)
++      return cubos > 1 ? PIPE_TEXTURE_CUBE_ARRAY : PIPE_TEXTURE_CUBE;
++   if (dim == D3D10DDIRESOURCE_TEXTURE2D && r->target != PIPE_TEXTURE_2D)
++      return PIPE_TEXTURE_2D_ARRAY;
++   return r->target;
++}
++
+ /*
+  * ----------------------------------------------------------------------
+  *
+@@ -1250,6 +1275,7 @@ CreateShaderResourceView(
+       return;
+    }
+ 
++   desc.target = FormaDeVista(resource, pCreateSRView->ResourceDimension, 1);
+    pSRView->handle = pipe->create_sampler_view(pipe, resource, &desc);
+ }
+ 
+@@ -1332,6 +1358,7 @@ CreateShaderResourceView1(
+       return;
+    }
+ 
++   desc.target = FormaDeVista(resource, pCreateSRView->ResourceDimension, pCreateSRView->ResourceDimension == D3D10DDIRESOURCE_TEXTURECUBE ? pCreateSRView->TexCube.NumCubes : 1);
+    pSRView->handle = pipe->create_sampler_view(pipe, resource, &desc);
+ }
+ 
+diff --git a/src/gallium/frontends/d3d10umd/ShaderParse.c b/src/gallium/frontends/d3d10umd/ShaderParse.c
+index 5f6f566..cce7f07 100644
+--- a/src/gallium/frontends/d3d10umd/ShaderParse.c
++++ b/src/gallium/frontends/d3d10umd/ShaderParse.c
+@@ -177,10 +177,10 @@ opcode_info[D3D10_SB_NUM_OPCODES] = {
+    {_(D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP),               0, 0, OP_DCL},
+    {_(D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS),                 0, 0, OP_DCL},
+    {_(D3D10_SB_OPCODE_RESERVED0),                        0, 0, OP_NOT_DONE},
+-   {_(D3D10_1_SB_OPCODE_LOD),                            0, 0, OP_NOT_DONE},
+-   {_(D3D10_1_SB_OPCODE_GATHER4),                        0, 0, OP_NOT_DONE},
+-   {_(D3D10_1_SB_OPCODE_SAMPLE_POS),                     0, 0, OP_NOT_DONE},
+-   {_(D3D10_1_SB_OPCODE_SAMPLE_INFO),                    0, 0, OP_NOT_DONE}
++   {_(D3D10_1_SB_OPCODE_LOD),                            1, 3, 0},
++   {_(D3D10_1_SB_OPCODE_GATHER4),                        1, 3, 0},
++   {_(D3D10_1_SB_OPCODE_SAMPLE_POS),                     1, 2, 0},
++   {_(D3D10_1_SB_OPCODE_SAMPLE_INFO),                    1, 1, 0}
+ };
+ 
+ #undef _
+@@ -348,6 +348,9 @@ Shader_parse_opcode(struct Shader_parser *parser,
+    case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
+       opcode->specific.global_flags.refactoring_allowed = DECODE_D3D10_SB_GLOBAL_FLAGS(*curr) ? 1 : 0;
+       break;
++   case D3D10_1_SB_OPCODE_SAMPLE_INFO:
++      opcode->specific.sample_info_uint = (*curr >> 11) & 1;
++      break;
+    default:
+       /* Parse opcode-specific control bits */
+       if (info->flags & OP_DCL) {
+diff --git a/src/gallium/frontends/d3d10umd/ShaderParse.h b/src/gallium/frontends/d3d10umd/ShaderParse.h
+index a9500ff..6723a0d 100644
+--- a/src/gallium/frontends/d3d10umd/ShaderParse.h
++++ b/src/gallium/frontends/d3d10umd/ShaderParse.h
+@@ -134,6 +134,7 @@ struct Shader_opcode {
+       struct dx10_indexable_temp dcl_indexable_temp;
+       unsigned index_range_count;
+       struct dx10_global_flags global_flags;
++      unsigned sample_info_uint;        /* sampleinfo: 1 entero, 0 decimal */
+    } specific;
+    D3D10_SB_NAME dcl_siv_name;
+    D3D10_SB_RESOURCE_RETURN_TYPE dcl_resource_ret_type[4];
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-index 653cb96..af7d6ac 100644
+index 653cb96..27e312c 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-@@ -584,6 +584,9 @@ dcl_ps_input(struct Shader_xlate *sx,
+@@ -172,10 +172,10 @@ static struct dx10_opcode_xlate opcode_xlate[D3D10_SB_NUM_OPCODES] = {
+    {D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP,               OF_FLOAT, TGSI_EXPAND},
+    {D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS,                 OF_FLOAT, TGSI_LOG_UNSUPPORTED},
+    {D3D10_SB_OPCODE_RESERVED0,                        OF_FLOAT, TGSI_LOG_UNSUPPORTED},
+-   {D3D10_1_SB_OPCODE_LOD,                            OF_FLOAT, TGSI_LOG_UNSUPPORTED},
+-   {D3D10_1_SB_OPCODE_GATHER4,                        OF_FLOAT, TGSI_LOG_UNSUPPORTED},
+-   {D3D10_1_SB_OPCODE_SAMPLE_POS,                     OF_FLOAT, TGSI_LOG_UNSUPPORTED},
+-   {D3D10_1_SB_OPCODE_SAMPLE_INFO,                    OF_FLOAT, TGSI_LOG_UNSUPPORTED}
++   {D3D10_1_SB_OPCODE_LOD,                            OF_FLOAT, TGSI_EXPAND},
++   {D3D10_1_SB_OPCODE_GATHER4,                        OF_FLOAT, TGSI_EXPAND},
++   {D3D10_1_SB_OPCODE_SAMPLE_POS,                     OF_FLOAT, TGSI_EXPAND},
++   {D3D10_1_SB_OPCODE_SAMPLE_INFO,                    OF_FLOAT, TGSI_EXPAND}
+ };
+ 
+ #define SHADER_MAX_TEMPS 4096
+@@ -208,6 +208,7 @@ struct Shader_xlate {
+ 
+    struct ureg_dst temps[SHADER_MAX_TEMPS];
+    struct ureg_dst output_depth;
++   struct ureg_dst output_mask;
+    struct Shader_resource resources[SHADER_MAX_RESOURCES];
+    struct ureg_src sv[SHADER_MAX_RESOURCES];
+    struct ureg_src samplers[SHADER_MAX_SAMPLERS];
+@@ -261,12 +262,10 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+ 
+    case D3D10_SB_INTERPOLATION_LINEAR_CENTROID:
+    case D3D10_SB_INTERPOLATION_LINEAR_SAMPLE: // DX10.1
+-      LOG_UNSUPPORTED(true);
+       return TGSI_INTERPOLATE_PERSPECTIVE;
+ 
+    case D3D10_SB_INTERPOLATION_LINEAR_NOPERSPECTIVE_CENTROID:
+    case D3D10_SB_INTERPOLATION_LINEAR_NOPERSPECTIVE_SAMPLE: // DX10.1
+-      LOG_UNSUPPORTED(true);
+       return TGSI_INTERPOLATE_LINEAR;
+    }
+ 
+@@ -274,6 +273,22 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+    return TGSI_INTERPOLATE_LINEAR;
+ }
+ 
++/* donde se calcula: el centro, dentro del dibujo o en cada muestra */
++static enum tgsi_interpolate_loc
++interpolation_loc(D3D10_SB_INTERPOLATION_MODE interpolation)
++{
++   switch (interpolation) {
++   case D3D10_SB_INTERPOLATION_LINEAR_CENTROID:
++   case D3D10_SB_INTERPOLATION_LINEAR_NOPERSPECTIVE_CENTROID:
++      return TGSI_INTERPOLATE_LOC_CENTROID;
++   case D3D10_SB_INTERPOLATION_LINEAR_SAMPLE:
++   case D3D10_SB_INTERPOLATION_LINEAR_NOPERSPECTIVE_SAMPLE:
++      return TGSI_INTERPOLATE_LOC_SAMPLE;
++   default:
++      return TGSI_INTERPOLATE_LOC_CENTER;
++   }
++}
++
+ static uint
+ translate_system_name(D3D10_SB_NAME name)
+ {
+@@ -299,6 +314,7 @@ translate_system_name(D3D10_SB_NAME name)
+    case D3D10_SB_NAME_IS_FRONT_FACE:
+       return TGSI_SEMANTIC_FACE;
+    case D3D10_SB_NAME_SAMPLE_INDEX:
++      return TGSI_SEMANTIC_SAMPLEID;
+    default:
+       LOG_UNSUPPORTED(true);
+       return TGSI_SEMANTIC_GENERIC;
+@@ -410,6 +426,7 @@ swizzle_reg(struct ureg_src src, uint writemask,
+    case D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX:
+    case D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX:
+    case D3D10_SB_NAME_IS_FRONT_FACE:
++   case D3D10_SB_NAME_SAMPLE_INDEX:
+       return ureg_scalar(src, TGSI_SWIZZLE_X);
+    default: {
+       const struct swizzle_mapping *swizzle =
+@@ -575,15 +592,19 @@ dcl_ps_input(struct Shader_xlate *sx,
+    assert(dst->base.index_dim == 1);
+    assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
+ 
+-   reg = ureg_DECL_fs_input(ureg,
++   reg = ureg_DECL_fs_input_centroid(ureg,
+                             TGSI_SEMANTIC_GENERIC,
+                             dst->base.index[0].imm,
+-                            translate_interpolation(dcl_in_ps_interp));
++                            translate_interpolation(dcl_in_ps_interp),
++                            interpolation_loc(dcl_in_ps_interp), 0, 1);
+ 
+    dcl_base_input(sx, ureg, dst, reg, dst->base.index[0].imm,
                    D3D10_SB_NAME_UNDEFINED);
  }
  
@@ -2667,13 +2923,15 @@ index 653cb96..af7d6ac 100644
  static void
  dcl_ps_sgv_input(struct Shader_xlate *sx,
                   struct ureg_program *ureg,
-@@ -603,12 +606,17 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
+@@ -603,12 +624,19 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
                      TGSI_FS_COORD_PIXEL_CENTER_HALF_INTEGER);
     }
  
 -   reg = ureg_DECL_fs_input(ureg,
 +   if (dcl_siv_name == D3D10_SB_NAME_IS_FRONT_FACE && d3d10_face_sysval)
 +      reg = ureg_scalar(ureg_DECL_system_value(ureg, TGSI_SEMANTIC_FACE, 0), TGSI_SWIZZLE_X);     /* ya es 0 o -1 */
++   else if (dcl_siv_name == D3D10_SB_NAME_SAMPLE_INDEX)
++      reg = ureg_scalar(ureg_DECL_system_value(ureg, TGSI_SEMANTIC_SAMPLEID, 0), TGSI_SWIZZLE_X);
 +   else if (dcl_siv_name == D3D10_SB_NAME_POSITION && d3d10_pos_sysval)
 +      reg = ureg_DECL_system_value(ureg, TGSI_SEMANTIC_POSITION, 0);
 +   else
@@ -2687,7 +2945,7 @@ index 653cb96..af7d6ac 100644
        /* We need to map gallium's front_face to the one expected
         * by D3D10 */
        struct ureg_dst tmp = ureg_DECL_temporary(ureg);
-@@ -635,7 +643,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
+@@ -635,7 +663,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
     assert(dst->base.index_dim == 1);
     assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
  
@@ -2699,7 +2957,36 @@ index 653cb96..af7d6ac 100644
                              translate_system_name(dcl_siv_name),
                              0,
                              translate_interpolation(dcl_in_ps_interp));
-@@ -1033,7 +1044,7 @@ translate_src_operand(struct Shader_xlate *sx,
+@@ -752,6 +783,10 @@ translate_operand(struct Shader_xlate *sx,
+       reg = sx->output_depth;
+       break;
+ 
++   case D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK:
++      reg = sx->output_mask;
++      break;
++
+    case D3D10_SB_OPERAND_TYPE_INPUT_PRIMITIVEID:
+       assert(operand->index_dim == 0);
+ 
+@@ -769,7 +804,6 @@ translate_operand(struct Shader_xlate *sx,
+    case D3D10_SB_OPERAND_TYPE_LABEL:
+    case D3D10_SB_OPERAND_TYPE_NULL:
+    case D3D10_SB_OPERAND_TYPE_RASTERIZER:
+-   case D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK:
+    default:
+       /* XXX: Translate more operands types.
+        */
+@@ -844,7 +878,8 @@ translate_dst_operand(struct Shader_xlate *sx,
+    }
+ 
+    /* oDepth often has an empty writemask */
+-   if (operand->base.type != D3D10_SB_OPERAND_TYPE_OUTPUT_DEPTH) {
++   if (operand->base.type != D3D10_SB_OPERAND_TYPE_OUTPUT_DEPTH &&
++       operand->base.type != D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK) {
+       reg = ureg_writemask(reg, writemask);
+    }
+ 
+@@ -1033,7 +1068,7 @@ translate_src_operand(struct Shader_xlate *sx,
           reg = sx->imms;
           reg.Index += operand->base.index[0].imm;
           reg = ureg_src_indirect(
@@ -2708,7 +2995,44 @@ index 653cb96..af7d6ac 100644
              translate_relative_operand(sx, &operand->base.index[0].rel));
           break;
        default:
-@@ -2127,8 +2138,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1391,9 +1426,6 @@ Shader_tgsi_translate(const unsigned *code,
+          break;
+ 
+       case D3D10_SB_OPCODE_LD_MS:
+-         /* XXX: We don't support multi-sampling yet, but we need to parse
+-          * this opcode regardless, so we just ignore sample index operand
+-          * for now */
+       case D3D10_SB_OPCODE_LD:
+          if (st_debug & ST_DEBUG_OLD_TEX_OPS) {
+             unsigned resource = opcode.src[1].base.index[0].imm;
+@@ -1412,11 +1444,14 @@ Shader_tgsi_translate(const unsigned *code,
+                      sx.samplers[resource]);
+          }
+          else {
+-            struct ureg_src srcreg[2];
++            struct ureg_src srcreg[3];
++            const bool ms = opcode.type == D3D10_SB_OPCODE_LD_MS;
+             srcreg[0] = translate_src_operand(&sx, &opcode.src[0], OF_INT);
+             srcreg[1] = translate_src_operand(&sx, &opcode.src[1], OF_INT);
++            if (ms)
++               srcreg[2] = translate_src_operand(&sx, &opcode.src[2], OF_INT);
+ 
+-            sample_ureg_emit(ureg, TGSI_OPCODE_SAMPLE_I, 2, &opcode,
++            sample_ureg_emit(ureg, ms ? TGSI_OPCODE_SAMPLE_I_MS : TGSI_OPCODE_SAMPLE_I, ms ? 3 : 2, &opcode,
+                              translate_dst_operand(&sx, &opcode.dst[0],
+                                                    opcode.saturate),
+                              srcreg);
+@@ -1998,6 +2033,9 @@ Shader_tgsi_translate(const unsigned *code,
+ 
+                sx.output_depth = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_POSITION, 0, TGSI_WRITEMASK_Z, 0, 1);
+                sx.output_depth = ureg_writemask(sx.output_depth, TGSI_WRITEMASK_Z);
++            } else if (opcode.dst[0].base.type == D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK) {
++               sx.output_mask = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_SAMPLEMASK, 0, TGSI_WRITEMASK_X, 0, 1);
++               sx.output_mask = ureg_writemask(sx.output_mask, TGSI_WRITEMASK_X);
+             } else {
+                /* Color outputs. */
+                assert(opcode.dst[0].base.index_dim == 1);
+@@ -2127,8 +2165,9 @@ Shader_tgsi_translate(const unsigned *code,
              sx.indexable_temp_offsets[opcode.specific.dcl_indexable_temp.index] =
                 sx.declared_temps;
  
@@ -2719,7 +3043,58 @@ index 653cb96..af7d6ac 100644
              }
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
-@@ -2301,6 +2313,13 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2222,6 +2261,50 @@ Shader_tgsi_translate(const unsigned *code,
+          ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
+          ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
+          break;
++      /* ---- Direct3D 10.1 ---- */
++      case D3D10_1_SB_OPCODE_GATHER4:
++      case D3D10_1_SB_OPCODE_LOD: {
++         struct ureg_src srcreg[3];
++         srcreg[0] = translate_src_operand(&sx, &opcode.src[0], OF_FLOAT);
++         srcreg[1] = translate_src_operand(&sx, &opcode.src[1], OF_UINT);
++         srcreg[2] = translate_src_operand(&sx, &opcode.src[2], OF_UINT);
++         sample_ureg_emit(ureg, opcode.type == D3D10_1_SB_OPCODE_LOD ? TGSI_OPCODE_LODQ : TGSI_OPCODE_GATHER4, 3, &opcode,
++                          translate_dst_operand(&sx, &opcode.dst[0], opcode.saturate), srcreg);
++      }
++         break;
++      case D3D10_1_SB_OPCODE_SAMPLE_INFO: {     /* cuantas muestras: x; el resto, cero */
++         struct ureg_dst r0 = ureg_DECL_temporary(ureg);
++         struct ureg_src t;
++         ureg_MOV(ureg, r0, ureg_imm4u(ureg, 0, 0, 0, 4));
++         if (opcode.src[0].base.type == D3D10_SB_OPERAND_TYPE_RESOURCE) {
++            t = translate_src_operand(&sx, &opcode.src[0], OF_UINT);
++            t.SwizzleX = TGSI_SWIZZLE_X; t.SwizzleY = TGSI_SWIZZLE_Y; t.SwizzleZ = TGSI_SWIZZLE_Z; t.SwizzleW = TGSI_SWIZZLE_W;
++            ureg_SVIEWINFO(ureg, r0, ureg_imm1u(ureg, 0), t);   /* en las de varias muestras, w es cuantas */
++         }
++         ureg_MOV(ureg, ureg_writemask(r0, TGSI_WRITEMASK_X), ureg_scalar(ureg_src(r0), TGSI_SWIZZLE_W));
++         ureg_MOV(ureg, ureg_writemask(r0, TGSI_WRITEMASK_YZW), ureg_imm1u(ureg, 0));
++         if (!opcode.specific.sample_info_uint)
++            ureg_U2F(ureg, r0, ureg_src(r0));
++         ureg_MOV(ureg, translate_dst_operand(&sx, &opcode.dst[0], opcode.saturate),
++                  ureg_swizzle(ureg_src(r0), opcode.src[0].swizzle[0], opcode.src[0].swizzle[1], opcode.src[0].swizzle[2], opcode.src[0].swizzle[3]));
++         ureg_release_temporary(ureg, r0);
++      }
++         break;
++      case D3D10_1_SB_OPCODE_SAMPLE_POS: {      /* las cuatro posiciones de Direct3D, que son las de la GPU */
++         static const float p[4][2] = { { -0.125f, -0.375f }, { 0.375f, -0.125f }, { -0.375f, 0.125f }, { 0.125f, 0.375f } };
++         struct ureg_dst r0 = ureg_DECL_temporary(ureg), r1 = ureg_DECL_temporary(ureg);
++         struct ureg_src n = ureg_scalar(translate_src_operand(&sx, &opcode.src[1], OF_INT), TGSI_SWIZZLE_X);
++         ureg_MOV(ureg, r0, ureg_imm1f(ureg, 0));
++         for (i = 0; i < 4; i++) {
++            ureg_USEQ(ureg, r1, n, ureg_imm1u(ureg, i));
++            ureg_UCMP(ureg, r0, ureg_src(r1), ureg_imm4f(ureg, p[i][0], p[i][1], 0, 0), ureg_src(r0));
++         }
++         ureg_MOV(ureg, translate_dst_operand(&sx, &opcode.dst[0], opcode.saturate),
++                  ureg_swizzle(ureg_src(r0), opcode.src[0].swizzle[0], opcode.src[0].swizzle[1], opcode.src[0].swizzle[2], opcode.src[0].swizzle[3]));
++         ureg_release_temporary(ureg, r0);
++         ureg_release_temporary(ureg, r1);
++      }
++         break;
+       case D3D10_SB_OPCODE_DCL_INDEX_RANGE:
+       case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
+          /* Ignore */
+@@ -2301,6 +2384,13 @@ Shader_tgsi_translate(const unsigned *code,
     if (st_debug & ST_DEBUG_TGSI) {
        tgsi_dump(tokens, 0);
     }
@@ -2734,9 +3109,20 @@ index 653cb96..af7d6ac 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..9bd02d3 100644
+index 7c7f2c2..f440520 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
+@@ -35,8 +35,8 @@
+ #include "util/u_hash_table.h"
+ #include "cso_cache/cso_context.h"
+ 
+-#define SUPPORT_MSAA 0
+-#define SUPPORT_D3D10_1 0
++#define SUPPORT_MSAA 1
++#define SUPPORT_D3D10_1 1
+ #define SUPPORT_D3D11 0
+ 
+ 
 @@ -64,6 +64,7 @@ struct Shader
  struct Query;
  struct ElementLayout;
