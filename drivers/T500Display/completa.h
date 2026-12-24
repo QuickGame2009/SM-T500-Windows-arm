@@ -22,7 +22,6 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     if (d->Nombre) GpuAcaba();
     b = KeQueryPerformanceCounter(NULL);
     ok = Ve(&v, d, d->Dir);
-    if (v.Mdl) { T500Limpiar(v.Va, d->Tam); __dsb(_ARM64_BARRIER_SY); }      /* la pinta la CPU, con cache */
     if (ok) ok = BddEnsena(d->Nombre ? d->K.Mdl : v.Mdl, v.Va, (LONG)d->Paso, d->Ancho, d->Alto);
     NoVe(&v);
     DpuDireccion(d->Dir);
@@ -69,6 +68,7 @@ static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDP
     UNREFERENCED_PARAMETER(a);
     if (!d) return STATUS_SUCCESS;
     d->Dir = (ULONG64)p->PrimaryAddress.QuadPart;
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL) DI("ensenar %ux%u, avisos %X, en %u:%llX", d->Ancho, d->Alto, p->Flags.Value, p->PrimarySegment, d->Dir);
     InterlockedExchangePointer((PVOID volatile *)&g_Pan.Nueva, d);
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL) KeSetEvent(&g_Pan.Hay, IO_VIDEO_INCREMENT, FALSE);
     else g_T.K.DxgkCbQueueDpc(g_T.K.DeviceHandle);
@@ -118,6 +118,12 @@ static NTSTATUS APIENTRY PPaleta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETPALETTE
 static NTSTATUS APIENTRY PCaptura(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_STOPCAPTURE p) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(p); return STATUS_SUCCESS; }
 static NTSTATUS APIENTRY PTopologia(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_RECOMMENDVIDPNTOPOLOGY_CONST p) { UNREFERENCED_PARAMETER(a); UNREFERENCED_PARAMETER(p); return STATUS_GRAPHICS_NO_RECOMMENDED_VIDPN_TOPOLOGY; }
 
+/* los pasos de Windows para poner un modo, con su resultado */
+static NTSTATUS APIENTRY PVale(IN_CONST_HANDLE a, INOUT_PDXGKARG_ISSUPPORTEDVIDPN p) { const NTSTATUS s = ((PDXGKDDI_ISSUPPORTEDVIDPN)BddFuncion(B_VALE))(a, p); DI("modo: vale? %08X, %u", s, p->IsVidPnSupported); return s; }
+static NTSTATUS APIENTRY PEnumera(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALITY_CONST p) { const NTSTATUS s = ((PDXGKDDI_ENUMVIDPNCOFUNCMODALITY)BddFuncion(B_ENUMERA))(a, p); if (!NT_SUCCESS(s)) DI("modo: enumerar %08X", s); return s; }
+static NTSTATUS APIENTRY PPone(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_COMMITVIDPN_CONST p) { const NTSTATUS s = ((PDXGKDDI_COMMITVIDPN)BddFuncion(B_PONE))(a, p); DI("modo: poner %08X, avisos %X, imagen %p", s, *(const UINT *)&p->Flags, p->hPrimaryAllocation); return s; }
+static NTSTATUS APIENTRY PVisible(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDPNSOURCEVISIBILITY p) { const NTSTATUS s = ((PDXGKDDI_SETVIDPNSOURCEVISIBILITY)BddFuncion(B_VISIBLE))(a, p); DI("modo: visible %u: %08X", p->Visible, s); return s; }
+
 static VOID PonPantalla(DRIVER_INITIALIZATION_DATA *d)
 {
     d->DxgkDdiAddDevice = (PDXGKDDI_ADD_DEVICE)BddFuncion(B_ANADE);
@@ -136,12 +142,12 @@ static VOID PonPantalla(DRIVER_INITIALIZATION_DATA *d)
     d->DxgkDdiSetPalette = PPaleta;
     d->DxgkDdiSetPointerPosition = (PDXGKDDI_SETPOINTERPOSITION)BddFuncion(B_PUNTERO);
     d->DxgkDdiSetPointerShape = (PDXGKDDI_SETPOINTERSHAPE)BddFuncion(B_PUNTEROF);
-    d->DxgkDdiIsSupportedVidPn = (PDXGKDDI_ISSUPPORTEDVIDPN)BddFuncion(B_VALE);
+    d->DxgkDdiIsSupportedVidPn = PVale;
     d->DxgkDdiRecommendFunctionalVidPn = (PDXGKDDI_RECOMMENDFUNCTIONALVIDPN)BddFuncion(B_RECOMIENDA);
-    d->DxgkDdiEnumVidPnCofuncModality = (PDXGKDDI_ENUMVIDPNCOFUNCMODALITY)BddFuncion(B_ENUMERA);
+    d->DxgkDdiEnumVidPnCofuncModality = PEnumera;
     d->DxgkDdiSetVidPnSourceAddress = PDireccion;
-    d->DxgkDdiSetVidPnSourceVisibility = (PDXGKDDI_SETVIDPNSOURCEVISIBILITY)BddFuncion(B_VISIBLE);
-    d->DxgkDdiCommitVidPn = (PDXGKDDI_COMMITVIDPN)BddFuncion(B_PONE);
+    d->DxgkDdiSetVidPnSourceVisibility = PVisible;
+    d->DxgkDdiCommitVidPn = PPone;
     d->DxgkDdiUpdateActiveVidPnPresentPath = (PDXGKDDI_UPDATEACTIVEVIDPNPRESENTPATH)BddFuncion(B_GIRO);
     d->DxgkDdiRecommendMonitorModes = (PDXGKDDI_RECOMMENDMONITORMODES)BddFuncion(B_MODOS);
     d->DxgkDdiRecommendVidPnTopology = PTopologia;

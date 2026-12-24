@@ -23,7 +23,7 @@ function Guarda {
         ForEach-Object { '{0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace '\s+', ' ') } | Add-Content $sal
     $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
     Remove-Item "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
-    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\traza.etl" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
 }
 function Foto($n) {
     try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
@@ -67,7 +67,11 @@ New-ItemProperty $c UserModeDriverName -PropertyType MultiString -Value '<>', 'T
 New-ItemProperty $c InstalledDisplayDrivers -PropertyType MultiString -Value 'T500D3D' -Force | Out-Null
 Set-ItemProperty $par Completa 1 -Type DWord
 Di 'cambio a la tarjeta entera'
+$etl = "$PSScriptRoot\traza.etl"
+Remove-Item "$PSScriptRoot\traza*" -ErrorAction SilentlyContinue
+logman start T500Traza -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o $etl -bs 256 -nb 16 64 -max 30 -mode Circular | Out-Null
 Reinicia
+logman stop T500Traza -ets | Out-Null
 Di "tarjeta entera: $(Estado)"
 Start-Sleep 12
 Foto 1
@@ -85,6 +89,13 @@ Vuelve
 Reinicia
 Di "pantalla: $(Estado)"
 Start-Sleep 4
+try {
+    tracerpt $etl -o "$PSScriptRoot\traza.csv" -of CSV -y | Out-Null
+    Add-Content $sal '---- traza de Windows'
+    $l = Get-Content "$PSScriptRoot\traza.csv" | Where-Object { $_ -match 'Error|Fail|0xC0|SetDisplayMode|CommitVidPn|VidPn' -and $_ -notmatch 'Rundown' }
+    Add-Content $sal "lineas: $($l.Count)"
+    $l | Select-Object -First 500 | ForEach-Object { $_ -replace '\s+', ' ' } | Add-Content $sal
+} catch { Di "traza: $_" }
 Guarda
 $r = Read-Host 'Como se veia mientras tanto? (1 = bien, 2 = negra, 3 = rara o a trozos, 4 = no se)'
 Di "se veia: $r"

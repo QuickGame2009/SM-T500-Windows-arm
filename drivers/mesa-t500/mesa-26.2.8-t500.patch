@@ -100,7 +100,7 @@ index d2baf58..805f959 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..e523331
+index 0000000..2112ab6
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
 @@ -0,0 +1,315 @@
@@ -219,11 +219,11 @@ index 0000000..e523331
 +static bool por_tarjeta(void) { return false; }
 +#endif
 +
-+/* paginas de este programa (con cache: t500_limpia antes de que las lea la GPU) para la GPU: devuelve un nombre, como los de GEM_FLINK; *id, para t500_suelta */
++/* paginas de este programa para la GPU: devuelve un nombre, como los de GEM_FLINK; *id, para t500_suelta */
 +uint32_t
 +t500_envuelve(void *dir, uint32_t tam, uint32_t *id)
 +{
-+   T500GPU_MEM m = { .Dir = (uintptr_t)dir, .Tam = tam, .Marcas = T500GPU_CON_CACHE }; DWORD n = 0;
++   T500GPU_MEM m = { .Dir = (uintptr_t)dir, .Tam = tam }; DWORD n = 0;
 +   if (!pide(IOCTL_T500GPU_ENVUELVE, &m, sizeof(m), &m, sizeof(m))) return 0;
 +   *id = m.Id;
 +   pide(IOCTL_T500GPU_COMPARTE, &m.Id, sizeof(DWORD), &n, sizeof(n));
@@ -231,7 +231,7 @@ index 0000000..e523331
 +}
 +void t500_suelta(uint32_t id) { DWORD i = id; pide(IOCTL_T500GPU_SUELTA, &i, sizeof(i), NULL, 0); }
 +
-+void t500_limpia(uint32_t id) { DWORD i = id; pide(IOCTL_T500GPU_CACHE, &i, sizeof(i), NULL, 0); }
++void t500_limpia(uint32_t id) { }      /* las de Windows van sin cache (T500Dibujo.c, CreaMem).  Si algun dia la llevan: IOCTL_T500GPU_CACHE */
 +
 +int
 +drmOpenWithType(const char *name, const char *busid, int type)

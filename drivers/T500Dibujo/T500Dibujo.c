@@ -239,6 +239,7 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         c.SchedulingCaps.MultiEngineAware = 1;
         c.SchedulingCaps.PreemptionAware = 1;
         c.MemoryManagementCaps.CrossAdapterResource = 1;
+        c.MemoryManagementCaps.SectionBackedPrimary = 1;        /* la imagen de la pantalla, en paginas sueltas.  Visto en viogpu3d (virtio-win, BSD) */
         c.GpuEngineTopology.NbAsymetricProcessingNodes = 1;
         c.WDDMVersion = DXGKDDI_WDDMv1_3;
         c.PreemptionCaps.GraphicsPreemptionGranularity = D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
@@ -268,9 +269,8 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         RtlZeroMemory(&d[0], sizeof(d[0]));
         d[0].Flags.Aperture = TRUE;
         d[0].Flags.CacheCoherent = TRUE;
-        d[0].Flags.CpuVisible = TRUE;
+        d[0].Flags.CpuVisible = FALSE;      /* seria a traves de CpuTranslatedAddress, que aqui no hay: la CPU va a las paginas */
         d[0].BaseAddress.QuadPart = 0;
-        d[0].CpuTranslatedAddress.QuadPart = 0xFFFFFFFE00000000;       /* no se usa: la CPU va a las paginas */
         d[0].Size = APERTURA;
         d[0].CommitLimit = APERTURA;
         return STATUS_SUCCESS;
@@ -352,7 +352,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->MaximumRenamingListLength = 0;
         n->Flags.Value = 0;
         n->Flags.CpuVisible = 1;
-        n->Flags.Cached = 1;                /* sin esto Windows la busca en CpuTranslatedAddress, que no existe (pantallazo 1A del 24-dic).  La cache se limpia a mano */
+        n->Flags.Cached = 0;                /* la GPU no ve la cache */
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;
@@ -377,6 +377,8 @@ static NTSTATUS APIENTRY Describe(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_DESCRIBEALL
     c->Width = d->Ancho;
     c->Height = d->Alto;
     c->Format = (D3DDDIFORMAT)d->Formato;
+    c->PrivateDriverFormatAttribute = 0;
+    DI("describir: %ux%u, formato %u", d->Ancho, d->Alto, d->Formato);
     c->MultisampleMethod.NumSamples = 0;
     c->MultisampleMethod.NumQualityLevels = 0;
     c->RefreshRate.Numerator = 60;

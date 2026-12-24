@@ -55,7 +55,7 @@ static int CreaTarjeta(ID3D11Device **d, ID3D11DeviceContext **c, bool lista, ID
     for (UINT i = 0; SUCCEEDED(f->EnumAdapters1(i, &ad)); i++) {
         DXGI_ADAPTER_DESC1 d; ad->GetDesc1(&d); IDXGIOutput *o; int n = 0; while (SUCCEEDED(ad->EnumOutputs(n, &o))) { n++; o->Release(); }
         if (lista) Apunta("tarjeta %u: %ls, avisos %X, %d pantallas, memoria %llu/%llu/%llu MB", i, d.Description, d.Flags, n, (unsigned long long)d.DedicatedVideoMemory >> 20, (unsigned long long)d.DedicatedSystemMemory >> 20, (unsigned long long)d.SharedSystemMemory >> 20);
-        if (!es && wcsstr(d.Description, L"Adreno")) es = ad; else ad->Release();
+        if (!es && (wcsstr(d.Description, L"Adreno") || wcsstr(d.Description, L"SM-T500"))) es = ad; else ad->Release();
     }
     if (!es) { Apunta("LA ADRENO NO SALE ENTRE LAS TARJETAS"); return 2; }
     if (sola) { *sola = es; return 0; }
