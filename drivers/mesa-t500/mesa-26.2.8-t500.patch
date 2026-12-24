@@ -1691,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..04f87f1 100644
+index 80e8a4e..9ae0ad5 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1808,7 +1808,17 @@ index 80e8a4e..04f87f1 100644
  }
  
  
-@@ -517,8 +568,16 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -494,6 +545,9 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+       }
+ #endif
+    }
++#ifdef T500_FALSA
++   if (getenv("T500_FORMATOS")) { fprintf(stderr, "formato %d: %x\n", Format, *pFormatCaps); fflush(stderr); }
++#endif
+ }
+ 
+ 
+@@ -517,8 +571,19 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -1823,6 +1833,9 @@ index 80e8a4e..04f87f1 100644
 +       (prof != PIPE_FORMAT_NONE && util_format_is_depth_or_stencil(prof) &&
 +        screen->is_format_supported(screen, prof, PIPE_TEXTURE_2D, SampleCount, SampleCount, PIPE_BIND_DEPTH_STENCIL)))
 +      *pNumQualityLevels = 1;
++#ifdef T500_FALSA
++   if (getenv("T500_FORMATOS")) { fprintf(stderr, "muestras f%d x%u: %u\n", Format, SampleCount, *pNumQualityLevels); fflush(stderr); }
++#endif
  }
  
  
