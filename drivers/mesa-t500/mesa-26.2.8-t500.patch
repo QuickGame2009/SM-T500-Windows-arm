@@ -1657,7 +1657,7 @@ index e642299..ce73498 100644
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..62a04e9 100644
+index ee7b54e..667acec 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -1682,9 +1682,12 @@ index ee7b54e..62a04e9 100644
             FD_BO_CACHED_COHERENT) |
        COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
        COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
-@@ -600,7 +604,11 @@ fd_alloc_staging(struct fd_context *ctx, struct fd_resource *rsc,
+@@ -599,8 +603,14 @@ fd_alloc_staging(struct fd_context *ctx, struct fd_resource *rsc,
+    }
     tmpl.last_level = 0;
     tmpl.bind |= PIPE_BIND_LINEAR;
++   /* la copia no la ve nadie mas: si hereda "compartida", su memoria no se guarda para la proxima y se pide nueva en cada imagen */
++   tmpl.bind &= ~(PIPE_BIND_SHARED | PIPE_BIND_SCANOUT | PIPE_BIND_DISPLAY_TARGET);
     tmpl.usage = PIPE_USAGE_STAGING;
 +#ifdef _WIN32
 +   tmpl.flags = (usage & (PIPE_MAP_READ | PIPE_MAP_WRITE)) == PIPE_MAP_READ ? PIPE_RESOURCE_FLAG_MAP_COHERENT : 0;       /* sin coherencia de verdad: solo para leer */
@@ -1694,7 +1697,7 @@ index ee7b54e..62a04e9 100644
  
     struct pipe_resource *pstaging =
        pctx->screen->resource_create(pctx->screen, &tmpl);
-@@ -783,6 +791,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
+@@ -783,6 +793,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
        fd_blit_to_staging(ctx, trans);
  
        fd_resource_wait(ctx, staging_rsc, FD_BO_PREP_READ);
@@ -1706,7 +1709,7 @@ index ee7b54e..62a04e9 100644
     }
  
     ctx->stats.staging_uploads++;
-@@ -848,6 +861,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
+@@ -848,6 +863,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
  
     tc_assert_driver_thread(ctx->tc);
  
@@ -1717,7 +1720,7 @@ index ee7b54e..62a04e9 100644
     /* Strip the read flag if the buffer has been invalidated (or is freshly
      * created). Avoids extra staging blits of undefined data on glTexSubImage of
      * a fresh DEPTH_COMPONENT or STENCIL_INDEX texture being stored as z24s8.
-@@ -1095,6 +1112,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
+@@ -1095,6 +1114,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
     struct fd_resource *rsc = fd_resource(prsc);
  
     rsc->b.is_shared = true;
@@ -1726,7 +1729,7 @@ index ee7b54e..62a04e9 100644
  
     if (prsc->target == PIPE_BUFFER)
        tc_buffer_disable_cpu_storage(&rsc->b.b);
-@@ -1470,7 +1489,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+@@ -1470,7 +1491,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
        assert(handle.type == WINSYS_HANDLE_TYPE_FD);
        rsc = fd_resource(pscreen->resource_from_handle(
           pscreen, tmpl, &handle, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE));
@@ -1735,7 +1738,7 @@ index ee7b54e..62a04e9 100644
        if (!rsc)
           return NULL;
  
-@@ -1570,6 +1589,30 @@ fail:
+@@ -1570,6 +1591,30 @@ fail:
     return NULL;
  }
  
