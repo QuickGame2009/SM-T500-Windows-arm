@@ -696,10 +696,10 @@ index 0000000..81eeb49
 +}
 diff --git a/src/freedreno/drm/t500/t500_mide.h b/src/freedreno/drm/t500/t500_mide.h
 new file mode 100644
-index 0000000..6d2e39a
+index 0000000..07c4660
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +#pragma once
 +#include <stdbool.h>
 +#include <stdint.h>
@@ -711,6 +711,7 @@ index 0000000..6d2e39a
 +void t500_cuenta(unsigned clase, double us);
 +void t500_fotograma(const uint64_t *cuentas, double leer, double gdi, unsigned w, unsigned h);
 +void t500_dada(double gdi);
++void t500_tanda(unsigned w, unsigned h, unsigned muestras, unsigned dibujos, unsigned motivo, bool directo);
 +void t500_cuentas(struct pipe_context *pctx, uint64_t *v);
 diff --git a/src/freedreno/drm/t500/t500_presenta.h b/src/freedreno/drm/t500/t500_presenta.h
 new file mode 100644
