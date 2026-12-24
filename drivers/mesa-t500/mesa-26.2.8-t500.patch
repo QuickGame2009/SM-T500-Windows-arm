@@ -1961,7 +1961,7 @@ index 3bf231e..2e30ac0 100644
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..64bd754 100644
+index ea61523..31b8b66 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 @@ -35,9 +35,13 @@
@@ -2005,7 +2005,7 @@ index ea61523..64bd754 100644
 +      HRESULT hr = device->pDXGIBaseCallbacks->pfnPresentCb(device->hDevice, &p);
 +      static LONG visto;
 +      if (FAILED(hr) || (hr != S_OK && InterlockedIncrement(&visto) < 20))
-+         DebugPrintf("presentar: %08lx\n", hr);
++         DebugPrintf("presentar: %08lx; %ux%u, avisos %x, cada %u, a %x\n", hr, pSrcResource->resource->width0, pSrcResource->resource->height0, pPresentData->Flags.Value, (unsigned)pPresentData->FlipInterval, p.hDstAllocation);
 +      return hr;
 +   }
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
@@ -2119,7 +2119,7 @@ index d36a070..286803e 100644
  
  }
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
-index 2a38864..7b3483f 100644
+index 2a38864..d693644 100644
 --- a/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 +++ b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 @@ -33,6 +33,7 @@
@@ -2191,23 +2191,27 @@ index 2a38864..7b3483f 100644
     pipe->clear_depth_stencil(pipe,
                               surface,
                               flags,
-@@ -602,6 +629,7 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
+@@ -601,7 +628,9 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
+ 
     state.alpha_to_coverage = pBlendDesc->AlphaToCoverageEnable;
  
++   state.max_rt = PIPE_MAX_COLOR_BUFS - 1;      /* sin esto freedreno solo prepara la primera imagen */
     pBlendState->handle = pipe->create_blend_state(pipe, &state);
 +   T5T("mezcla %p: %d, %d %d %d, %d %d %d, mascara %x, a2c %d", pBlendState->handle, state.rt[0].blend_enable, state.rt[0].rgb_func, state.rt[0].rgb_src_factor, state.rt[0].rgb_dst_factor, state.rt[0].alpha_func, state.rt[0].alpha_src_factor, state.rt[0].alpha_dst_factor, state.rt[0].colormask, state.alpha_to_coverage);
  }
  
  
-@@ -661,6 +689,7 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
+@@ -660,7 +689,9 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
+       }
     }
  
++   state.max_rt = PIPE_MAX_COLOR_BUFS - 1;      /* sin esto freedreno solo prepara la primera imagen */
     pBlendState->handle = pipe->create_blend_state(pipe, &state);
 +   T5T("mezcla %p: %d, %d %d %d, %d %d %d, mascara %x, a2c %d", pBlendState->handle, state.rt[0].blend_enable, state.rt[0].rgb_func, state.rt[0].rgb_src_factor, state.rt[0].rgb_dst_factor, state.rt[0].alpha_func, state.rt[0].alpha_src_factor, state.rt[0].alpha_dst_factor, state.rt[0].colormask, state.alpha_to_coverage);
  }
  
  
-@@ -710,6 +739,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -710,6 +741,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
     void *state = CastPipeBlendState(hState);
  
@@ -2215,7 +2219,7 @@ index 2a38864..7b3483f 100644
     pipe->bind_blend_state(pipe, state);
  
     struct pipe_blend_color color;
-@@ -724,6 +754,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -724,6 +756,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
  }
  
  
@@ -2235,7 +2239,7 @@ index 2a38864..7b3483f 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -778,7 +821,9 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
+@@ -778,7 +823,9 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
     pDevice->fb.width = width;
     pDevice->fb.height = height;
  
@@ -2245,7 +2249,7 @@ index 2a38864..7b3483f 100644
  }
  
  
-@@ -945,6 +990,10 @@ CreateDepthStencilState(
+@@ -945,6 +992,10 @@ CreateDepthStencilState(
  
     pDepthStencilState->handle =
        pipe->create_depth_stencil_alpha_state(pipe, &state);
@@ -2256,7 +2260,7 @@ index 2a38864..7b3483f 100644
  }
  
  
-@@ -968,6 +1017,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
+@@ -968,6 +1019,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
     DepthStencilState *pDepthStencilState = CastDepthStencilState(hDepthStencilState);
  
     pipe->delete_depth_stencil_alpha_state(pipe, pDepthStencilState->handle);
@@ -2267,7 +2271,7 @@ index 2a38864..7b3483f 100644
  }
  
  
-@@ -989,12 +1042,13 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
+@@ -989,12 +1044,13 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
     LOG_ENTRYPOINT();
  
     struct pipe_context *pipe = CastPipeContext(hDevice);
@@ -2376,7 +2380,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..5cb158d 100644
+index 65729f1..eb218c3 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -2474,7 +2478,17 @@ index 65729f1..5cb158d 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -307,8 +376,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -201,6 +270,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+        (pCreateResource->pPrimaryDesc &&
+         pCreateResource->pPrimaryDesc->DriverFlags & DXGI_DDI_PRIMARY_OPTIONAL)) {
+ 
++      DebugPrintf("imagen %ux%u: f%d, para %x, marcas %x, primaria %x (%x), lista %u\n", pCreateResource->pMipInfoList[0].TexelWidth, pCreateResource->pMipInfoList[0].TexelHeight,
++                  pCreateResource->Format, pCreateResource->BindFlags, pCreateResource->MiscFlags, pCreateResource->pPrimaryDesc ? pCreateResource->pPrimaryDesc->Flags : 0,
++                  pCreateResource->pPrimaryDesc ? pCreateResource->pPrimaryDesc->DriverFlags : 0, pCreateResource->ArraySize);
+       DebugPrintf("%s(%dx%dx%d hResource=%p)\n",
+ 	       __func__,
+ 	       pCreateResource->pMipInfoList[0].TexelWidth,
+@@ -307,8 +379,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -2487,7 +2501,7 @@ index 65729f1..5cb158d 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +390,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -318,6 +393,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -2507,7 +2521,7 @@ index 65729f1..5cb158d 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +503,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +506,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -2579,7 +2593,7 @@ index 65729f1..5cb158d 100644
  }
  
  
-@@ -462,6 +608,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +611,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -2605,7 +2619,7 @@ index 65729f1..5cb158d 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +688,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +691,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
@@ -2613,7 +2627,7 @@ index 65729f1..5cb158d 100644
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +741,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +744,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -2621,7 +2635,7 @@ index 65729f1..5cb158d 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +858,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +861,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -2629,7 +2643,7 @@ index 65729f1..5cb158d 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +934,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +937,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -2638,7 +2652,7 @@ index 65729f1..5cb158d 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +971,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +974,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -2668,7 +2682,7 @@ index 65729f1..5cb158d 100644
  }
  
  
-@@ -900,6 +1091,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1094,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
@@ -2860,7 +2874,7 @@ index a9500ff..6723a0d 100644
     D3D10_SB_NAME dcl_siv_name;
     D3D10_SB_RESOURCE_RETURN_TYPE dcl_resource_ret_type[4];
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-index 653cb96..27e312c 100644
+index 653cb96..3bdedb9 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 @@ -172,10 +172,10 @@ static struct dx10_opcode_xlate opcode_xlate[D3D10_SB_NUM_OPCODES] = {
@@ -2878,15 +2892,16 @@ index 653cb96..27e312c 100644
  };
  
  #define SHADER_MAX_TEMPS 4096
-@@ -208,6 +208,7 @@ struct Shader_xlate {
+@@ -208,6 +208,8 @@ struct Shader_xlate {
  
     struct ureg_dst temps[SHADER_MAX_TEMPS];
     struct ureg_dst output_depth;
 +   struct ureg_dst output_mask;
++   bool por_muestra;                    /* usa SV_SampleIndex o valores por muestra */
     struct Shader_resource resources[SHADER_MAX_RESOURCES];
     struct ureg_src sv[SHADER_MAX_RESOURCES];
     struct ureg_src samplers[SHADER_MAX_SAMPLERS];
-@@ -261,12 +262,10 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+@@ -261,12 +263,10 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
  
     case D3D10_SB_INTERPOLATION_LINEAR_CENTROID:
     case D3D10_SB_INTERPOLATION_LINEAR_SAMPLE: // DX10.1
@@ -2899,7 +2914,7 @@ index 653cb96..27e312c 100644
        return TGSI_INTERPOLATE_LINEAR;
     }
  
-@@ -274,6 +273,22 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+@@ -274,6 +274,22 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
     return TGSI_INTERPOLATE_LINEAR;
  }
  
@@ -2922,7 +2937,7 @@ index 653cb96..27e312c 100644
  static uint
  translate_system_name(D3D10_SB_NAME name)
  {
-@@ -299,6 +314,7 @@ translate_system_name(D3D10_SB_NAME name)
+@@ -299,6 +315,7 @@ translate_system_name(D3D10_SB_NAME name)
     case D3D10_SB_NAME_IS_FRONT_FACE:
        return TGSI_SEMANTIC_FACE;
     case D3D10_SB_NAME_SAMPLE_INDEX:
@@ -2930,7 +2945,7 @@ index 653cb96..27e312c 100644
     default:
        LOG_UNSUPPORTED(true);
        return TGSI_SEMANTIC_GENERIC;
-@@ -410,6 +426,7 @@ swizzle_reg(struct ureg_src src, uint writemask,
+@@ -410,6 +427,7 @@ swizzle_reg(struct ureg_src src, uint writemask,
     case D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX:
     case D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX:
     case D3D10_SB_NAME_IS_FRONT_FACE:
@@ -2938,7 +2953,7 @@ index 653cb96..27e312c 100644
        return ureg_scalar(src, TGSI_SWIZZLE_X);
     default: {
        const struct swizzle_mapping *swizzle =
-@@ -575,15 +592,19 @@ dcl_ps_input(struct Shader_xlate *sx,
+@@ -575,15 +593,19 @@ dcl_ps_input(struct Shader_xlate *sx,
     assert(dst->base.index_dim == 1);
     assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
  
@@ -2960,7 +2975,7 @@ index 653cb96..27e312c 100644
  static void
  dcl_ps_sgv_input(struct Shader_xlate *sx,
                   struct ureg_program *ureg,
-@@ -603,12 +624,19 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
+@@ -603,12 +625,19 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
                      TGSI_FS_COORD_PIXEL_CENTER_HALF_INTEGER);
     }
  
@@ -2982,7 +2997,7 @@ index 653cb96..27e312c 100644
        /* We need to map gallium's front_face to the one expected
         * by D3D10 */
        struct ureg_dst tmp = ureg_DECL_temporary(ureg);
-@@ -635,7 +663,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
+@@ -635,7 +664,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
     assert(dst->base.index_dim == 1);
     assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
  
@@ -2994,7 +3009,19 @@ index 653cb96..27e312c 100644
                              translate_system_name(dcl_siv_name),
                              0,
                              translate_interpolation(dcl_in_ps_interp));
-@@ -752,6 +783,10 @@ translate_operand(struct Shader_xlate *sx,
+@@ -646,6 +678,11 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
+       struct ureg_dst tmp = ureg_DECL_temporary(ureg);
+ 
+       ureg_MOV(ureg, tmp, reg);
++      if (sx->por_muestra && interpolation_loc(dcl_in_ps_interp) != TGSI_INTERPOLATE_LOC_SAMPLE) {
++         /* una vez por muestra: la GPU da la posicion de la muestra y Direct3D quiere el centro */
++         ureg_FLR(ureg, ureg_writemask(tmp, TGSI_WRITEMASK_XY), reg);
++         ureg_ADD(ureg, ureg_writemask(tmp, TGSI_WRITEMASK_XY), ureg_src(tmp), ureg_imm1f(ureg, 0.5f));
++      }
+       ureg_RCP(ureg, ureg_writemask(tmp, TGSI_WRITEMASK_W),
+                ureg_scalar(ureg_src(tmp), TGSI_SWIZZLE_W));
+       reg = ureg_src(tmp);
+@@ -752,6 +789,10 @@ translate_operand(struct Shader_xlate *sx,
        reg = sx->output_depth;
        break;
  
@@ -3005,7 +3032,7 @@ index 653cb96..27e312c 100644
     case D3D10_SB_OPERAND_TYPE_INPUT_PRIMITIVEID:
        assert(operand->index_dim == 0);
  
-@@ -769,7 +804,6 @@ translate_operand(struct Shader_xlate *sx,
+@@ -769,7 +810,6 @@ translate_operand(struct Shader_xlate *sx,
     case D3D10_SB_OPERAND_TYPE_LABEL:
     case D3D10_SB_OPERAND_TYPE_NULL:
     case D3D10_SB_OPERAND_TYPE_RASTERIZER:
@@ -3013,7 +3040,7 @@ index 653cb96..27e312c 100644
     default:
        /* XXX: Translate more operands types.
         */
-@@ -844,7 +878,8 @@ translate_dst_operand(struct Shader_xlate *sx,
+@@ -844,7 +884,8 @@ translate_dst_operand(struct Shader_xlate *sx,
     }
  
     /* oDepth often has an empty writemask */
@@ -3023,7 +3050,7 @@ index 653cb96..27e312c 100644
        reg = ureg_writemask(reg, writemask);
     }
  
-@@ -1033,7 +1068,7 @@ translate_src_operand(struct Shader_xlate *sx,
+@@ -1033,7 +1074,7 @@ translate_src_operand(struct Shader_xlate *sx,
           reg = sx->imms;
           reg.Index += operand->base.index[0].imm;
           reg = ureg_src_indirect(
@@ -3032,7 +3059,25 @@ index 653cb96..27e312c 100644
              translate_relative_operand(sx, &operand->base.index[0].rel));
           break;
        default:
-@@ -1391,9 +1426,6 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1292,6 +1333,17 @@ Shader_tgsi_translate(const unsigned *code,
+    assert(ureg);
+    sx.ureg = ureg;
+ 
++   if (parser.header.type == D3D10_SB_PIXEL_SHADER) {
++      struct Shader_parser mira = parser;
++      while (Shader_parse_opcode(&mira, &opcode)) {
++         if ((opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV || opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SIV) && opcode.dcl_siv_name == D3D10_SB_NAME_SAMPLE_INDEX)
++            sx.por_muestra = true;
++         if ((opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS || opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SIV) && interpolation_loc(opcode.specific.dcl_in_ps_interp) == TGSI_INTERPOLATE_LOC_SAMPLE)
++            sx.por_muestra = true;
++         Shader_opcode_free(&opcode);
++      }
++   }
++
+    while (Shader_parse_opcode(&parser, &opcode)) {
+       const struct dx10_opcode_xlate *ox;
+ 
+@@ -1391,9 +1443,6 @@ Shader_tgsi_translate(const unsigned *code,
           break;
  
        case D3D10_SB_OPCODE_LD_MS:
@@ -3042,7 +3087,7 @@ index 653cb96..27e312c 100644
        case D3D10_SB_OPCODE_LD:
           if (st_debug & ST_DEBUG_OLD_TEX_OPS) {
              unsigned resource = opcode.src[1].base.index[0].imm;
-@@ -1412,11 +1444,14 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1412,11 +1461,14 @@ Shader_tgsi_translate(const unsigned *code,
                       sx.samplers[resource]);
           }
           else {
@@ -3059,7 +3104,7 @@ index 653cb96..27e312c 100644
                               translate_dst_operand(&sx, &opcode.dst[0],
                                                     opcode.saturate),
                               srcreg);
-@@ -1998,6 +2033,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1998,6 +2050,9 @@ Shader_tgsi_translate(const unsigned *code,
  
                 sx.output_depth = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_POSITION, 0, TGSI_WRITEMASK_Z, 0, 1);
                 sx.output_depth = ureg_writemask(sx.output_depth, TGSI_WRITEMASK_Z);
@@ -3069,7 +3114,7 @@ index 653cb96..27e312c 100644
              } else {
                 /* Color outputs. */
                 assert(opcode.dst[0].base.index_dim == 1);
-@@ -2127,8 +2165,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2127,8 +2182,9 @@ Shader_tgsi_translate(const unsigned *code,
              sx.indexable_temp_offsets[opcode.specific.dcl_indexable_temp.index] =
                 sx.declared_temps;
  
@@ -3080,7 +3125,7 @@ index 653cb96..27e312c 100644
              }
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
-@@ -2222,6 +2261,50 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2222,6 +2278,50 @@ Shader_tgsi_translate(const unsigned *code,
           ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
           ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
           break;
@@ -3131,7 +3176,7 @@ index 653cb96..27e312c 100644
        case D3D10_SB_OPCODE_DCL_INDEX_RANGE:
        case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
           /* Ignore */
-@@ -2301,6 +2384,13 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2301,6 +2401,13 @@ Shader_tgsi_translate(const unsigned *code,
     if (st_debug & ST_DEBUG_TGSI) {
        tgsi_dump(tokens, 0);
     }

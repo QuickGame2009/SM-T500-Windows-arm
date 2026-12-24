@@ -486,6 +486,12 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
     if (p->Flags.Flip && de && de->Nombre) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo) */
+    if (p->Flags.RedirectedFlip) {                  /* una ventana cambia de imagen (Edge, juegos): la compone dwm, que se entera cuando acaba este paquete */
+        static LONG redir;
+        if (de && de->Nombre) de->Trabajo = GpuUltimo();
+        if (InterlockedIncrement(&redir) < 20) DI("programa %u: ventana que cambia de imagen, avisos %X, %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0);
+        return Vacio(&p->pDmaBuffer, p->DmaSize);
+    }
     if (p->Flags.Flip) return STATUS_SUCCESS;       /* sin paquete: lo pide luego con SetVidPnSourceAddress.  Con uno, Windows no lo pedia nunca (completa-6) */
     if (ad && (de || p->Flags.ColorFill) && caben) {
         D3DDDI_PATCHLOCATIONLIST *q = p->pPatchLocationListOut;

@@ -26,7 +26,7 @@ function Guarda {
     $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
     Remove-Item "$PSScriptRoot\resultado.zip", "$PSScriptRoot\dibujos" -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path C:\T500Traza) { Copy-Item C:\T500Traza "$PSScriptRoot\dibujos" -Recurse; Di "dibujos apuntados: $(@(Get-ChildItem "$PSScriptRoot\dibujos").Count) archivos" }
-    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\traza.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item "$PSScriptRoot\dibujos" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\cambia.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item "$PSScriptRoot\dibujos" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
 }
 function Foto($n) {
     try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
@@ -107,7 +107,7 @@ if ($Traza) {        # una foto con cada forma de trabajar de la GPU; la ultima 
 }
 Di 'cambio a la tarjeta entera'
 $etl = "$PSScriptRoot\traza.etl"
-Remove-Item "$PSScriptRoot\traza*" -ErrorAction SilentlyContinue
+Remove-Item "$PSScriptRoot\traza*", "$PSScriptRoot\cambia.etl" -ErrorAction SilentlyContinue
 logman start T500Traza -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o $etl -bs 256 -nb 16 64 -max 30 -mode Circular | Out-Null
 Reinicia
 logman stop T500Traza -ets | Out-Null
@@ -123,6 +123,11 @@ if (-not $Traza) {
     Foto 2
     Lanza 'cubos2' '/compartir' 40
     Lanza 'cubos3' '/adreno /2d' 60
+    foreach ($o in 'nolrz', 'noubwc', 'sysmem') { $env:FD_MESA_DEBUG = $o; Di "con $o :"; Lanza "cubos-$o" '/adreno /2d /desde 17 /hasta 17' 40 }
+    $env:FD_MESA_DEBUG = $null
+    logman start T500Cambia -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o "$PSScriptRoot\cambia.etl" -bs 256 -nb 16 64 -max 30 -mode Circular | Out-Null
+    Lanza 'cubos4' '/adreno /cambia' 90
+    logman stop T500Cambia -ets | Out-Null
     Start-Sleep 5
     Foto 3
 }
