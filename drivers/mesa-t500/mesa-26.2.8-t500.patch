@@ -1420,7 +1420,7 @@ index ee7b54e..62a04e9 100644
  fd_render_condition_check(struct pipe_context *pctx)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
-index 2a61330..d691952 100644
+index 2a61330..f69c3a5 100644
 --- a/src/gallium/drivers/freedreno/freedreno_screen.c
 +++ b/src/gallium/drivers/freedreno/freedreno_screen.c
 @@ -32,6 +32,9 @@
@@ -1474,7 +1474,24 @@ index 2a61330..d691952 100644
     } else {
        DBG("Attempt to import unsupported handle type %d", whandle->type);
        return NULL;
-@@ -1045,8 +1048,9 @@ fd_screen_create(int fd,
+@@ -906,6 +909,16 @@ static void
+ __debug_init(void)
+ {
+    fd_mesa_debug = debug_get_option_fd_mesa_debug();
++#ifdef _WIN32
++   /* para probar otras formas de trabajar en el escritorio, que no tiene variables de entorno a mano (apps/prueba-completa) */
++   FILE *op = fopen("C:\\T500Traza\\opciones.txt", "r");
++   if (op) {
++      char t[200] = "";
++      if (fgets(t, sizeof(t), op))
++         fd_mesa_debug |= debug_parse_flags_option("opciones.txt", t, fd_debug_options, 0);
++      fclose(op);
++   }
++#endif
+ 
+    if (FD_DBG(NOBIN))
+       fd_binning_enabled = false;
+@@ -1045,8 +1058,9 @@ fd_screen_create(int fd,
           !driQueryOptionb(config->options, "disable_conservative_lrz");
     screen->driconf.enable_throttling =
           !driQueryOptionb(config->options, "disable_throttling");
@@ -2188,7 +2205,7 @@ index a0262da..a0c7ba7 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..621a36a 100644
+index 65729f1..1188cd9 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -2299,7 +2316,7 @@ index 65729f1..621a36a 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +390,18 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -318,6 +390,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -2315,10 +2332,11 @@ index 65729f1..621a36a 100644
 +      }
 +   }
 +
++   T5T("crea %p: %ux%u f%d, uso %d, para %x, %s", pResource->resource, templat.width0, templat.height0, templat.format, templat.usage, templat.bind, pCreateResource->pInitialDataUP ? "con datos" : "vacia");
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +502,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +503,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -2390,7 +2408,7 @@ index 65729f1..621a36a 100644
  }
  
  
-@@ -462,6 +607,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +608,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -2416,7 +2434,23 @@ index 65729f1..621a36a 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -691,6 +855,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -523,6 +688,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+    struct pipe_box box;
+    subResourceBox(resource, SubResource, &level, &box);
+ 
++   T5T("abre %p.%u: %d", resource, SubResource, (int)DDIMap);
+    assert(!pResource->transfers[SubResource]);
+ 
+    void *map;
+@@ -575,6 +741,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+ 
+    assert(SubResource < pResource->NumSubResources);
+ 
++   T5T("cierra %p.%u", pResource->resource, SubResource);
+    if (pResource->transfers[SubResource]) {
+       if (pResource->buffer) {
+          pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
+@@ -691,6 +858,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -2424,7 +2458,7 @@ index 65729f1..621a36a 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +931,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +934,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -2433,6 +2467,14 @@ index 65729f1..621a36a 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
+@@ -900,6 +1070,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+       subResourceBox(dst_resource, DstSubResource, &level, &box);
+    }
+ 
++   T5T("sube %p: %d %d %d, %dx%d", dst_resource, box.x, box.y, box.z, box.width, box.height);
+    struct pipe_transfer *transfer;
+    void *map;
+    if (pDstResource->buffer) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
 index df6ffa1..0938476 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
@@ -2698,10 +2740,10 @@ index 7c7f2c2..ebe1d18 100644
  
 diff --git a/src/gallium/frontends/d3d10umd/Traza.cpp b/src/gallium/frontends/d3d10umd/Traza.cpp
 new file mode 100644
-index 0000000..5098adf
+index 0000000..b0384b3
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Traza.cpp
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,221 @@
 +/* Para buscar fallos: si existe C:\T500Traza, apunta alli los primeros dibujos del escritorio (dwm.exe) y guarda lo que cambia cada uno.
 + * Lo usa apps/prueba-completa (completa.ps1 -Traza).  Sin esa carpeta no hace nada. */
 +#include "Traza.h"
@@ -2716,7 +2758,7 @@ index 0000000..5098adf
 +}
 +
 +#define DIR "C:\\T500Traza\\"
-+enum { FRANJA_X = 0, FRANJA_Y = 1120, FRANJA_AN = 1120, FRANJA_AL = 80, MAX_FOTOS = 700, MAX_DIBUJOS = 9000, SEGUNDOS = 25 };
++enum { FRANJA_X = 0, FRANJA_Y = 1120, FRANJA_AN = 1120, FRANJA_AL = 80, MAX_FOTOS = 450, MAX_DIBUJOS = 9000, SEGUNDOS = 14 };
 +
 +bool t500_traza;
 +static FILE *g_f;
@@ -2728,12 +2770,10 @@ index 0000000..5098adf
 +void
 +TrazaIni(void)
 +{
-+   static bool hecho;
 +   char q[MAX_PATH] = "", *p;
-+   if (hecho)
++   if (t500_traza || g_ini)
 +      return;
-+   hecho = true;
-+   if (GetFileAttributesA(DIR ".") == INVALID_FILE_ATTRIBUTES)
++   if (GetFileAttributesA(DIR "apunta.txt") == INVALID_FILE_ATTRIBUTES)
 +      return;
 +   GetModuleFileNameA(NULL, q, sizeof q);
 +   p = strrchr(q, '\\');
@@ -2793,6 +2833,36 @@ index 0000000..5098adf
 +      fprintf(g_f, " %08x", p[i]);
 +   fprintf(g_f, "\n");
 +   pipe_buffer_unmap(pipe, t);
++}
++
++/* lo que lee un dibujo, la primera vez que se ve o si ha cambiado */
++static void
++Textura(struct Device *d, struct pipe_resource *r)
++{
++   static struct { struct pipe_resource *r; unsigned h; } visto[256];
++   static unsigned n;
++   struct pipe_transfer *t;
++   struct pipe_box c;
++   unsigned h = 2166136261u, k, no = 0;
++   if (!r || r->target == PIPE_BUFFER || r->height0 > 2 || util_format_get_blocksize(r->format) != 4)
++      return;
++   u_box_2d_zslice(0, 0, 0, r->width0, r->height0, &c);
++   const unsigned *p = (const unsigned *)d->pipe->texture_map(d->pipe, r, 0, PIPE_MAP_READ, &c, &t);
++   if (!p)
++      return;
++   for (unsigned i = 0; i < r->width0; i++) {
++      h = (h ^ p[i]) * 16777619u;
++      no += p[i] != 0;
++   }
++   for (k = 0; k < n && visto[k].r != r; k++)
++      ;
++   if (k == n && n < 256)
++      visto[n++].r = r;
++   if (k < 256 && visto[k].h != h) {
++      visto[k].h = h;
++      fprintf(g_f, "  lee %p: %u de %u sin ser cero; %08x %08x %08x %08x %08x\n", r, no, r->width0, p[0], p[1], p[r->width0 / 2], p[r->width0 - 2], p[r->width0 - 1]);
++   }
++   d->pipe->texture_unmap(d->pipe, t);
 +}
 +
 +static bool
@@ -2855,8 +2925,13 @@ index 0000000..5098adf
 +   for (unsigned i = 0; i < 6; i++)
 +      if (const struct pipe_sampler_view *v = d->sampler_views[MESA_SHADER_FRAGMENT][i])
 +         fprintf(g_f, "  t%u: %p %ux%u f%d muestrador %p\n", i, v->texture, v->texture ? v->texture->width0 : 0, v->texture ? v->texture->height0 : 0, v->format, d->samplers[MESA_SHADER_FRAGMENT][i]);
-+   if (s->texture && Foto(d, s)) {
++   for (unsigned i = 0; i < 2; i++)
++      if (const struct pipe_sampler_view *v = d->sampler_views[MESA_SHADER_FRAGMENT][i])
++         Textura(d, v->texture);
++   const bool cambia = s->texture && Foto(d, s);
++   if (cambia)
 +      fprintf(g_f, "  CAMBIA\n");
++   if (cambia || q[0] == 'D') {
 +      if (n <= 800) {
 +         unsigned a = de, z = de + n;
 +         if (q[0] == 'I' && d->index_buffer) {

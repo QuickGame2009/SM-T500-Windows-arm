@@ -42,6 +42,7 @@ if (-not (Test-Path "$env:windir\T500Gpu\a630_sqe.fw")) { 'Falta T500Gpu: instal
 'Guarda lo que tengas abierto y cierra los programas.'
 if ($Dejar) { 'La pantalla se apagara unos segundos y luego la llevara la Adreno, hasta que reinicies o ejecutes quitar-completa.cmd.' }
 else { 'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.' }
+if ($Traza) { 'Esta prueba dura unos 5 minutos: la pantalla se apagara y volvera 9 veces.  Es normal.' }
 'Si se queda negra, NO toques nada durante 3 minutos.  Si ni asi vuelve, manten pulsado el boton de encendido y enciendela otra vez.'
 Read-Host 'Pulsa Intro para empezar'
 Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal, "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
@@ -82,6 +83,17 @@ New-ItemProperty $c UserModeDriverName -PropertyType MultiString -Value '<>', 'T
 New-ItemProperty $c InstalledDisplayDrivers -PropertyType MultiString -Value 'T500D3D' -Force | Out-Null
 Set-ItemProperty $par Completa 1 -Type DWord
 if ($Traza) { New-Item -ItemType Directory C:\T500Traza -Force | Out-Null; Remove-Item C:\T500Traza\*.bmp, C:\T500Traza\traza.txt -ErrorAction SilentlyContinue; icacls C:\T500Traza /grant '*S-1-1-0:(OI)(CI)F' | Out-Null }
+if ($Traza) {        # una foto con cada forma de trabajar de la GPU; la ultima vuelta apunta los dibujos
+    $k = 0
+    foreach ($o in 'normal', 'flush', 'inorder', 'sysmem', 'gmem', 'notile', 'noblit', 'dclear,ddraw') {
+        $k++; Set-Content C:\T500Traza\opciones.txt $o -Encoding ASCII
+        Set-ItemProperty $par Completa 1 -Type DWord
+        Reinicia; Start-Sleep 5
+        Di "forma $k : $o, $(Estado)"; Start-Sleep 1; Foto "-forma$k"
+    }
+    Remove-Item C:\T500Traza\opciones.txt; Set-Content C:\T500Traza\apunta.txt 'si'
+    Set-ItemProperty $par Completa 1 -Type DWord
+}
 Di 'cambio a la tarjeta entera'
 $etl = "$PSScriptRoot\traza.etl"
 Remove-Item "$PSScriptRoot\traza*" -ErrorAction SilentlyContinue
@@ -89,7 +101,7 @@ logman start T500Traza -ets -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 3 -o
 Reinicia
 logman stop T500Traza -ets | Out-Null
 Di "tarjeta entera: $(Estado)"
-if ($Traza) { Start-Sleep 30 } else { Start-Sleep 12 }
+if ($Traza) { Start-Sleep 20 } else { Start-Sleep 12 }
 Foto 1
 $m = Get-Process dwm -ErrorAction SilentlyContinue
 foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName)" } } catch { } }
