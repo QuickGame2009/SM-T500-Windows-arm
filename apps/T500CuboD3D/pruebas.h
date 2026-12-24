@@ -25,6 +25,16 @@ static const Escena ESCENAS[] = {
     { "geometria", COMUN "V main(uint i : SV_VertexID) { V o; o.p = float4((i & 3) * .5 - .75, (i >> 2) * .5 - .75, .5, 1); o.u = float2(i / 16.0, 1); return o; }",
       COMUN "[maxvertexcount(4)] void main(point V p[1], uint id : SV_PrimitiveID, inout TriangleStream<V> o) { V v; for (int j = 0; j < 4; j++) { v.p = p[0].p + float4((j & 1) * .4 - .2, (j >> 1) * .4 - .2, 0, 0); v.u = float2(p[0].u.x, (id & 3) / 3.0); o.Append(v); } o.RestartStrip(); }",
       COMUN "float4 main(V i) : SV_Target { return float4(i.u, .5, 1); }" },
+    { "a[] fijo", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return i.u.x < .5 ? a[0] + a[1] * i.u.y : a[2] + a[3] * i.u.y; }" },
+    { "a[] con indice", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return a[(int)(i.u.y * 4)] + i.u.x * .1; }" },
+    { "a[n], n fijo", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return a[n] + i.u.x * .1; }" },
+    { "b[] con indice", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return b[(int)(i.u.y * 8)] + i.u.x * .1; }" },
+    { "lista del shader", VS_TODO, nullptr, COMUN "static const float4 k[5] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 }, { 1, 1, 0, 1 }, { .2, .4, .6, 1 } }; float4 main(V i) : SV_Target { return k[(int)(i.u.x * 5)] * i.u.y; }" },
+    { "solo Load", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return t.Load(int3((int2)i.p.xy & 63, 0)); }" },
+    { "Load de enteros", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return tu.Load(int3((int2)i.p.xy & 15, 0)) / 15.0; }" },
+    { "tamano de textura", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { uint w, h, l, x, y, z, m; t.GetDimensions(0, w, h, l); ta.GetDimensions(1, x, y, z, m); return i.u.x < .5 ? float4(w / 256.0, h / 128.0, l / 16.0, 1) : float4(x / 64.0, z / 4.0, m / 4.0, 1); }" },
+    { "matriz de texturas", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return ta.Sample(sp, float3(i.u, i.u.x * 1.9)); }" },
+    { "solo comparar", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return i.u.x < .5 ? tz.SampleCmpLevelZero(sc, i.u, .5) : tz.Sample(sp, i.u).xxxx; }" },
 };
 static const int LE = 128;
 
