@@ -7,6 +7,8 @@
  */
 #define DXGKDDI_INTERFACE_VERSION 0x4002        /* WDDM 1.3: que las estructuras tengan el tamano de esa version */
 #include <ntddk.h>
+#pragma warning(push)
+#pragma warning(disable: 4115 4201 4214 4200)
 #include <windef.h>
 #include <winerror.h>
 #include <wingdi.h>
@@ -16,6 +18,7 @@
 #include <d3dkmthk.h>
 #include <ntstrsafe.h>
 #include <dispmprt.h>
+#pragma warning(pop)
 #define T500_LOG L"\\SystemRoot\\T500Dibujo.log"
 #define T500_LOG_OPC FILE_WRITE_THROUGH
 #include "../common/t500log.h"
