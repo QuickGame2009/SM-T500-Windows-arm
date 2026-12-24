@@ -1,5 +1,5 @@
 # completa.ps1 - prueba de T500Display como tarjeta entera (pantalla + Adreno), con vuelta atras sola.
-param([switch]$Quitar)
+param([switch]$Quitar, [switch]$Dejar)
 $ErrorActionPreference = 'Continue'
 $id = 'ACPI\SMTA0007\0'
 $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
@@ -34,12 +34,13 @@ function Lanza($n, $o, $s) {
     if (Test-Path "$PSScriptRoot\$n.txt") { Get-Content "$PSScriptRoot\$n.txt" | Add-Content $sal }
 }
 
-if ($Quitar) { Add-Content $sal ''; Di 'quitar'; Vuelve; if (-not ((Estado) -match '^OK')) { Reinicia }; Di "pantalla: $(Estado)"; Guarda; 'LISTO.  Si la prueba se corto, mandame resultado.zip.'; exit }
+if ($Quitar) { Add-Content $sal ''; Di 'quitar'; $p = (Get-ItemProperty (Clase)).UserModeDriverName; Vuelve; if ($p -or -not ((Estado) -match '^OK')) { Reinicia }; Di "pantalla: $(Estado)"; Guarda; 'LISTO.  Si la prueba se corto, mandame resultado.zip.'; exit }
 
 if ([Environment]::TickCount64 -lt 135000 -and [Environment]::TickCount -gt 0 -and [Environment]::TickCount -lt 135000) { $e = [int](135 - [Environment]::TickCount / 1000); "Recien encendida: espero $e s"; Start-Sleep $e }
 if (-not (Test-Path "$env:windir\T500Gpu\a630_sqe.fw")) { 'Falta T500Gpu: instala antes gpu-8.'; exit }
 'Guarda lo que tengas abierto y cierra los programas.'
-'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.'
+if ($Dejar) { 'La pantalla se apagara unos segundos y luego la llevara la Adreno, hasta que reinicies o ejecutes quitar-completa.cmd.' }
+else { 'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.' }
 'Si se queda negra, NO toques nada durante 3 minutos.  Si ni asi vuelve, manten pulsado el boton de encendido y enciendela otra vez.'
 Read-Host 'Pulsa Intro para empezar'
 Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal, "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
@@ -97,6 +98,13 @@ Foto 2
 Lanza 'cubos2' '/compartir' 40
 Start-Sleep 5
 Foto 3
+if ($Dejar) {
+    Di 'se queda puesta'
+    Guarda
+    'LISTO.  La Adreno lleva la pantalla.  Usala con normalidad.'
+    'Al acabar, ejecuta quitar-completa.cmd y mandame resultado.zip.  Si reinicias sin quitarla, se quita sola.'
+    exit
+}
 Di 'vuelta a la de siempre'
 Vuelve
 Reinicia
