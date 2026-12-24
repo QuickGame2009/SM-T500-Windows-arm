@@ -103,38 +103,47 @@ static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
 VOID T5Una(_In_ PCWSTR Nombre) { Guardar(Nombre, 0); }
 BOOLEAN T5Paso(_In_ ULONG N) { if (!N) MarcaQuitar(); return Guardar(L"Paso", N); }
 
-// Lleva un rato pintando sin problemas: la proxima vez se puede cargar otra vez.
-VOID T5Estable(VOID)
-{
-    T5Paso(0);
-    Guardar(L"Fallos", 0);
-    if (g_Completa) Guardar(L"CompletaCortes", 0);
-    T5Log("un rato pintando: va bien");
-}
-
-// \Device\T500Gpu, que tiene que estar antes que la tarjeta entera
-static BOOLEAN EsperaGpu(VOID)
+// \Device\T500Gpu, el driver de la GPU
+static NTSTATUS GpuEsta(VOID)
 {
     UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Device\\T500Gpu");
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK io;
     HANDLE h;
-    NTSTATUS st = STATUS_UNSUCCESSFUL;
     InitializeObjectAttributes(&oa, &n, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    for (ULONG i = 0; i < 40; i++)
-    {
-        st = ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
-        if (NT_SUCCESS(st)) { ZwClose(h); if (i) T5Log("T500Gpu ha tardado %u ms", i * 200); return TRUE; }
-        Espera(200);
-    }
-    T5Log("T500Gpu no esta (%08X): la pantalla de siempre", st);
+    const NTSTATUS st = ZwCreateFile(&h, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (NT_SUCCESS(st)) ZwClose(h);
+    return st;
+}
+// Al encender no se puede esperar aqui: Windows carga los drivers de uno en uno, y mientras este espera T500Gpu no llega (medido el 24-dic: 8 s y nada).
+// Basta con que este instalado; al que le toca esperar es al primer programa que use la GPU (Puerta, en T500Dibujo.c).
+static BOOLEAN GpuVendra(VOID)
+{
+    const NTSTATUS st = GpuEsta();
+    if (NT_SUCCESS(st)) return TRUE;
+    const ULONG ini = Leer(Abrir(KEY_READ, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Gpu"), L"Start", 4);
+    if (ini < 4 && KeQueryInterruptTime() < 120ULL * 10000000) { T5Log("T500Gpu aun no esta (%08X), pero esta instalado (Start %u): vendra detras", st, ini); return TRUE; }
+    T5Log("T500Gpu no esta (%08X, Start %u): la pantalla de siempre", st, ini);
     return FALSE;
 }
 ULONG T5Completa(VOID)
 {
     const ULONG c = T5Param(L"Completa", 0);
-    if (!c || g_SinCompleta || (c == 2 && !EsperaGpu())) return 0;
+    if (!c || g_SinCompleta || (c == 2 && !GpuVendra())) return 0;
     return c;
+}
+
+// Lleva un rato pintando sin problemas: la proxima vez se puede cargar otra vez.
+VOID T5Estable(VOID)
+{
+    if (g_Completa) {
+        const NTSTATUS st = GpuEsta();
+        if (!NT_SUCCESS(st)) { T5Log("un rato pintando, pero T500Gpu no ha llegado (%08X): no se da por bueno", st); return; }
+    }
+    T5Paso(0);
+    Guardar(L"Fallos", 0);
+    if (g_Completa) Guardar(L"CompletaCortes", 0);
+    T5Log("un rato pintando: va bien");
 }
 
 // La DLL de Direct3D, en la clave de la tarjeta: puesta con la tarjeta entera y quitada con la de siempre

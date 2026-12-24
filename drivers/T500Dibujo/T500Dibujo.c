@@ -572,7 +572,11 @@ static PFILE_OBJECT Puerta(VOID)        /* devuelve una referencia */
     if (!p) return NULL;
     p->Pid = pid;
     InitializeObjectAttributes(&oa, &n, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    s = ZwCreateFile(&p->H, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
+    for (ULONG i = 0; ; i++) {          /* recien encendida, T500Gpu puede llegar despues que la pantalla */
+        s = ZwCreateFile(&p->H, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL, 0);
+        if (NT_SUCCESS(s) || i >= 75 || pid == (HANDLE)4 || KeQueryInterruptTime() > 180ull * 10000000) { if (i) DI("programa %u: ha esperado a T500Gpu %u ms", HandleToULong(pid), i * 200); break; }
+        Espera(200);
+    }
     if (!NT_SUCCESS(s)) { DI("programa %u: no puedo abrir T500Gpu (%08X)", HandleToULong(pid), s); ExFreePoolWithTag(p, TAG); return NULL; }
     s = ObReferenceObjectByHandle(p->H, 0, *IoFileObjectType, KernelMode, (PVOID *)&p->F, NULL);
     if (!NT_SUCCESS(s)) { ZwClose(p->H); ExFreePoolWithTag(p, TAG); return NULL; }

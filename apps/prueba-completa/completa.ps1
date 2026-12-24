@@ -40,7 +40,8 @@ function Lanza($n, $o, $s) {
 if ($Mira) {
     Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal -ErrorAction SilentlyContinue
     Di "pantalla: $(Estado); Completa $((Get-ItemProperty $par).Completa), cortes $((Get-ItemProperty $par).CompletaCortes)"
-    foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName)" } } catch { } }
+    foreach ($g in Get-PnpDevice -Class System -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq 'T500Gpu') { Di "T500Gpu: $($g.InstanceId) $($g.Status) $($g.Problem), Start $((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\T500Gpu).Start)" }
+    foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName) $($p.Id)" } } catch { } }
     Lanza 'cubos-m' '/mueve 8' 25; Lanza 'cubos' '/adreno 3' 40; Foto 1; Guarda; 'LISTO.  Mandame resultado.zip.'; exit
 }
 if ($Quitar -and (Get-ItemProperty $par).Completa -eq 2) { 'La Adreno deja de llevar la pantalla, tambien al encender.' }
@@ -49,7 +50,7 @@ if ($Quitar) { Add-Content $sal ''; Di 'quitar'; $p = (Get-ItemProperty (Clase))
 if ([Environment]::TickCount64 -lt 135000 -and [Environment]::TickCount -gt 0 -and [Environment]::TickCount -lt 135000) { $e = [int](135 - [Environment]::TickCount / 1000); "Recien encendida: espero $e s"; Start-Sleep $e }
 if (-not (Test-Path "$env:windir\T500Gpu\a630_sqe.fw")) { 'Falta T500Gpu: instala antes gpu-8.'; exit }
 'Guarda lo que tengas abierto y cierra los programas.'
-if ($Fija) { 'Se instala la Adreno como tarjeta de pantalla.  La pantalla se apagara unas cuantas veces mientras se mide como va mas fluida (unos 3 minutos).  Al acabar, reinicia.' }
+if ($Fija) { 'Se instala la Adreno como tarjeta de pantalla.  La pantalla se apagara unas cuantas veces mientras se comprueba (un minuto y medio).  Al acabar, reinicia.' }
 elseif ($Dejar) { 'La pantalla se apagara unos segundos y luego la llevara la Adreno, hasta que reinicies o ejecutes quitar-completa.cmd.' }
 else { 'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.' }
 if ($Traza) { 'Esta prueba dura unos 5 minutos: la pantalla se apagara y volvera 9 veces.  Es normal.' }
@@ -125,9 +126,9 @@ if (-not $Traza) {
     Start-Sleep 5
     Foto 3
 }
-if ($Fija) {         # medir de que forma va mas fluida, y dejarla fija
+if ($Fija) {         # medir como va y dejarla fija (sysmem, notile y las dos juntas van igual: medido el 24-dic)
     $op = "$env:windir\T500Gpu\opciones.txt"; $mejor = $null; $top = -1.0; $k = 0
-    foreach ($o in 'normal', 'sysmem', 'notile', 'sysmem,notile') {
+    foreach ($o in , 'normal') {
         $k++; Set-Content $op $o -Encoding ASCII
         Set-ItemProperty $par Completa 1 -Type DWord
         Reinicia; Start-Sleep 6
