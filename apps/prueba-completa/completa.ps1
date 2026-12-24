@@ -22,8 +22,9 @@ function Guarda {
         Where-Object { $_.ProviderName -match 'Display|dxg|Application Error|Dwm|BugCheck|WER|PnP|Kernel-Power|Desktop Window' } | Select-Object -First 40 |
         ForEach-Object { '{0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace '\s+', ' ') } | Add-Content $sal
     $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
-    Remove-Item "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
-    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\traza.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item C:\T500Traza -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+    Remove-Item "$PSScriptRoot\resultado.zip", "$PSScriptRoot\dibujos" -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path C:\T500Traza) { Copy-Item C:\T500Traza "$PSScriptRoot\dibujos" -Recurse; Di "dibujos apuntados: $(@(Get-ChildItem "$PSScriptRoot\dibujos").Count) archivos" }
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png", "$PSScriptRoot\cubos3*.bmp", $(if (-not (Test-Path C:\T500Traza)) { "$PSScriptRoot\traza.etl" }) -ErrorAction SilentlyContinue | ForEach-Object FullName) + @(Get-Item "$PSScriptRoot\dibujos" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
 }
 function Foto($n) {
     try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
