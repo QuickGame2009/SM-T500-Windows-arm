@@ -1,0 +1,92 @@
+# completa.ps1 - prueba de T500Display como tarjeta entera (pantalla + Adreno), con vuelta atras sola.
+param([switch]$Quitar)
+$ErrorActionPreference = 'Continue'
+$id = 'ACPI\SMTA0007\0'
+$par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
+$una = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
+$sal = "$PSScriptRoot\resultado-completa.txt"
+function Di($t) { $l = '{0:HH:mm:ss} {1}' -f (Get-Date), $t; Write-Host $l; Add-Content $sal $l }
+function Clase { "HKLM:\SYSTEM\CurrentControlSet\Control\Class\" + (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Enum\$id").Driver }
+function Estado { $d = Get-PnpDevice -InstanceId $id -ErrorAction SilentlyContinue; "$($d.Status) $($d.Problem)" }
+function Reinicia { pnputil /disable-device "$id" | Out-Null; Start-Sleep 3; pnputil /enable-device "$id" | Out-Null; Start-Sleep 5 }
+function Vuelve {
+    Set-ItemProperty $par Completa 0 -Type DWord -ErrorAction SilentlyContinue
+    $c = Clase
+    Remove-ItemProperty $c UserModeDriverName, InstalledDisplayDrivers -ErrorAction SilentlyContinue
+    Remove-ItemProperty $una T500Completa -ErrorAction SilentlyContinue
+}
+function Guarda {
+    foreach ($f in 'T500Completa.log', 'T500Display.log', 'T500Gpu.log') { Add-Content $sal "---- $f"; if (Test-Path "$env:windir\$f") { Get-Content "$env:windir\$f" -Tail 1500 | Add-Content $sal } }
+    Add-Content $sal '---- avisos de Windows'
+    Get-WinEvent -FilterHashtable @{LogName = 'System', 'Application'; StartTime = (Get-Date).AddMinutes(-15); Level = 1, 2, 3 } -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -match 'Display|dxg|Application Error|Dwm|BugCheck|WER|PnP|Kernel-Power|Desktop Window' } | Select-Object -First 40 |
+        ForEach-Object { '{0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace '\s+', ' ') } | Add-Content $sal
+    $v = Get-ChildItem C:\Windows\Minidump\*.dmp -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt (Get-Date).AddMinutes(-20)
+    Remove-Item "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
+    Compress-Archive -Force -DestinationPath "$PSScriptRoot\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*.txt", "$PSScriptRoot\cubos*.png" -ErrorAction SilentlyContinue | ForEach-Object FullName) + @($v | ForEach-Object FullName))
+}
+function Foto($n) {
+    try { Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PSScriptRoot\foto$n.png"); $g.Dispose(); $b.Dispose() } catch { Di "foto $n : $_" }
+}
+function Lanza($n, $o, $s) {
+    $p = Start-Process "$PSScriptRoot\T500CuboD3D.exe" -ArgumentList "$o /prueba $n.txt" -WorkingDirectory $PSScriptRoot -PassThru -NoNewWindow -RedirectStandardError "$PSScriptRoot\$n.err.txt"; $null = $p.Handle
+    if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); Di "$n : NO ACABA" } else { Di ('{0}: salida {1:X8}' -f $n, $p.ExitCode) }
+    if (Test-Path "$PSScriptRoot\$n.txt") { Get-Content "$PSScriptRoot\$n.txt" | Add-Content $sal }
+}
+
+if ($Quitar) { Add-Content $sal ''; Di 'quitar'; Vuelve; if (-not ((Estado) -match '^OK')) { Reinicia }; Di "pantalla: $(Estado)"; Guarda; 'LISTO.  Si la prueba se corto, mandame resultado.zip.'; exit }
+
+if ([Environment]::TickCount64 -lt 135000 -and [Environment]::TickCount -gt 0 -and [Environment]::TickCount -lt 135000) { $e = [int](135 - [Environment]::TickCount / 1000); "Recien encendida: espero $e s"; Start-Sleep $e }
+if (-not (Test-Path "$env:windir\T500Gpu\a630_sqe.fw")) { 'Falta T500Gpu: instala antes gpu-8.'; exit }
+'Guarda lo que tengas abierto y cierra los programas.'
+'La pantalla se apagara unos segundos.  Durante algo mas de un minuto la llevara la Adreno, y despues vuelve sola la de siempre.'
+'Si se queda negra, NO toques nada durante 3 minutos.  Si ni asi vuelve, manten pulsado el boton de encendido y enciendela otra vez.'
+Read-Host 'Pulsa Intro para empezar'
+Remove-Item "$PSScriptRoot\foto*.png", "$PSScriptRoot\cubos*", $sal, "$PSScriptRoot\resultado.zip" -ErrorAction SilentlyContinue
+foreach ($c in Get-ChildItem "$PSScriptRoot\T500Gpu\*.cer", "$PSScriptRoot\T500Display\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+$dll = "$env:windir\System32\T500D3D.dll"
+if (Test-Path $dll) { Remove-Item "$dll.viejo*" -ErrorAction SilentlyContinue; Move-Item $dll "$dll.viejo$(Get-Random)" -ErrorAction SilentlyContinue }
+Copy-Item "$PSScriptRoot\T500D3D.dll" $dll -Force
+if (-not (Test-Path $dll)) { 'No puedo copiar la DLL: reinicia y prueba otra vez.'; exit }
+Di 'T500Gpu nuevo'
+& "$PSScriptRoot\T500Instalar.exe" quitar ROOT\T500Dibujo | Out-Null
+& "$PSScriptRoot\T500Instalar.exe" quitar ROOT\T500Gpu | Out-Null
+& "$PSScriptRoot\T500Instalar.exe" instalar "$PSScriptRoot\T500Gpu\T500Gpu.inf" ROOT\T500Gpu | ForEach-Object { Di $_ }
+Remove-Item "$env:windir\T500Completa.log" -ErrorAction SilentlyContinue
+Di 'T500Display nuevo, como siempre'
+pnputil /add-driver "$PSScriptRoot\T500Display\T500Display.inf" /install | ForEach-Object { if ($_.Trim()) { Di $_.Trim() } }
+Start-Sleep 6
+Set-ItemProperty $par Arranque 2 -Type DWord
+$e = Estado; Di "pantalla de siempre: $e"
+if ($e -notmatch '^OK') { Guarda; 'El driver nuevo no ha arrancado ni como siempre.  Mandame resultado.zip.'; exit }
+
+# a partir de aqui, si se reinicia, al entrar se quita solo
+Set-ItemProperty $una T500Completa "cmd /c `"$PSScriptRoot\quitar-completa.cmd`""
+$c = Clase
+New-ItemProperty $c UserModeDriverName -PropertyType MultiString -Value '<>', 'T500D3D.dll', 'T500D3D.dll' -Force | Out-Null
+New-ItemProperty $c InstalledDisplayDrivers -PropertyType MultiString -Value 'T500D3D' -Force | Out-Null
+Set-ItemProperty $par Completa 1 -Type DWord
+Di 'cambio a la tarjeta entera'
+Reinicia
+Di "tarjeta entera: $(Estado)"
+Start-Sleep 12
+Foto 1
+$m = Get-Process dwm -ErrorAction SilentlyContinue
+foreach ($p in Get-Process) { try { if ($p.Modules.ModuleName -match 'T500D3D') { Di "usa la Adreno: $($p.ProcessName)" } } catch { } }
+Di "dwm: $($m.Count) abiertos, desde $($m[0].StartTime)"
+$env:T500_DICE = '1'
+Lanza 'cubos' '/adreno 3' 40
+Foto 2
+Lanza 'cubos2' '/compartir' 40
+Start-Sleep 5
+Foto 3
+Di 'vuelta a la de siempre'
+Vuelve
+Reinicia
+Di "pantalla: $(Estado)"
+Start-Sleep 4
+Guarda
+$r = Read-Host 'Como se veia mientras tanto? (1 = bien, 2 = negra, 3 = rara o a trozos, 4 = no se)'
+Di "se veia: $r"
+Guarda
+'HECHO.  Mandame resultado.zip.'

@@ -1458,7 +1458,7 @@ index 63104c0..b1ada82 100644
     pOpenData->pAdapterFuncs->pfnCalcPrivateDeviceSize = CalcPrivateDeviceSize;
     pOpenData->pAdapterFuncs->pfnCreateDevice = CreateDevice;
 diff --git a/src/gallium/frontends/d3d10umd/Debug.cpp b/src/gallium/frontends/d3d10umd/Debug.cpp
-index 17f7292..49e2857 100644
+index 17f7292..edbf92b 100644
 --- a/src/gallium/frontends/d3d10umd/Debug.cpp
 +++ b/src/gallium/frontends/d3d10umd/Debug.cpp
 @@ -1,7 +1,10 @@
@@ -1479,7 +1479,7 @@ index 17f7292..49e2857 100644
 +    static int dice = -1;
 +    if (dice < 0) dice = getenv("T500_DICE") != NULL;
 +    if (dice) { fputs(buf, stderr); fflush(stderr); }
-+    if (d3d10_tarjeta) t500_apunta(buf);
++    if (d3d10_tarjeta && buf[0] != ' ') t500_apunta(buf);
  }
  
  
