@@ -1226,6 +1226,32 @@ index de22b37..ae787e2 100644
     handle->stride = scanout->stride;
  
     return true;
+diff --git a/src/gallium/auxiliary/tgsi/tgsi_exec.c b/src/gallium/auxiliary/tgsi/tgsi_exec.c
+index eaaa1e1..3e81a7d 100644
+--- a/src/gallium/auxiliary/tgsi/tgsi_exec.c
++++ b/src/gallium/auxiliary/tgsi/tgsi_exec.c
+@@ -1515,8 +1515,8 @@ get_index_registers(const struct tgsi_exec_machine *mach,
+    if (reg->Register.Indirect) {
+       const unsigned execmask = mach->ExecMask;
+ 
+-      assert(reg->Indirect.File == TGSI_FILE_ADDRESS);
+-      const union tgsi_exec_channel *addr = &mach->Addrs[reg->Indirect.Index].xyzw[reg->Indirect.Swizzle];
++      const union tgsi_exec_channel *addr = reg->Indirect.File == TGSI_FILE_TEMPORARY ? &mach->Temps[reg->Indirect.Index].xyzw[reg->Indirect.Swizzle]
++                                              : &mach->Addrs[reg->Indirect.Index].xyzw[reg->Indirect.Swizzle];
+       for (int i = 0; i < TGSI_QUAD_SIZE; i++)
+          index->i[i] += addr->u[i];
+ 
+@@ -1557,8 +1557,8 @@ get_index_registers(const struct tgsi_exec_machine *mach,
+       if (reg->Dimension.Indirect) {
+          const unsigned execmask = mach->ExecMask;
+ 
+-         assert(reg->DimIndirect.File == TGSI_FILE_ADDRESS);
+-         const union tgsi_exec_channel *addr = &mach->Addrs[reg->DimIndirect.Index].xyzw[reg->DimIndirect.Swizzle];
++         const union tgsi_exec_channel *addr = reg->DimIndirect.File == TGSI_FILE_TEMPORARY ? &mach->Temps[reg->DimIndirect.Index].xyzw[reg->DimIndirect.Swizzle]
++                                                 : &mach->Addrs[reg->DimIndirect.Index].xyzw[reg->DimIndirect.Swizzle];
+          for (int i = 0; i < TGSI_QUAD_SIZE; i++)
+             index2D->i[i] += addr->u[i];
+ 
 diff --git a/src/gallium/auxiliary/util/u_blitter.c b/src/gallium/auxiliary/util/u_blitter.c
 index 0e2c0a7..3e563eb 100644
 --- a/src/gallium/auxiliary/util/u_blitter.c
@@ -1394,7 +1420,7 @@ index ee7b54e..62a04e9 100644
  fd_render_condition_check(struct pipe_context *pctx)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
-index 2a61330..6f4e11a 100644
+index 2a61330..d691952 100644
 --- a/src/gallium/drivers/freedreno/freedreno_screen.c
 +++ b/src/gallium/drivers/freedreno/freedreno_screen.c
 @@ -32,6 +32,9 @@
@@ -1448,6 +1474,18 @@ index 2a61330..6f4e11a 100644
     } else {
        DBG("Attempt to import unsupported handle type %d", whandle->type);
        return NULL;
+@@ -1045,8 +1048,9 @@ fd_screen_create(int fd,
+          !driQueryOptionb(config->options, "disable_conservative_lrz");
+    screen->driconf.enable_throttling =
+          !driQueryOptionb(config->options, "disable_throttling");
+-   screen->driconf.dual_color_blend_by_location =
+-         driQueryOptionb(config->options, "dual_color_blend_by_location");
++   /* Direct3D 10 no dice que un shader es para mezclar con dos colores: se sabe
++    * por la mezcla puesta.  Direct2D lo usa para suavizar bordes y recortar. */
++   screen->driconf.dual_color_blend_by_location = true;
+    if (driQueryOptionb(config->options, "disable_explicit_sync_heuristic"))
+       fd_device_disable_explicit_sync_heuristic(dev);
+ 
 diff --git a/src/gallium/drivers/freedreno/meson.build b/src/gallium/drivers/freedreno/meson.build
 index b04379b..15a8cbe 100644
 --- a/src/gallium/drivers/freedreno/meson.build
