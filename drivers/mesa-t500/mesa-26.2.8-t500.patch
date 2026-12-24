@@ -103,7 +103,7 @@ index 7f50fcc..3c66c51 100644
  
     if (!dev->deferred_submits_fence)
 diff --git a/src/freedreno/drm/meson.build b/src/freedreno/drm/meson.build
-index d2baf58..805f959 100644
+index d2baf58..aefa8cf 100644
 --- a/src/freedreno/drm/meson.build
 +++ b/src/freedreno/drm/meson.build
 @@ -46,6 +46,9 @@ libfreedreno_drm_msm_files = files(
@@ -111,17 +111,17 @@ index d2baf58..805f959 100644
  )
  libfreedreno_drm_files += libfreedreno_drm_msm_files
 +if host_machine.system() == 'windows'
-+  libfreedreno_drm_files += files('t500/t500_drm.c')
++  libfreedreno_drm_files += files('t500/t500_drm.c', 't500/t500_mide.c')
 +endif
  
  libfreedreno_drm_virtio_files = files(
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..6b0807b
+index 0000000..cb4e031
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,355 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -139,6 +139,7 @@ index 0000000..6b0807b
 +#include "drm-uapi/msm_drm.h"
 +#include "t500gpu.h"
 +#include "t500dibujo.h"
++#include "t500_mide.h"
 +
 +void t500_apunta(const char *t);
 +uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
@@ -179,7 +180,7 @@ index 0000000..6b0807b
 +   return k_tarjeta != 0;
 +}
 +static bool
-+pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
++pide_ya(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
 +{
 +   DWORD n;
 +   if (gpu != INVALID_HANDLE_VALUE) return DeviceIoControl(gpu, c, e, ne, s, ns, &n, NULL);
@@ -190,6 +191,15 @@ index 0000000..6b0807b
 +   if (k_escape(&x) < 0 || d.Estado < 0) { SetLastError(d.Estado); return false; }
 +   memcpy(s, d.Datos, d.Hechos < ns ? d.Hechos : ns);
 +   return true;
++}
++static bool
++pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
++{
++   if (t500_mide <= 0) return pide_ya(c, e, ne, s, ns);
++   const double a = t500_us(); const bool r = pide_ya(c, e, ne, s, ns); const DWORD f = GetLastError();
++   t500_cuenta((c >> 2 & 0xFFF) - 0x920, t500_us() - a);
++   SetLastError(f);
++   return r;
 +}
 +/* una linea al registro del driver: en dwm y compania no hay otro sitio donde escribir */
 +void
@@ -467,12 +477,207 @@ index 0000000..6b0807b
 +/* la memoria ya esta puesta en el programa desde que se pide: "mapearla" es solo decir donde esta */
 +void *t500_mapa(uint64_t offset);
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
+diff --git a/src/freedreno/drm/t500/t500_mide.c b/src/freedreno/drm/t500/t500_mide.c
+new file mode 100644
+index 0000000..97d083f
+--- /dev/null
++++ b/src/freedreno/drm/t500/t500_mide.c
+@@ -0,0 +1,172 @@
++/*
++ * t500_mide.c - en que se va el tiempo de un programa.  Solo si existe C:\T500Traza\mide.txt (mirar-juego.cmd).
++ * Cada 10 s apunta en C:\T500Traza\mide-programa-numero.txt los fotogramas, las cuentas de freedreno, lo que se le pide al driver y
++ * por donde van los hilos del programa (se miran unas 100 veces por segundo; T500GL.pdb dice que funcion es cada direccion).
++ */
++#include <windows.h>
++#include <tlhelp32.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "t500_mide.h"
++
++int t500_mide = -1;
++#define CLASES 16
++static struct { volatile LONG n; volatile LONG64 us; } pedidos[CLASES];
++static const char *nombres[CLASES] = { "info", "nueva", "suelta", "manda", "espera", "cache", "comparte", "abre", "envuelve" };
++static volatile LONG fotos; static volatile LONG64 us_leer, us_gdi, cuentas[8], cuentas_antes[8];
++static volatile LONG ancho, alto; static DWORD principal;
++static HANDLE libro;
++
++typedef struct { uintptr_t ip, de; DWORD hilo; unsigned n; } PUNTO;
++#define PUNTOS 8192
++static PUNTO puntos[PUNTOS];
++static uintptr_t mio0, mio1;
++
++static double us(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart * 1e6 / f.QuadPart; }
++double t500_us(void) { return us(); }
++void t500_cuenta(unsigned c, double u) { c &= CLASES - 1; InterlockedIncrement(&pedidos[c].n); InterlockedExchangeAdd64(&pedidos[c].us, (LONG64)u); }
++
++/* la primera direccion de la pila que sea una vuelta a nuestra DLL */
++static uintptr_t
++quien(const uintptr_t *p, unsigned n)
++{
++   for (unsigned i = 0; i < n; i++) {
++      const uintptr_t v = p[i];
++      if (v < mio0 + 16 || v >= mio1) continue;
++#if defined(__aarch64__)
++      const uint32_t o = *(const uint32_t *)(v - 4);
++      if (!(v & 3) && (o >> 26 == 0x25 || (o & 0xFFFFFC1F) == 0xD63F0000)) return v;
++#else
++      const uint8_t *o = (const uint8_t *)v;
++      if (o[-5] == 0xE8 || (o[-6] == 0xFF && o[-5] == 0x15) || (o[-2] == 0xFF && (o[-1] & 0x38) == 0x10) || (o[-3] == 0xFF && (o[-2] & 0x38) == 0x10) || (o[-6] == 0xFF && (o[-5] & 0x38) == 0x10)) return v;
++#endif
++   }
++   return 0;
++}
++static void
++mira(DWORD id)
++{
++   static uintptr_t pila[512];
++   HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, id);
++   CONTEXT c; uintptr_t ip = 0, sp = 0, lr = 0; SIZE_T l = 0;
++   if (!h) return;
++   memset(&c, 0, sizeof(c)); c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
++   if (SuspendThread(h) != (DWORD)-1) {       /* desde aqui hasta soltarlo, nada que pida memoria */
++      if (GetThreadContext(h, &c)) {
++#if defined(__aarch64__)
++         ip = c.Pc; sp = c.Sp; lr = c.Lr;
++#elif defined(__x86_64__)
++         ip = c.Rip; sp = c.Rsp;
++#else
++         ip = c.Eip; sp = c.Esp;
++#endif
++         if (!ReadProcessMemory(GetCurrentProcess(), (void *)sp, pila + 1, sizeof(pila) - sizeof(*pila), &l))
++            l = 0;
++         if (!l && !ReadProcessMemory(GetCurrentProcess(), (void *)sp, pila + 1, 4096 - (sp & 4095), &l)) l = 0;
++         l = l > sizeof(pila) - sizeof(*pila) ? sizeof(pila) - sizeof(*pila) : l;
++      }
++      ResumeThread(h);
++   }
++   CloseHandle(h);
++   if (!ip) return;
++   pila[0] = lr;
++   const uintptr_t de = quien(pila, 1 + (unsigned)(l / sizeof(*pila)));
++   unsigned k = (unsigned)((ip * 31 + de * 7 + id) % PUNTOS);
++   for (unsigned v = 0; v < 64; v++, k = (k + 1) % PUNTOS) {
++      if (!puntos[k].n) { puntos[k].ip = ip; puntos[k].de = de; puntos[k].hilo = id; }
++      if (puntos[k].ip == ip && puntos[k].de == de && puntos[k].hilo == id) { puntos[k].n++; return; }
++   }
++}
++static int CDECL orden(const void *a, const void *b) { return (int)((const PUNTO *)b)->n - (int)((const PUNTO *)a)->n; }
++static void
++sitio(char *t, size_t n, uintptr_t v)
++{
++   HMODULE m = NULL; char r[MAX_PATH] = "?"; const char *b;
++   if (!v) { snprintf(t, n, "-"); return; }
++   if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char *)v, &m) && m) GetModuleFileNameA(m, r, sizeof(r));
++   b = strrchr(r, '\\');
++   snprintf(t, n, "%s+%llX", b ? b + 1 : r, (unsigned long long)(v - (uintptr_t)m));
++}
++static DWORD WINAPI
++vigila(void *nada)
++{
++   struct { DWORD id; ULONG64 antes, usa; } h[64]; unsigned nh = 0; ULONG64 pantes = 0;
++   static char t[600]; double ini = us(); unsigned vueltas = 0;
++   for (;;) {
++      HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
++      THREADENTRY32 e = { sizeof(e) };
++      unsigned n = 0; ULONG64 suma = 0;
++      DWORD ids[64]; ULONG64 gasto[64], uso[64];
++      if (s != INVALID_HANDLE_VALUE) {
++         for (BOOL ok = Thread32First(s, &e); ok && n < 64; ok = Thread32Next(s, &e)) {
++            FILETIME a, b, k, u; HANDLE o;
++            if (e.th32OwnerProcessID != GetCurrentProcessId() || e.th32ThreadID == GetCurrentThreadId()) continue;
++            if (!(o = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, e.th32ThreadID))) continue;
++            if (GetThreadTimes(o, &a, &b, &k, &u)) {
++               const ULONG64 g = ((ULONG64)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONG64)u.dwHighDateTime << 32 | u.dwLowDateTime);
++               ids[n] = e.th32ThreadID; gasto[n] = g; uso[n] = 0;
++               for (unsigned i = 0; i < nh; i++) if (h[i].id == ids[n]) uso[n] = g - h[i].antes;
++               suma += uso[n]; n++;
++            }
++            CloseHandle(o);
++         }
++         CloseHandle(s);
++      }
++      const double ahora = us(), seg = (ahora - ini) / 1e6;
++      if (vueltas) {
++         DWORD w; int l; const LONG f = InterlockedExchange(&fotos, 0); const double d = f ? f : 1;
++#define PON(...) (l = snprintf(t, sizeof(t), __VA_ARGS__), WriteFile(libro, t, l < (int)sizeof(t) ? l : (int)sizeof(t) - 1, &w, NULL))
++         PON("==== %.1f s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, f, f / seg, ancho, alto, principal);
++         PON("por fotograma: esperar y leer la imagen %.2f ms, darsela a Windows %.2f ms\r\n", InterlockedExchange64(&us_leer, 0) / d / 1000, InterlockedExchange64(&us_gdi, 0) / d / 1000);
++         static const char *que[8] = { "dibujos", "tandas", "en la RAM", "por trozos", "sin dibujo", "recargadas", "subidas aparte", "subidas con copia" };
++         for (unsigned i = 0; i < 8; i++) { const LONG64 v = cuentas[i]; PON("%s %.1f%s", que[i], (v - cuentas_antes[i]) / d, i == 7 ? "\r\n" : "; "); cuentas_antes[i] = v; }
++         PON("al driver:"); for (unsigned i = 0; i < CLASES; i++) { const LONG q = InterlockedExchange(&pedidos[i].n, 0); const LONG64 u = InterlockedExchange64(&pedidos[i].us, 0); if (q) PON(" %s %.1f veces %.2f ms;", nombres[i] ? nombres[i] : "otra", q / d, u / d / 1000); }
++         PON("\r\nhilos:"); for (unsigned i = 0; i < n; i++) if (uso[i] > 1000000 || ids[i] == principal) PON(" %lu %.0f%%;", ids[i], uso[i] / seg / 1e5);
++         PON("\r\n");
++         qsort(puntos, PUNTOS, sizeof(*puntos), orden);
++         for (unsigned i = 0; i < 400 && puntos[i].n > 1; i++) { char a[MAX_PATH + 20], b[MAX_PATH + 20]; sitio(a, sizeof(a), puntos[i].ip); sitio(b, sizeof(b), puntos[i].de); PON("%u\t%lu\t%s\t%s\r\n", puntos[i].n, puntos[i].hilo, a, b); }
++         FlushFileBuffers(libro);
++         memset(puntos, 0, sizeof(puntos));
++      }
++      if (vueltas++ >= 60) break;             /* 10 minutos */
++      /* los que mas trabajan, y siempre el principal */
++      DWORD mirar[4]; unsigned nm = 0;
++      mirar[nm++] = principal;
++      for (unsigned v = 0; v < 3; v++) { int m = -1; for (unsigned i = 0; i < n; i++) { bool ya = uso[i] < 2000000; for (unsigned j = 0; j < nm; j++) ya |= mirar[j] == ids[i]; if (!ya && (m < 0 || uso[i] > uso[m])) m = i; } if (m >= 0) mirar[nm++] = ids[m]; }
++      nh = n; for (unsigned i = 0; i < n; i++) { h[i].id = ids[i]; h[i].antes = gasto[i]; }
++      ini = us(); (void)pantes; (void)suma;
++      while (us() - ini < 10e6) { for (unsigned i = 0; i < nm; i++) mira(mirar[i]); Sleep(10); }
++   }
++   CloseHandle(libro);
++   return 0;
++}
++/* al enseñar cada fotograma */
++bool
++t500_mide_hay(void)
++{
++   if (t500_mide < 0) {
++      t500_mide = 0;
++      if (GetFileAttributesA("C:\\T500Traza\\mide.txt") != INVALID_FILE_ATTRIBUTES) {
++         char p[MAX_PATH], n[MAX_PATH + 60]; const char *b; HMODULE m = NULL;
++         GetModuleFileNameA(NULL, p, sizeof(p)); b = strrchr(p, '\\');
++         snprintf(n, sizeof(n), "C:\\T500Traza\\mide-%s-%lu.txt", b ? b + 1 : p, GetCurrentProcessId());
++         libro = CreateFileA(n, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
++         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char *)(uintptr_t)t500_mide_hay, &m);
++         const IMAGE_NT_HEADERS *nt = (const void *)((const char *)m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew); const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
++         for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++) if (!memcmp(s[i].Name, ".text", 5)) { mio0 = (uintptr_t)m + s[i].VirtualAddress; mio1 = mio0 + s[i].Misc.VirtualSize; }
++         principal = GetCurrentThreadId();
++         if (libro != INVALID_HANDLE_VALUE && mio1) { t500_mide = 1; CloseHandle(CreateThread(NULL, 0, vigila, NULL, 0, NULL)); }
++      }
++   }
++   return t500_mide > 0;
++}
++void
++t500_fotograma(const uint64_t *c, double leer, double gdi, unsigned w, unsigned h)
++{
++   for (unsigned i = 0; i < 8; i++) cuentas[i] = c[i];
++   InterlockedExchangeAdd64(&us_leer, (LONG64)leer); InterlockedExchangeAdd64(&us_gdi, (LONG64)gdi);
++   ancho = w; alto = h; principal = GetCurrentThreadId();
++   InterlockedIncrement(&fotos);
++}
+diff --git a/src/freedreno/drm/t500/t500_mide.h b/src/freedreno/drm/t500/t500_mide.h
+new file mode 100644
+index 0000000..f9680ba
+--- /dev/null
++++ b/src/freedreno/drm/t500/t500_mide.h
+@@ -0,0 +1,11 @@
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++/* medir un programa (t500_mide.c) */
++struct pipe_context;
++extern int t500_mide;
++bool t500_mide_hay(void);
++double t500_us(void);
++void t500_cuenta(unsigned clase, double us);
++void t500_fotograma(const uint64_t *cuentas, double leer, double gdi, unsigned w, unsigned h);
++void t500_cuentas(struct pipe_context *pctx, uint64_t *v);
 diff --git a/src/freedreno/drm/t500/t500_presenta.h b/src/freedreno/drm/t500/t500_presenta.h
 new file mode 100644
-index 0000000..8440569
+index 0000000..7b25d2c
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_presenta.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +#pragma once
 +#include <windows.h>
 +#include <stdio.h>
@@ -483,6 +688,7 @@ index 0000000..8440569
 +#include "util/format/u_format.h"
 +/* SM-T500: de momento la imagen acabada se le da a Windows con GDI.
 + * Para medir: T500_TIEMPOS=1 apunta en que se va cada fotograma; T500_PRESENTA: 0 SetDIBitsToDevice, 1 DIB propio y BitBlt, 2 no enseñarla */
++#include "t500_mide.h"
 +void t500_esperas(unsigned *n, double *ms);
 +static double t5_ms(void) { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart * 1000. / f.QuadPart; }
 +static double t5_leer, t5_gdi, t5_ini;
@@ -532,6 +738,7 @@ index 0000000..8440569
 +      SetDIBitsToDevice(hDC, 0, 0, res->width0, res->height0, 0, 0, 0, res->height0, p, &bi, DIB_RGB_COLORS);
 +   const double t2 = t5_ms();
 +   ctx->texture_unmap(ctx, t);
++   if (t500_mide_hay()) { uint64_t v[8]; t500_cuentas(ctx, v); t500_fotograma(v, (t1 - t0) * 1000, (t2 - t1) * 1000, res->width0, res->height0); }
 +   if (mide) {
 +      t5_leer += t1 - t0; t5_gdi += t2 - t1;
 +      if (++t5_n == 250) {
@@ -1374,6 +1581,29 @@ index 6e5af75..8cb80ed 100644
     bool invalidate;
  };
  
+diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
+index e642299..6113742 100644
+--- a/src/gallium/drivers/freedreno/freedreno_context.c
++++ b/src/gallium/drivers/freedreno/freedreno_context.c
+@@ -749,6 +749,18 @@ fail:
+    return NULL;
+ }
+ 
++#ifdef _WIN32
++#include "freedreno/drm/t500/t500_mide.h"
++void
++t500_cuentas(struct pipe_context *pctx, uint64_t *v)
++   in_dt
++{
++   const struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
++   v[0] = ctx->stats.draw_calls; v[1] = ctx->stats.batch_total; v[2] = ctx->stats.batch_sysmem; v[3] = ctx->stats.batch_gmem;
++   v[4] = ctx->stats.batch_nondraw; v[5] = ctx->stats.batch_restore; v[6] = ctx->stats.staging_uploads; v[7] = ctx->stats.shadow_uploads;
++}
++#endif
++
+ struct pipe_context *
+ fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
+ {
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
 index ee7b54e..62a04e9 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
