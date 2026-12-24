@@ -3,7 +3,7 @@ name: Compilar Mesa (Direct3D 10 y OpenGL)
 on:
   workflow_dispatch:
   push:
-    paths: ["drivers/mesa-t500/**", "apps/T500CuboD3D/**", ".github/workflows/build-d3d10.yml"]
+    paths: ["drivers/mesa-t500/**", "apps/T500CuboD3D/**", "apps/T500Cubo/**", ".github/workflows/build-d3d10.yml"]
 
 permissions:
   contents: write
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arq: [arm64, x64-falsa]        # x64-falsa: sin GPU, para probar con el Direct3D de Windows que nada revienta
+        arq: [arm64, x64, x86, x64-falsa]        # x64-falsa: sin GPU, para probar con el Direct3D de Windows que nada revienta
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
@@ -84,6 +84,17 @@ jobs:
         with:
           path: C:\hecho
           key: mesa-hecho-v2-${{ matrix.arq }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Programas de prueba
+        if: matrix.arq != 'x64-falsa'
+        shell: pwsh
+        env:
+          ZIG_GLOBAL_CACHE_DIR: C:\m\zig
+        run: |
+          $t = @{ arm64 = 'aarch64'; x64 = 'x86_64'; x86 = 'x86' }["${{ matrix.arq }}"] + '-windows-gnu'
+          C:\m\py\Scripts\python -m ziglang c++ -target $t -O2 -s -o C:\m\sal\T500CuboD3D.exe apps\T500CuboD3D\T500CuboD3D.cpp -ld3d11 -ld2d1 -ldwrite -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -luser32 -ldbghelp
+          if ($LASTEXITCODE) { throw "no compila T500CuboD3D" }
+          C:\m\py\Scripts\python -m ziglang cc -target $t -O2 -s -o C:\m\sal\T500Cubo.exe apps\T500Cubo\T500Cubo.c -lopengl32 -lgdi32 -luser32
+          if ($LASTEXITCODE) { throw "no compila T500Cubo" }
       - uses: actions/upload-artifact@v4
         with:
           name: mesa-${{ matrix.arq }}
@@ -119,15 +130,57 @@ jobs:
           git rm -rq --cached .
           Get-ChildItem C:\m\sal\* -Include *.txt, *.err, *.bmp | Compress-Archive -DestinationPath prueba.zip -Force
           git add -f prueba.zip; git commit -qm "Prueba de $env:GITHUB_SHA"; git push -qf origin HEAD:refs/heads/paquetes-mesa-prueba
+  junta:                                # las DLL de los tres tipos de programa, instaladas en un Windows ARM64 de verdad (con softpipe: ahi no hay Adreno)
+    needs: mesa
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: C:\d
+      - name: Juntar
+        shell: pwsh
+        run: |
+          mkdir C:\s\System32, C:\s\SysWOW64 | Out-Null
+          drivers\mesa-t500\puerta\compilar-puerta.ps1 C:\s\System32
+          foreach ($n in @('T500D3D', 'libgallium_d3d10.dll'), @('T500GL', 'libgallium_wgl.dll')) {
+            foreach ($a in 'arm64', 'x64') { Copy-Item "C:\d\mesa-$a\$($n[1])" "C:\s\System32\$($n[0])_$a.dll" }
+            Copy-Item "C:\d\mesa-x86\$($n[1])" "C:\s\SysWOW64\$($n[0]).dll"
+          }
+          Copy-Item C:\s\System32\* C:\Windows\System32; Copy-Item C:\s\SysWOW64\* C:\Windows\SysWOW64
+          Get-ChildItem C:\s -Recurse -File | ForEach-Object { "{0,10} {1}" -f $_.Length, $_.FullName }
+      - name: Probar cada tipo de programa
+        shell: pwsh
+        run: |
+          foreach ($k in 'HKLM:\SOFTWARE\Microsoft', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft') {
+            $k = "$k\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL"; New-Item $k -Force | Out-Null
+            Set-ItemProperty $k DLL T500GL.dll; foreach ($v in @('DriverVersion', 1), @('Flags', 1), @('Version', 2)) { Set-ItemProperty $k $v[0] $v[1] -Type DWord }
+          }
+          $env:GALLIUM_DRIVER = 'softpipe'; $env:T500_DICE = 1; $mal = 0; mkdir C:\p | Out-Null
+          foreach ($a in 'arm64', 'x64', 'x86') {
+            $d = "C:\p\$a"; mkdir $d | Out-Null; Copy-Item "C:\d\mesa-$a\*.exe" $d
+            Copy-Item $(if ($a -eq 'x86') { 'C:\s\SysWOW64\T500D3D.dll' } else { 'C:\s\System32\T500D3D.dll' }) "$d\libgallium_d3d10.dll"
+            foreach ($p in @('T500Cubo.exe', '3 /prueba gl.txt', 'gl'), @('T500CuboD3D.exe', '/compara 3 /prueba d3d.txt', 'd3d')) {
+              "---- $a $($p[2])"
+              $q = Start-Process "$d\$($p[0])" -ArgumentList $p[1] -WorkingDirectory $d -PassThru -RedirectStandardError "$d\$($p[2]).err"; $null = $q.Handle
+              if (-not $q.WaitForExit(240000)) { "NO ACABA: $($q.MainWindowTitle)"; $q.Kill(); $mal = 1 } elseif ($q.ExitCode) { 'salida {0:X8}' -f $q.ExitCode; $mal = 1 }
+              Get-Content "$d\$($p[2]).err", "$d\$($p[2]).txt" -ErrorAction SilentlyContinue
+            }
+            if (-not (Select-String -Quiet softpipe "$d\gl.txt")) { "OpenGL en $a : no es el nuestro"; $mal = 1 }
+          }
+          if ($mal) { throw 'algo falla' }
       - name: Publicar en la rama paquetes-mesa
-        if: matrix.arq == 'arm64'
+        if: always()
         shell: pwsh
         run: |
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           $rama = "paquetes-mesa-$env:GITHUB_REF_NAME" -replace '[^A-Za-z0-9._-]', '-'
           git checkout -q --orphan $rama
           git rm -rq --cached .
-          Compress-Archive C:\m\sal\*.dll mesa-arm64.zip -Force
-          git add -f mesa-arm64.zip
+          Compress-Archive C:\s\* mesa.zip -Force
+          foreach ($a in 'x64', 'x86', 'arm64') { mkdir C:\e\$a -Force | Out-Null; Copy-Item "C:\d\mesa-$a\*.exe" C:\e\$a }
+          Compress-Archive C:\e\* programas.zip -Force
+          git add -f mesa.zip programas.zip
           git commit -qm "Mesa de $env:GITHUB_SHA"
           git push -qf origin "HEAD:refs/heads/$rama"
