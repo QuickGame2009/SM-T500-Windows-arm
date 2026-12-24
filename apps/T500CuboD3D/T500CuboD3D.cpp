@@ -1,5 +1,5 @@
 // T500CuboD3D - cubos girando con Direct3D 11 (nivel 10_0), para probar libgallium_d3d10.dll: el Direct3D 10 de Mesa sobre la GPU de la tablet.
-// T500CuboD3D [N] [/warp] [/compara] [/tarjeta] [/compartir] [/adreno] [/prueba archivo.txt]     sin /warp usa libgallium_d3d10.dll, que tiene que estar al lado; /warp, el de Windows por CPU.
+// T500CuboD3D [N] [/warp] [/compara] [/tarjeta] [/compartir] [/adreno] [/2d] [/prueba archivo.txt]     sin /warp usa libgallium_d3d10.dll, que tiene que estar al lado; /warp, el de Windows por CPU.
 // Se le pasa a Windows como "dibujante por software" (D3D_DRIVER_TYPE_SOFTWARE), asi que no hace falta un driver de pantalla nuevo.
 #include <windows.h>
 #include <dbghelp.h>
@@ -65,16 +65,22 @@ static int CreaTarjeta(ID3D11Device **d, ID3D11DeviceContext **c, bool lista, ID
     return 0;
 }
 #include "compartir.h"
+#include "dosd.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
 
 int main(int n, char **a)
 {
-    int cubos = 3; bool warp = false, compara = false, tarjeta = false, compartir = false, llave = false, adreno = false; IDXGIAdapter1 *ad = nullptr; unsigned long long abre = 0; HRESULT h; char tit[200];
-    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/tarjeta")) tarjeta = true; else if (!strcmp(a[i], "/compartir")) compartir = true; else if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/llave")) llave = true; else if (!strcmp(a[i], "/abre") && i + 1 < n) abre = strtoull(a[++i], nullptr, 16); else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
+    int cubos = 3; bool warp = false, compara = false, tarjeta = false, compartir = false, llave = false, adreno = false, dosd = false; IDXGIAdapter1 *ad = nullptr; unsigned long long abre = 0; HRESULT h; char tit[200];
+    for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/2d")) dosd = true; else if (!strcmp(a[i], "/tarjeta")) tarjeta = true; else if (!strcmp(a[i], "/compartir")) compartir = true; else if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/llave")) llave = true; else if (!strcmp(a[i], "/abre") && i + 1 < n) abre = strtoull(a[++i], nullptr, 16); else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
     AddVectoredExceptionHandler(1, Revienta);
     if (abre) return Abre(abre, llave);
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }
     if (adreno && CreaTarjeta(nullptr, nullptr, true, &ad)) return 2;
+    if (dosd) {     // con la Adreno (/adreno), con WARP (/warp) o con la DLL de al lado
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f = D3D_FEATURE_LEVEL_10_0; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &f, 1, D3D11_SDK_VERSION, &d, nullptr, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
+        DosD(d, c); return 0;
+    }
     WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500CuboD3D"; wc.hInstance = GetModuleHandleA(nullptr); wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassA(&wc);
     RECT rc = { 0, 0, 944, 661 }; AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
     HWND w = CreateWindowA("T500CuboD3D", "T500CuboD3D", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 60, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
