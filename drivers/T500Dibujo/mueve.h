@@ -1,5 +1,6 @@
 /* mueve.h - lo que T500Dibujo hace con la CPU: apuntar las paginas de la apertura y copiar entre imagenes (GDI y ventanas).  Lo incluye T500Dibujo.c. */
 #pragma once
+VOID T500Limpiar(PVOID P, SIZE_T N);     /* smc.asm o limpiar.asm: escribe la cache en la RAM y se olvida de ella */
 static ULONG *g_Pfn;                    /* pagina de la apertura -> pagina de la RAM; 0 = nada */
 static FAST_MUTEX g_LlaveK;
 static HANDLE g_KH;                     /* \Device\T500Gpu, para el propio driver */
@@ -87,7 +88,7 @@ static BOOLEAN Ve(VISTA *v, DATOS *d, ULONG64 Dir)
     MmInitializeMdl(v->Mdl, NULL, (SIZE_T)n << 12);
     v->Mdl->MdlFlags |= MDL_PAGES_LOCKED;
     for (ULONG i = 0; i < n; i++) MmGetMdlPfnArray(v->Mdl)[i] = g_Pfn[p + i];
-    v->Va = MmMapLockedPagesSpecifyCache(v->Mdl, KernelMode, MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    v->Va = MmMapLockedPagesSpecifyCache(v->Mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
     if (v->Va) return TRUE;
     ExFreePoolWithTag(v->Mdl, TAG); v->Mdl = NULL;
     return FALSE;
@@ -125,6 +126,10 @@ static VOID Copia(const ORDEN *o)
                 }
             }
         }
+    }
+    if (bien && d.Mdl) {                /* lo de Windows va con cache: que llegue a la RAM */
+        const LONG y0 = max(o->RA.top, 0), y1 = min(o->RA.bottom, (LONG)a->Alto);
+        if (y1 > y0) T500Limpiar(d.Va + (SIZE_T)y0 * a->Paso, (SIZE_T)(y1 - y0) * a->Paso);
     }
     __dsb(_ARM64_BARRIER_SY);
     NoVe(&s); NoVe(&d);

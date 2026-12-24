@@ -22,6 +22,7 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     if (d->Nombre) GpuAcaba();
     b = KeQueryPerformanceCounter(NULL);
     ok = Ve(&v, d, d->Dir);
+    if (v.Mdl) { T500Limpiar(v.Va, d->Tam); __dsb(_ARM64_BARRIER_SY); }      /* la pinta la CPU, con cache */
     if (ok) ok = BddEnsena(d->Nombre ? d->K.Mdl : v.Mdl, v.Va, (LONG)d->Paso, d->Ancho, d->Alto);
     NoVe(&v);
     DpuDireccion(d->Dir);

@@ -10,7 +10,7 @@
 #define IOCTL_T500GPU_CACHE   T500GPU_IOCTL(5)      /* entra ULONG (id): antes de leer con el procesador lo que haya escrito la GPU en memoria con cache */
 #define IOCTL_T500GPU_COMPARTE T500GPU_IOCTL(6)     /* entra ULONG (id), sale ULONG (nombre): para que la abra otro programa */
 #define IOCTL_T500GPU_ABRE     T500GPU_IOCTL(7)     /* entra T500GPU_MEM con el nombre en Id, sale T500GPU_MEM.  Misma memoria y misma Va */
-#define IOCTL_T500GPU_ENVUELVE T500GPU_IOCTL(8)     /* entra T500GPU_MEM con Dir y Tam (paginas enteras del programa, sin cache), sale T500GPU_MEM: la GPU ve esas mismas paginas */
+#define IOCTL_T500GPU_ENVUELVE T500GPU_IOCTL(8)     /* entra T500GPU_MEM con Dir y Tam (paginas enteras del programa) y Marcas (como las tenga el programa), sale T500GPU_MEM: la GPU ve esas mismas paginas */
 /* solo para otros drivers */
 #define IOCTL_T500GPU_K_ABRE   T500GPU_IOCTL(9)     /* entra ULONG (nombre), sale T500GPU_K: las paginas, sujetas hasta K_SUELTA */
 #define IOCTL_T500GPU_K_SUELTA T500GPU_IOCTL(10)    /* entra T500GPU_K */

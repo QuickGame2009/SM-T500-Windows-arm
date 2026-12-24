@@ -352,7 +352,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->MaximumRenamingListLength = 0;
         n->Flags.Value = 0;
         n->Flags.CpuVisible = 1;
-        n->Flags.Cached = 0;                /* la GPU no ve la cache */
+        n->Flags.Cached = 1;                /* sin esto Windows la busca en CpuTranslatedAddress, que no existe (pantallazo 1A del 24-dic).  La cache se limpia a mano */
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;

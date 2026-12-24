@@ -153,10 +153,10 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
 static NTSTATUS Envuelve(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del programa: su memoria, tambien para la GPU */
 {
     MEM *m; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
-    if (!S->Dir || !S->Tam || ((S->Dir | S->Tam) & 0xFFF) || S->Tam > (256u << 20) || S->Marcas) return STATUS_INVALID_PARAMETER;
+    if (!S->Dir || !S->Tam || ((S->Dir | S->Tam) & 0xFFF) || S->Tam > (256u << 20) || (S->Marcas & ~T500GPU_CON_CACHE)) return STATUS_INVALID_PARAMETER;
     m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ);
     if (!m) return st;
-    m->Tam = S->Tam; m->Refs = 1; m->Ajena = TRUE;
+    m->Tam = S->Tam; m->Cache = S->Marcas != 0; m->Refs = 1; m->Ajena = TRUE;
     m->Mdl = IoAllocateMdl((PVOID)(ULONG_PTR)S->Dir, m->Tam, FALSE, FALSE, NULL);
     if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); return st; }
     __try { MmProbeAndLockPages(m->Mdl, UserMode, IoWriteAccess); }
