@@ -49,6 +49,39 @@ ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_RE
 // Para las pruebas: HKLM\SOFTWARE\T500Display, que la instalacion no toca.
 ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ, L"\\Registry\\Machine\\SOFTWARE\\T500Display"), Nombre, Defecto); }
 
+// Al encender, Windows a veces no deja vaciar el registro al disco.  Entonces la marca de "a medio cargar" va en un fichero.
+static UNICODE_STRING g_Marca = RTL_CONSTANT_STRING(L"\\SystemRoot\\T500Display.paso");
+static NTSTATUS MarcaPoner(VOID)
+{
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    HANDLE h;
+    NTSTATUS st;
+    CHAR c = '1';
+    InitializeObjectAttributes(&oa, &g_Marca, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    st = ZwCreateFile(&h, GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(st)) return st;
+    st = ZwWriteFile(h, NULL, NULL, NULL, &io, &c, 1, NULL, NULL);
+    if (NT_SUCCESS(st)) st = ZwFlushBuffersFile(h, &io);
+    ZwClose(h);
+    return st;
+}
+static BOOLEAN MarcaHay(VOID)
+{
+    OBJECT_ATTRIBUTES oa;
+    FILE_NETWORK_OPEN_INFORMATION f;
+    InitializeObjectAttributes(&oa, &g_Marca, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    return NT_SUCCESS(ZwQueryFullAttributesFile(&oa, &f));
+}
+static VOID MarcaQuitar(VOID)
+{
+    OBJECT_ATTRIBUTES oa;
+    if (g_DePrueba) return;
+    InitializeObjectAttributes(&oa, &g_Marca, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    ZwDeleteFile(&oa);
+}
+
+static NTSTATUS g_Vaciar;            // lo ultimo que contesto ZwFlushKey
 static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
 {
     UNICODE_STRING us;
@@ -57,17 +90,19 @@ static BOOLEAN Guardar(_In_ PCWSTR Nombre, _In_ ULONG N)
     BOOLEAN ok;
     if (!h) return FALSE;
     RtlInitUnicodeString(&us, Nombre);
-    ok = NT_SUCCESS(ZwSetValueKey(h, &us, 0, REG_DWORD, &N, sizeof(N))) && NT_SUCCESS(ZwFlushKey(h));
+    g_Vaciar = ZwSetValueKey(h, &us, 0, REG_DWORD, &N, sizeof(N));
+    if (NT_SUCCESS(g_Vaciar)) g_Vaciar = ZwFlushKey(h);
+    ok = NT_SUCCESS(g_Vaciar);
     ZwClose(h);
     return ok;
 }
 
-BOOLEAN T5Paso(_In_ ULONG N) { return Guardar(L"Paso", N); }
+BOOLEAN T5Paso(_In_ ULONG N) { if (!N) MarcaQuitar(); return Guardar(L"Paso", N); }
 
 // Lleva un rato pintando sin problemas: la proxima vez se puede cargar otra vez.
 VOID T5Estable(VOID)
 {
-    Guardar(L"Paso", 0);
+    T5Paso(0);
     Guardar(L"Fallos", 0);
     T5Log("90 s pintando: va bien");
 }
@@ -83,7 +118,7 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
     if (!NT_SUCCESS(RtlStringCbPrintfW(g_Clave, sizeof(g_Clave), L"%wZ\\Parameters", Servicio))) return FALSE;
     if (T500DePrueba(Servicio)) { g_DePrueba = TRUE; T5Log("---- T500Display DE PRUEBA (video-dpu), a los %u s; al reiniciar vuelve el instalado ----", s); return TRUE; }
     min = T5Param(L"EsperaMin", 120);
-    paso = T5Param(L"Paso", 0);
+    paso = T5Param(L"Paso", 0) | (MarcaHay() ? 2 : 0);
     fallos = T5Param(L"Fallos", 0);
     arranque = T5Param(L"Arranque", 0);
     T5Log("---- T500Display: carga a los %u s de encender (Arranque %u, Paso %u, Fallos %u) ----", s, arranque, paso, fallos);
@@ -98,7 +133,12 @@ BOOLEAN T5Permiso(_In_ UNICODE_STRING* Servicio)
         if (!arranque) { T5Log("no se carga al encender (Arranque 0): Windows sigue con BasicDisplay"); return FALSE; }
         if (arranque == 1 && !Guardar(L"Arranque", 0)) { T5Log("no puedo apuntar la prueba de arranque: no se carga"); return FALSE; }
     }
-    if (!T5Paso(1)) { T5Log("no puedo guardar el paso: no se carga"); return FALSE; }
+    if (!T5Paso(1)) {
+        const NTSTATUS v = g_Vaciar, m = MarcaPoner();
+        T5Log("el registro no se puede vaciar al disco (%08X): la marca va en un fichero (%08X)", v, m);
+        Guardar(L"Paso", 0);
+        if (!NT_SUCCESS(m)) { MarcaQuitar(); T5Log("no puedo guardar la marca: no se carga"); return FALSE; }
+    }
     Espera(1);
     return TRUE;
 }
