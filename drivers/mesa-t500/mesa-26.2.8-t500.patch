@@ -1691,7 +1691,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..1f73e98 100644
+index 80e8a4e..120debc 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,7 @@
@@ -1808,17 +1808,21 @@ index 80e8a4e..1f73e98 100644
  }
  
  
-@@ -494,6 +545,9 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -494,6 +545,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        }
  #endif
     }
++   /* las vistas de una sola parte de la profundidad solo se leen (si no, 887A0020 con nivel 10_1) */
++   if (Format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS || Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT ||
++       Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS || Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT)
++      *pFormatCaps &= D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
 +#ifdef T500_FALSA
 +   if (getenv("T500_FORMATOS")) { fprintf(stderr, "formato %d: %x\n", Format, *pFormatCaps); fflush(stderr); }
 +#endif
  }
  
  
-@@ -517,8 +571,33 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +575,33 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
