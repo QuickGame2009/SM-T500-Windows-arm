@@ -103,6 +103,8 @@ static DWORD WINAPI Vigila(void *yo)
         CONTEXT c = {}; c.ContextFlags = CONTEXT_FULL; SuspendThread(yo); GetThreadContext(yo, &c); STACKFRAME64 f = {}; f.AddrPC.Mode = f.AddrStack.Mode = f.AddrFrame.Mode = AddrModeFlat;
 #ifdef _M_ARM64
         const DWORD maq = IMAGE_FILE_MACHINE_ARM64; f.AddrPC.Offset = c.Pc; f.AddrStack.Offset = c.Sp; f.AddrFrame.Offset = c.Fp;
+#elif defined(_M_IX86)
+        const DWORD maq = IMAGE_FILE_MACHINE_I386; f.AddrPC.Offset = c.Eip; f.AddrStack.Offset = c.Esp; f.AddrFrame.Offset = c.Ebp;
 #else
         const DWORD maq = IMAGE_FILE_MACHINE_AMD64; f.AddrPC.Offset = c.Rip; f.AddrStack.Offset = c.Rsp; f.AddrFrame.Offset = c.Rbp;
 #endif
