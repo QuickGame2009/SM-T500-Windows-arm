@@ -251,8 +251,9 @@ static VOID ApagarGpu(VOID)             /* con el candado */
 {
     if (!g_Encendida) return;
     Contar();
-    if (g_Vel[g_VelAhora].Nivel > 256) RpmRecurso(0x78637772, 0, 0x6C766C76, 256);      /* la tension, otra vez a la normal */
     OrdenesParar(); Apagar(); Desmapear();
+    if (g_Vel[g_VelAhora].Nivel > 256) RpmRecurso(0x78637772, 0, 0x6C766C76, 256);      /* la tension, otra vez a la normal: despues de quitar la velocidad */
+    g_VelAhora = 0;
     g_Encendida = FALSE;
 }
 static BOOLEAN EncenderGpu(VOID)        /* con el candado */
