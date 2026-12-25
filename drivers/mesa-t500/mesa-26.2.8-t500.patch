@@ -2628,10 +2628,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..0cdb9ab
+index 0000000..513b8f3
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,361 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
@@ -2922,6 +2922,12 @@ index 0000000..0cdb9ab
 +   return S_OK;
 +}
 +
++/* capas de pantalla: ninguna, pero Windows lo pregunta al crear el dispositivo */
++static HRESULT APIENTRY SinCapas(DXGI_DDI_ARG_GETMULTIPLANEOVERLAYCAPS *p) { memset(&p->MultiplaneOverlayCaps, 0, sizeof p->MultiplaneOverlayCaps); return S_OK; }
++static HRESULT APIENTRY NiUna(DXGI_DDI_ARG_CHECKMULTIPLANEOVERLAYSUPPORT *p) { p->Supported = FALSE; return S_OK; }
++static HRESULT APIENTRY SinFiltro(void *) { return E_NOTIMPL; }
++static HRESULT APIENTRY SinPoner(DXGI_DDI_ARG_PRESENTMULTIPLANEOVERLAY *) { return E_NOTIMPL; }
++
 +/* CreateDevice ya ha puesto lo de 10: la tabla de la 11.1 empieza por las mismas funciones y en el mismo orden */
 +void
 +Tabla11(D3D10DDIARG_CREATEDEVICE *c)
@@ -2975,6 +2981,7 @@ index 0000000..0cdb9ab
 +
 +   DXGI1_2_DDI_BASE_FUNCTIONS *d = c->DXGIBaseDDI.pDXGIDDIBaseFunctions3;
 +   d->pfnResolveSharedResource = Junta11; d->pfnBlt1 = Blt1; d->pfnOfferResources = Ofrece11; d->pfnReclaimResources = Reclama11;
++   d->pfnGetMultiplaneOverlayCaps = SinCapas; d->pfnGetMultiplaneOverlayFilterRange = SinFiltro; d->pfnCheckMultiplaneOverlaySupport = NiUna; d->pfnPresentMultiplaneOverlay = SinPoner;
 +}
 +
 +HRESULT

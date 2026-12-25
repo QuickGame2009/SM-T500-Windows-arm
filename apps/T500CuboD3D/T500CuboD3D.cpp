@@ -42,6 +42,16 @@ static LONG CALLBACK Revienta(EXCEPTION_POINTERS *e)
     ya = true; Apunta("FALLO %08lX", (unsigned long)c);
     void *p[48]; const int k = CaptureStackBackTrace(0, 48, p, nullptr); SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES); SymInitialize(GetCurrentProcess(), ".", TRUE);
     ApuntaDir(e->ExceptionRecord->ExceptionAddress); for (int i = 0; i < k; i++) ApuntaDir(p[i]);
+    if (!e->ExceptionRecord->ExceptionAddress) {     // llamada a una funcion vacia: quien la hacia
+#if defined(_M_X64) || defined(__x86_64__)
+        void **q = (void **)e->ContextRecord->Rsp; Apunta("  llamada vacia desde (cx %llX, dx %llX):", e->ContextRecord->Rcx, e->ContextRecord->Rdx);
+#elif defined(_M_IX86) || defined(__i386__)
+        void **q = (void **)e->ContextRecord->Esp; Apunta("  llamada vacia desde:");
+#else
+        void **q = (void **)e->ContextRecord->Sp; Apunta("  llamada vacia desde:"); ApuntaDir((void *)e->ContextRecord->Lr);
+#endif
+        for (int i = 0, z = 0; i < 400 && z < 30; i++) { HMODULE m; if (q[i] && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)q[i], &m)) { ApuntaDir(q[i]); z++; } }
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 static void Mul(float *r, const float *a, const float *b) { float t[16]; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { t[i * 4 + j] = 0; for (int k = 0; k < 4; k++) t[i * 4 + j] += a[i * 4 + k] * b[k * 4 + j]; } memcpy(r, t, 64); }
