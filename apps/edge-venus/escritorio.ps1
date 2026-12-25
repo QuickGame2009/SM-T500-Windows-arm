@@ -1,0 +1,60 @@
+# El escritorio se cerraba al cambiar ventanas de tamano (dwm, C00001AD).  Primer doble clic: pone T500Gpu, T500Display y T500D3D, y reinicia.  Segundo: recoge como ha ido.
+$ErrorActionPreference = 'Continue'
+$aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $marca = "$env:windir\T500Gpu\instalado-escritorio.txt"; $dib = "$env:windir\T500Completa.log"
+function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
+$todos = 'T500Gpu', 'T500Display'
+function Trae($d) { [regex]::Match((Get-Content "$aqui\$d\$d.inf" -Raw), 'DriverVer\s*=\s*[\d/]+\s*,\s*([\d.]+)').Groups[1].Value }
+function Puesto($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $d | Select-Object -First 1; if ($v) { "$((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data) $($v.Status)" } else { 'no esta' } }
+function Memoria { $o = Get-CimInstance Win32_OperatingSystem; Di "memoria libre $([int]($o.FreePhysicalMemory / 1024)) de $([int]($o.TotalVisibleMemorySize / 1024)) MB; reservada $([int](($o.TotalVirtualMemorySize - $o.FreeVirtualMemory) / 1024)) de $([int]($o.TotalVirtualMemorySize / 1024)) MB" }
+function Errores {      # que hacia el escritorio justo antes de cada error
+    Select-String -Path $dib -Pattern 'dwm\.exe.*error para Direct3D|no se puede abrir|no puedo sujetar|sin memoria' -Context 10, 2 -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { Di "-- $($_.LineNumber)"; ($_.Context.PreContext + $_.Line + $_.Context.PostContext) | ForEach-Object { Di "  $($_.Substring(0, [Math]::Min(200, $_.Length)))" } }
+}
+$arranque = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $este = ($todos | ForEach-Object { (Get-FileHash "$aqui\$_\$_.sys").Hash.Substring(0, 12) }) -join ' '
+$m = @(Get-Content $marca -ErrorAction SilentlyContinue); $segunda = $m.Count -ge 2 -and $m[0] -eq $este
+if ($segunda -and $m[1] -eq $arranque.ToString('yyyyMMddHHmmss')) { Write-Host 'Falta reiniciar. Guarda lo que tengas abierto y pulsa Intro para reiniciar.' -ForegroundColor Yellow; Read-Host | Out-Null; shutdown /r /t 3; exit }
+if (-not $segunda) {
+    Set-Content -Path $sal -Value "Escritorio, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
+    Memoria; Di '==== errores de antes'; Errores
+    Di '######## INSTALAR'
+    $c = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\SMTA0007\0').Driver; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
+    $nom = 'UserModeDriverName', 'UserModeDriverNameWow', 'InstalledDisplayDrivers', 'OpenGLDriverName', 'OpenGLVersion', 'OpenGLFlags', 'OpenGLDriverNameWow', 'OpenGLVersionWow', 'OpenGLFlagsWow'; $val = @{}
+    foreach ($n in $nom) { $val[$n] = (Get-ItemProperty $c).$n }; $com = (Get-ItemProperty $par).Completa; $arr = (Get-ItemProperty $par).Arranque
+    Di "tarjeta entera: $com, arranque $arr, $($val.UserModeDriverName -join ' ')"
+    foreach ($f in Get-ChildItem "$aqui\System32\*.dll") {
+        $dll = "$env:windir\System32\$($f.Name)"
+        Copy-Item $f.FullName "$dll.nuevo" -Force -ErrorAction SilentlyContinue
+        if ((Get-FileHash "$dll.nuevo" -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash $f.FullName).Hash) { Di "$($f.Name): NO SE HA COPIADO: $($Error[0]). No reinicies: mandame resultado.txt"; exit 1 }
+        Remove-Item "$dll.viejo*" -ErrorAction SilentlyContinue; $v = "$dll.viejo$(Get-Random)"
+        if (Test-Path $dll) { Move-Item $dll $v -ErrorAction SilentlyContinue }
+        Move-Item "$dll.nuevo" $dll -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path $dll)) { Move-Item $v $dll }
+        icacls $dll /grant '*S-1-15-2-1:(RX)' '*S-1-15-2-2:(RX)' /q | Out-Null
+        Di "$($f.Name): $(if ((Get-FileHash $dll).Hash -eq (Get-FileHash $f.FullName).Hash) { 'puesta' } else { 'SE QUEDA LA DE ANTES' })"
+    }
+    foreach ($d in $todos) {
+        Di "$d ($(Puesto $d) -> $(Trae $d))"
+        foreach ($f in Get-ChildItem "$aqui\$d\*.cer") { certutil -f -addstore Root $f.FullName | Out-Null; certutil -f -addstore TrustedPublisher $f.FullName | Out-Null }
+        pnputil /add-driver "$aqui\$d\$d.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }
+        if ($LASTEXITCODE -notin 0, 259, 3010, 1641) { Di "  FALLO $LASTEXITCODE. No reinicies: mandame resultado.txt"; exit 1 }
+    }
+    Start-Sleep 4
+    $c = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\SMTA0007\0').Driver      # que Windows no haya quitado lo de la tarjeta entera
+    foreach ($n in $nom) { if ($null -ne $val[$n] -and $null -eq (Get-ItemProperty $c).$n) { New-ItemProperty $c $n -PropertyType $(if ($val[$n] -is [int]) { 'DWord' } else { 'MultiString' }) -Value $val[$n] -Force | Out-Null; Di "repuesto $n" } }
+    if ($null -ne $com) { Set-ItemProperty $par Completa $com -Type DWord }; if ($null -ne $arr) { Set-ItemProperty $par Arranque $arr -Type DWord }
+    Set-Content $marca $este, $arranque.ToString('yyyyMMddHHmmss') -Encoding ASCII
+    Write-Host ''; Write-Host 'PUESTO. Guarda lo que tengas abierto: ahora hay que reiniciar. Despues, abre OTRA VEZ este mismo archivo.' -ForegroundColor Green
+    Write-Host 'Pulsa Intro para reiniciar.'; Read-Host | Out-Null
+    shutdown /r /t 3; exit
+}
+Di "######## DESPUES, $(Get-Date -Format 'HH:mm'), encendida desde $($arranque.ToString('HH:mm'))"; foreach ($d in $todos) { Di "$d $(Puesto $d)" }
+Memoria
+Write-Host ''; Write-Host 'Ahora cambia ventanas de tamano sin parar 3 o 4 minutos: Edge con YouTube, el Explorador, el Administrador de tareas... No cierres esta.' -ForegroundColor Green
+Read-Host 'Cuando acabes, pulsa Intro aqui' | Out-Null
+Memoria
+$r = Read-Host 'Como ha ido: 1 = bien, 2 = la pantalla se ha ido a negro un momento, 3 = alguna ventana se ha quedado vacia, 4 = otra cosa'
+Di "respuesta: $r"
+Di '==== errores desde que se encendio'
+Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = $arranque; Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'T500|dwm\.exe|Pantalla SM' -or $_.ProviderName -match 'Display|Dwm|Resource-Exhaustion|BugCheck' } | Select-Object -First 15 | ForEach-Object { $x = $_.Message -replace '\s+', ' '; Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $x.Substring(0, [Math]::Min(300, $x.Length))) }
+Errores
+Di '==== T500Ventanas.txt'; Get-Content "$env:LOCALAPPDATA\T500Ventanas.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60 | ForEach-Object { Di "  $_" }
+Write-Host 'HECHO. Mandame resultado.txt' -ForegroundColor Green
