@@ -50,7 +50,7 @@ static NTSTATUS PantVenus(WDFFILEOBJECT F, VIDEO_PEDIDO *P)
 {
     NTSTATUS st = STATUS_INVALID_PARAMETER;
     WdfWaitLockAcquire(g_Cerrojo, NULL);
-    if (g_Duenyo != F) st = STATUS_INVALID_DEVICE_STATE;
+    if (!Suya(F) || g_S.SuMemoria) st = STATUS_INVALID_DEVICE_STATE;
     else if (g_S.Lee != g_S.Pone && g_S.Lista[g_S.Lee % N_LISTA] == P->M.Indice) {
         const BUF *b = &g_B[P->M.Indice];
         P->M.Ancho = g_S.VisAn; P->M.Alto = g_S.VisAl; P->M.Paso = ALINEA(g_S.An, 128);

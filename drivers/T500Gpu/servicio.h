@@ -157,7 +157,12 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
     m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ);
     if (!m) return st;
     m->Tam = S->Tam; m->Cache = S->Marcas != 0; m->Refs = 1;
-    m->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
+    if (m->Tam >= 0x100000) {           /* las grandes, en trozos seguidos de 64 KB si se puede: Venus va mas rapido asi (T500Venus, Memoria) */
+        PHYSICAL_ADDRESS salto;
+        salto.QuadPart = 0x10000; m->Tam = (m->Tam + 0xFFFF) & ~0xFFFFu;
+        m->Mdl = MmAllocatePagesForMdlEx(cero, alto, salto, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_NO_WAIT);
+    }
+    if (!m->Mdl) m->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
     if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); return st; }
     WdfWaitLockAcquire(g_Candado, NULL);
     if (g_Mem + m->Tam <= MAX_MEM && PonerEnGpu(m)) {
@@ -247,6 +252,17 @@ static NTSTATUS Abre(WDFFILEOBJECT F, T500GPU_MEM *S)
 }
 
 /* ---------------- encender y apagar ---------------- */
+/* La RAM: la GPU casi siempre la espera a ella.  Con la GPU encendida se pide lo mas rapido, como Android a 900 MHz; al apagarla, algo menos */
+static BOOLEAN g_RamAlta; static ULONG64 g_RamMs;
+static VOID Ram(BOOLEAN Alta)
+{
+    static LONG dicho;
+    NTSTATUS st;
+    if (g_RamAlta == Alta) return;
+    st = RpmRecurso(0x326B6C63 /* clk2 */, 0, 0x007A484B /* KHz */, Alta ? 0x7FFFFFFF : 1017600);
+    if (NT_SUCCESS(st)) g_RamAlta = Alta;
+    if (InterlockedIncrement(&dicho) <= 3) Log("RAM %s: %08X", Alta ? "al maximo" : "a 1017 MHz", st);
+}
 static VOID ApagarGpu(VOID)             /* con el candado */
 {
     if (!g_Encendida) return;
@@ -275,6 +291,7 @@ static BOOLEAN EncenderGpu(VOID)        /* con el candado */
         if (!g_Alta) { VelocidadQuita(); g_Alta = Velocidad(&g_Vel[3]); }
         if (!g_Alta) { VelocidadQuita(); ok = Velocidad(&g_Vel[0]); }
         g_Lenta = FALSE; g_FinAntes = 0; g_Contado = hecho; g_SubeMs = Ahora();
+        Ram(TRUE); g_RamMs = Ahora();
     }
     if (!ok) { g_Callado = FALSE; Log("la GPU no se ha podido encender"); g_Encendida = TRUE; ApagarGpu(); }
     else if (primera) { DECLARE_CONST_UNICODE_STRING(nP, L"Paso"); primera = FALSE; ParamPon(&nP, 0); Log("---- GPU lista para los programas ----"); }
@@ -372,9 +389,10 @@ static VOID Vigila(PVOID C)
                 const ULONG64 t = Ahora();
                 if (h != g_AvanceN) { g_AvanceN = h; g_AvanceMs = t; }
                 if (h != g_Mandado) { if (t - g_AvanceMs > 3000) Colgada("un trabajo no acaba"); }
-                else if (t - g_UltimoMs > APAGA_MS) ApagarGpu();
+                else if (t - g_UltimoMs > APAGA_MS) { ApagarGpu(); Ram(FALSE); }
                 else if (t - g_UltimoMs > 100) Marcha(TRUE);
                 if (g_Encendida && !g_Lenta && t - g_CalorMs > 1000) { g_CalorMs = t; Calor(); }
+                if (g_Encendida && !g_RamAlta && t - g_RamMs > 3000) { g_RamMs = t; Ram(TRUE); }
                 if (g_Encendida && !g_Alta && t - g_SubeMs > 3000) {        /* al encender Windows, T500Rpm puede no estar todavia */
                     g_SubeMs = t;
                     g_Alta = Velocidad(&g_Vel[VEL_ALTA]) || Velocidad(&g_Vel[3]);

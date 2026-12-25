@@ -6,7 +6,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %Prov%
 CatalogFile = T500Venus.cat
-DriverVer   = 12/25/2026,1.4.0.0
+DriverVer   = 12/25/2026,1.5.0.0
 PnpLockdown = 1
 
 [DestinationDirs]

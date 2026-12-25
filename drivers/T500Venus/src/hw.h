@@ -123,7 +123,7 @@ static BOOLEAN Encender(PUCHAR Gcc)
 #define SLOT       0x200000u            /* se reparte de 2 en 2 MB: una entrada del nivel 2 */
 #define SLOT_INI   (0x70800000u / SLOT)
 #define SLOT_FIN   (0xE0000000u / SLOT)
-typedef struct { PMDL Mdl; PUCHAR Va; ULONG Iova, Tam; } MEM;
+typedef struct { PMDL Mdl; PUCHAR Va; ULONG Iova, Tam; BOOLEAN Ajena; } MEM;          /* Ajena: las paginas son de otro (T500Gpu) */
 
 static ULONG64 *g_L1, *g_L2[4], *g_L3[SLOT_FIN];
 static BOOLEAN g_Slot[SLOT_FIN];
@@ -169,38 +169,28 @@ static VOID MemQuitar(MEM *m)
         Olvidar();
     }
     if (m->Va) MmUnmapLockedPages(m->Va, m->Mdl);
-    if (m->Mdl) { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
+    if (m->Mdl && !m->Ajena) { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
     RtlZeroMemory(m, sizeof(*m));
 }
 
-static BOOLEAN MemNueva(MEM *m, ULONG Tam, BOOLEAN Cache)
+/* Que Venus vea las paginas de m->Mdl */
+static BOOLEAN MemPoner(MEM *m, ULONG Tam)
 {
-    PHYSICAL_ADDRESS bajo, alto, salto; MEMORY_CACHING_TYPE c = Cache ? MmCached : MmWriteCombined; const PFN_NUMBER *f; ULONG n, s, k;
+    const PFN_NUMBER *f = MmGetMdlPfnArray(m->Mdl); ULONG n, s, k;
     const ULONG64 pte = 0x443;          /* valida, AF, lectura y escritura, atributo 0 (sin cache) */
-    RtlZeroMemory(m, sizeof(*m));
-    Tam = (Tam + 0xFFFF) & ~0xFFFFu;
-    bajo.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll; salto.QuadPart = 0x10000;
-    /* de 64 en 64 KB va mas rapido; si no se puede, pagina a pagina */
-    m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS);
-    if (!m->Mdl) { salto.QuadPart = 0; m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED); }
-    if (!m->Mdl || MmGetMdlByteCount(m->Mdl) < Tam) goto mal;
-    m->Va = (PUCHAR)MmMapLockedPagesSpecifyCache(m->Mdl, KernelMode, c, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
-    if (!m->Va) goto mal;
-    T500Limpiar(m->Va, Tam);            /* los ceros que ha puesto Windows, a la RAM: que no caigan luego encima del video */
     n = (Tam + SLOT - 1) / SLOT;
     for (s = SLOT_INI, k = 0; s + n <= SLOT_FIN; s++) {
         for (k = 0; k < n && !g_Slot[s + k]; k++) ;
         if (k == n) break;
         s += k;
     }
-    if (s + n > SLOT_FIN) goto mal;
-    f = MmGetMdlPfnArray(m->Mdl);
+    if (s + n > SLOT_FIN) return FALSE;
     for (k = 0; k < n; k++) {
         ULONG p0 = k * 512, np = min(512u, Tam / PAGE_SIZE - p0), i; ULONG64 *t;
         const PFN_NUMBER *q = f + p0;
         for (i = 1; i < np && q[i] == q[0] + i; i++) ;
         if (i == 512 && !(q[0] & 511)) { g_L2[(s + k) >> 9][(s + k) & 511] = ((ULONG64)q[0] << 12) | (pte & ~2ull); g_Bloques[2]++; continue; }
-        if (!g_L3[s + k] && !(g_L3[s + k] = TablaNueva())) { for (i = 0; i < k; i++) g_L2[(s + i) >> 9][(s + i) & 511] = 0; Olvidar(); goto mal; }
+        if (!g_L3[s + k] && !(g_L3[s + k] = TablaNueva())) { for (i = 0; i < k; i++) g_L2[(s + i) >> 9][(s + i) & 511] = 0; Olvidar(); return FALSE; }
         t = g_L3[s + k];
         for (ULONG g = 0; g < 512; g += 16) {
             ULONG64 junto = 1ull << 52; /* las 16 seguidas y alineadas: el SMMU las puede guardar como una de 64 KB */
@@ -215,6 +205,23 @@ static BOOLEAN MemNueva(MEM *m, ULONG Tam, BOOLEAN Cache)
     Dsb();
     for (k = 0; k < n; k++) g_Slot[s + k] = TRUE;
     m->Iova = s * SLOT; m->Tam = Tam;
+    return TRUE;
+}
+
+static BOOLEAN MemNueva(MEM *m, ULONG Tam, BOOLEAN Cache)
+{
+    PHYSICAL_ADDRESS bajo, alto, salto; MEMORY_CACHING_TYPE c = Cache ? MmCached : MmWriteCombined;
+    RtlZeroMemory(m, sizeof(*m));
+    Tam = (Tam + 0xFFFF) & ~0xFFFFu;
+    bajo.QuadPart = 0; alto.QuadPart = 0xFFFFFFFFFll; salto.QuadPart = 0x10000;
+    /* de 64 en 64 KB va mas rapido; si no se puede, pagina a pagina */
+    m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS);
+    if (!m->Mdl) { salto.QuadPart = 0; m->Mdl = MmAllocatePagesForMdlEx(bajo, alto, salto, Tam, c, MM_ALLOCATE_FULLY_REQUIRED); }
+    if (!m->Mdl || MmGetMdlByteCount(m->Mdl) < Tam) goto mal;
+    m->Va = (PUCHAR)MmMapLockedPagesSpecifyCache(m->Mdl, KernelMode, c, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    if (!m->Va) goto mal;
+    T500Limpiar(m->Va, Tam);            /* los ceros que ha puesto Windows, a la RAM: que no caigan luego encima del video */
+    if (!MemPoner(m, Tam)) goto mal;
     return TRUE;
 mal:
     Log("no hay %u KB de RAM libres para Venus", Tam >> 10);

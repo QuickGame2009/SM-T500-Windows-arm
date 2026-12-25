@@ -2092,7 +2092,7 @@ index b04379b..15a8cbe 100644
  )
 +endif
 diff --git a/src/gallium/frontends/d3d10umd/Adapter.cpp b/src/gallium/frontends/d3d10umd/Adapter.cpp
-index 63104c0..1a0d228 100644
+index 63104c0..f6ecc70 100644
 --- a/src/gallium/frontends/d3d10umd/Adapter.cpp
 +++ b/src/gallium/frontends/d3d10umd/Adapter.cpp
 @@ -34,8 +34,10 @@
@@ -2134,7 +2134,7 @@ index 63104c0..1a0d228 100644
  
     pOpenData->hAdapter.pDrvPrivate = pAdaptor;
 +   MiraTarjeta(pOpenData);
-+   if (Quiere11()) { const char *e = getenv("T500_DDI11"); DebugPrintf("interfaz 11.1, nivel pedido %d (%s)\n", Quiere11(), e ? "variable" : "lista"); }
++   if (Quiere11()) { const char *e = getenv("T500_DDI11"); DebugPrintf("interfaz 11.1, nivel pedido %d (%s)\n", Quiere11(), e ? "variable" : "de siempre o lista"); }
  
     pOpenData->pAdapterFuncs->pfnCalcPrivateDeviceSize = CalcPrivateDeviceSize;
     pOpenData->pAdapterFuncs->pfnCreateDevice = CreateDevice;
@@ -2248,17 +2248,18 @@ index efdf318..e186040 100644
  
 diff --git a/src/gallium/frontends/d3d10umd/Decod.cpp b/src/gallium/frontends/d3d10umd/Decod.cpp
 new file mode 100644
-index 0000000..64e6a30
+index 0000000..2019c20
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Decod.cpp
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,633 @@
 +/*
-+ * Decod.cpp - descodificar video con Venus desde Direct3D (ID3D11VideoDecoder): H.264 y VP9.
++ * Decod.cpp - descodificar video con Venus desde Direct3D (ID3D11VideoDecoder): H.264, HEVC (Hevc.cpp) y VP9.
 + *
 + * El programa (Edge, Chrome...) entrega cada imagen troceada (DXVA) y Venus quiere el video entero: en VP9 la imagen va tal cual;
 + * en H.264 faltan las cabeceras (SPS y PPS), que se vuelven a escribir con los parametros.
 + * No se espera a Venus al mandar: la imagen se recoge cuando alguien va a leer la textura (VideoEspera), o antes si ya esta.
-+ * Una sola sesion por programa: la tiene el ultimo descodificador que ha mandado algo.
++ * Venus escribe en memoria de la GPU y la GPU la copia a la textura: el procesador no toca las imagenes.  Si no se puede, por copia.
++ * Cada descodificador tiene su sesion, mientras queden (VENUS_SESIONES); si no, se la quita al que lleve mas sin usarla.
 + */
 +#include "DriverIncludes.h"
 +#include <stdio.h>
@@ -2268,9 +2269,11 @@ index 0000000..64e6a30
 +#include "Once.h"
 +#include "Traza.h"
 +#include "t500venus.h"
++#include "Hevc.h"
 +
 +static const GUID P_H264 = { 0x1b81be68, 0xa0c7, 0x11d3, { 0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5 } };   /* D3D11_DECODER_PROFILE_H264_VLD_NOFGT */
 +static const GUID P_VP9 = { 0x463707f8, 0xa1d0, 0x4585, { 0x87, 0x6d, 0x83, 0xaa, 0x6d, 0x60, 0xb8, 0x9e } };    /* DXVA_ModeVP9_VLD_Profile0 */
++static const GUID P_HEVC = { 0x5b11d51b, 0x2f4c, 0x4452, { 0xbc, 0xc3, 0x09, 0xf2, 0xa1, 0x16, 0x0c, 0xc0 } };
 +static const GUID SIN_CIFRAR = { 0x1b81bed0, 0xa0c7, 0x11d3, { 0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5 } };
 +
 +struct Bytes {
@@ -2290,41 +2293,55 @@ index 0000000..64e6a30
 +   void suelta() { free(p); p = NULL; n = cabe = 0; }
 +};
 +
++#define DESTINOS 64
++#define COGIDAS 4                       /* las que Venus reserva para el programa */
 +struct Decod {
 +   unsigned codec, an, al;
 +   Resource *r; unsigned capa;          /* a donde va la imagen que se esta preparando */
 +   Bytes datos;                         /* los trozos de la imagen */
-+   uint8_t par[sizeof(DXVA_PicParams_H264)]; bool hay_par;
-+   DXVA_Qmatrix_H264 qm; bool hay_qm;
++   uint8_t par[MAX2(sizeof(DXVA_PicParams_H264), sizeof(DXVA_PicParams_HEVC))]; bool hay_par;
++   uint8_t qm[MAX2(sizeof(DXVA_Qmatrix_H264), sizeof(DXVA_Qmatrix_HEVC))]; bool hay_qm;
++   HevcEstado hevc; HevcSalida sale;
 +   uint8_t sps[64]; unsigned nsps;      /* lo ultimo que se ha mandado */
 +   struct { uint8_t b[512]; unsigned n; } pps[256 / 8];
 +   bool roto;
++
++   int con;                             /* su conexion con Venus, mas 1; 0 = ninguna */
++   ULONGLONG visto;
++   Decod *sig;                          /* los que tienen conexion (G.lista) */
++   struct { uint64_t n; Resource *r; unsigned capa; } d[DESTINOS];
++   unsigned cuantos;                    /* mandadas y sin recoger */
++   /* memoria de la GPU en la que escribe Venus */
++   bool sin_copia;
++   struct { struct pipe_resource *todo, *p[2]; ULONG i; } m[VENUS_MAX_MEMORIA]; unsigned nm;
++   struct { ULONG i; struct pipe_fence_handle *f; } cog[COGIDAS]; unsigned ncog;
++   Device *dev;
 +};
 +
 +/* ---------------- Venus ---------------- */
-+#define DESTINOS 64
 +static struct {
-+   CRITICAL_SECTION cs; bool cs_ok;
-+   HANDLE h;
-+   Decod *de;                           /* de quien es la sesion */
++   CRITICAL_SECTION cs;
++   HANDLE h[VENUS_SESIONES]; Decod *de[VENUS_SESIONES];
++   Decod *lista;
 +   uint64_t n;                          /* imagenes mandadas: es la marca de tiempo */
-+   struct { uint64_t n; Resource *r; unsigned capa; } d[DESTINOS];
-+   unsigned cuantos;
 +   uint8_t *copia; size_t tcopia;
++   bool copiando;                       /* la GPU no puede dar la memoria a Venus */
 +} G;
 +struct Cierre { Cierre() { EnterCriticalSection(&G.cs); } ~Cierre() { LeaveCriticalSection(&G.cs); } };
 +static struct Prepara1 { Prepara1() { InitializeCriticalSection(&G.cs); } } g_prepara;
 +
 +#ifdef T500_FALSA
 +/* sin Venus: lo que se le mandaria va a un archivo, y contesta imagenes de un gris que dice cual es */
-+static struct { FILE *f; VENUS_ABRIR a; uint64_t cola[256]; unsigned pone, lee; } F;
++static struct { FILE *f; VENUS_ABRIR a; uint64_t cola[256]; unsigned pone, lee; } g_f[VENUS_SESIONES];
 +static DWORD
-+Pide(DWORD cod, const void *e, DWORD te, void *s, DWORD ts)
++Pide(const Decod *q, DWORD cod, const void *e, DWORD te, void *s, DWORD ts)
 +{
++   auto &F = g_f[q->con - 1];
 +   if (cod == IOCTL_VENUS_ABRIR) {
++      if (((const VENUS_ABRIR *)e)->Codec & VENUS_SU_MEMORIA) return ERROR_NOT_SUPPORTED;
 +      F.a = *(const VENUS_ABRIR *)e; F.pone = F.lee = 0;
 +      if (F.f) fclose(F.f);
-+      F.f = fopen((F.a.Codec & 0xff) == VENUS_VP9 ? "venus-vp9.ivf" : "venus-h264.h264", "wb");
++      F.f = fopen((F.a.Codec & 0xff) == VENUS_VP9 ? "venus-vp9.ivf" : (F.a.Codec & 0xff) == VENUS_HEVC ? "venus-hevc.h265" : "venus-h264.h264", "wb");
 +      if ((F.a.Codec & 0xff) == VENUS_VP9) { uint8_t c[32] = { 'D', 'K', 'I', 'F', 0, 0, 32, 0, 'V', 'P', '9', '0' }; *(uint16_t *)&c[12] = F.a.Ancho; *(uint16_t *)&c[14] = F.a.Alto; c[16] = 30; c[20] = 1; fwrite(c, 1, 32, F.f); }
 +      fprintf(stderr, "Venus: abrir codec %lx, %lux%lu\n", F.a.Codec, F.a.Ancho, F.a.Alto);
 +   } else if (cod == IOCTL_VENUS_DATOS) {
@@ -2339,22 +2356,23 @@ index 0000000..64e6a30
 +   } else if (cod == IOCTL_VENUS_IMAGEN) { if (s) memset(s, (int)(16 + F.cola[F.lee & 255] * 7 % 200), ts); F.lee++; }
 +   return 0;
 +}
-+static DWORD Conecta(void) { G.h = (HANDLE)1; return 0; }
++static DWORD Conecta(void) { for (int i = 0; i < VENUS_SESIONES; i++) G.h[i] = (HANDLE)1; return 0; }
 +#else
 +static DWORD
-+Pide(DWORD cod, const void *e, DWORD te, void *s, DWORD ts)
++Pide(const Decod *q, DWORD cod, const void *e, DWORD te, void *s, DWORD ts)
 +{
 +   DWORD n = 0;
-+   return DeviceIoControl(G.h, cod, (void *)e, te, s, ts, &n, NULL) ? 0 : GetLastError();
++   return DeviceIoControl(G.h[q->con - 1], cod, (void *)e, te, s, ts, &n, NULL) ? 0 : GetLastError();
 +}
 +static DWORD
 +Conecta(void)
 +{
-+   if (!G.h) {
-+      HANDLE h = CreateFileW(L"\\\\.\\T500Venus", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-+      if (h == INVALID_HANDLE_VALUE) return GetLastError();
-+      G.h = h;
-+   }
++   for (int i = 0; i < VENUS_SESIONES; i++)
++      if (!G.h[i]) {
++         HANDLE h = CreateFileW(L"\\\\.\\T500Venus", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
++         if (h == INVALID_HANDLE_VALUE) return i ? 0 : GetLastError();
++         G.h[i] = h;
++      }
 +   return 0;
 +}
 +#endif
@@ -2368,45 +2386,137 @@ index 0000000..64e6a30
 +   DebugPrintf("nivel 11_0; Venus: %lu\n", e);
 +}
 +
++static void Cuenta(Device *d) { d->pendientes = 0; for (Decod *q = G.lista; q; q = q->sig) d->pendientes += q->cuantos; }
 +static void
-+Olvida(unsigned i)
++Olvida(Decod *q, unsigned i)
 +{
-+   if (G.d[i].r && G.d[i].r->nv12) VideoPendiente(G.d[i].r, G.d[i].capa, 0);
-+   G.d[i] = G.d[--G.cuantos];
++   if (q->d[i].r && q->d[i].r->nv12) VideoPendiente(q->d[i].r, q->d[i].capa, 0);
++   q->d[i] = q->d[--q->cuantos];
 +}
 +void
 +DecodSueltaImagen(Resource *r)
 +{
 +   Cierre c;
-+   for (unsigned i = 0; i < G.cuantos; i++) if (G.d[i].r == r) G.d[i].r = NULL;
++   for (Decod *q = G.lista; q; q = q->sig)
++      for (unsigned i = 0; i < q->cuantos; i++) if (q->d[i].r == r) q->d[i].r = NULL;
++}
++
++/* ---- sin copias ---- */
++static void
++SueltaMemoria(Decod *q)
++{
++   if (!q->dev) return;
++   struct pipe_screen *s = q->dev->pipe->screen;
++   for (unsigned i = 0; i < q->ncog; i++) s->fence_reference(s, &q->cog[i].f, NULL);
++   q->ncog = 0;
++   for (unsigned i = 0; i < q->nm; i++) { pipe_resource_reference(&q->m[i].p[0], NULL); pipe_resource_reference(&q->m[i].p[1], NULL); pipe_resource_reference(&q->m[i].todo, NULL); }
++   q->nm = 0;
++}
++/* Venus pide a.Indice imagenes: se hacen en la GPU y se le dan sus nombres */
++static bool
++DaMemoria(Device *d, Decod *q, const VENUS_AVISO &a)
++{
++   struct pipe_screen *s = d->pipe->screen;
++   VENUS_MEMORIA v;
++   memset(&v, 0, sizeof v);
++   q->dev = d;
++   if (a.Indice > VENUS_MAX_MEMORIA) return false;
++   for (; v.N < a.Indice; v.N++) {
++      auto &m = q->m[q->nm];
++      struct pipe_resource t;
++      struct winsys_handle h;
++      memset(&t, 0, sizeof t);
++      t.target = PIPE_TEXTURE_2D; t.format = PIPE_FORMAT_R8_UNORM; t.depth0 = t.array_size = 1; t.usage = PIPE_USAGE_DEFAULT;
++      t.width0 = a.Ancho; t.height0 = (a.Pendientes + a.Ancho - 1) / a.Ancho;
++      t.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET | PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
++      if (!(m.todo = s->resource_create(s, &t))) return false;
++      q->nm++;
++      memset(&h, 0, sizeof h);
++      h.type = WINSYS_HANDLE_TYPE_SHARED;
++      if (!s->resource_get_handle(s, d->pipe, m.todo, &h, 0) || h.stride != a.Ancho) return false;
++      v.Nombre[v.N] = (ULONG)(uintptr_t)h.handle;
++      for (int k = 0; k < 2; k++) {
++         struct winsys_handle w;
++         memset(&w, 0, sizeof w);
++         w.type = WINSYS_HANDLE_TYPE_SHARED; w.handle = h.handle; w.stride = a.Ancho; w.offset = k ? a.Ancho * a.Alto : 0;       /* modificador 0: lineal */
++         t.format = k ? PIPE_FORMAT_R8G8_UNORM : PIPE_FORMAT_R8_UNORM; t.width0 = a.Ancho >> k; t.height0 = a.Alto >> k;
++         if (!(m.p[k] = s->resource_from_handle(s, &t, &w, 0))) return false;
++      }
++   }
++   const DWORD e = Pide(q, IOCTL_VENUS_MEMORIA, &v, sizeof v, &v, sizeof v);
++   if (e) DebugPrintf("Venus: dar memoria: error %lu\n", e);
++   for (unsigned i = 0; i < q->nm; i++) q->m[i].i = v.Nombre[i];
++   static bool dicho;
++   if (!e && !dicho) { dicho = true; DebugPrintf("Venus: sin copias (%lu imagenes de %lu KB)\n", v.N, a.Pendientes >> 10); }
++   return !e;
++}
++/* devolver a Venus las que la GPU ya ha leido */
++static void
++Devuelve(Decod *q, bool espera)
++{
++   if (!q->dev) return;
++   struct pipe_screen *s = q->dev->pipe->screen;
++   while (q->ncog) {
++      if (!s->fence_finish(s, NULL, q->cog[0].f, espera ? 1000000000ull : 0)) { if (!espera) return; DebugPrintf("Venus: la GPU no acaba de leer una imagen\n"); }
++      s->fence_reference(s, &q->cog[0].f, NULL);
++      Pide(q, IOCTL_VENUS_DEVUELVE, &q->cog[0].i, sizeof(ULONG), NULL, 0);
++      memmove(&q->cog[0], &q->cog[1], --q->ncog * sizeof q->cog[0]);
++      espera = false;
++   }
++}
++
++/* la conexion se queda abierta para otro; la sesion, no */
++static void
++Desconecta(Decod *q)
++{
++   if (!q->con) return;
++   while (q->cuantos) Olvida(q, 0);
++   Pide(q, IOCTL_VENUS_CERRAR, NULL, 0, NULL, 0);
++   G.de[q->con - 1] = NULL;
++   for (Decod **p = &G.lista; *p; p = &(*p)->sig) if (*p == q) { *p = q->sig; break; }
++   q->con = 0;
++   SueltaMemoria(q);
 +}
 +
 +/* recoge una imagen, si la hay antes de ms.  Devuelve si ha recogido algo; *mal, si Venus ya no vale */
 +static bool
-+Recoge(Device *d, ULONG ms, bool *mal)
++Recoge(Device *d, Decod *q, ULONG ms, bool *mal)
 +{
 +   VENUS_AVISO a;
-+   const DWORD e = Pide(IOCTL_VENUS_ESPERAR, &ms, sizeof ms, &a, sizeof a);
++   Devuelve(q, false);
++   DWORD e = Pide(q, IOCTL_VENUS_ESPERAR, &ms, sizeof ms, &a, sizeof a);
 +   if (e) { DebugPrintf("Venus: esperar: error %lu\n", e); *mal = true; return false; }
++   if (a.Que == VENUS_PIDE) { if (!DaMemoria(d, q, a)) { DebugPrintf("Venus: la GPU no da la memoria; los siguientes, con copia\n"); G.copiando = true; *mal = true; } return false; }
 +   if (a.Que != VENUS_LISTA) return false;
 +   unsigned i;
-+   for (i = 0; i < G.cuantos && G.d[i].n != a.Ts; i++) ;
-+   Resource *r = i < G.cuantos ? G.d[i].r : NULL;
++   for (i = 0; i < q->cuantos && q->d[i].n != a.Ts; i++) {}
++   Resource *r = i < q->cuantos ? q->d[i].r : NULL;
 +   VENUS_IMAGEN im = { a.Indice, 0 };
-+   if (r) {
++   if (r && q->sin_copia && q->nm) {
++      if (q->ncog == COGIDAS) Devuelve(q, true);
++      if (Pide(q, IOCTL_VENUS_COGE, &a.Indice, sizeof a.Indice, NULL, 0)) { *mal = true; return false; }
++      unsigned k;
++      for (k = 0; k < q->nm && q->m[k].i != a.Indice; k++) {}
++      if (k >= q->nm) { DebugPrintf("Venus: imagen %lu de otro\n", a.Indice); *mal = true; return false; }
++      VideoCopiaGpu(d, r, q->d[i].capa, q->m[k].p, q->an, q->al);
++      q->cog[q->ncog].i = a.Indice; q->cog[q->ncog].f = NULL;
++      d->pipe->flush(d->pipe, &q->cog[q->ncog].f, 0);
++      d->tanda++;
++      if (q->cog[q->ncog].f) q->ncog++; else Pide(q, IOCTL_VENUS_DEVUELVE, &a.Indice, sizeof a.Indice, NULL, 0);
++   } else if (r) {
 +      unsigned an, al;
 +      VideoTamano(r, &an, &al);
-+      const unsigned w = G.de->an, h = G.de->al;
++      const unsigned w = q->an, h = q->al;
 +      const size_t t = (size_t)((w + 63) & ~63u) * h * 3 / 2;
 +      if (G.tcopia < t) { free(G.copia); G.copia = (uint8_t *)malloc(t); G.tcopia = G.copia ? t : 0; }
 +      im.Paso = (w + 63) & ~63u;
-+      if (G.copia && !Pide(IOCTL_VENUS_IMAGEN, &im, sizeof im, G.copia, (DWORD)t)) VideoRecibe(d, r, G.d[i].capa, G.copia, im.Paso, w, h);
++      if (G.copia && !Pide(q, IOCTL_VENUS_IMAGEN, &im, sizeof im, G.copia, (DWORD)t)) VideoRecibe(d, r, q->d[i].capa, G.copia, im.Paso, w, h);
 +      else DebugPrintf("Venus: no da la imagen: %lu\n", GetLastError());
 +   } else
-+      Pide(IOCTL_VENUS_IMAGEN, &im, sizeof im, NULL, 0);
++      Pide(q, IOCTL_VENUS_IMAGEN, &im, sizeof im, NULL, 0);
 +   /* van en orden: las anteriores que no hayan salido ya no saldran */
-+   for (i = 0; i < G.cuantos;) if (G.d[i].n <= a.Ts) Olvida(i); else i++;
-+   d->pendientes = G.cuantos;
++   for (i = 0; i < q->cuantos;) if (q->d[i].n <= a.Ts) Olvida(q, i); else i++;
++   Cuenta(d);
 +   return true;
 +}
 +
@@ -2418,13 +2528,13 @@ index 0000000..64e6a30
 +   const ULONGLONG t0 = GetTickCount64();
 +   bool mal = false;
 +   for (;;) {
-+      unsigned i;
-+      for (i = 0; i < G.cuantos && G.d[i].n != n; i++) ;
-+      if (i == G.cuantos) return;
-+      if (!Recoge(d, 20, &mal) && (mal || GetTickCount64() - t0 > 1000)) {
++      Decod *q; unsigned i = 0;
++      for (q = G.lista; q; q = q->sig) { for (i = 0; i < q->cuantos && q->d[i].n != n; i++) {} if (i < q->cuantos) break; }
++      if (!q) return;
++      if (!Recoge(d, q, 20, &mal) && (mal || GetTickCount64() - t0 > 1000)) {
 +         DebugPrintf("Venus: la imagen %u no llega\n", (unsigned)n);
-+         Olvida(i);
-+         d->pendientes = G.cuantos;
++         Olvida(q, i);
++         Cuenta(d);
 +         return;
 +      }
 +   }
@@ -2436,13 +2546,14 @@ index 0000000..64e6a30
 +   uint64_t n = 0;
 +   {
 +      Cierre c;
-+      for (unsigned i = 0; i < G.cuantos && !n; i++) if (G.d[i].r && VideoEsDe(G.d[i].r, G.d[i].capa, t)) n = G.d[i].n;
++      for (Decod *q = G.lista; q && !n; q = q->sig)
++         for (unsigned i = 0; i < q->cuantos && !n; i++) if (q->d[i].r && VideoEsDe(q->d[i].r, q->d[i].capa, t)) n = q->d[i].n;
 +   }
 +   if (n) DecodEspera(d, n);
 +}
 +
 +static bool
-+Manda(Device *d, const void *cab, size_t tc, const void *p, size_t t, uint64_t n)
++Manda(Device *d, Decod *q, const void *cab, size_t tc, const void *p, size_t t, uint64_t n)
 +{
 +   static Bytes b;
 +   VENUS_DATOS v;
@@ -2453,10 +2564,10 @@ index 0000000..64e6a30
 +   const ULONGLONG t0 = GetTickCount64();
 +   bool mal = false;
 +   for (;;) {
-+      const DWORD e = Pide(IOCTL_VENUS_DATOS, b.p, (DWORD)b.n, NULL, 0);
++      const DWORD e = Pide(q, IOCTL_VENUS_DATOS, b.p, (DWORD)b.n, NULL, 0);
 +      if (!e) return true;
 +      if (e != ERROR_BUSY || GetTickCount64() - t0 > 2000) { DebugPrintf("Venus: mandar: error %lu\n", e); return false; }
-+      Recoge(d, 5, &mal);
++      Recoge(d, q, 5, &mal);
 +      if (mal) return false;
 +   }
 +}
@@ -2464,19 +2575,31 @@ index 0000000..64e6a30
 +static bool
 +Sesion(Device *d, Decod *q)
 +{
-+   if (G.de == q) return !q->roto;
++   q->visto = GetTickCount64();
 +   if (q->roto) return false;
-+   while (G.cuantos) Olvida(0);
-+   d->pendientes = 0;
-+   if (G.de) G.de->roto = true;         /* el anterior se queda sin ella */
-+   G.de = NULL;
++   if (q->con) return true;
 +   if (Conecta()) return false;
-+   VENUS_ABRIR a = { T500VENUS_VERSION, q->codec | (q->codec == VENUS_H264 ? VENUS_EN_ORDEN : 0), q->an, q->al };
-+   const DWORD e = Pide(IOCTL_VENUS_ABRIR, &a, sizeof a, NULL, 0);
-+   if (e) { DebugPrintf("Venus: abrir %ux%u: error %lu\n", q->an, q->al, e); return false; }
-+   G.de = q;
-+   q->nsps = 0;
++   int i, vieja = -1;
++   for (i = 0; i < VENUS_SESIONES && (!G.h[i] || G.de[i]); i++)
++      if (G.h[i] && (vieja < 0 || G.de[i]->visto < G.de[vieja]->visto)) vieja = i;
++   if (i == VENUS_SESIONES) {           /* no quedan: la del que lleve mas sin usarla */
++      if (vieja < 0) return false;
++      G.de[vieja]->roto = true;
++      Desconecta(G.de[vieja]);
++      i = vieja;
++   }
++   q->con = i + 1; G.de[i] = q; q->sig = G.lista; G.lista = q;
++   DWORD e;
++   for (int v = G.copiando; ; v++) {
++      VENUS_ABRIR a = { T500VENUS_VERSION, q->codec | (q->codec != VENUS_VP9 ? VENUS_EN_ORDEN : 0) | (v ? 0 : VENUS_SU_MEMORIA), q->an, q->al };
++      e = Pide(q, IOCTL_VENUS_ABRIR, &a, sizeof a, NULL, 0);
++      q->sin_copia = !v;
++      if (!e || v) break;
++   }
++   if (e) { DebugPrintf("Venus: abrir %ux%u: error %lu\n", q->an, q->al, e); Desconecta(q); return false; }
++   q->nsps = q->hevc.nsps = 0;
 +   memset(q->pps, 0, sizeof q->pps);
++   Cuenta(d);
 +   return true;
 +}
 +
@@ -2592,16 +2715,16 @@ index 0000000..64e6a30
 +
 +/* ---------------- lo que llama Direct3D ---------------- */
 +template <class T, class H> static T *De(H h) { return static_cast<T *>(h.pDrvPrivate); }
-+static unsigned Codec(const GUID &g) { return !memcmp(&g, &P_H264, sizeof g) ? VENUS_H264 : !memcmp(&g, &P_VP9, sizeof g) ? VENUS_VP9 : 0; }
++static unsigned Codec(const GUID &g) { return !memcmp(&g, &P_H264, sizeof g) ? VENUS_H264 : !memcmp(&g, &P_VP9, sizeof g) ? VENUS_VP9 : !memcmp(&g, &P_HEVC, sizeof g) ? VENUS_HEVC : 0; }
 +static bool
 +Puede(const D3D11_1DDI_VIDEO_DECODER_DESC *d)
 +{
 +   const unsigned w = d->SampleWidth, h = d->SampleHeight;
 +   return Codec(d->Guid) && d->OutputFormat == DXGI_FORMAT_NV12 && w >= 128 && h >= 128 && w <= 1920 && h <= 1920 && !((w | h) & 1) && ((w + 15) / 16) * ((h + 15) / 16) <= 8160;
 +}
-+static bool Hay(void) { return Quiere11() == 2; }
-+static void APIENTRY Perfiles(D3D10DDI_HDEVICE, UINT *n) { *n = Hay() ? 2 : 0; DebugPrintf("preguntan por los codecs: %u\n", *n); }
-+static void APIENTRY Perfil(D3D10DDI_HDEVICE, UINT i, GUID *g) { *g = i ? P_VP9 : P_H264; }
++static bool Hay(void) { return Quiere11() >= 1; }
++static void APIENTRY Perfiles(D3D10DDI_HDEVICE, UINT *n) { *n = Hay() ? 3 : 0; DebugPrintf("preguntan por los codecs: %u\n", *n); }
++static void APIENTRY Perfil(D3D10DDI_HDEVICE, UINT i, GUID *g) { *g = i == 2 ? P_HEVC : i ? P_VP9 : P_H264; }
 +static void APIENTRY MiraFormato(D3D10DDI_HDEVICE, const GUID *g, DXGI_FORMAT f, BOOL *p) { *p = Hay() && Codec(*g) && f == DXGI_FORMAT_NV12; }
 +static void APIENTRY Formas(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *d, UINT *n) { *n = Hay() && Puede(d) ? 1 : 0; }
 +static void APIENTRY
@@ -2615,7 +2738,7 @@ index 0000000..64e6a30
 +}
 +static const D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE CUALES[] = { D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS, D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL, D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM,
 +                                                               D3D11_1DDI_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX };
-+static void APIENTRY Memorias(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *d, UINT *n) { *n = Codec(d->Guid) == VENUS_H264 ? 4 : 3; }
++static void APIENTRY Memorias(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *d, UINT *n) { *n = Codec(d->Guid) != VENUS_VP9 ? 4 : 3; }
 +static void APIENTRY
 +Memoria(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *d, UINT i, D3D11_1DDI_VIDEO_DECODER_BUFFER_INFO *p)
 +{
@@ -2642,18 +2765,17 @@ index 0000000..64e6a30
 +{
 +   Decod *q = De<Decod>(hd);
 +   Cierre c;
-+   if (G.de == q) {
++   if (q->con) {
 +      /* que lo ultimo que haya mandado llegue a su textura antes de cerrar */
 +      Device *d = CastDevice(h);
 +      bool mal = false;
 +      const ULONGLONG t0 = GetTickCount64();
-+      while (G.cuantos && !mal && GetTickCount64() - t0 < 300) Recoge(d, 20, &mal);
-+      while (G.cuantos) Olvida(0);
-+      d->pendientes = 0;
-+      Pide(IOCTL_VENUS_CERRAR, NULL, 0, NULL, 0);
-+      G.de = NULL;
++      while (q->cuantos && !mal && GetTickCount64() - t0 < 300) Recoge(d, q, 20, &mal);
++      Devuelve(q, q->ncog != 0);
++      Desconecta(q);
++      Cuenta(d);
 +   }
-+   q->datos.suelta();
++   q->datos.suelta(); free(q->sale.p);
 +}
 +static HRESULT APIENTRY
 +Empieza(D3D10DDI_HDEVICE h, D3D11_1DDI_HDECODE hd, const D3D11_1DDIARG_VIDEODECODERBEGINFRAME *a)
@@ -2677,7 +2799,7 @@ index 0000000..64e6a30
 +      case D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS:
 +         memset(q->par, 0, sizeof q->par); memcpy(q->par, p, MIN2(b[i].DataSize, sizeof q->par)); q->hay_par = true; break;
 +      case D3D11_1DDI_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX:
-+         if (b[i].DataSize >= sizeof q->qm) { memcpy(&q->qm, p, sizeof q->qm); q->hay_qm = true; }
++         if (b[i].DataSize >= (q->codec == VENUS_HEVC ? sizeof(DXVA_Qmatrix_HEVC) : sizeof(DXVA_Qmatrix_H264))) { memcpy(q->qm, p, MIN2(b[i].DataSize, sizeof q->qm)); q->hay_qm = true; }
 +         break;
 +      case D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL: cortes = p; ncortes = b[i].DataSize; break;
 +      case D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM: bits = p; nbits = b[i].DataSize; break;
@@ -2700,19 +2822,24 @@ index 0000000..64e6a30
 +{
 +   const uint64_t n = ++G.n;
 +   uint8_t cab[1024]; unsigned t = 0;
-+   if (G.cuantos == DESTINOS) return false;
-+   G.d[G.cuantos].n = n; G.d[G.cuantos].r = q->r; G.d[G.cuantos].capa = q->capa; G.cuantos++;
++   if (q->cuantos == DESTINOS) return false;
++   q->d[q->cuantos].n = n; q->d[q->cuantos].r = q->r; q->d[q->cuantos].capa = q->capa; q->cuantos++;
 +   VideoPendiente(q->r, q->capa, n);
-+   d->pendientes = G.cuantos;
++   Cuenta(d);
 +   if (q->codec == VENUS_VP9) {
 +      bool se_ve;
 +      const unsigned cambia = Vp9Cambia(q->datos.p, q->datos.n, &se_ve);
-+      if (!Manda(d, NULL, 0, q->datos.p, q->datos.n, n)) return false;
++      if (!Manda(d, q, NULL, 0, q->datos.p, q->datos.n, n)) return false;
 +      if (!se_ve && cambia) {           /* Venus no da las que no se ensenan: se le pide que ensene esa referencia */
 +         const uint8_t ver = 0x88 | (ffs(cambia) - 1);
-+         return Manda(d, NULL, 0, &ver, 1, n);
++         return Manda(d, q, NULL, 0, &ver, 1, n);
 +      }
 +      return true;
++   }
++   if (q->codec == VENUS_HEVC) {
++      const char *mal = q->hay_par ? HevcEscribe(q->par, q->hay_qm ? q->qm : NULL, q->datos.p, q->datos.n, &q->hevc, &q->sale) : "sin parametros";
++      if (mal) { DebugPrintf("HEVC: asi no se puede: %s\n", mal); return false; }
++      return Manda(d, q, NULL, 0, q->sale.p, q->sale.n, n);
 +   }
 +   const DXVA_PicParams_H264 *p = (const DXVA_PicParams_H264 *)q->par;
 +   const int id = QuePps(q->datos.p, q->datos.n);
@@ -2723,9 +2850,9 @@ index 0000000..64e6a30
 +   t = EscribeSps(p, cab, sizeof cab);
 +   if (t == q->nsps && !memcmp(cab, q->sps, t)) t = 0;
 +   else { q->nsps = MIN2(t, sizeof q->sps); memcpy(q->sps, cab, q->nsps); memset(q->pps, 0, sizeof q->pps); }
-+   const unsigned m = EscribePps(p, q->hay_qm ? &q->qm : NULL, id, cab + t, 512);
++   const unsigned m = EscribePps(p, q->hay_qm ? (const DXVA_Qmatrix_H264 *)q->qm : NULL, id, cab + t, 512);
 +   if (m != q->pps[id].n || memcmp(cab + t, q->pps[id].b, m)) { q->pps[id].n = m; memcpy(q->pps[id].b, cab + t, m); t += m; }
-+   return Manda(d, cab, t, q->datos.p, q->datos.n, n);
++   return Manda(d, q, cab, t, q->datos.p, q->datos.n, n);
 +}
 +static void APIENTRY
 +Acaba(D3D10DDI_HDEVICE h, D3D11_1DDI_HDECODE hd)
@@ -2736,13 +2863,12 @@ index 0000000..64e6a30
 +   bool mal = false;
 +   if (!q->r || !q->datos.n) return;
 +   if (!Sesion(d, q) || !Envia(d, q)) {
-+      while (G.cuantos) Olvida(0);
-+      d->pendientes = 0;
 +      q->roto = true;
-+      if (G.de == q) { Pide(IOCTL_VENUS_CERRAR, NULL, 0, NULL, 0); G.de = NULL; }
++      Desconecta(q);
++      Cuenta(d);
 +      return;
 +   }
-+   while (Recoge(d, 0, &mal)) ;         /* las que ya esten */
++   while (Recoge(d, q, 0, &mal)) ;         /* las que ya esten */
 +   if (mal) q->roto = true;
 +}
 +static SIZE_T APIENTRY TamSalida(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEODECODEROUTPUTVIEW *) { return VideoTamSalida(); }
@@ -3277,6 +3403,328 @@ index 57076f2..89212e6 100644
  }
  
  
+diff --git a/src/gallium/frontends/d3d10umd/Hevc.cpp b/src/gallium/frontends/d3d10umd/Hevc.cpp
+new file mode 100644
+index 0000000..e54b743
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Hevc.cpp
+@@ -0,0 +1,302 @@
++/* Hevc.cpp - ver Hevc.h.
++ * A Direct3D no le llegan los conjuntos de referencias del SPS (short_term_ref_pic_set), y los trozos los nombran por su numero.
++ * Se escriben unas cabeceras nuevas sin conjuntos, y en cada trozo se pone el suyo entero, sacado de la lista de referencias.
++ * Todo lo que va delante de los datos comprimidos se vuelve a escribir; los datos se copian tal cual. */
++#include "DriverIncludes.h"
++#include <dxva.h>
++#include "Hevc.h"
++
++typedef DXVA_PicParams_HEVC Par;
++
++struct Escribe {
++   uint8_t b[4096]; unsigned n;
++   Escribe() { memset(this, 0, sizeof *this); }
++   void u(unsigned v, int c) { while (c--) { if (n < sizeof b * 8 && (v >> c & 1)) b[n >> 3] |= 0x80 >> (n & 7); n++; } }
++   void ue(unsigned v) { int c = 0; v++; while (v >> (c + 1)) c++; u(0, c); u(v, c + 1); }
++   void se(int v) { ue(v > 0 ? v * 2 - 1 : -v * 2); }
++   void fin() { u(1, 1); while (n & 7) n++; }
++   bool cabe() const { return n <= sizeof b * 8; }
++};
++static bool
++Mete(HevcSalida *s, const void *d, size_t t)
++{
++   if (s->n + t > s->cabe) {
++      const size_t c = MAX2(s->n + t, s->cabe * 2 + 65536);
++      uint8_t *q = (uint8_t *)realloc(s->p, c);
++      if (!q) return false;
++      s->p = q; s->cabe = c;
++   }
++   memcpy(s->p + s->n, d, t); s->n += t;
++   return true;
++}
++/* principio, cabecera de 2 bytes y contenido, sin que dentro parezca que empieza otra */
++static unsigned
++Nal(const Escribe &e, uint8_t c0, uint8_t c1, uint8_t *d)
++{
++   static const uint8_t ini[] = { 0, 0, 0, 1 };
++   unsigned t = 6, c = c1 ? 0 : 1;
++   memcpy(d, ini, 4); d[4] = c0; d[5] = c1;
++   for (unsigned i = 0; i < e.n / 8; i++) {
++      if (c >= 2 && e.b[i] <= 3) { d[t++] = 3; c = 0; }
++      d[t++] = e.b[i]; c = e.b[i] ? 0 : c + 1;
++   }
++   return t;
++}
++
++struct Lee {
++   const uint8_t *p; size_t n;          /* el NAL, con sus 03 de relleno */
++   uint8_t q[4096]; size_t en[4097]; unsigned k, bit; bool mal;     /* sin ellos; en[i]: donde estaba */
++   Lee(const uint8_t *d, size_t t) : p(d), n(t), k(0), bit(0), mal(false)
++   {
++      unsigned c = 0; size_t i = 0;
++      for (; i < n && k < sizeof q; i++) {
++         if (c >= 2 && p[i] == 3) { c = 0; continue; }
++         c = p[i] ? 0 : c + 1;
++         en[k] = i; q[k++] = p[i];
++      }
++      en[k] = i;
++   }
++   unsigned u(int c) { unsigned v = 0; while (c--) { if (bit >= k * 8) { mal = true; return 0; } v = v << 1 | (q[bit >> 3] >> (7 - (bit & 7)) & 1); bit++; } return v; }
++   unsigned ue() { int z = 0; while (!mal && !u(1)) if (++z > 31) { mal = true; return 0; } return z ? (1u << z) - 1 + u(z) : 0; }
++   int se() { const unsigned v = ue(); return v & 1 ? (int)((v + 1) / 2) : -(int)(v / 2); }
++};
++/* leer y escribir lo mismo */
++struct Copia {
++   Lee &l; Escribe &e;
++   unsigned u(int c) { const unsigned v = l.u(c); e.u(v, c); return v; }
++   unsigned ue() { const unsigned v = l.ue(); e.ue(v); return v; }
++   int se() { const int v = l.se(); e.se(v); return v; }
++};
++static int Log2Arriba(unsigned v) { int c = 0; while ((1u << c) < v) c++; return c; }
++
++static void
++Nivel(Escribe &b, const Par *p)
++{
++   b.u(0, 3); b.u(1, 5);                /* perfil principal */
++   b.u(0x60000000, 32);
++   b.u(1, 1); b.u(0, 2); b.u(1, 1); b.u(0, 32); b.u(0, 12);
++   b.u(p->sps_max_dec_pic_buffering_minus1 > 5 ? 153 : 123, 8);
++   b.u(0, 16);                          /* las 7 capas de tiempo, sin nada propio */
++}
++static void
++EscribeSps(const Par *p, Escribe &b)
++{
++   const int cb = p->log2_min_luma_coding_block_size_minus3 + 3;
++   b.u(0, 4); b.u(6, 3); b.u(0, 1);
++   Nivel(b, p);
++   b.ue(0); b.ue(1);
++   b.ue(p->PicWidthInMinCbsY << cb); b.ue(p->PicHeightInMinCbsY << cb);
++   b.u(0, 1);
++   b.ue(p->bit_depth_luma_minus8); b.ue(p->bit_depth_chroma_minus8);
++   b.ue(p->log2_max_pic_order_cnt_lsb_minus4);
++   b.u(0, 1); b.ue(p->sps_max_dec_pic_buffering_minus1); b.ue(p->NoPicReorderingFlag ? 0 : p->sps_max_dec_pic_buffering_minus1); b.ue(0);
++   b.ue(p->log2_min_luma_coding_block_size_minus3); b.ue(p->log2_diff_max_min_luma_coding_block_size);
++   b.ue(p->log2_min_transform_block_size_minus2); b.ue(p->log2_diff_max_min_transform_block_size);
++   b.ue(p->max_transform_hierarchy_depth_inter); b.ue(p->max_transform_hierarchy_depth_intra);
++   b.u(p->scaling_list_enabled_flag, 1); if (p->scaling_list_enabled_flag) b.u(0, 1);       /* las matrices van en el PPS */
++   b.u(p->amp_enabled_flag, 1); b.u(p->sample_adaptive_offset_enabled_flag, 1);
++   b.u(p->pcm_enabled_flag, 1);
++   if (p->pcm_enabled_flag) {
++      b.u(p->pcm_sample_bit_depth_luma_minus1, 4); b.u(p->pcm_sample_bit_depth_chroma_minus1, 4);
++      b.ue(p->log2_min_pcm_luma_coding_block_size_minus3); b.ue(p->log2_diff_max_min_pcm_luma_coding_block_size); b.u(p->pcm_loop_filter_disabled_flag, 1);
++   }
++   b.ue(0);                             /* sin conjuntos de referencias */
++   b.u(p->long_term_ref_pics_present_flag, 1); if (p->long_term_ref_pics_present_flag) b.ue(0);
++   b.u(p->sps_temporal_mvp_enabled_flag, 1); b.u(p->strong_intra_smoothing_enabled_flag, 1);
++   b.u(0, 1); b.u(0, 1);
++   b.fin();
++}
++static void
++EscribeVps(const Par *p, Escribe &b)
++{
++   b.u(0, 4); b.u(3, 2); b.u(0, 6); b.u(6, 3); b.u(0, 1); b.u(0xffff, 16);
++   Nivel(b, p);
++   b.u(0, 1); b.ue(p->sps_max_dec_pic_buffering_minus1); b.ue(p->NoPicReorderingFlag ? 0 : p->sps_max_dec_pic_buffering_minus1); b.ue(0);
++   b.u(0, 6); b.ue(0); b.u(0, 1); b.u(0, 1);
++   b.fin();
++}
++static void
++Matriz(Escribe &b, const uint8_t *l, int n, int dc)
++{
++   int ant = 8;
++   b.u(1, 1);
++   if (dc >= 0) { b.se(dc - 8); ant = dc; }
++   for (int i = 0; i < n; i++) { b.se((int8_t)(l[i] - ant)); ant = l[i]; }
++}
++static void
++EscribePps(const Par *p, const DXVA_Qmatrix_HEVC *q, Escribe &b)
++{
++   const bool lista = p->scaling_list_enabled_flag && q;
++   b.ue(0); b.ue(0);
++   b.u(p->dependent_slice_segments_enabled_flag, 1); b.u(0, 1); b.u(0, 3);
++   b.u(p->sign_data_hiding_enabled_flag, 1); b.u(p->cabac_init_present_flag, 1);
++   b.ue(p->num_ref_idx_l0_default_active_minus1); b.ue(p->num_ref_idx_l1_default_active_minus1); b.se(p->init_qp_minus26);
++   b.u(p->constrained_intra_pred_flag, 1); b.u(p->transform_skip_enabled_flag, 1);
++   b.u(p->cu_qp_delta_enabled_flag, 1); if (p->cu_qp_delta_enabled_flag) b.ue(p->diff_cu_qp_delta_depth);
++   b.se(p->pps_cb_qp_offset); b.se(p->pps_cr_qp_offset); b.u(p->pps_slice_chroma_qp_offsets_present_flag, 1);
++   b.u(p->weighted_pred_flag, 1); b.u(p->weighted_bipred_flag, 1); b.u(p->transquant_bypass_enabled_flag, 1);
++   b.u(p->tiles_enabled_flag, 1); b.u(p->entropy_coding_sync_enabled_flag, 1);
++   if (p->tiles_enabled_flag) {
++      b.ue(p->num_tile_columns_minus1); b.ue(p->num_tile_rows_minus1); b.u(p->uniform_spacing_flag, 1);
++      if (!p->uniform_spacing_flag) {
++         for (int i = 0; i < p->num_tile_columns_minus1 && i < 19; i++) b.ue(p->column_width_minus1[i]);
++         for (int i = 0; i < p->num_tile_rows_minus1 && i < 21; i++) b.ue(p->row_height_minus1[i]);
++      }
++      b.u(p->loop_filter_across_tiles_enabled_flag, 1);
++   }
++   b.u(p->pps_loop_filter_across_slices_enabled_flag, 1);
++   b.u(1, 1); b.u(p->deblocking_filter_override_enabled_flag, 1); b.u(p->pps_deblocking_filter_disabled_flag, 1);
++   if (!p->pps_deblocking_filter_disabled_flag) { b.se(p->pps_beta_offset_div2); b.se(p->pps_tc_offset_div2); }
++   b.u(lista, 1);
++   if (lista) {
++      for (int i = 0; i < 6; i++) Matriz(b, q->ucScalingLists0[i], 16, -1);
++      for (int i = 0; i < 6; i++) Matriz(b, q->ucScalingLists1[i], 64, -1);
++      for (int i = 0; i < 6; i++) Matriz(b, q->ucScalingLists2[i], 64, q->ucScalingListDCCoefSizeID2[i]);
++      for (int i = 0; i < 2; i++) Matriz(b, q->ucScalingLists3[i], 64, q->ucScalingListDCCoefSizeID3[i]);
++   }
++   b.u(p->lists_modification_present_flag, 1); b.ue(p->log2_parallel_merge_level_minus2);
++   b.u(0, 1); b.u(0, 1);
++   b.fin();
++}
++
++static bool Esta(const UCHAR *l, unsigned i) { for (int k = 0; k < 8; k++) if (l[k] == i) return true; return false; }
++static unsigned Cuantas(const UCHAR *l) { unsigned n = 0; for (int k = 0; k < 8; k++) n += l[k] != 0xff; return n; }
++
++/* el conjunto de referencias de esta imagen, entero */
++static void
++Referencias(const Par *p, Escribe &b)
++{
++   struct { int d; bool usa; } r[2][16];
++   unsigned n[2] = { 0, 0 };
++   for (unsigned i = 0; i < 15; i++) {
++      if (p->RefPicList[i].bPicEntry == 0xff || p->RefPicList[i].AssociatedFlag) continue;
++      const int d = p->PicOrderCntValList[i] - p->CurrPicOrderCntVal;
++      if (!d) continue;
++      const int l = d > 0;
++      unsigned k = n[l]++;
++      for (; k && abs(r[l][k - 1].d) > abs(d); k--) r[l][k] = r[l][k - 1];
++      r[l][k].d = d; r[l][k].usa = Esta(l ? p->RefPicSetStCurrAfter : p->RefPicSetStCurrBefore, i);
++   }
++   b.ue(n[0]); b.ue(n[1]);
++   for (int l = 0; l < 2; l++)
++      for (unsigned k = 0, ant = 0; k < n[l]; k++) { b.ue(abs(r[l][k].d) - ant - 1); b.u(r[l][k].usa, 1); ant = abs(r[l][k].d); }
++}
++
++static void
++Pesos(Copia &c, unsigned l0, unsigned l1, bool b)
++{
++   c.ue(); c.se();
++   for (int l = 0; l < (b ? 2 : 1); l++) {
++      const unsigned n = l ? l1 : l0;
++      unsigned y = 0, uv = 0;
++      for (unsigned i = 0; i < n; i++) y |= c.u(1) << i;
++      for (unsigned i = 0; i < n; i++) uv |= c.u(1) << i;
++      for (unsigned i = 0; i < n; i++) {
++         if (y >> i & 1) { c.se(); c.se(); }
++         if (uv >> i & 1) for (int j = 0; j < 4; j++) c.se();
++      }
++   }
++}
++
++static const char *
++Trozo(const Par *p, const uint8_t *d, size_t n, HevcSalida *s)
++{
++   const unsigned tipo = d[0] >> 1 & 63;
++   Lee l(d + 2, n - 2);
++   Escribe b;
++   Copia c = { l, b };
++   const bool primero = c.u(1);
++   if (tipo >= 16 && tipo <= 23) c.u(1);
++   l.ue(); b.ue(0);                     /* siempre el PPS 0 */
++   bool sigue = false;
++   if (!primero) {
++      const int ctb = p->log2_min_luma_coding_block_size_minus3 + 3 + p->log2_diff_max_min_luma_coding_block_size, cb = p->log2_min_luma_coding_block_size_minus3 + 3;
++      const unsigned w = ((p->PicWidthInMinCbsY << cb) + (1 << ctb) - 1) >> ctb, h = ((p->PicHeightInMinCbsY << cb) + (1 << ctb) - 1) >> ctb;
++      if (p->dependent_slice_segments_enabled_flag) sigue = c.u(1);
++      c.u(Log2Arriba(w * h));
++   }
++   if (!sigue) {
++      l.u(p->num_extra_slice_header_bits);
++      const unsigned cual = c.ue();     /* 0 B, 1 P, 2 I */
++      if (p->output_flag_present_flag) l.u(1);          /* si se ensena o no lo decide el programa */
++      unsigned tmvp = 0, total = Cuantas(p->RefPicSetStCurrBefore) + Cuantas(p->RefPicSetStCurrAfter) + Cuantas(p->RefPicSetLtCurr);
++      if (tipo != 19 && tipo != 20) {
++         c.u(p->log2_max_pic_order_cnt_lsb_minus4 + 4);
++         if (!l.u(1)) { for (unsigned k = p->wNumBitsForShortTermRPSInSlice; k; k--) l.u(1); }
++         else if (p->num_short_term_ref_pic_sets > 1) l.u(Log2Arriba(p->num_short_term_ref_pic_sets));
++         b.u(0, 1); Referencias(p, b);
++         if (p->long_term_ref_pics_present_flag) {
++            if (p->num_long_term_ref_pics_sps && l.ue()) return "referencias largas del SPS";
++            for (unsigned k = c.ue(); k && !l.mal; k--) { c.u(p->log2_max_pic_order_cnt_lsb_minus4 + 4); c.u(1); if (c.u(1)) c.ue(); }
++         }
++         if (p->sps_temporal_mvp_enabled_flag) tmvp = c.u(1);
++      }
++      unsigned sao = 0, sin = p->pps_deblocking_filter_disabled_flag;
++      if (p->sample_adaptive_offset_enabled_flag) sao = c.u(2);
++      if (cual < 2) {
++         unsigned l0 = p->num_ref_idx_l0_default_active_minus1 + 1, l1 = cual ? 0 : p->num_ref_idx_l1_default_active_minus1 + 1;
++         if (c.u(1)) { l0 = c.ue() + 1; if (!cual) l1 = c.ue() + 1; }
++         if (l0 > 16 || l1 > 16) return "cabecera de trozo";
++         if (p->lists_modification_present_flag && total > 1) {
++            if (c.u(1)) for (unsigned i = 0; i < l0; i++) c.u(Log2Arriba(total));
++            if (!cual && c.u(1)) for (unsigned i = 0; i < l1; i++) c.u(Log2Arriba(total));
++         }
++         if (!cual) c.u(1);
++         if (p->cabac_init_present_flag) c.u(1);
++         if (tmvp) {
++            const unsigned de0 = cual ? 1 : c.u(1);
++            if ((de0 ? l0 : l1) > 1) c.ue();
++         }
++         if (cual ? p->weighted_pred_flag : p->weighted_bipred_flag) Pesos(c, l0, l1, !cual);
++         c.ue();
++      }
++      c.se();
++      if (p->pps_slice_chroma_qp_offsets_present_flag) { c.se(); c.se(); }
++      if (p->deblocking_filter_override_enabled_flag && c.u(1)) { sin = c.u(1); if (!sin) { c.se(); c.se(); } }
++      if (p->pps_loop_filter_across_slices_enabled_flag && (sao || !sin)) c.u(1);
++   }
++   if (p->tiles_enabled_flag || p->entropy_coding_sync_enabled_flag) {
++      const unsigned k = c.ue();
++      if (k) { const int t = c.ue() + 1; for (unsigned i = 0; i < k && !l.mal; i++) { if (t > 16) c.u(t - 16); c.u(MIN2(t, 16)); } }
++   }
++   if (p->slice_segment_header_extension_present_flag) for (unsigned k = l.ue(); k && !l.mal; k--) l.u(8);
++   b.fin();
++   l.u(1); while (l.bit & 7) l.bit++;
++   if (l.mal || !b.cabe()) return "cabecera de trozo";
++   uint8_t t[sizeof b.b * 3 / 2 + 16];
++   const unsigned nt = Nal(b, d[0], d[1], t);
++   /* la cabecera acaba en un byte distinto de cero: el relleno de los datos no cambia */
++   const size_t desde = 2 + l.en[l.bit >> 3];
++   return Mete(s, t, nt) && Mete(s, d + desde, n - desde) ? NULL : "memoria";
++}
++
++const char *
++HevcEscribe(const void *par, const void *qm, const uint8_t *d, size_t n, HevcEstado *e, HevcSalida *s)
++{
++   const Par *p = (const Par *)par;
++   if (p->chroma_format_idc != 1 || p->bit_depth_luma_minus8 || p->bit_depth_chroma_minus8) return "solo 4:2:0 de 8 bits";
++   s->n = 0;
++   Escribe v, sps, pps;
++   uint8_t t[sizeof v.b * 3 / 2 + 16];
++   EscribeVps(p, v); EscribeSps(p, sps); EscribePps(p, (const DXVA_Qmatrix_HEVC *)qm, pps);
++   if (!pps.cabe() || sps.n / 8 > sizeof e->sps) return "cabeceras";
++   if (sps.n / 8 != e->nsps || memcmp(sps.b, e->sps, e->nsps)) {
++      e->nsps = sps.n / 8; memcpy(e->sps, sps.b, e->nsps); e->npps = 0;
++      if (!Mete(s, t, Nal(v, 0x40, 1, t)) || !Mete(s, t, Nal(sps, 0x42, 1, t))) return "memoria";
++   }
++   if (pps.n / 8 != e->npps || memcmp(pps.b, e->pps, e->npps)) {
++      e->npps = pps.n / 8; memcpy(e->pps, pps.b, e->npps);
++      if (!Mete(s, t, Nal(pps, 0x44, 1, t))) return "memoria";
++   }
++   size_t i = 0, hay = 0;
++   while (i + 3 < n && (d[i] || d[i + 1] || d[i + 2] != 1)) i++;
++   while (i + 6 < n) {
++      const size_t a = i + 3;
++      for (i = a; i + 3 <= n && (d[i] || d[i + 1] || d[i + 2] != 1); i++) ;
++      size_t b = i + 3 <= n ? i : n;
++      while (b > a && !d[b - 1]) b--;   /* ceros de relleno */
++      if (b - a < 4) continue;
++      if ((d[a] >> 1 & 63) < 32) { const char *mal = Trozo(p, d + a, b - a, s); if (mal) return mal; hay++; }
++   }
++   return hay ? NULL : "sin trozos";
++}
+diff --git a/src/gallium/frontends/d3d10umd/Hevc.h b/src/gallium/frontends/d3d10umd/Hevc.h
+new file mode 100644
+index 0000000..2853602
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Hevc.h
+@@ -0,0 +1,8 @@
++/* Hevc.h - HEVC para Venus: Venus quiere el video entero y Direct3D da los trozos y, aparte, parte de las cabeceras */
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++struct HevcSalida { uint8_t *p; size_t n, cabe; };      /* p se pide con malloc */
++struct HevcEstado { uint8_t sps[256], pps[4096]; unsigned nsps, npps; };        /* lo ultimo que se ha mandado */
++/* par: DXVA_PicParams_HEVC; qm: DXVA_Qmatrix_HEVC o NULL; p, n: los trozos (00 00 01 ...).  Devuelve NULL si ha ido bien; si no, que no se admite */
++const char *HevcEscribe(const void *par, const void *qm, const uint8_t *p, size_t n, HevcEstado *e, HevcSalida *s);
 diff --git a/src/gallium/frontends/d3d10umd/InputAssembly.cpp b/src/gallium/frontends/d3d10umd/InputAssembly.cpp
 index d36a070..286803e 100644
 --- a/src/gallium/frontends/d3d10umd/InputAssembly.cpp
@@ -3315,14 +3763,15 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..b690c15
+index 0000000..0709f16
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,398 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
-+ * Solo para los programas de C:\Windows\T500Gpu\once.txt (uno por linea, * = todos, con un 2 detras para el nivel 11_0) o con T500_DDI11=1 o 2; los demas siguen con la 10.1.
++ * Quien la usa (Quiere11): los programas de Windows, no (10.1); los de Chromium (Edge, Chrome, Steam...), con nivel 11_0, que lo exigen para el video; el resto, si.
++ * Se puede cambiar con C:\Windows\T500Gpu\once.txt (uno por linea: programa.exe 0, 1 o 2; * = todos) o con T500_DDI11.
 + */
 +#include "DriverIncludes.h"
 +#include <stdio.h>
@@ -3353,9 +3802,11 @@ index 0000000..b690c15
 +   GetModuleFileNameA(NULL, p, sizeof p);
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
++   const size_t w = strlen(d) - strlen("\\T500Gpu\\once.txt");
++   if (!_strnicmp(p, d, w) && p[w] == '\\') si = 0;                   /* dwm, el explorador... */
++   else si = strstr(GetCommandLineA(), "--type=gpu-process") ? 2 : 1;
 +   FILE *f = fopen(d, "r");
-+   if (!f)                              /* sin lista: los navegadores de Chromium, que asi descodifican con Venus (probado con Edge) */
-+      return si = !_stricmp(n, "msedge.exe") || !_stricmp(n, "chrome.exe") ? 2 : 0;
++   if (!f) return si;
 +   while (fgets(l, sizeof l, f)) {      /* programa.exe [2]     el 2, con nivel 11_0 */
 +      int k = 1;
 +      if (sscanf(l, "%127s %d", q, &k) >= 1 && (!strcmp(q, "*") || !_stricmp(q, n))) si = k;
@@ -3716,10 +4167,10 @@ index 0000000..b690c15
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.h b/src/gallium/frontends/d3d10umd/Once.h
 new file mode 100644
-index 0000000..fb48cc5
+index 0000000..58327f0
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +#ifndef ONCE_H
 +#define ONCE_H
 +/* la version 11.1 de la interfaz de Direct3D (Once.cpp) */
@@ -3746,6 +4197,7 @@ index 0000000..fb48cc5
 +bool VideoEsDe(const struct Resource *r, unsigned capa, const struct pipe_resource *t);
 +void VideoTamano(const struct Resource *r, unsigned *an, unsigned *al);
 +void VideoRecibe(struct Device *d, struct Resource *r, unsigned capa, const uint8_t *p, unsigned paso, unsigned an, unsigned al);
++void VideoCopiaGpu(struct Device *d, struct Resource *r, unsigned capa, struct pipe_resource *const *p, unsigned an, unsigned al);
 +SIZE_T VideoTamSalida(void);
 +bool VideoCreaSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, D3D10DDI_HRESOURCE r, unsigned capa);
 +void VideoSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, struct Resource **r, unsigned *capa);
@@ -5484,10 +5936,10 @@ index 0000000..3134c8b
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/Video.cpp b/src/gallium/frontends/d3d10umd/Video.cpp
 new file mode 100644
-index 0000000..7a220a9
+index 0000000..9f275f1
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Video.cpp
-@@ -0,0 +1,586 @@
+@@ -0,0 +1,598 @@
 +/*
 + * Video.cpp - imagenes NV12 y el "procesador de video" de Direct3D 11.1 (ID3D11VideoDevice): pasar de YUV a RGB, ampliar, recortar y girar.
 + * Descodificar: Decod.cpp.
@@ -5548,6 +6000,18 @@ index 0000000..7a220a9
 +      struct pipe_box c;
 +      u_box_2d(0, 0, (w + q) >> q, (h + q) >> q, &c);
 +      d->pipe->texture_subdata(d->pipe, n->c[capa].p[q], 0, PIPE_MAP_WRITE | (w == n->an && h == n->al ? PIPE_MAP_DISCARD_WHOLE_RESOURCE : 0), &c, p + (q ? (size_t)paso * al : 0), paso, 0);
++   }
++}
++/* lo mismo, de memoria que ya es de la GPU */
++void
++VideoCopiaGpu(Device *d, Resource *r, unsigned capa, struct pipe_resource *const *p, unsigned an, unsigned al)
++{
++   ImagenNv12 *n = r->nv12;
++   const unsigned w = MIN2(an, n->an), h = MIN2(al, n->al);
++   for (int q = 0; q < 2; q++) {
++      struct pipe_box c;
++      u_box_2d(0, 0, (w + q) >> q, (h + q) >> q, &c);
++      d->pipe->resource_copy_region(d->pipe, n->c[capa].p[q], 0, 0, 0, 0, p[q], 0, &c);
 +   }
 +}
 +/* antes de dibujar: si lee una imagen que Venus no ha dado todavia, esperarla */
@@ -5989,7 +6453,7 @@ index 0000000..7a220a9
 +void
 +VideoFormato(DXGI_FORMAT f, UINT *caps)
 +{
-+   if (f == DXGI_FORMAT_NV12) *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET | (Quiere11() == 2 ? D3D11_1DDI_FORMAT_SUPPORT_DECODER_OUTPUT : 0);
++   if (f == DXGI_FORMAT_NV12) *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET | (Quiere11() ? D3D11_1DDI_FORMAT_SUPPORT_DECODER_OUTPUT : 0);
 +   if (Vale(f) && *caps != D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) *caps |= D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT | D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_OUTPUT;
 +}
 +
@@ -6075,14 +6539,15 @@ index 0000000..7a220a9
 +   t->pfnCalcPrivateVideoProcessorOutputViewSize = TamSale; t->pfnCreateVideoProcessorOutputView = Sale;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
-index 614db91..1fefd77 100644
+index 614db91..e5d66ea 100644
 --- a/src/gallium/frontends/d3d10umd/meson.build
 +++ b/src/gallium/frontends/d3d10umd/meson.build
-@@ -10,11 +10,13 @@ libd3d10umd = static_library(
+@@ -10,11 +10,14 @@ libd3d10umd = static_library(
    files(
      'Adapter.cpp',
      'Debug.cpp',
 +    'Decod.cpp',
++  'Hevc.cpp',
      'Device.cpp',
      'Draw.cpp',
      'DxgiFns.cpp',
@@ -6092,7 +6557,7 @@ index 614db91..1fefd77 100644
      'OutputMerger.cpp',
      'Query.cpp',
      'Rasterizer.cpp',
-@@ -23,6 +25,8 @@ libd3d10umd = static_library(
+@@ -23,6 +26,8 @@ libd3d10umd = static_library(
      'ShaderDump.cpp',
      'ShaderParse.c',
      'ShaderTGSI.c',
@@ -6103,17 +6568,21 @@ index 614db91..1fefd77 100644
    c_args : _c_args_d3d10umd,
 diff --git a/src/gallium/frontends/d3d10umd/t500venus.h b/src/gallium/frontends/d3d10umd/t500venus.h
 new file mode 100644
-index 0000000..f5d8503
+index 0000000..8e9952a
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/t500venus.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,47 @@
 +/* t500venus.h - como hablan los programas con el driver T500Venus (descodificador de video).
 + *
 + *   h = CreateFile("\\\\.\\T500Venus", GENERIC_READ, ...)
-+ *   ABRIR    enciende Venus y abre una sesion (solo hay una a la vez: ERROR_BUSY si la tiene otro)
++ *   ABRIR    enciende Venus y abre una sesion (una por cada CreateFile, y hasta VENUS_SESIONES a la vez: ERROR_BUSY si no caben mas)
 + *   DATOS    una imagen comprimida entera (Annex B) con su marca de tiempo; ERROR_BUSY = no hay hueco, reintentar
 + *   ESPERAR  que hay de nuevo (hasta Ms milisegundos)
 + *   IMAGEN   copia la imagen Indice en NV12 (Paso bytes por fila) y devuelve la memoria a Venus; sin salida = no copiarla
++ *   Con VENUS_SU_MEMORIA, Venus escribe en memoria de la GPU y nadie copia nada:
++ *     ESPERAR contesta VENUS_PIDE: hacen falta Indice imagenes de Pendientes bytes, con filas de Ancho bytes y el color en la fila Alto
++ *     MEMORIA  sus nombres (IOCTL_T500GPU_COMPARTE)
++ *     COGE     quedarse la imagen Indice (la que ha dicho ESPERAR) hasta DEVUELVE
 + *   CERRAR   cierra la sesion (tambien al cerrar h).  Venus se apaga solo si pasan 5 s sin que nadie lo use. */
 +#pragma once
 +#define T500VENUS_VERSION 1
@@ -6123,13 +6592,19 @@ index 0000000..f5d8503
 +#define VENUS_VP9  3
 +#define VENUS_EN_ORDEN 0x100                         /* con el codec: dar cada imagen segun se descodifica, no en el orden de verlas (H.264) */
 +
++#define VENUS_SU_MEMORIA 0x200                       /* con el codec: las imagenes de salida las pone el programa (MEMORIA) */
++#define VENUS_SESIONES 4
++
 +typedef struct { ULONG Version, Codec, Ancho, Alto; } VENUS_ABRIR;
++#define VENUS_MAX_MEMORIA 32
++typedef struct { ULONG N, Nada; ULONG Nombre[VENUS_MAX_MEMORIA]; } VENUS_MEMORIA;
 +
 +#define VENUS_FIN 1                                 /* Flags: no hay mas datos; vaciar lo que quede (Tam = 0) */
 +typedef struct { ULONG64 Ts; ULONG Flags, Tam; } VENUS_DATOS;       /* detras van los Tam bytes */
 +
 +#define VENUS_NADA   0
 +#define VENUS_LISTA  1                              /* hay una imagen: pedirla con IMAGEN */
++#define VENUS_PIDE    3                              /* faltan las imagenes de salida (VENUS_SU_MEMORIA) */
 +#define VENUS_ACABADO 2                             /* tras VENUS_FIN, ya han salido todas */
 +typedef struct { ULONG Que, Indice; ULONG64 Ts; ULONG Ancho, Alto, Huecos, Pendientes; } VENUS_AVISO;   /* Huecos: cuantos DATOS caben */
 +
@@ -6140,6 +6615,9 @@ index 0000000..f5d8503
 +#define IOCTL_VENUS_ESPERAR CTL_CODE(FILE_DEVICE_UNKNOWN, 0x912, METHOD_BUFFERED,   FILE_ANY_ACCESS)   /* entra ULONG Ms, sale VENUS_AVISO */
 +#define IOCTL_VENUS_IMAGEN  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x913, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
 +#define IOCTL_VENUS_CERRAR  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x914, METHOD_BUFFERED,   FILE_ANY_ACCESS)
++#define IOCTL_VENUS_MEMORIA  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91B, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra y sale VENUS_MEMORIA: vuelve con el Indice que tendra cada una */
++#define IOCTL_VENUS_COGE     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91C, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra ULONG (Indice) */
++#define IOCTL_VENUS_DEVUELVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91D, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra ULONG (Indice) */
 +#define IOCTL_VENUS_NOTA    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x915, METHOD_BUFFERED,   FILE_ANY_ACCESS)   /* texto para el registro; solo con Parameters\\Notas = 1 */
 diff --git a/src/gallium/frontends/wgl/stw_framebuffer.c b/src/gallium/frontends/wgl/stw_framebuffer.c
 index 79f4705..a9529bd 100644

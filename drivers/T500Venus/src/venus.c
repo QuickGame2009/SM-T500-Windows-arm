@@ -24,6 +24,7 @@
 #include "../../common/t500rpm.h"
 
 #include "../../common/t500venus.h"
+#include "../../common/t500gpu.h"
 #define T500VIDEO_NUCLEO
 #include "../../common/t500video.h"
 #include "../../common/t500prueba.h"
@@ -61,7 +62,20 @@ static BOOLEAN PasoPon(ULONG N)
 
 static WDFWAITLOCK g_Cerrojo;           /* todo lo de Venus, de uno en uno */
 static WDFTIMER g_Reloj;                /* apagarlo cuando nadie lo usa */
-static WDFFILEOBJECT g_Duenyo;          /* quien tiene la sesion */
+/* pone en g_A la sesion de F */
+static BOOLEAN Suya(WDFFILEOBJECT F)
+{
+    if (F) for (ULONG i = 0; i < VENUS_SESIONES; i++) if (g_Ses[i].Duenyo == F) { g_A = &g_Ses[i]; return TRUE; }
+    return FALSE;
+}
+static BOOLEAN Libre(VOID)              /* una sin usar; mejor la que tenga ya la memoria */
+{
+    SESION *s = NULL;
+    for (ULONG i = 0; i < VENUS_SESIONES; i++) if (!g_Ses[i].Duenyo && (!s || (g_Ses[i].NB && !s->NB))) s = &g_Ses[i];
+    if (s) g_A = s;
+    return s != NULL;
+}
+static BOOLEAN Alguna(VOID) { for (ULONG i = 0; i < VENUS_SESIONES; i++) if (g_Ses[i].Duenyo) return TRUE; return FALSE; }
 static BOOLEAN g_Seguro, g_Estrenado, g_Dormido, g_Fino;
 
 static VOID Fino(BOOLEAN Si)            /* esperas de 1 ms de verdad (de normal Windows las hace de 15) */
@@ -81,30 +95,30 @@ static NTSTATUS Abrir(const VENUS_ABRIR *A)
     KeSetSystemGroupAffinityThread(&una, &antes);
     Fino(TRUE);
     st = AbrirSesion(A);
-    if (!NT_SUCCESS(st)) { Fino(FALSE); if (!g_Estrenado) PasoPon(0); }
+    if (!NT_SUCCESS(st)) { if (!Alguna()) Fino(FALSE); if (!g_Estrenado) PasoPon(0); }
     KeRevertToUserGroupAffinityThread(&antes);
     return st;
 }
 
-static VOID Cerrar(BOOLEAN Apagar)
+static VOID Cerrar(BOOLEAN Apagar)      /* la de g_A; Apagar: todas, y Venus */
 {
     GROUP_AFFINITY una = { 0 }, antes;
     una.Mask = 1;
     KeSetSystemGroupAffinityThread(&una, &antes);
-    CerrarSesion();
+    if (Apagar) for (ULONG i = 0; i < VENUS_SESIONES; i++) { g_A = &g_Ses[i]; CerrarSesion(); g_A->Duenyo = NULL; }
+    else { CerrarSesion(); g_A->Duenyo = NULL; }
     if (Apagar && g_On.Si) VenusApagar();
     KeRevertToUserGroupAffinityThread(&antes);
-    Fino(FALSE);
-    g_Duenyo = NULL;
+    if (!Alguna()) Fino(FALSE);
     if (!g_Estrenado) { g_Estrenado = TRUE; PasoPon(0); }
-    if (g_On.Si) WdfTimerStart(g_Reloj, WDF_REL_TIMEOUT_IN_SEC(5));
+    if (g_On.Si && !Alguna()) WdfTimerStart(g_Reloj, WDF_REL_TIMEOUT_IN_SEC(5));
 }
 
 static VOID EvtReloj(WDFTIMER T)
 {
     UNREFERENCED_PARAMETER(T);
     WdfWaitLockAcquire(g_Cerrojo, NULL);
-    if (!g_Duenyo && g_On.Si) Cerrar(TRUE);
+    if (!Alguna() && g_On.Si) Cerrar(TRUE);
     WdfWaitLockRelease(g_Cerrojo);
 }
 
@@ -136,14 +150,14 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
         const VENUS_ABRIR *a = e;
         if (te < sizeof(*a) || a->Version != T500VENUS_VERSION) st = STATUS_INVALID_PARAMETER;
         else if (g_Dormido) st = STATUS_DEVICE_NOT_READY;
-        else if (g_Duenyo && g_Duenyo != fo) st = STATUS_DEVICE_BUSY;
+        else if (!Suya(fo) && !Libre()) st = STATUS_DEVICE_BUSY;
         else {
-            if (g_Duenyo) Cerrar(FALSE);
+            if (g_A->Duenyo) Cerrar(FALSE);
             st = Abrir(a);
-            if (NT_SUCCESS(st)) g_Duenyo = fo;
-            else if (g_On.Si) WdfTimerStart(g_Reloj, WDF_REL_TIMEOUT_IN_SEC(5));
+            if (NT_SUCCESS(st)) g_A->Duenyo = fo;
+            else if (g_On.Si && !Alguna()) WdfTimerStart(g_Reloj, WDF_REL_TIMEOUT_IN_SEC(5));
         }
-    } else if (g_Duenyo != fo || !fo) st = STATUS_INVALID_DEVICE_STATE;
+    } else if (!Suya(fo)) st = STATUS_INVALID_DEVICE_STATE;
     else if (Code == IOCTL_VENUS_DATOS) {
         const VENUS_DATOS *d = e;
         st = te < sizeof(*d) || d->Tam != te - sizeof(*d) ? STATUS_INVALID_PARAMETER : Datos(d);
@@ -157,7 +171,7 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
                 WdfWaitLockRelease(g_Cerrojo);
                 Espera(1);
                 WdfWaitLockAcquire(g_Cerrojo, NULL);
-                st = g_Duenyo == fo ? Aviso(&a) : STATUS_INVALID_DEVICE_STATE;
+                st = Suya(fo) ? Aviso(&a) : STATUS_INVALID_DEVICE_STATE;
             }
             if (NT_SUCCESS(st)) { RtlCopyMemory(s, &a, sizeof(a)); hecho = sizeof(a); }
             if (!g_Estrenado && g_S.Salidos >= 10) { g_Estrenado = TRUE; PasoPon(0); }
@@ -165,7 +179,12 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
     } else if (Code == IOCTL_VENUS_IMAGEN) {
         st = te < sizeof(VENUS_IMAGEN) ? STATUS_INVALID_PARAMETER : Imagen(e, s, ts);
         if (NT_SUCCESS(st)) hecho = ts;
-    } else if (Code == IOCTL_VENUS_CERRAR) { Cerrar(FALSE); st = STATUS_SUCCESS; }
+    } else if (Code == IOCTL_VENUS_MEMORIA) {
+        st = te < sizeof(VENUS_MEMORIA) || ts < sizeof(VENUS_MEMORIA) ? STATUS_INVALID_PARAMETER : Memoria(e);
+        if (NT_SUCCESS(st)) hecho = sizeof(VENUS_MEMORIA);
+    } else if (Code == IOCTL_VENUS_COGE) st = te < sizeof(ULONG) ? STATUS_INVALID_PARAMETER : Coge(*(ULONG *)e);
+    else if (Code == IOCTL_VENUS_DEVUELVE) st = te < sizeof(ULONG) ? STATUS_INVALID_PARAMETER : Devuelve(*(ULONG *)e);
+    else if (Code == IOCTL_VENUS_CERRAR) { Cerrar(FALSE); st = STATUS_SUCCESS; }
     else st = STATUS_INVALID_DEVICE_REQUEST;
     WdfWaitLockRelease(g_Cerrojo);
     WdfRequestCompleteWithInformation(R, st, hecho);
@@ -175,7 +194,7 @@ static VOID EvtFicheroCerrado(WDFFILEOBJECT F)
 {
     PantSoltar(F);
     WdfWaitLockAcquire(g_Cerrojo, NULL);
-    if (g_Duenyo == F) Cerrar(FALSE);
+    if (Suya(F)) Cerrar(FALSE);
     WdfWaitLockRelease(g_Cerrojo);
 }
 
@@ -186,7 +205,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     PantSoltar(NULL);
     WdfWaitLockAcquire(g_Cerrojo, NULL);
     g_Dormido = TRUE;
-    if (g_Duenyo || g_On.Si) Cerrar(TRUE);
+    if (Alguna() || g_On.Si) Cerrar(TRUE);
     WdfWaitLockRelease(g_Cerrojo);
     WdfTimerStop(g_Reloj, TRUE);
     WdfTimerStop(g_RelojPant, TRUE);

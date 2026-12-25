@@ -1,12 +1,13 @@
 /*
- * sesion.h - T500Venus: una sesion de descodificar.  Lo incluye venus.c; todo se llama con g_Cerrojo cogido.
+ * sesion.h - T500Venus: las sesiones de descodificar.  Lo incluye venus.c; todo se llama con g_Cerrojo cogido.
+ * Casi todo trata de una sola, la que diga g_A (g_S y g_B son las suyas); los mensajes del firmware dicen de cual son.
  *
  * Sigue los pasos de vdec.c y helpers.c de Linux (HFI 4xx, AR50_LITE): sesion -> propiedades -> memoria de trabajo ->
  * cargar -> empezar -> se le da el video -> avisa del tamano real -> se le dan las imagenes de salida -> las devuelve llenas.
  * Dos juegos de imagenes: OUTPUT (referencias, comprimidas en UBWC, solo para Venus) y OUTPUT2 (NV12 lineal, para el programa).
  */
 #pragma once
-#define SES            0x54353030u      /* identificador de la sesion: vale cualquiera */
+#define SES            (g_A->Id)        /* identificador de la sesion: vale cualquiera */
 #define ALINEA(v, a)   (((v) + (a) - 1) & ~((ULONG)(a) - 1))
 #define B_LIBRE 0                       /* memoria sin usar, guardada para la proxima sesion */
 #define B_IN   1
@@ -20,16 +21,16 @@
 #define N_LISTA 32
 
 /* Fuera: la tiene Venus.  Uso: esperando a que el programa la recoja.  Ref: Venus aun la mira, no se puede reescribir. */
-typedef struct { MEM M; PUCHAR Va; ULONG Fis, Tam, Tipo; BOOLEAN Fuera, Uso, Ref, Cache; ULONG64 Ts; } BUF;
-static BUF g_B[MAX_BUF];
-static ULONG g_NB;
+typedef struct { MEM M; PUCHAR Va; ULONG Fis, Tam, Tipo; BOOLEAN Fuera, Uso, Ref, Cache, Cogida; ULONG64 Ts; PVOID Gpu; } BUF;      /* Gpu: es de T500Gpu, a la que hay que devolverla */
 
 typedef struct { ULONG Tipo, Tam, Region, Min, MinHost, Actual, Seguido, Alin; } REQ;           /* hfi_buffer_requirements, orden de 4xx */
 static REQ g_Req[24];
 static ULONG g_NReq;
 
-static struct {
+typedef struct {
     BOOLEAN Abierta, Empezada, Config, Muerta, Parando, Cambio, Fin;
+    BOOLEAN SuMemoria, Caida;           /* Caida: Venus se ha apagado con ella abierta */
+    ULONG Pide;                         /* cuantas imagenes tiene que poner el programa */
     ULONG Codec, Ancho, Alto, MinDpb;   /* lo que dice el firmware */
     ULONG An, Al;                       /* con el que se ha configurado la salida */
     ULONG VisAn, VisAl;                 /* lo que se ve */
@@ -37,18 +38,68 @@ static struct {
     ULONG Lista[N_LISTA], Lee, Pone;    /* imagenes listas, en orden */
     LONGLONG T0;
     ULONG Ult;                          /* al abrir un VP9: el ajuste que se acaba de mandar */
-} g_S;
+} ESTADO;
+typedef struct {
+    ULONG Id, NB, MbAntes;              /* MbAntes: tamano del video anterior: si cambia, lo guardado no sirve */
+    WDFFILEOBJECT Duenyo;
+    ESTADO S;
+    BUF B[MAX_BUF];
+} SESION;
+static SESION g_Ses[VENUS_SESIONES] = { { 0x54353030 }, { 0x54353031 }, { 0x54353032 }, { 0x54353033 } };
+static SESION *g_A = &g_Ses[0];         /* la que se esta atendiendo */
+#define g_S  (g_A->S)
+#define g_B  (g_A->B)
+#define g_NB (g_A->NB)
 
 /* El firmware no admite en VP9 algun ajuste que si admite en H.264 y HEVC.  Al abrir se mandan de uno en uno, se apunta cual rechaza y no se repite. */
 static ULONG g_NoVale[8], g_NNoVale;
 static BOOLEAN Atender(ULONG Espero, ULONG Ms, PCSTR Que);
 
-static VOID SoltarBuf(BUF *b) { MemQuitar(&b->M); RtlZeroMemory(b, sizeof(*b)); }
-static VOID SoltarBufs(VOID) { while (g_NB) SoltarBuf(&g_B[--g_NB]); }
+/* ---------------- memoria de T500Gpu ---------------- */
+static PFILE_OBJECT g_Gpu; static PDEVICE_OBJECT g_GpuDev;
+static NTSTATUS GpuPide(ULONG Cod, PVOID E, ULONG Te, PVOID S, ULONG Ts)
+{
+    KEVENT ev; IO_STATUS_BLOCK io; PIRP irp; NTSTATUS st;
+    if (!g_Gpu) {
+        UNICODE_STRING n = RTL_CONSTANT_STRING(L"\\Device\\T500Gpu");
+        st = IoGetDeviceObjectPointer(&n, FILE_READ_DATA | FILE_WRITE_DATA, &g_Gpu, &g_GpuDev);
+        if (!NT_SUCCESS(st)) { g_Gpu = NULL; return st; }
+    }
+    KeInitializeEvent(&ev, NotificationEvent, FALSE);
+    irp = IoBuildDeviceIoControlRequest(Cod, g_GpuDev, E, Te, S, Ts, FALSE, &ev, &io);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    IoGetNextIrpStackLocation(irp)->FileObject = g_Gpu;
+    st = IoCallDriver(g_GpuDev, irp);
+    if (st == STATUS_PENDING) { KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL); st = io.Status; }
+    return st;
+}
+static VOID GpuFuera(VOID) { if (g_Gpu) { ObDereferenceObject(g_Gpu); g_Gpu = NULL; } }
+
+static VOID SoltarBuf(BUF *b)
+{
+    T500GPU_K k = { 0 };
+    k.Mem = b->Gpu;
+    MemQuitar(&b->M);
+    if (k.Mem) GpuPide(IOCTL_T500GPU_K_SUELTA, &k, sizeof(k), NULL, 0);
+    RtlZeroMemory(b, sizeof(*b));
+}
+static VOID SoltarSuyos(VOID) { while (g_NB) SoltarBuf(&g_B[--g_NB]); }
+static VOID SoltarBufs(VOID)            /* los de todas: solo con Venus parado */
+{
+    SESION *a = g_A;
+    for (g_A = g_Ses; g_A < g_Ses + VENUS_SESIONES; g_A++) { SoltarSuyos(); if (g_S.Abierta) g_S.Muerta = g_S.Caida = TRUE; }
+    g_A = a;
+    GpuFuera();
+}
 
 /* Solo con la sesion bien cerrada: Venus ya no usa nada de esto. */
-static ULONG g_MbAntes;                 /* tamano del video anterior: si cambia, lo guardado no sirve */
-static VOID GuardarBufs(VOID) { for (ULONG i = 0; i < g_NB; i++) { g_B[i].Tipo = B_LIBRE; g_B[i].Fuera = g_B[i].Uso = g_B[i].Ref = FALSE; } }
+static VOID GuardarBufs(VOID)
+{
+    for (ULONG i = 0; i < g_NB; i++) {
+        if (g_B[i].Gpu) SoltarBuf(&g_B[i]);
+        g_B[i].Tipo = B_LIBRE; g_B[i].Fuera = g_B[i].Uso = g_B[i].Ref = g_B[i].Cogida = FALSE;
+    }
+}
 
 /* Devuelve el numero de memoria, o -1.  Las imagenes de salida van con cache (sin ella, leerlas es lentisimo). */
 static LONG NuevoBuf(ULONG Tipo, ULONG Tam, ULONG Alin)
@@ -136,7 +187,7 @@ static VOID Cambio(ULONG N)
     if (g_S.Codec == VENUS_VP9 && g_S.MinDpb < 11) g_S.MinDpb = 11;     /* el firmware pide de menos (vdec.c de Linux) */
 }
 
-static VOID Mensaje(ULONG n)
+static VOID Mensaje1(ULONG n)
 {
     ULONG i;
     switch (g_Pkt[1]) {
@@ -194,6 +245,24 @@ static VOID Mensaje(ULONG n)
     }
 }
 
+/* cada mensaje, a su sesion.  Devuelve si es de la que se esta atendiendo */
+static BOOLEAN Mensaje(ULONG n)
+{
+    SESION *a = g_A, *s = g_Ses;
+    while (s < g_Ses + VENUS_SESIONES && (n < 3 || s->Id != g_Pkt[2])) s++;
+    if (s == g_Ses + VENUS_SESIONES) {
+        if (g_Pkt[1] == 0x21001 && n > 5 && g_Pkt[3] == 1) {            /* se ha roto Venus entero */
+            Log("DEC: ERROR DEL FIRMWARE %08X %08X", g_Pkt[4], g_Pkt[5]);
+            for (s = g_Ses; s < g_Ses + VENUS_SESIONES; s++) if (s->S.Abierta) s->S.Muerta = TRUE;
+        }
+        return TRUE;
+    }
+    g_A = s;
+    if (g_S.Abierta) Mensaje1(n);
+    g_A = a;
+    return s == a;
+}
+
 /* Atiende los mensajes hasta que llega el tipo Espero (0 = una sola vuelta).  FALSE si no llega o viene con error. */
 static BOOLEAN Atender(ULONG Espero, ULONG Ms, PCSTR Que)
 {
@@ -201,8 +270,8 @@ static BOOLEAN Atender(ULONG Espero, ULONG Ms, PCSTR Que)
     for (;;) {
         W32(g_V, V_CS(0x1C), 1);
         while ((n = Sacar(MSJ)) != 0) {
-            Mensaje(n);
-            if (Espero && g_Pkt[1] == Espero) {     /* Mensaje no toca g_Pkt */
+            BOOLEAN mio = Mensaje(n);
+            if (Espero && mio && g_Pkt[1] == Espero) {     /* Mensaje no toca g_Pkt */
                 /* el error va en la palabra 3, menos en las respuestas con propiedades */
                 if (Espero != 0x221009 && n > 3 && g_Pkt[3]) { Log("DEC: %s: error %08X", Que, g_Pkt[3]); return FALSE; }
                 return TRUE;
@@ -260,6 +329,15 @@ static VOID QuitarInterna(BOOLEAN Fija)
     }
 }
 
+/* La imagen de salida que falta la acaba de dar el programa (o no hacia falta): a trabajar */
+static BOOLEAN Seguir(VOID)
+{
+    g_S.Pide = 0;
+    if (!Orden(0x21100D)) return FALSE;         /* continuar */
+    for (ULONG i = 0; i < g_NB; i++) if ((g_B[i].Tipo == B_DPB || g_B[i].Tipo == B_OPB) && !DarSalida(i)) return FALSE;
+    return TRUE;
+}
+
 static ULONG TamNv12(ULONG w, ULONG h) { return ALINEA(ALINEA(w, 128) * (ALINEA(h, 32) + ALINEA((h + 1) / 2, 16)), 4096); }
 static ULONG TamUbwc(ULONG w, ULONG h)
 {
@@ -291,7 +369,7 @@ static BOOLEAN ConfSalida(ULONG w, ULONG h, ULONG Entradas)
 /* Venus ha dicho el tamano de verdad: preparar la salida. */
 static BOOLEAN PrepararSalida(VOID)
 {
-    ULONG nd, no, h = ALINEA(g_S.Alto, 32), sal[48], n = 0; REQ *r; LONG b;
+    ULONG nd, no, h = ALINEA(g_S.Alto, 32); REQ *r;
     g_S.Cambio = FALSE;
     if (g_S.Config) {
         /* las cabeceras nuevas las trata el programa abriendo otra sesion; aqui solo vale que siga igual */
@@ -308,12 +386,39 @@ static BOOLEAN PrepararSalida(VOID)
     nd = max(r ? r->Min : 0, g_S.MinDpb); nd = min(max(nd, 4u), 20u);
     r = Pedir(B_OPB);
     no = max(r ? r->Min : 0, g_S.MinDpb) + 4; no = min(max(no, 6u), 22u);       /* 4 mas: las que tiene el programa */
-    for (ULONG i = 0; i < nd; i++) { if ((b = NuevoBuf(B_DPB, TamUbwc(g_S.An, h), 0)) < 0) return FALSE; sal[n++] = (ULONG)b; }
-    for (ULONG i = 0; i < no; i++) { if ((b = NuevoBuf(B_OPB, TamNv12(g_S.An, h), 0)) < 0) return FALSE; sal[n++] = (ULONG)b; }
+    for (ULONG i = 0; i < nd; i++) if (NuevoBuf(B_DPB, TamUbwc(g_S.An, h), 0) < 0) return FALSE;
+    if (g_S.SuMemoria) { g_S.Pide = no; return TRUE; }                          /* sigue en Memoria() */
+    for (ULONG i = 0; i < no; i++) if (NuevoBuf(B_OPB, TamNv12(g_S.An, h), 0) < 0) return FALSE;
     LogD("DEC: %u referencias de %u KB y %u imagenes de %u KB", nd, TamUbwc(g_S.An, h) >> 10, no, TamNv12(g_S.An, h) >> 10);
-    if (!Orden(0x21100D)) return FALSE;         /* continuar */
-    for (ULONG i = 0; i < n; i++) if (!DarSalida(sal[i])) return FALSE;
-    return TRUE;
+    return Seguir();
+}
+
+/* Las imagenes de salida, del programa: son de T500Gpu, que las sujeta hasta que se le devuelven */
+static NTSTATUS Memoria(VENUS_MEMORIA *P)
+{
+    const ULONG tam = TamNv12(g_S.An, g_S.Al);
+    NTSTATUS st = STATUS_SUCCESS;
+    if (!g_S.Pide || g_S.Muerta) return STATUS_INVALID_DEVICE_STATE;
+    if (P->N < g_S.Pide || P->N > VENUS_MAX_MEMORIA) return STATUS_INVALID_PARAMETER;
+    for (ULONG i = 0; i < P->N && NT_SUCCESS(st); i++) {
+        T500GPU_K k = { 0 }; ULONG n, nombre = P->Nombre[i]; BUF *b;
+        st = GpuPide(IOCTL_T500GPU_K_ABRE, &nombre, sizeof(nombre), &k, sizeof(k));
+        if (!NT_SUCCESS(st)) break;
+        for (n = 0; n < g_NB && g_B[n].Va; n++) ;
+        if (k.Cache || k.Tam < tam || n >= MAX_BUF) { GpuPide(IOCTL_T500GPU_K_SUELTA, &k, sizeof(k), NULL, 0); st = STATUS_INVALID_PARAMETER; break; }
+        b = &g_B[n];
+        RtlZeroMemory(b, sizeof(*b));
+        b->M.Mdl = (PMDL)k.Mdl; b->M.Ajena = TRUE; b->Gpu = k.Mem;
+        if (!MemPoner(&b->M, k.Tam)) { SoltarBuf(b); st = STATUS_INSUFFICIENT_RESOURCES; break; }
+        b->Va = (PUCHAR)k.Mem;          /* solo para que cuente como ocupada: nadie la lee desde aqui */
+        b->Fis = b->M.Iova; b->Tam = tam; b->Tipo = B_OPB;
+        if (n == g_NB) g_NB++;
+        P->Nombre[i] = n;
+    }
+    if (!NT_SUCCESS(st)) { Log("DEC: no vale la memoria del programa (%08X)", st); g_S.Muerta = TRUE; return st; }
+    Log("sesion %X: %u imagenes de %u KB en la memoria de la GPU", SES & 15, P->N, tam >> 10);
+    if (!Seguir()) { g_S.Muerta = TRUE; return STATUS_DEVICE_HARDWARE_ERROR; }
+    return st;
 }
 
 /* Atiende lo que haya.  FALSE = la sesion ya no vale. */
@@ -335,6 +440,7 @@ static VOID CerrarSesion(VOID)
     BOOLEAN bien = !g_S.Muerta;
     ULONG ms;
     if (!g_S.Abierta) return;
+    if (g_S.Caida) { Log("sesion %X: Venus se habia apagado", SES & 15); RtlZeroMemory(&g_S, sizeof(g_S)); return; }
     ms = Ms(g_S.T0);
     g_S.Parando = TRUE;
     if (bien && g_S.Empezada) {
@@ -343,7 +449,7 @@ static VOID CerrarSesion(VOID)
                Orden(0x21100C) && Atender(0x22100A, 2000, "descargar");
     }
     if (bien) { QuitarInterna(TRUE); bien = Orden(0x10008) && Atender(0x20007, 2000, "cerrar sesion"); }
-    Log("sesion cerrada%s: %u paquetes, %u imagenes, %u ms; memoria: %u trozos de 4 KB, %u de 64 KB, %u de 2 MB", bien ? "" : " A LA FUERZA", g_S.Dados, g_S.Salidos, ms,
+    Log("sesion %X cerrada%s: %u paquetes, %u imagenes, %u ms; memoria: %u trozos de 4 KB, %u de 64 KB, %u de 2 MB", SES & 15, bien ? "" : " A LA FUERZA", g_S.Dados, g_S.Salidos, ms,
         g_Bloques[0] * 16, g_Bloques[1], g_Bloques[2]);
     FallosSmmu();
     if (bien) GuardarBufs();
@@ -355,12 +461,12 @@ static NTSTATUS AbrirSesion(const VENUS_ABRIR *A)
 {
     static const ULONG codec[] = { 0, 2, 0x2000, 0x4000 };
     ULONG mb = (ALINEA(A->Ancho, 16) / 16) * (ALINEA(A->Alto, 16) / 16), ne, tam, cod = A->Codec & 0xFF; REQ *r;
-    if (cod < VENUS_H264 || cod > VENUS_VP9 || (A->Codec & ~(0xFFu | VENUS_EN_ORDEN)) || A->Ancho < 128 || A->Alto < 128 || A->Ancho > 1920 || A->Alto > 1920 ||
+    if (cod < VENUS_H264 || cod > VENUS_VP9 || (A->Codec & ~(0xFFu | VENUS_EN_ORDEN | VENUS_SU_MEMORIA)) || A->Ancho < 128 || A->Alto < 128 || A->Ancho > 1920 || A->Alto > 1920 ||
         ((A->Ancho | A->Alto) & 1) || mb > 8160) return STATUS_NOT_SUPPORTED;
     if (!VenusEncender()) return STATUS_DEVICE_NOT_READY;
-    if (mb != g_MbAntes) { SoltarBufs(); g_MbAntes = mb; }
+    if (mb != g_A->MbAntes) { SoltarSuyos(); g_A->MbAntes = mb; }
     RtlZeroMemory(&g_S, sizeof(g_S));
-    g_S.VisAn = A->Ancho; g_S.VisAl = A->Alto; g_S.Codec = cod; g_S.T0 = KeQueryPerformanceCounter(NULL).QuadPart;
+    g_S.VisAn = A->Ancho; g_S.VisAl = A->Alto; g_S.Codec = cod; g_S.SuMemoria = (A->Codec & VENUS_SU_MEMORIA) != 0; g_S.T0 = KeQueryPerformanceCounter(NULL).QuadPart;
     { ULONG p[5] = { 20, 0x10007, SES, 2, codec[cod] }; if (!Mandar(p)) return STATUS_DEVICE_NOT_READY; }     /* 2 = descodificar */
     g_S.Abierta = TRUE;
     if (!Atender(0x20006, 2000, "abrir sesion")) { g_S.Muerta = TRUE; goto mal; }
@@ -377,7 +483,7 @@ static NTSTATUS AbrirSesion(const VENUS_ABRIR *A)
     if (!Interna(TRUE)) goto mal;
     if (!Orden(0x211001) || !Atender(0x221001, 2000, "cargar") || !Orden(0x211002) || !Atender(0x221002, 2000, "empezar")) { g_S.Muerta = TRUE; goto mal; }
     g_S.Empezada = TRUE;
-    Log("sesion abierta: codec %X, %ux%u (%u ms)", A->Codec, A->Ancho, A->Alto, Ms(g_S.T0));
+    Log("sesion %X abierta: codec %X, %ux%u (%u ms)", SES & 15, A->Codec, A->Ancho, A->Alto, Ms(g_S.T0));
     return STATUS_SUCCESS;
 mal:
     CerrarSesion();
@@ -413,7 +519,26 @@ static NTSTATUS Aviso(VENUS_AVISO *A)
     A->Ancho = g_S.VisAn; A->Alto = g_S.VisAl; A->Pendientes = g_S.Dados - min(g_S.Dados, g_S.Salidos);
     if (g_S.Lee != g_S.Pone) {
         A->Que = VENUS_LISTA; A->Indice = g_S.Lista[g_S.Lee % N_LISTA]; A->Ts = g_B[A->Indice].Ts;
+    } else if (g_S.Pide) {
+        A->Que = VENUS_PIDE; A->Indice = g_S.Pide; A->Ancho = ALINEA(g_S.An, 128); A->Alto = g_S.Al; A->Pendientes = TamNv12(g_S.An, g_S.Al);
     } else if (g_S.Fin) A->Que = VENUS_ACABADO;
+    return STATUS_SUCCESS;
+}
+
+/* El programa se queda la primera de la lista... */
+static NTSTATUS Coge(ULONG I)
+{
+    if (g_S.Lee == g_S.Pone || g_S.Lista[g_S.Lee % N_LISTA] != I) return STATUS_INVALID_PARAMETER;
+    g_S.Lee++;
+    g_B[I].Cogida = TRUE;
+    return STATUS_SUCCESS;
+}
+/* ...y la devuelve */
+static NTSTATUS Devuelve(ULONG I)
+{
+    if (I >= g_NB || !g_B[I].Cogida) return STATUS_INVALID_PARAMETER;
+    g_B[I].Cogida = g_B[I].Uso = FALSE;
+    if (!g_S.Muerta && !DarSalida(I)) g_S.Muerta = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -422,6 +547,7 @@ static NTSTATUS Imagen(const VENUS_IMAGEN *P, PUCHAR Sal, SIZE_T TamSal)
 {
     BUF *b; ULONG paso = ALINEA(g_S.An, 128), w = g_S.VisAn, h = g_S.VisAl; const UCHAR *y, *uv;
     if (g_S.Lee == g_S.Pone || g_S.Lista[g_S.Lee % N_LISTA] != P->Indice) return STATUS_INVALID_PARAMETER;
+    if (g_S.SuMemoria) Sal = NULL;
     if (Sal && (P->Paso < w || P->Paso > 16384 || TamSal < (SIZE_T)P->Paso * h * 3 / 2)) return STATUS_BUFFER_TOO_SMALL;
     b = &g_B[P->Indice];
     if (Sal) {

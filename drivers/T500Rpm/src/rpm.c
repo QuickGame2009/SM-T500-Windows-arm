@@ -312,6 +312,8 @@ static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
     /* ACTIVADO: reloj (kHz) del bus multimedia que lleva a la RAM a Venus y a las camaras (mmnrt, clk-smd-rpm.c).  La
      * pantalla va por otro (mmrt).  No es una tension: la que haga falta la pone el RPM. */
     { RPM4('m','m','x','i'), 0, RPM4('K','H','z',0), 19200, 200000 },
+    /* ACTIVADO: reloj (kHz) de la RAM (bimc, clk-smd-rpm.c).  Linux pide el maximo (INT_MAX) al arrancar, y el RPM da lo que haya.  Nunca por debajo de 1017 MHz */
+    { RPM4('c','l','k','2'), 0, RPM4('K','H','z',0), 1017600, 0x7FFFFFFF },
 };
 
 /* 0 = primera vez en este arranque; >0 = rcid del canal ya abierto; -1 = no se puede usar hasta reiniciar */

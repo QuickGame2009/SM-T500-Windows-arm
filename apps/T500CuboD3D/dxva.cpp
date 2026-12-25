@@ -14,7 +14,6 @@ extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/pixdesc.h>
 }
-extern "C" void ff_aom_uninit_film_grain_params(void *) {}      // solo lo usa HEVC, que aqui no esta
 static double Hora() { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return (double)c.QuadPart / f.QuadPart; }
 static AVPixelFormat Elige(AVCodecContext *, const AVPixelFormat *p) { for (; *p != AV_PIX_FMT_NONE; p++) if (*p == AV_PIX_FMT_D3D11) return *p; puts("FFmpeg no quiere usar la tarjeta"); return AV_PIX_FMT_NONE; }
 static int Mal(const char *q, HRESULT h) { printf("MAL %s: %08lX\n", q, (unsigned long)h); return 1; }
