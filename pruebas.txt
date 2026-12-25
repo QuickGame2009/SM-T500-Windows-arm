@@ -1,5 +1,2 @@
-x1 softpipe 1 dxva x1.mp4 /sin /n 200
-x2 softpipe 1 dxva x2.mp4 /sin /n 200
-x3 softpipe 1 dxva x3.mp4 /sin /n 200
-x4 softpipe 1 dxva x4.mp4 /sin /n 200
-h264 softpipe 1 dxva h.mp4 /sin
+buf freedreno 1 /bufers
+buf10 freedreno 0 /bufers

@@ -9,12 +9,14 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          Expand-Archive prueba.zip C:\p; Copy-Item *.mp4, *.webm C:\p; cd C:\p; $env:T500_DICE = 1
+          Expand-Archive prueba.zip C:\p; Copy-Item *.mp4, *.webm C:\p; cd C:\p; $env:T500_DICE = 1; $env:T500_MEMORIA = 1
           $env:T500_TRAZA = $null; foreach ($p in Get-Content "$env:GITHUB_WORKSPACE\pruebas.txt") {
             $g, $drv, $once, $o = $p.Split(" ", 4); $env:GALLIUM_DRIVER = $drv; $env:T500_DDI11 = $once; "---- $g"; $env:T500_TRAZA = if ($g -match "traza") { "1" } else { $null }
-            if ($o -match '^dxva (.*)') { $q = Start-Process .\T500Dxva.exe -ArgumentList $Matches[1] -PassThru -RedirectStandardError "$g.err" -RedirectStandardOutput "$g.txt" } else {
+            $env:T500_FINISH = $null; $env:T500_MUESTRAS = $null; $env:T500_HILOS = if ($g -match 'h(\d)$') { $Matches[1] } else { $null }
+            if ($o -match '^gl (.*)') { $q = Start-Process .\T500Cubo.exe -ArgumentList "$($Matches[1]) /prueba $g.txt" -PassThru -RedirectStandardError "$g.err" } elseif ($o -match '^dxva (.*)') { $q = Start-Process .\T500Dxva.exe -ArgumentList $Matches[1] -PassThru -RedirectStandardError "$g.err" -RedirectStandardOutput "$g.txt" } else {
             $q = Start-Process .\T500CuboD3D.exe -ArgumentList "$o 3 /prueba $g.txt" -PassThru -RedirectStandardError "$g.err" }; $null = $q.Handle
             if (-not $q.WaitForExit(150000)) { $q.Kill(); "NO ACABA" } else { "salida $($q.ExitCode)" }
+            if (Test-Path "$g.txt.bmp") { "imagen $((Get-FileHash "$g.txt.bmp").Hash.Substring(0, 12))" }
             Get-Content "$g.err", "$g.txt" -ErrorAction SilentlyContinue
             foreach ($v in Get-ChildItem venus-hevc.*, venus-h264.*, venus-vp9.*) { Move-Item $v.FullName "venus-$g$($v.Extension)" -Force }
           }
