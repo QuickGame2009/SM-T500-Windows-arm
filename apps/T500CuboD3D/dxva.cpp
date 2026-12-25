@@ -23,8 +23,8 @@ int main(int n, char **a)
     const char *video = n > 1 ? a[1] : ""; bool adreno = false, sin = false; int cuantas = 100; HRESULT h;
     for (int i = 2; i < n; i++) { if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/sin")) sin = true; else if (!strcmp(a[i], "/n") && i + 1 < n) cuantas = atoi(a[++i]); }
     setvbuf(stdout, nullptr, _IONBF, 0); av_log_set_level(AV_LOG_VERBOSE);
-    ID3D11Device *d; ID3D11DeviceContext *c; D3D_FEATURE_LEVEL sale; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_11_0 }; HMODULE m = adreno ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
-    h = D3D11CreateDevice(nullptr, adreno ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, f, 1, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo", h);
+    ID3D11Device *d; ID3D11DeviceContext *c; D3D_FEATURE_LEVEL sale; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1 }; HMODULE m = adreno ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+    h = D3D11CreateDevice(nullptr, adreno ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo", h);
     ID3D11VideoDevice *vd; h = d->QueryInterface(__uuidof(ID3D11VideoDevice), (void **)&vd); if (FAILED(h)) return Mal("ID3D11VideoDevice", h);
     printf("nivel %X, %u codecs\n", (unsigned)sale, vd->GetVideoDecoderProfileCount());
     AVFormatContext *fc = nullptr; if (avformat_open_input(&fc, video, nullptr, nullptr) < 0 || avformat_find_stream_info(fc, nullptr) < 0) return Mal(video, 0);
