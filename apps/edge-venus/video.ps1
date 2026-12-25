@@ -4,8 +4,8 @@ $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $perfil = "$env:TEMP\t500-e
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
 Remove-Item "$aqui\foto*.jpg", "$aqui\gpu*.txt", "$aqui\resultado.zip" -ErrorAction SilentlyContinue
 Set-Content -Path $sal -Value "Video por la GPU, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
-# lo del video queda apagado para el uso normal: solo lo encienden estas pruebas
-New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null; Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII
+# solo durante las pruebas
+New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null; $lista = "$env:windir\T500Gpu\once.txt"; $como = if (Test-Path $lista) { Get-Content $lista -Raw } else { 'ninguno' }; Set-Content $lista 'ninguno' -Encoding ASCII     # al acabar se deja como estaba
 foreach ($d in 'System32', 'SysWOW64') {
     foreach ($f in Get-ChildItem "$aqui\$d\*.dll" -ErrorAction SilentlyContinue | Sort-Object { $_.Name -notmatch '_' }, Name) {
         $dll = "$env:windir\$d\$($f.Name)"
@@ -69,7 +69,7 @@ Prueba '2. VP9, Edge con nivel 11_0' 'vp9.webm' @()
 $script:otra = "setInterval(() => v.style.height = (45 + Math.random() * 43) + 'vh', 700)"
 Prueba '3. VP9, cambiando de tamano' 'vp9.webm' @()
 Prueba '4. H.264, cambiando de tamano' 'h264.mp4' @()
-Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII; $env:T500_DDI11 = $null
+Set-Content $lista $como -Encoding ASCII; $env:T500_DDI11 = $null
 Di ''; Di "==== $dib (lo que ha dicho el driver dentro de Edge)"; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -notmatch 'imagen \d|CreateResource|unsupported format|^.{8} .{0,30}(memoria de|memoria est)' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
 Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
