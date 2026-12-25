@@ -2212,7 +2212,7 @@ index efdf318..e186040 100644
  
 diff --git a/src/gallium/frontends/d3d10umd/Decod.cpp b/src/gallium/frontends/d3d10umd/Decod.cpp
 new file mode 100644
-index 0000000..482e35b
+index 0000000..64e6a30
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Decod.cpp
 @@ -0,0 +1,507 @@
@@ -2575,7 +2575,7 @@ index 0000000..482e35b
 +   c->guidConfigBitstreamEncryption = c->guidConfigMBcontrolEncryption = c->guidConfigResidDiffEncryption = SIN_CIFRAR;
 +   c->ConfigBitstreamRaw = Codec(d->Guid) == VENUS_H264 ? 2 : 1;
 +   c->ConfigMinRenderTargetBuffCount = 4;
-+   c->ConfigDecoderSpecific = 1 << 14;  /* mejor cada imagen en su textura */
++   /* sin la marca 1 << 14 (cada imagen en su textura): con ella Edge y Chrome piden compartirlas (CreateSharedHandle), no se puede, y se quedan esperando */
 +}
 +static const D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE CUALES[] = { D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS, D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL, D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM,
 +                                                               D3D11_1DDI_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX };
@@ -5428,10 +5428,10 @@ index 0000000..3134c8b
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/Video.cpp b/src/gallium/frontends/d3d10umd/Video.cpp
 new file mode 100644
-index 0000000..744c80b
+index 0000000..7a220a9
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Video.cpp
-@@ -0,0 +1,583 @@
+@@ -0,0 +1,586 @@
 +/*
 + * Video.cpp - imagenes NV12 y el "procesador de video" de Direct3D 11.1 (ID3D11VideoDevice): pasar de YUV a RGB, ampliar, recortar y girar.
 + * Descodificar: Decod.cpp.
@@ -5536,7 +5536,7 @@ index 0000000..744c80b
 +   memset(r, 0, sizeof *r);
 +   T5T("NV12 %ux%u x%u, uso %u, para %x, marcas %x", p->pMipInfoList[0].TexelWidth, p->pMipInfoList[0].TexelHeight, p->ArraySize, p->Usage, p->BindFlags, p->MiscFlags);
 +   ImagenNv12 *n = (ImagenNv12 *)calloc(1, sizeof *n + p->ArraySize * sizeof n->c[0]);
-+   bool ok = n && p->MipLevels == 1 && p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && !(p->MiscFlags & 0x100 /* con llave: todavia no */);
++   bool ok = n && p->MipLevels == 1 && p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && !(p->MiscFlags & 0x100 /* con llave: todavia no */) && !p->pPrimaryDesc && !(p->BindFlags & D3D10_DDI_BIND_PRESENT) /* ni para presentar: que usen BGRA */;
 +   if (ok) {
 +      struct pipe_resource t;
 +      n->an = p->pMipInfoList[0].TexelWidth; n->al = p->pMipInfoList[0].TexelHeight; n->capas = p->ArraySize; n->paso = (n->an + 63) & ~63u;
@@ -5915,7 +5915,10 @@ index 0000000..744c80b
 +   struct pipe_framebuffer_state nada;
 +   memset(&nada, 0, sizeof nada);
 +   p->set_framebuffer_state(p, &nada);
-+   p->flush(p, NULL, 0);
++   /* que este mandado de verdad antes de que se presente (_Present solo mira el contexto del programa) */
++   struct pipe_fence_handle *aviso = NULL;
++   p->flush(p, &aviso, 0);
++   if (aviso) { p->screen->fence_finish(p->screen, p, aviso, 0); p->screen->fence_reference(p->screen, &aviso, NULL); }
 +   return S_OK;
 +}
 +

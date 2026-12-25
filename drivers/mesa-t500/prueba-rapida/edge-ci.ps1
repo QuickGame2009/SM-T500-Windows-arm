@@ -25,7 +25,4 @@ function Caidas {
 
 
 Copy-Item "$env:GITHUB_WORKSPACE\*.mp4", "$env:GITHUB_WORKSPACE\*.webm" C:\p
-$env:T500_DDI11 = '2'; $env:MAS = '--disable-gpu-watchdog --disable-direct-composition --disable-software-rasterizer'; $env:T500_FICHERO = 'C:\p\tr'; $env:T500_DICE = $null
-Prueba 'nuestra, H.264, nivel 11_0' 'h.mp4' $m
-Prueba 'nuestra, VP9, nivel 11_0' 'v.webm' $m
-foreach ($f in Get-ChildItem C:\p\tr-*) { "#### $($f.Name)"; Get-Content $f | Where-Object { $_ -notmatch '^  |FormatTr|QueryAdap' } | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" } | Select-Object -First 60 }
+$env:T500_DDI11 = '2'; "#### ANGLE con la nuestra, 2"; .\T500Angle.exe /warp /carpeta $ang 2>&1 | Where-Object { $_ -notmatch 'GetCaps' }

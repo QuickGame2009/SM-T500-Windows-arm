@@ -35,10 +35,7 @@ function Lanza($que, $exe, $o, $n, $seg, $max) {
 Remove-Item "$aqui\gpu*.txt" -ErrorAction SilentlyContinue
 Lanza 'video con la GPU (nivel 11_0)' 'T500CuboD3D.exe' '/adreno /video /prueba gpu1.txt' 'gpu1' 90 40
 Lanza 'Venus por Direct3D: H.264' 'T500Dxva.exe' 'h.mp4 /adreno' 'gpu3' 60 12
-Lanza 'Venus por Direct3D: VP9' 'T500Dxva.exe' 'v.webm /adreno' 'gpu4' 60 12
-Lanza 'lo que ve Edge (ANGLE), nivel 11_0' 'T500Angle.exe' "/carpeta `"$aqui\angle`"" 'gpu5' 60 60
-$env:T500_DDI11 = $null; Set-Content "$env:windir\T500Gpu\once.txt" '* 2' -Encoding ASCII
-Lanza 'lo mismo, con la lista en vez de la variable' 'T500Angle.exe' "/carpeta `"$aqui\angle`"" 'gpu6' 60 60
+Lanza 'lo que ve Edge (ANGLE), nivel 11_0' 'T500Angle.exe' "/carpeta `"$aqui\angle`"" 'gpu5' 60 40
 $env:T500_DICE = $null
 . "$aqui\edge.ps1"
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -66,13 +63,14 @@ public static class Permiso {
 Di "Permiso para Venus: error $([Permiso]::Pon('\\.\T500Venus', 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;WD)(A;;GR;;;AC)(A;;GR;;;RC)(A;;GR;;;S-1-15-2-2)')) (0 = bien)"
 icacls $aqui /grant '*S-1-15-2-1:(OI)(CI)RX' '*S-1-15-2-2:(OI)(CI)RX' /q | Out-Null
 
-$dib = "$env:windir\T500Dibujo.log"; $antes = @(Get-Content $dib -ErrorAction SilentlyContinue).Count
+$dib = 'T500Completa.log', 'T500Dibujo.log' | ForEach-Object { "$env:windir\$_" } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } | Select-Object -Last 1; $antes = @(Get-Content $dib -ErrorAction SilentlyContinue).Count
 $env:T500_DDI11 = '2'; Set-Content "$env:windir\T500Gpu\once.txt" 'msedge.exe 2' -Encoding ASCII
 Prueba '1. H.264, Edge con nivel 11_0' 'h264.mp4' @()
 Prueba '2. VP9, Edge con nivel 11_0' 'vp9.webm' @()
-Prueba '3. H.264, sin encierro' 'h264.mp4' @('--no-sandbox')
+Prueba '3. H.264, sin capas de video' 'h264.mp4' @('--disable-direct-composition-video-overlays')
+Prueba '4. VP9, sin capas de video' 'vp9.webm' @('--disable-direct-composition-video-overlays')
 Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII; $env:T500_DDI11 = $null
-Di ''; Di '==== T500Dibujo.log (lo que ha dicho el driver dentro de Edge)'; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -match 'edge' -and $_ -notmatch 'imagen \d|CreateResource' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
+Di ''; Di "==== $dib (lo que ha dicho el driver dentro de Edge)"; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -notmatch 'imagen \d|CreateResource' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
 Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ''; Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$aqui\foto*.jpg", "$aqui\registro*.txt", "$aqui\tarjeta*.json" -ErrorAction SilentlyContinue | ForEach-Object FullName))

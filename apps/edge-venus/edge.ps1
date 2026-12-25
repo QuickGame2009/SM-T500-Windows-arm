@@ -59,7 +59,7 @@ function Prueba($nombre, $video, $mas) {
   [void](Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = "empieza('$video')" }) 5000)
   [void](Lee $ws 0 5000)
   $a = @{}; Mios | ForEach-Object { $a[[int]$_.ProcessId] = 1 }
-  $cpu = { $s = 0; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $s += $_.TotalProcessorTime.TotalSeconds }; $s }
+  $cpu = { $h = @{}; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $h[$_.Id] = $_.TotalProcessorTime.TotalSeconds }; $h }
   $c0 = & $cpu; $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum; $t0 = Get-Date; $q = @()
   foreach ($i in 0, 1) {
     $r = Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = 'dime()' }) 5000; $q += $r.result.result.value
@@ -67,7 +67,8 @@ function Prueba($nombre, $video, $mas) {
   }
   $s = ((Get-Date) - $t0).TotalSeconds
   Di ('segundo|imagenes|perdidas|tamano|estado|error:  {0}   ->   {1}   en {2:N1} s' -f $q[0], $q[1], $s)
-  Di ('procesador (100 = un nucleo): Edge {0:N0}, pantalla (dwm) {1:N0}' -f (((& $cpu) - $c0) * 100 / $s), (((Get-Process dwm | Measure-Object CPU -Sum).Sum - $d0) * 100 / $s))
+  $c1 = & $cpu; $g = 0; foreach ($k in $c1.Keys) { $g += $c1[$k] - [double]$c0[$k] }
+  Di ('procesador (100 = un nucleo): Edge {0:N0}, pantalla (dwm) {1:N0}' -f ($g * 100 / $s), (((Get-Process dwm | Measure-Object CPU -Sum).Sum - $d0) * 100 / $s))
   foreach ($x in Mios) {
     $m = try { (Get-Process -Id $x.ProcessId).Modules | Where-Object { $_.ModuleName -match 'T500|msmpeg2vdec|vp9|mfmediaengine|d3d10warp|hevc|av1' } | ForEach-Object ModuleName | Sort-Object -Unique } catch { "sin ver: $($_.Exception.Message)" }
     $tipo = if ($x.CommandLine -match '--type=(\S+)') { $Matches[1] } else { 'principal' }; if ($x.CommandLine -match '--utility-sub-type=(\S+)') { $tipo += ' ' + $Matches[1] }
