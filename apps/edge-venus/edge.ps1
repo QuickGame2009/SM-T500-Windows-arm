@@ -61,6 +61,7 @@ function Prueba($nombre, $video, $mas) {
   [void](Lee $ws 0 5000)
   $a = @{}; Mios | ForEach-Object { $a[[int]$_.ProcessId] = 1 }
   $cpu = { $h = @{}; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $h[$_.Id] = $_.TotalProcessorTime.TotalSeconds }; $h }
+  $trozos = { $h = @{}; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $h[$_.Id] = @($_.UserProcessorTime.TotalSeconds, $_.PrivilegedProcessorTime.TotalSeconds) }; $h }; $k0 = & $trozos
   $c0 = & $cpu; $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum; $t0 = Get-Date; $q = @()
   $mv = if ($script:mueve) { Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList $script:mueve -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardOutput "$aqui\mueve.txt" }
   foreach ($i in 0, 1) {
@@ -72,6 +73,8 @@ function Prueba($nombre, $video, $mas) {
   Di ('segundo|imagenes|perdidas|tamano|estado|error:  {0}   ->   {1}   en {2:N1} s' -f $q[0], $q[1], $s)
   $c1 = & $cpu; $g = 0; foreach ($k in $c1.Keys) { $g += $c1[$k] - [double]$c0[$k] }
   Di ('procesador (100 = un nucleo): Edge {0:N0}, pantalla (dwm) {1:N0}' -f ($g * 100 / $s), (((Get-Process dwm | Measure-Object CPU -Sum).Sum - $d0) * 100 / $s))
+  $k1 = & $trozos; $quien = @{}; foreach ($x in Mios) { $quien[[int]$x.ProcessId] = if ($x.CommandLine -match '--type=(\S+)') { $Matches[1] } else { 'principal' } }
+  foreach ($k in $k1.Keys) { if ($k0[$k]) { $u = ($k1[$k][0] - $k0[$k][0]) * 100 / $s; $n = ($k1[$k][1] - $k0[$k][1]) * 100 / $s; if ($u + $n -gt 3) { Di ('  {0} ({1}): programa {2:N0}, Windows y drivers {3:N0}' -f $quien[$k], $k, $u, $n) } } }
   foreach ($x in Mios) {
     $m = try { (Get-Process -Id $x.ProcessId).Modules | Where-Object { $_.ModuleName -match 'T500|msmpeg2vdec|vp9|mfmediaengine|d3d10warp|hevc|av1' } | ForEach-Object ModuleName | Sort-Object -Unique } catch { "sin ver: $($_.Exception.Message)" }
     $tipo = if ($x.CommandLine -match '--type=(\S+)') { $Matches[1] } else { 'principal' }; if ($x.CommandLine -match '--utility-sub-type=(\S+)') { $tipo += ' ' + $Matches[1] }
