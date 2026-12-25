@@ -14,12 +14,13 @@
 #define VEL_ALTA (g_Cuelgues ? 3u : 4u)     /* g_Vel: 900 MHz; si se ha parado alguna vez, 745 */
 #define APAGA_MS 10000u
 
-typedef struct { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; } MEM;                 /* la memoria */
+typedef struct MEM { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; struct MEM *Sig; } MEM;                 /* la memoria */
 typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
 VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
 static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
 static BO **g_Bo;                       /* por numero; el 0 no se usa */
 static ULONG g_BoPista = 1, g_Mem;
+static MEM *g_ConNombre;                /* las compartidas: siguen aqui aunque el programa que la hizo ya la haya soltado, mientras Windows tenga su imagen */
 static RTL_BITMAP g_Mapa;               /* direcciones de la GPU, por paginas */
 static ULONG g_MapaPista;
 static ULONG64 *g_L3[VA_PAGS / 512];
@@ -112,6 +113,7 @@ static BOOLEAN PonerEnGpu(MEM *B)
 static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
 {
     if (--m->Refs) return;
+    if (m->Nombre) for (MEM **q = &g_ConNombre; *q; q = &(*q)->Sig) if (*q == m) { *q = m->Sig; break; }
     if (m->Va) {
         const ULONG p = (m->Va - VA_INI) >> 12, n = m->Tam >> 12;
         for (ULONG i = 0; i < n; i++) g_L3[(p + i) >> 9][(p + i) & 511] = 0;
@@ -122,6 +124,7 @@ static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
     if (m->Ajena) { MmUnlockPages(m->Mdl); IoFreeMdl(m->Mdl); } else { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
     ExFreePoolWithTag(m, ETIQ);
 }
+static MEM *PorNombre(ULONG N) { if (N) for (MEM *m = g_ConNombre; m; m = m->Sig) if (m->Nombre == N) return m; return NULL; }     /* con el candado */
 /* Con el candado y la GPU acabada con ella */
 static VOID Destruir(ULONG Id)
 {
@@ -230,12 +233,8 @@ static NTSTATUS KAbre(ULONG Nombre, T500GPU_K *K)
 {
     NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
     WdfWaitLockAcquire(g_Candado, NULL);
-    if (Nombre) for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == Nombre) {
-        MEM *m = g_Bo[i]->M;
-        m->Refs++; K->Mem = m; K->Mdl = m->Mdl; K->Tam = m->Tam; K->Cache = m->Cache;
-        st = STATUS_SUCCESS;
-        break;
-    }
+    MEM *m = PorNombre(Nombre);
+    if (m) { m->Refs++; K->Mem = m; K->Mdl = m->Mdl; K->Tam = m->Tam; K->Cache = m->Cache; st = STATUS_SUCCESS; }
     WdfWaitLockRelease(g_Candado);
     return st;
 }
@@ -249,8 +248,8 @@ static NTSTATUS Comparte(WDFFILEOBJECT F, ULONG Id, ULONG *Nombre)
         if (!semilla) semilla = (ULONG)KeQueryPerformanceCounter(NULL).QuadPart ^ (ULONG)((ULONG_PTR)m >> 4);
         while (!m->Nombre) {
             ULONG n = (RtlRandomEx(&semilla) << 1) ^ RtlRandomEx(&semilla);
-            for (ULONG i = 1; n && i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == n) n = 0;
-            m->Nombre = n;
+            if (!n || PorNombre(n)) continue;
+            m->Nombre = n; m->Sig = g_ConNombre; g_ConNombre = m;
         }
         *Nombre = m->Nombre;
         st = STATUS_SUCCESS;
@@ -262,7 +261,8 @@ static NTSTATUS Abre(WDFFILEOBJECT F, T500GPU_MEM *S)
 {
     NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
     WdfWaitLockAcquire(g_Candado, NULL);
-    if (S->Id) for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->M->Nombre == S->Id) { st = Entregar(g_Bo[i]->M, F, S); break; }
+    MEM *m = PorNombre(S->Id);
+    if (m) st = Entregar(m, F, S);
     WdfWaitLockRelease(g_Candado);
     return st;
 }

@@ -69,11 +69,13 @@ static VOID KFuera(VOID)
 static VOID GpuAcaba(ULONG N) { T500GPU_ESPERA e = { N, 1000 }; KPide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0); }       /* hasta ese trabajo; 0: todo lo mandado hasta ahora */
 static ULONG GpuUltimo(VOID) { T500GPU_CUENTA c = { 0 }; KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &c, sizeof(c)); return c.Mandado; }
 
-/* las paginas de una imagen de T500Gpu, puestas en el nucleo la primera vez que hacen falta */
+/* Sujeta las paginas de una imagen de T500Gpu mientras Windows la tenga.  Sin esto, si el programa la soltaba (al cambiar de tamano) antes de que el escritorio la abriera, ya no estaba: dwm se cerraba con C00001AD */
+static NTSTATUS Sujeta(DATOS *d) { return d->K.Mem ? STATUS_SUCCESS : KPide(IOCTL_T500GPU_K_ABRE, &d->Nombre, sizeof(ULONG), &d->K, sizeof(d->K)); }
+/* sus paginas, puestas en el nucleo la primera vez que hacen falta */
 static PUCHAR Mira(DATOS *d)
 {
     if (d->Nombre && !d->Mirado) {
-        NTSTATUS s = KPide(IOCTL_T500GPU_K_ABRE, &d->Nombre, sizeof(ULONG), &d->K, sizeof(d->K));
+        NTSTATUS s = Sujeta(d);
         d->Mirado = TRUE;
         if (NT_SUCCESS(s) && d->K.Tam >= d->Tam) d->Va = MmMapLockedPagesSpecifyCache(d->K.Mdl, KernelMode, d->K.Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
         if (!d->Va) DI("no puedo mirar la imagen %08X (%08X)", d->Nombre, s);

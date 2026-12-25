@@ -14,6 +14,9 @@ $o = Get-CimInstance Win32_OperatingSystem; Di "  libre $([int]($o.FreePhysicalM
 Get-CimInstance Win32_PageFileUsage | ForEach-Object { Di "  archivo de paginacion $($_.Name): $($_.CurrentUsage) de $($_.AllocatedBaseSize) MB, lo mas $($_.PeakUsage)" }
 Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ n = $_.Name; c = $_.Count; w = ($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB; p = ($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB } } | Sort-Object p -Descending | Select-Object -First 12 | ForEach-Object { Di ('  {0} ({1}): usa {2:N0} MB, suyos {3:N0}' -f $_.n, $_.c, $_.w, $_.p) }
 foreach ($l in Get-ChildItem "$env:windir\T500*.log*") { $q = @(Select-String -Path $l.FullName -Pattern 'sin memoria|no hay memoria|C0000017|C000009A|OUTOFMEMORY|8007000E' -ErrorAction SilentlyContinue | Select-Object -Last 40); if ($q) { Di "==== $($l.Name), avisos de memoria: $($q.Count)"; $q | ForEach-Object { Di "  $($_.Line)" } } }
+# las caidas del escritorio: que hacia justo antes
+Di '==== alrededor de los errores del escritorio'
+foreach ($l in Get-ChildItem "$env:windir\T500Completa.log*") { Select-String -Path $l.FullName -Pattern 'dwm\.exe.*error para Direct3D|dwm\.exe.*(no se puede|no es una imagen|failed)|dwm\.exe.*imagen de Windows.*00000000$' -Context 14, 3 -ErrorAction SilentlyContinue | Select-Object -Last 6 | ForEach-Object { Di "-- $($_.LineNumber)"; ($_.Context.PreContext + $_.Line + $_.Context.PostContext) | ForEach-Object { Di "  $($_.Substring(0, [Math]::Min(220, $_.Length)))" } } }
 # primero la tarea, que lo volveria a abrir
 Unregister-ScheduledTask T500Ventanas -Confirm:$false -ErrorAction SilentlyContinue
 if (Test-Path $exe) { Start-Process "$aqui\T500Ventanas.exe" -ArgumentList '/fuera' -Wait; Start-Sleep 1 }
@@ -31,7 +34,7 @@ Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' T500Ve
 $d = (New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2))
 Register-ScheduledTask T500Ventanas -Force -Action (New-ScheduledTaskAction -Execute $exe) -Trigger $d -Principal (New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited) `
     -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4) | Out-Null
-Remove-Item $txt -ErrorAction SilentlyContinue
+Remove-Item $txt, "$env:windir\T500Gpu\modo.txt" -ErrorAction SilentlyContinue
 Start-ScheduledTask T500Ventanas; Start-Sleep 4
 $n = @(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count; Di "abiertos ahora: $n (tienen que ser 2)"
 if ($n -lt 2) { Di "tarea: $((Get-ScheduledTaskInfo T500Ventanas).LastTaskResult)"; Write-Host 'No se ha abierto. Mandame resultado.txt' -ForegroundColor Yellow; exit 1 }

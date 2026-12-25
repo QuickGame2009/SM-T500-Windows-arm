@@ -4592,7 +4592,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..e1489fe 100644
+index 65729f1..a8d88a2 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -4743,7 +4743,7 @@ index 65729f1..e1489fe 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +509,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +509,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -4773,10 +4773,6 @@ index 65729f1..e1489fe 100644
 +         Sleep(1);
 +      if (m->Clase < 16 || !nombre)
 +         DebugPrintf("imagen de Windows, clase %u, %ux%u, formato %u: %08lx, %08x\n", m->Clase, m->Ancho, m->Alto, m->Dxgi, hr, nombre);
-+      if (!nombre || !m->Dxgi) {
-+         SetError(hDevice, E_OUTOFMEMORY);
-+         return;
-+      }
 +   }
 +   memset(&templat, 0, sizeof templat);
 +   templat.target = PIPE_TEXTURE_2D;
@@ -4791,7 +4787,7 @@ index 65729f1..e1489fe 100644
 +   wh.handle = (HANDLE)(uintptr_t)nombre;
 +   wh.stride = m->Paso;
 +   wh.modifier = 0;                     /* DRM_FORMAT_MOD_LINEAR */
-+   pResource->resource = screen->resource_from_handle(screen, &templat, &wh, 0);
++   pResource->resource = nombre && m->Dxgi ? screen->resource_from_handle(screen, &templat, &wh, 0) : NULL;
 +   if (id && !pResource->resource)
 +      t500_suelta_imagen(id);
 +   if (id && pResource->resource) {
@@ -4801,11 +4797,17 @@ index 65729f1..e1489fe 100644
 +      pDevice->cerradas = pResource;
 +   }
 +   if (!pResource->resource) {
-+      DebugPrintf("%s: no se puede abrir %08x\n", __func__, nombre);
-+      SetError(hDevice, E_OUTOFMEMORY);
-+      return;
++      /* un error aqui cierra el escritorio entero (dwm, C00001AD): mejor una imagen vacia hasta la siguiente */
++      DebugPrintf("%s: no se puede abrir %08x (%ux%u, formato %u, clase %u): se usa una vacia\n", __func__, nombre, m->Ancho, m->Alto, m->Dxgi, m->Clase);
++      if (templat.format == PIPE_FORMAT_NONE) templat.format = PIPE_FORMAT_B8G8R8A8_UNORM;
++      templat.bind &= ~(PIPE_BIND_SHARED | PIPE_BIND_LINEAR);
++      pResource->resource = screen->resource_create(screen, &templat);
++      if (!pResource->resource) {
++         SetError(hDevice, E_OUTOFMEMORY);
++         return;
++      }
 +   }
-+   pResource->Format = (DXGI_FORMAT)m->Dxgi;
++   pResource->Format = m->Dxgi ? (DXGI_FORMAT)m->Dxgi : DXGI_FORMAT_B8G8R8A8_UNORM;
 +   pResource->MipLevels = 1;
 +   pResource->NumSubResources = 1;
 +   pResource->transfers = (struct pipe_transfer **)calloc(1, sizeof *pResource->transfers);
@@ -4815,7 +4817,7 @@ index 65729f1..e1489fe 100644
  }
  
  
-@@ -462,6 +614,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +616,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -4841,7 +4843,7 @@ index 65729f1..e1489fe 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +694,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +696,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
@@ -4849,7 +4851,7 @@ index 65729f1..e1489fe 100644
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +747,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +749,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -4857,7 +4859,7 @@ index 65729f1..e1489fe 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +864,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +866,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -4865,7 +4867,7 @@ index 65729f1..e1489fe 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +940,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +942,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -4874,7 +4876,7 @@ index 65729f1..e1489fe 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +977,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +979,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -4904,7 +4906,7 @@ index 65729f1..e1489fe 100644
  }
  
  
-@@ -900,6 +1097,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1099,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
