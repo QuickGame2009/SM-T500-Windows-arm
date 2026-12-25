@@ -1,0 +1,17 @@
+name: Prueba rapida
+on: { push: { branches: [prueba-rapida] } }
+jobs:
+  prueba:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Expand-Archive prueba.zip C:\p; cd C:\p; $env:T500_DICE = 1
+          foreach ($p in Get-Content "$env:GITHUB_WORKSPACE\pruebas.txt") {
+            $g, $drv, $once, $o = $p.Split(" ", 4); $env:GALLIUM_DRIVER = $drv; $env:T500_DDI11 = $once; "---- $g"
+            $q = Start-Process .\T500CuboD3D.exe -ArgumentList "$o 3 /prueba $g.txt" -PassThru -RedirectStandardError "$g.err"; $null = $q.Handle
+            if (-not $q.WaitForExit(150000)) { $q.Kill(); "NO ACABA" } else { "salida $($q.ExitCode)" }
+            Get-Content "$g.err", "$g.txt" -ErrorAction SilentlyContinue
+          }
