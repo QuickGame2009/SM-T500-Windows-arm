@@ -1,5 +1,5 @@
 // arrastra.h - coge una ventana por la barra del titulo, como una persona (con raton o con el dedo), la pasea y mide cuanto se retrasa.  Lo incluye T500CuboD3D.cpp.
-// /arrastra "trozo del titulo" segundos [dedo]
+// /arrastra "trozo del titulo" segundos [dedo | raton] [esquina]     esquina: en vez de moverla, le cambia el tamano
 #include "../../drivers/common/t500gpu_programas.h"
 static HWND g_Busca; static const char *g_Trozo;
 static BOOL CALLBACK Busca(HWND w, LPARAM) { char t[300]; if (IsWindowVisible(w) && GetWindowTextA(w, t, sizeof(t)) && strstr(t, g_Trozo)) { g_Busca = w; return FALSE; } return TRUE; }
@@ -25,7 +25,7 @@ static int Programas(T500GPU_PROGRAMA *p)
     if (!DeviceIoControl(h, IOCTL_T500GPU_PROGRAMAS, nullptr, 0, p, sizeof(*p) * T500GPU_N_PROGRAMAS, &n, nullptr)) n = 0;
     CloseHandle(h); return (int)(n / sizeof(*p));
 }
-static int Arrastra(const char *trozo, int seg, bool dedo)
+static int Arrastra(const char *trozo, int seg, bool dedo, bool esq)
 {
     SetProcessDPIAware(); g_Trozo = trozo; EnumWindows(Busca, 0); if (!g_Busca) { Apunta("no encuentro la ventana \"%s\"", trozo); return 1; }
     if (dedo) {
@@ -33,26 +33,26 @@ static int Arrastra(const char *trozo, int seg, bool dedo)
         if (!pIni || !pToca || !pIni(1, 3 /* sin dibujar el toque */)) { Apunta("no puedo hacer de dedo: %lu", GetLastError()); return 1; }
     }
     HWND w = g_Busca; ShowWindow(w, SW_RESTORE); Sleep(700); SetWindowPos(w, nullptr, 300, 150, 1100, 760, SWP_NOZORDER); SetForegroundWindow(w); Sleep(1500);
-    RECT r0, r; GetWindowRect(w, &r0); const int ox = (r0.right - r0.left) / 2, oy = 14, x0 = r0.left + ox, y0 = r0.top + oy;
+    RECT r0, r; GetWindowRect(w, &r0); const int ox = (r0.right - r0.left) / 2, oy = 14, x0 = esq ? r0.right - 3 : r0.left + ox, y0 = esq ? r0.bottom - 3 : r0.top + oy;
     static T500GPU_PROGRAMA a[T500GPU_N_PROGRAMAS], b[T500GPU_N_PROGRAMAS]; const int na = Programas(a);
     if (!Punta(x0, y0, 0, dedo)) { Apunta("no puedo apoyar: %lu", GetLastError()); return 1; }
     typedef UINT(WINAPI *PER)(UINT); HMODULE mm = LoadLibraryA("winmm.dll"); PER pon = mm ? (PER)GetProcAddress(mm, "timeBeginPeriod") : nullptr; if (pon) pon(1);      // para que Sleep(8) sean 8
     const double t0 = Hora(); double t = 0, suma = 0, peor = 0, ult = 0, parada = 0; int n = 0, sitios = 0, x = x0, y = y0; RECT ant = r0;
     double px[256] = {}, py[256] = {}, pt[256] = {}; int k = 0; double tarde = 0, tpeor = 0; int nt = 0;     // por donde ha pasado la punta: para saber de hace cuanto es el sitio de la ventana
     while ((t = Hora() - t0) < seg) {
-        x = x0 + (int)(280 * sin(t * 2.2)); y = y0 + 90 + (int)(-90 * cos(t * 1.7)); Punta(x, y, 1, dedo);
+        x = x0 + (int)(280 * sin(t * 2.2)); y = y0 + 90 + (int)(-90 * cos(t * 1.7)); if (esq) { x = x0 - 200 + (int)(200 * cos(t * 2.2)); y = y0 - 130 + (int)(130 * cos(t * 1.7)); } Punta(x, y, 1, dedo);
         px[k & 255] = x; py[k & 255] = y; pt[k++ & 255] = t;
         Sleep(8); GetWindowRect(w, &r);
-        if (r.left != ant.left || r.top != ant.top) { sitios++; if (ult && t - ult > parada) parada = t - ult; ult = t; ant = r; }
+        if (memcmp(&r, &ant, sizeof(r))) { sitios++; if (ult && t - ult > parada) parada = t - ult; ult = t; ant = r; }
         if (t > .5) {
-            const double cx = r.left + ox, cy = r.top + oy, d = hypot(x - cx, y - cy); suma += d; if (d > peor) peor = d; n++;
+            const double cx = esq ? r.right - 3 : r.left + ox, cy = esq ? r.bottom - 3 : r.top + oy, d = hypot(x - cx, y - cy); suma += d; if (d > peor) peor = d; n++;
             double mejor = 1e9, cuando = t; for (int i = 1; i < 256 && k - i >= 0; i++) { const int j = (k - i) & 255; const double e = hypot(px[j] - cx, py[j] - cy); if (e < mejor - .5) { mejor = e; cuando = pt[j]; } }
             const double l = t - cuando; tarde += l; nt++; if (l > tpeor) tpeor = l;
         }
     }
     Punta(x, y, 2, dedo); const double fin = Hora(); double sigue = 0;
-    while (Hora() - fin < 3) { Sleep(4); GetWindowRect(w, &r); if (r.left != ant.left || r.top != ant.top) { ant = r; sigue = Hora() - fin; } }
-    Apunta("ARRASTRAR (%s): %.1f sitios por segundo, el paron mas largo %.0f ms; va %.0f puntos por detras (peor %.0f), %.0f ms de retraso (peor %.0f); al soltar sigue moviendose %.0f ms", dedo ? "dedo" : "raton",
+    while (Hora() - fin < 3) { Sleep(4); GetWindowRect(w, &r); if (memcmp(&r, &ant, sizeof(r))) { ant = r; sigue = Hora() - fin; } }
+    Apunta("%s (%s): %.1f sitios por segundo, el paron mas largo %.0f ms; va %.0f puntos por detras (peor %.0f), %.0f ms de retraso (peor %.0f); al soltar sigue moviendose %.0f ms", esq ? "CAMBIAR DE TAMANO" : "ARRASTRAR", dedo ? "dedo" : "raton",
            sitios / (double)seg, parada * 1000, n ? suma / n : 0, peor, nt ? tarde * 1000 / nt : 0, tpeor * 1000, sigue * 1000);
     const int nb = Programas(b); const double s = seg + 3;
     for (int i = 0; i < nb; i++) {

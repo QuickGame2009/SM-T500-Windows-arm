@@ -1,4 +1,4 @@
-# Arrastrar ventanas con el dedo, con y sin los efectos de transparencia de Windows.  No instala nada; al acabar deja el ajuste como estaba.
+# Mover ventanas y cambiarlas de tamano, con y sin los efectos de transparencia de Windows.  No instala nada; al acabar deja el ajuste como estaba.
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $perfil = "$env:TEMP\t500-edge"; $dib = "$env:windir\T500Completa.log"
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
@@ -27,10 +27,17 @@ try {
     Pon 1; Vez 'Bloc de notas, raton, CON transparencia' 'Bloc de notas' ''
     Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-120) } | Stop-Process -Force -ErrorAction SilentlyContinue
     if ($edge) {
-        $script:normal = $true; $script:mueve = '/arrastra "Edge y Venus" 9 dedo'
-        $antes = @(Get-Content $dib).Count
-        Pon 0; Prueba 'Edge con VP9, dedo, SIN transparencia' 'vp9.webm' @()
-        Get-Content $dib | Select-Object -Skip $antes | Where-Object { $_ -match 'fluidez' } | ForEach-Object { Di "  $_" }
+        $script:normal = $true
+        function Con($que, $mueve) {
+            $script:mueve = $mueve; $antes = @(Get-Content $dib).Count
+            Prueba $que 'vp9.webm' @()
+            Get-Content $dib | Select-Object -Skip $antes | Where-Object { $_ -match 'fluidez|sin memoria' } | ForEach-Object { Di "  $_" }
+        }
+        Con 'Edge con VP9, cambiar de tamano, raton, CON transparencia' '/arrastra "Edge y Venus" 10 raton esquina'
+        Con 'Edge con VP9, cambiar de tamano, dedo, CON transparencia' '/arrastra "Edge y Venus" 10 dedo esquina'
+        Pon 0
+        Con 'Edge con VP9, cambiar de tamano, dedo, SIN transparencia' '/arrastra "Edge y Venus" 10 dedo esquina'
+        Con 'Edge con VP9, mover, dedo, SIN transparencia' '/arrastra "Edge y Venus" 10 dedo'
     }
 } finally { Pon $(if ($null -eq $era) { 1 } else { $era }) }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
