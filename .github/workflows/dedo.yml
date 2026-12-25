@@ -1,0 +1,28 @@
+name: Dedo
+permissions: { contents: write }
+on: { push: { branches: [prueba-dedo] } }
+jobs:
+  dedo:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          function Va($o) { $p = Start-Process .\cubo-arm.exe -ArgumentList $o -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(40000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
+          function Foto($n) { Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $r.Width, $r.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\foto$n.png"); "pantalla $($r.Width)x$($r.Height)" }
+          Get-Process WWAHost, UserOOBEBroker, OOBE* -ErrorAction SilentlyContinue | ForEach-Object { "cierro $($_.Name)"; Stop-Process -Id $_.Id -Force }; Start-Sleep 4
+          mkdir C:\Windows\T500Gpu -Force | Out-Null; Copy-Item T500Ventanas.exe C:\Windows\T500Gpu\; Start-Process C:\Windows\T500Gpu\T500Ventanas.exe
+          "vieja abierta: 1"
+          Set-Content C:\Windows\T500Completa.log ((1..30 | % { "linea $_" }) + '  20:14:42 dwm.exe (1244): error para Direct3D: 8007000e ' + 'despues 1','despues 2')
+          Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\instalar.ps1" -RedirectStandardInput (New-Item vacio.txt -Value "`n1`n1`n" -Force) -RedirectStandardOutput o.txt -RedirectStandardError o2.txt -Wait; Get-Content o.txt, o2.txt
+          Set-Content notas.txt ((1..400 | % { "linea $_ de una prueba" }) -join "`n"); Start-Process notepad "$PWD\notas.txt"; Start-Sleep 8
+          Start-Process explorer 'C:\Windows\System32'; Start-Sleep 8
+          powershell -NoProfile -ExecutionPolicy Bypass -File medir.ps1
+          Get-Content $env:LOCALAPPDATA\T500Ventanas.txt; Foto 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fotos, path: 'foto*.png' }
+      - shell: pwsh
+        run: |
+          git config user.name x; git config user.email x@x; git checkout -q --orphan prueba-dedo-sal; git rm -rfq --cached .; git add -f foto*.png; git commit -qm sal; git push -qf origin HEAD:refs/heads/prueba-dedo-sal
