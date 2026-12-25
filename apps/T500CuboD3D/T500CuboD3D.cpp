@@ -110,6 +110,8 @@ int main(int n, char **a)
     int cubos = 3; bool warp = false, compara = false, tarjeta = false, compartir = false, llave = false, adreno = false, dosd = false; IDXGIAdapter1 *ad = nullptr; unsigned long long abre = 0; HRESULT h; char tit[200];
     for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/2d")) dosd = true; else if (!strcmp(a[i], "/tarjeta")) tarjeta = true; else if (!strcmp(a[i], "/compartir")) compartir = true; else if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/llave")) llave = true; else if (!strcmp(a[i], "/abre") && i + 1 < n) abre = strtoull(a[++i], nullptr, 16); else if (!strcmp(a[i], "/hasta") && i + 1 < n) g_Hasta = atoi(a[++i]); else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
     for (int i = 1; i + 1 < n; i++) if (!strcmp(a[i], "/mueve")) return Mueve(std::max(1, atoi(a[i + 1])));
+    for (int i = 1; i + 4 < n; i++) if (!strcmp(a[i], "/frena")) return Frena(a[i + 1], atoi(a[i + 2]), atoi(a[i + 3]), atoi(a[i + 4]));
+    for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/lenta")) return VentanaLenta(atoi(a[i + 1]), std::max(1, atoi(a[i + 2])));
     for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/arrastra")) return Arrastra(a[i + 1], std::max(1, atoi(a[i + 2])), i + 3 < n && !strcmp(a[i + 3], "dedo"), !strcmp(a[n - 1], "esquina"), i + 4 < n && !strcmp(a[i + 4], "turno"));
     AddVectoredExceptionHandler(1, Revienta);
     if (abre) return Abre(abre, llave);

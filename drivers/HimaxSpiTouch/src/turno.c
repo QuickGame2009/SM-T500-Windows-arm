@@ -12,7 +12,12 @@ BOOLEAN TurnoPasa(PDEVICE_CONTEXT c, const HID_TOUCH_REPORT *r)
     const ULONGLONG ahora = KeQueryInterruptTime();
     ULONG dedos = 0; BOOLEAN suelta = FALSE;
     for (ULONG i = 0; i < r->ContactCount && i < TOUCH_MAX_CONTACTS; i++) if (r->Contacts[i].Status & 1) dedos |= 1u << r->Contacts[i].ContactId; else suelta = TRUE;
-    if (c->Freno && dedos && !suelta && dedos == c->Dedos && !InterlockedExchange(&c->Permiso, 0) && ahora - c->UltEnvio < 250ULL * 10000) return FALSE;
+    if (c->Freno && dedos && !suelta && dedos == c->Dedos && ahora - c->UltEnvio < 250ULL * 10000) {
+        ULONG lejos = 0;                /* un dedo quieto no gasta el permiso: 10 = un punto */
+        for (ULONG i = 0; i < r->ContactCount && i < TOUCH_MAX_CONTACTS; i++) lejos = max(lejos, (ULONG)(abs((LONG)r->Contacts[i].X - c->EnvX[i]) + abs((LONG)r->Contacts[i].Y - c->EnvY[i])));
+        if (lejos < 10 || !InterlockedExchange(&c->Permiso, 0)) return FALSE;
+    }
+    for (ULONG i = 0; i < r->ContactCount && i < TOUCH_MAX_CONTACTS; i++) { c->EnvX[i] = r->Contacts[i].X; c->EnvY[i] = r->Contacts[i].Y; }
     c->Dedos = dedos; c->UltEnvio = ahora;
     KeSetEvent(&c->Enviado, IO_NO_INCREMENT, FALSE);
     return TRUE;

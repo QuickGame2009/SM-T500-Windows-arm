@@ -7,6 +7,10 @@ $arranque = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('yyy
 $m = @(Get-Content $marca -ErrorAction SilentlyContinue)
 if ($m.Count -lt 2 -or $m[0] -ne $este) {
     Set-Content -Path $sal -Value "Instalar, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
+    Di '==== caidas del escritorio y la GPU, hoy'
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddHours(-4); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'dwm|T500|Display' -or $_.ProviderName -match 'Display|Dwm|Desktop Window' } | Select-Object -First 15 | ForEach-Object { Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, ($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(500, ($_.Message -replace '\s+', ' ').Length))) }
+    Di '==== T500Completa.log'; Get-Content $dib -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'fluidez|imagen de Windows|fuera la memoria' } | Select-Object -Last 60 | ForEach-Object { Di "  $_" }
+    Di "T500Ventanas al empezar: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run').T500Ventanas); bloqueado: $([bool](Get-Item "$env:windir\T500Gpu\T500Ventanas.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue))"
     foreach ($f in Get-ChildItem "$aqui\System32\*.dll") {
         $dll = "$env:windir\System32\$($f.Name)"
         if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -eq (Get-FileHash $f.FullName).Hash) { continue }
@@ -16,7 +20,7 @@ if ($m.Count -lt 2 -or $m[0] -ne $este) {
     }
     $exe = "$env:windir\T500Gpu\T500Ventanas.exe"
     if (Test-Path $exe) { & $exe /fuera; Start-Sleep 1 }
-    Copy-Item "$aqui\T500Ventanas.exe" $exe -Force
+    Copy-Item "$aqui\T500Ventanas.exe" $exe -Force; Unblock-File $exe
     Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' T500Ventanas "`"$exe`""
     Di "tactil: $(Puesto 'HimaxSpiTouch')"
     foreach ($c in Get-ChildItem "$aqui\HimaxSpiTouch\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
@@ -31,26 +35,21 @@ if ($m[1] -eq $arranque) { Write-Host 'Falta reiniciar. Pulsa Intro para reinici
 Remove-Item "$aqui\foto*.jpg", "$aqui\resultado.zip", "$aqui\traza-*", $mira -Recurse -Force -ErrorAction SilentlyContinue
 Add-Content -Path $sal -Value "`r`nPrueba, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
 Di "tactil: $(Puesto 'HimaxSpiTouch'); T500Ventanas: $(@(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count)"
+if (-not (Get-Process T500Ventanas -ErrorAction SilentlyContinue)) { explorer.exe "$env:windir\T500Gpu\T500Ventanas.exe"; Start-Sleep 4; Di "T500Ventanas no se habia abierto solo; ahora: $(@(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count)" }
 Write-Host 'No toques la pantalla: las ventanas se mueven solas (unos 2 minutos).' -ForegroundColor Yellow
-New-Item -ItemType Directory $mira -Force | Out-Null; icacls $mira /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
-Start-Process notepad; Start-Sleep 4
-$p = Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList '/arrastra "Bloc de notas" 8 dedo' -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardOutput "$aqui\mueve.txt"
-Start-Sleep 5; Set-Content "$mira\gpu.txt" 'traza' -Encoding ASCII; Start-Sleep -Milliseconds 800; Set-Content "$mira\gpu.txt" 'normal' -Encoding ASCII; [void]$p.WaitForExit(30000); Start-Sleep 2
-Get-Content "$aqui\mueve.txt" | ForEach-Object { Di "  $_" }
-Get-ChildItem "$mira\dwm*", "$mira\fs*" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "$aqui\traza-$($_.Name)" -ErrorAction SilentlyContinue }
-Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddSeconds(-60) } | Stop-Process -Force -ErrorAction SilentlyContinue
 . "$aqui\edge.ps1"
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
 icacls $aqui /grant '*S-1-15-2-1:(OI)(CI)RX' '*S-1-15-2-2:(OI)(CI)RX' /q | Out-Null
 $script:normal = $true
 $script:mueve = '/arrastra "Edge y Venus" 10 dedo esquina'; Prueba '1. tamano, dedo, todos los toques' 'vp9.webm' @()
 $script:mueve = '/arrastra "Edge y Venus" 10 dedo turno esquina'; Prueba '2. tamano, dedo, de uno en uno' 'vp9.webm' @()
+$desde = Get-Date
 # ahora, a mano: es el tactil de verdad
-$t = "$env:LOCALAPPDATA\T500Ventanas.txt"; Remove-Item $t -ErrorAction SilentlyContinue
+$t = "$env:LOCALAPPDATA\T500Ventanas.txt"; Di '==== T500Ventanas.txt, hasta ahora'; Get-Content $t -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { Di "  $_" }; Remove-Item $t -ErrorAction SilentlyContinue
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
 $pag = ([Uri]"$aqui\prueba.html").AbsoluteUri
 Start-Process $edge -ArgumentList "--user-data-dir=`"$perfil`"", '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', "`"$pag#vp9.webm`""
-Write-Host ''; Write-Host 'AHORA TU, con el dedo: en la ventana de Edge que se ha abierto, cambia el tamano por una esquina (5 o 6 veces) y muevela por arriba.' -ForegroundColor Green
+Write-Host ''; Write-Host 'AHORA TU, con el dedo: en la ventana de Edge que se ha abierto, cambia el tamano por una esquina (5 o 6 veces).' -ForegroundColor Green
 Read-Host 'Cuando acabes, vuelve aqui y pulsa Intro' | Out-Null
 $r = Read-Host 'Como va ahora con el dedo? 1 = bien, 2 = mejor pero no del todo, 3 = igual, 4 = peor'; Di "a mano: $r"
 Di '==== T500Ventanas.txt'; Get-Content $t -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { Di "  $_" }

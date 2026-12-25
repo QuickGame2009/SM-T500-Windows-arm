@@ -1816,7 +1816,7 @@ index aa8bf9a..d336a90 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..9233f71 100644
+index e642299..492612e 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -23,6 +23,11 @@
@@ -1831,7 +1831,7 @@ index e642299..9233f71 100644
  static void
  fd_context_flush(struct pipe_context *pctx, struct pipe_fence_handle **fencep,
                   unsigned flags) in_dt
-@@ -130,10 +135,90 @@ out:
+@@ -130,10 +135,81 @@ out:
     u_trace_context_process(&ctx->trace_context,
                             !!(flags & PIPE_FLUSH_END_OF_FRAME));
  
@@ -1871,9 +1871,9 @@ index e642299..9233f71 100644
 +      snprintf(n, sizeof(n), "C:\\T500Mira\\%s-%lu-tandas.txt", b ? b + 1 : p, GetCurrentProcessId()); sale = fopen(n, "w");
 +      snprintf(n, sizeof(n), "C:\\T500Mira\\%s-%lu-dibujos.txt", b ? b + 1 : p, GetCurrentProcessId()); t500_dibujos = sale ? fopen(n, "w") : NULL;
 +      if (sale) { quien = &ctx->trace_context; u_trace_t500(quien, sale, true); }
-+   } else if (!traza && sale) {         /* los archivos se quedan abiertos: puede quedar algo por apuntar */
-+      u_trace_t500(quien, sale, false); fflush(sale);
-+      if (t500_dibujos) fflush(t500_dibujos);
++   } else if (!traza && sale) {
++      u_trace_t500(quien, sale, false); fflush(sale); sale = NULL;         /* sin cerrarlo: puede quedar algo por apuntar */
++      if (t500_dibujos) { FILE *d = t500_dibujos; t500_dibujos = NULL; fclose(d); }
 +   }
 +}
 +void
@@ -1882,7 +1882,7 @@ index e642299..9233f71 100644
 +   const struct pipe_scissor_state *s = fd_context_get_scissor(ctx);
 +   const struct ir3_shader *fs = ctx->prog.fs ? ir3_get_shader(ctx->prog.fs) : NULL;
 +   /* los sombreadores largos, una vez cada uno, para compilarlos fuera de la tablet; y sus vertices */
-+   static unsigned vistos[24], nv, nd;
++   static unsigned vistos[24], nv;
 +   const unsigned largo = fs && fs->variants ? fs->variants->info.instrs_count : 0;
 +   if (largo > 60) {
 +      bool ya = false;
@@ -1899,16 +1899,7 @@ index e642299..9233f71 100644
 +         blob_finish(&b);
 +      }
 +   }
-+   if (largo > 300 && nd < 8 && ctx->vtx.vertexbuf.count) {
-+      const struct pipe_vertex_buffer *vb = &ctx->vtx.vertexbuf.vb[0];
-+      struct pipe_resource *r = vb->is_user_buffer ? NULL : vb->buffer.resource;
-+      const float *q = r ? (const float *)((const char *)fd_bo_map(fd_resource(r)->bo) + vb->buffer_offset) : NULL;
-+      const unsigned paso = ctx->vtx.vtx ? ctx->vtx.vtx->strides[0] / 4 : 0;
-+      nd++;
-+      fprintf(t500_dibujos, "V fs%u, %u indices desde %u + %d, paso %u:", fs->id, n, start, bias, paso * 4);
-+      if (q && paso) for (unsigned i = 0; i < 140 && vb->buffer_offset + (bias + i + 1) * paso * 4 <= r->width0; i++) fprintf(t500_dibujos, " %.1f,%.1f", q[(bias + i) * paso], q[(bias + i) * paso + 1]);
-+      fputc('\n', t500_dibujos);
-+   }
++   (void)start; (void)bias;
 +   fprintf(t500_dibujos, "D %u.%u v%u fs%u:%u,%u zona %u,%u-%u,%u mezcla %u", batch->seqno, batch->num_draws, n, fs ? fs->id : 0, fs && fs->variants ? fs->variants->info.instrs_count : 0,
 +           fs && fs->variants ? fs->variants->info.sizedwords : 0, s->minx, s->miny, s->maxx, s->maxy, ctx->blend ? ctx->blend->rt[0].blend_enable : 0);
 +   for (unsigned i = 0; i < ctx->tex[MESA_SHADER_FRAGMENT].num_textures && i < 6; i++) {
@@ -1922,7 +1913,7 @@ index e642299..9233f71 100644
  static void
  fd_texture_barrier(struct pipe_context *pctx, unsigned flags) in_dt
  {
-@@ -749,6 +834,21 @@ fail:
+@@ -749,6 +825,21 @@ fail:
     return NULL;
  }
  
