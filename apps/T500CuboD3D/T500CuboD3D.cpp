@@ -85,6 +85,7 @@ static int Mueve(int seg)
 #include "compartir.h"
 #include "dosd.h"
 #include "cambia.h"
+#include "video.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
 
 int main(int n, char **a)
@@ -97,6 +98,12 @@ int main(int n, char **a)
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }
     if (adreno && CreaTarjeta(nullptr, nullptr, true, &ad)) return 2;
     for (int i = 1; i < n; i++) if (!strcmp(a[i], "/cambia")) return Cambia(ad);
+    for (int i = 1; i < n; i++) if (!strcmp(a[i], "/video")) {
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
+        Apunta("dispositivo con video: %08lX", (unsigned long)h); if (FAILED(h)) h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
+        if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h); return VideoPrueba(d, c);
+    }
     if (dosd) {     // con la Adreno (/adreno), con WARP (/warp) o con la DLL de al lado
         ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);

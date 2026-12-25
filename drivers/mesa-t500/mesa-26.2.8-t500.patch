@@ -2145,7 +2145,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..cabe050 100644
+index 80e8a4e..8829604 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -2213,7 +2213,15 @@ index 80e8a4e..cabe050 100644
        return S_OK;
     } else {
        // Tell DXGI to not use the shared resource presentation path when
-@@ -343,6 +365,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -326,6 +348,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+    struct pipe_context *pipe = pDevice->pipe;
+ 
+    pipe->flush(pipe, NULL, 0);
++   VideoFin(pDevice);
+ 
+    for (i = 0; i < PIPE_MAX_SO_BUFFERS; ++i) {
+       pipe_so_target_reference(&pDevice->so_targets[i], NULL);
+@@ -343,6 +366,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -2226,7 +2234,7 @@ index 80e8a4e..cabe050 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +383,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +384,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -2241,7 +2249,7 @@ index 80e8a4e..cabe050 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +450,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +451,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -2277,7 +2285,7 @@ index 80e8a4e..cabe050 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +487,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +488,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -2285,7 +2293,7 @@ index 80e8a4e..cabe050 100644
  }
  
  
-@@ -494,6 +552,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -494,6 +553,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        }
  #endif
     }
@@ -2299,7 +2307,7 @@ index 80e8a4e..cabe050 100644
  }
  
  
-@@ -517,8 +582,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +583,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -2620,10 +2628,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..4bbfc32
+index 0000000..0cdb9ab
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,354 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
@@ -2658,7 +2666,10 @@ index 0000000..4bbfc32
 +   GetModuleFileNameA(NULL, p, sizeof p);
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
-+   if (FILE *f = fopen(d, "r")) {
++   FILE *f = fopen(d, "r");
++   if (!f)                              /* sin lista: los navegadores y el Reproductor, que son los que piden video */
++      return si = !_stricmp(n, "msedge.exe") || !_stricmp(n, "chrome.exe") || !_stricmp(n, "Microsoft.Media.Player.exe");
++   {
 +      while (fgets(l, sizeof l, f)) {
 +         l[strcspn(l, "\r\n \t")] = 0;
 +         if (l[0] && (!strcmp(l, "*") || !_stricmp(l, n))) si = 1;
@@ -2674,10 +2685,10 @@ index 0000000..4bbfc32
 +
 +static void APIENTRY
 +Sube11(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT s, const D3D10_DDI_BOX *b, const void *m, UINT fila, UINT capa, UINT)
-+{ ResourceUpdateSubResourceUP(h, r, s, b, m, fila, capa); }
++{ if (!VideoSube(h, r, s, b, m, fila)) ResourceUpdateSubResourceUP(h, r, s, b, m, fila, capa); }
 +static void APIENTRY
 +Copia11(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE d, UINT ds, UINT x, UINT y, UINT z, D3D10DDI_HRESOURCE o, UINT os, const D3D10_DDI_BOX *b, UINT)
-+{ ResourceCopyRegion(h, d, ds, x, y, z, o, os, b); }
++{ if (!VideoCopia(h, d, ds, x, y, o, os, b)) ResourceCopyRegion(h, d, ds, x, y, z, o, os, b); }
 +
 +template <mesa_shader_stage E>
 +static void APIENTRY
@@ -2716,7 +2727,7 @@ index 0000000..4bbfc32
 +static_assert(offsetof(D3D11_1_DDI_RASTERIZER_DESC, AntialiasedLineEnable) == offsetof(D3D10_DDI_RASTERIZER_DESC, AntialiasedLineEnable), "RASTERIZER_DESC");
 +
 +static SIZE_T APIENTRY TamImagen11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p) { return CalcPrivateResourceSize(h, De(p)); }
-+static void APIENTRY Imagen11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE r, D3D10DDI_HRTRESOURCE rt) { CreateResource(h, De(p), r, rt); }
++static void APIENTRY Imagen11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE r, D3D10DDI_HRTRESOURCE rt) { VideoImagen(h, p, r, rt); }
 +static SIZE_T APIENTRY TamVista11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATESHADERRESOURCEVIEW *p) { return CalcPrivateShaderResourceViewSize1(h, De(p)); }
 +static void APIENTRY
 +Vista11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATESHADERRESOURCEVIEW *p, D3D10DDI_HSHADERRESOURCEVIEW v, D3D10DDI_HRTSHADERRESOURCEVIEW rt)
@@ -2726,7 +2737,7 @@ index 0000000..4bbfc32
 +      c.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
 +      c.Buffer.FirstElement = p->BufferEx.FirstElement; c.Buffer.NumElements = p->BufferEx.NumElements;
 +   }
-+   CreateShaderResourceView1(h, De(&c), v, rt);
++   if (!VideoVista(h, De(&c), v, rt)) CreateShaderResourceView1(h, De(&c), v, rt);
 +}
 +static D3D10DDIARG_CREATEDEPTHSTENCILVIEW
 +De(const D3D11DDIARG_CREATEDEPTHSTENCILVIEW *p)
@@ -2835,6 +2846,8 @@ index 0000000..4bbfc32
 +{
 +   struct pipe_screen *s = CastPipeContext(h)->screen;
 +   CheckFormatSupport(h, f, caps);
++   VideoFormato(f, caps);
++   if (f == DXGI_FORMAT_NV12) return;
 +   if (*caps == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) return;
 +   const enum pipe_format p = FormatTranslate(f, false);
 +   if (s->is_format_supported(s, p, PIPE_BUFFER, 0, 0, PIPE_BIND_VERTEX_BUFFER)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
@@ -2860,10 +2873,19 @@ index 0000000..4bbfc32
 +}
 +
 +static HRESULT APIENTRY
-+Trozo11(D3D10DDI_HDEVICE, UINT32 cual, SIZE_T, void *, SIZE_T, void *)
++Trozo11(D3D10DDI_HDEVICE, UINT32 cual, SIZE_T te, void *e, SIZE_T ts, void *s)
 +{
-+   T5T("RetrieveSubObject %u", cual);
-+   return E_NOTIMPL;                    /* el video, en la fase siguiente */
++   T5T("RetrieveSubObject %u: %u, %u", cual, (unsigned)te, (unsigned)ts);
++#ifdef T500_FALSA
++   fprintf(stderr, "RetrieveSubObject %u: entra %u, sale %u\n", cual, (unsigned)te, (unsigned)ts); fflush(stderr);
++#endif
++   if (cual != D3D11_1DDI_VIDEO_FUNCTIONS) return E_NOTIMPL;
++   /* la tabla puede venir en lo que entra o en lo que sale */
++   D3D11_1DDI_VIDEO_INPUT *v = static_cast<D3D11_1DDI_VIDEO_INPUT *>(e && te >= sizeof *v ? e : ts == sizeof *v ? s : NULL);
++   D3D11_1DDI_VIDEODEVICEFUNCS *t = v ? v->p11VideoDeviceFuncs : s && ts >= sizeof *t ? static_cast<D3D11_1DDI_VIDEODEVICEFUNCS *>(s) : NULL;
++   if (!t) return E_INVALIDARG;
++   VideoTabla(t);
++   return S_OK;
 +}
 +
 +static HRESULT APIENTRY
@@ -2905,10 +2927,16 @@ index 0000000..4bbfc32
 +Tabla11(D3D10DDIARG_CREATEDEVICE *c)
 +{
 +   D3D11_1DDI_DEVICEFUNCS *t = c->p11_1DeviceFuncs;
++#ifdef T500_FALSA
++   fprintf(stderr, "interfaz 11.1\n"); fflush(stderr);
++#endif
 +   static_assert(offsetof(D3D11_1DDI_DEVICEFUNCS, pfnSetTextFilterSize) == offsetof(D3D10DDI_DEVICEFUNCS, pfnSetTextFilterSize), "DEVICEFUNCS");
 +   t->pfnDefaultConstantBufferUpdateSubresourceUP = t->pfnResourceUpdateSubresourceUP = Sube11;
 +   t->pfnResourceCopyRegion = t->pfnResourceConvertRegion = Copia11;
-+   t->pfnResourceConvert = ResourceCopy;
++   t->pfnResourceConvert = t->pfnResourceCopy = VideoCopiaTodo;
++   t->pfnDestroyResource = VideoSueltaImagen; t->pfnCreateRenderTargetView = VideoDestino;
++   t->pfnDynamicResourceMapDiscard = t->pfnStagingResourceMap = t->pfnResourceMap = VideoAbre;
++   t->pfnDynamicResourceUnmap = t->pfnStagingResourceUnmap = t->pfnResourceUnmap = VideoCierra;
 +   t->pfnVsSetConstantBuffers = Constantes11<MESA_SHADER_VERTEX>;
 +   t->pfnPsSetConstantBuffers = Constantes11<MESA_SHADER_FRAGMENT>;
 +   t->pfnGsSetConstantBuffers = Constantes11<MESA_SHADER_GEOMETRY>;
@@ -2941,7 +2969,7 @@ index 0000000..4bbfc32
 +   S(pfnCalcPrivateUnorderedAccessViewSize); S(pfnCreateUnorderedAccessView); S(pfnDestroyUnorderedAccessView);
 +   S(pfnClearUnorderedAccessViewUint); S(pfnClearUnorderedAccessViewFloat); S(pfnCsSetUnorderedAccessViews); S(pfnDispatch); S(pfnDispatchIndirect);
 +   S(pfnSetResourceMinLOD); S(pfnCopyStructureCount); S(pfnRecycleCommandList); S(pfnRecycleCreateCommandList); S(pfnRecycleCreateDeferredContext); S(pfnRecycleDestroyCommandList);
-+   S(pfnDiscard); S(pfnAssignDebugBinary); S(pfnResetPrimitiveID); S(pfnSetVertexPipelineOutput);
++   S(pfnDiscard); S(pfnAssignDebugBinary);
 +#undef S
 +   if (c->ppfnRetrieveSubObject) *c->ppfnRetrieveSubObject = Trozo11;
 +
@@ -2960,10 +2988,10 @@ index 0000000..4bbfc32
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.h b/src/gallium/frontends/d3d10umd/Once.h
 new file mode 100644
-index 0000000..2705197
+index 0000000..a150326
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,21 @@
 +#ifndef ONCE_H
 +#define ONCE_H
 +/* la version 11.1 de la interfaz de Direct3D (Once.cpp) */
@@ -2971,6 +2999,19 @@ index 0000000..2705197
 +bool Quiere11(void);
 +void Tabla11(D3D10DDIARG_CREATEDEVICE *c);
 +HRESULT Capacidades11(const D3D10_2DDIARG_GETCAPS *p);
++/* imagenes NV12 y procesador de video (Video.cpp) */
++void APIENTRY VideoImagen(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE r, D3D10DDI_HRTRESOURCE rt);
++void APIENTRY VideoSueltaImagen(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r);
++void APIENTRY VideoAbre(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT sub, D3D10_DDI_MAP como, UINT f, D3D10DDI_MAPPED_SUBRESOURCE *m);
++void APIENTRY VideoCierra(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT sub);
++void APIENTRY VideoCopiaTodo(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE d, D3D10DDI_HRESOURCE o);
++void APIENTRY VideoDestino(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERENDERTARGETVIEW *p, D3D10DDI_HRENDERTARGETVIEW v, D3D10DDI_HRTRENDERTARGETVIEW rt);
++bool VideoSube(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT sub, const D3D10_DDI_BOX *b, const void *m, UINT fila);
++bool VideoCopia(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE d, UINT ds, UINT x, UINT y, D3D10DDI_HRESOURCE o, UINT os, const D3D10_DDI_BOX *b);
++bool VideoVista(D3D10DDI_HDEVICE h, const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *p, D3D10DDI_HSHADERRESOURCEVIEW v, D3D10DDI_HRTSHADERRESOURCEVIEW rt);
++void VideoFormato(DXGI_FORMAT f, UINT *caps);
++void VideoTabla(D3D11_1DDI_VIDEODEVICEFUNCS *t);
++void VideoFin(struct Device *d);
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 index 2a38864..d693644 100644
@@ -4059,7 +4100,7 @@ index 653cb96..3bdedb9 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..f440520 100644
+index 7c7f2c2..e01e465 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -35,8 +35,8 @@
@@ -4092,16 +4133,18 @@ index 7c7f2c2..f440520 100644
  
     D3DDDI_DEVICECALLBACKS KTCallbacks;
     D3D10DDI_CORELAYER_DEVICECALLBACKS UMCallbacks;
-@@ -109,6 +114,8 @@ struct Device
+@@ -109,6 +114,10 @@ struct Device
     ElementLayout *element_layout;
     BOOL velems_changed;
     BOOL vbuffers_changed;
 +
 +   struct DepthStencilState *dss;
++
++   struct Video *video;           /* Video.cpp */
  };
  
  
-@@ -142,11 +149,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,11 +151,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -4116,7 +4159,7 @@ index 7c7f2c2..f440520 100644
        pDevice->UMCallbacks.pfnSetErrorCb(pDevice->hRTCoreLayer, hr);
     }
  }
-@@ -161,8 +171,19 @@ struct Resource
+@@ -161,8 +173,21 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -4128,6 +4171,8 @@ index 7c7f2c2..f440520 100644
 +   uint32_t envuelta;     /* de Windows (GDI): con que numero se sueltan sus paginas */
 +   unsigned limpia;       /* en que tanda se limpio su cache */
 +   struct Resource *sig;
++
++   struct ImagenNv12 *nv12;       /* Video.cpp */
  };
  
 +void LimpiaSiEsDeWindows(struct Device *pDevice, struct pipe_resource *r);     /* Resource.cpp: antes de que la GPU la lea */
@@ -4136,7 +4181,7 @@ index 7c7f2c2..f440520 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +294,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +298,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -4144,7 +4189,7 @@ index 7c7f2c2..f440520 100644
  };
  
  
-@@ -388,6 +410,7 @@ struct Query
+@@ -388,6 +414,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;
@@ -4403,8 +4448,542 @@ index 0000000..3134c8b
 +void TrazaDibujo(struct Device *d, const char *q, unsigned n, unsigned de, int base, unsigned veces);
 +#define T5T(...) do { if (t500_traza) TrazaDi(__VA_ARGS__); } while (0)
 +#endif
+diff --git a/src/gallium/frontends/d3d10umd/Video.cpp b/src/gallium/frontends/d3d10umd/Video.cpp
+new file mode 100644
+index 0000000..211922c
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Video.cpp
+@@ -0,0 +1,528 @@
++/*
++ * Video.cpp - imagenes NV12 y el "procesador de video" de Direct3D 11.1 (ID3D11VideoDevice): pasar de YUV a RGB, ampliar, recortar y girar.
++ * Descodificar, todavia no: se dice que no hay ningun codec.
++ *
++ * Una imagen NV12 son dos texturas por capa: el brillo (R8, entera) y el color (R8G8, a la mitad).  Direct3D la ve como una sola:
++ * al abrirla para la CPU se le da una copia con las dos seguidas.  Solo existe con la version 11.1 de la interfaz (Once.cpp).
++ * Se dibuja con otro contexto, para no tocar nada de lo que el programa tenga puesto.
++ */
++#include "DriverIncludes.h"
++#include "State.h"
++#include "Once.h"
++#include "Format.h"
++#include "OutputMerger.h"
++#include "Resource.h"
++#include "Shader.h"
++#include "Traza.h"
++#include "util/u_inlines.h"
++#include "util/u_sampler.h"
++#include "util/u_draw.h"
++#include "util/u_upload_mgr.h"
++#include "util/u_simple_shaders.h"
++#include "util/format/u_format.h"
++#include "tgsi/tgsi_text.h"
++
++/* ---------------- NV12 ---------------- */
++
++struct ImagenNv12 {
++   unsigned an, al, capas, paso;
++   struct Capa { struct pipe_resource *p[2]; uint8_t *mapa; bool escribe; } c[1];
++};
++
++static unsigned Ancho(const ImagenNv12 *n, int p) { return p ? (n->an + 1) / 2 : n->an; }
++static unsigned Alto(const ImagenNv12 *n, int p) { return p ? (n->al + 1) / 2 : n->al; }
++
++static void
++Sube(struct pipe_context *pipe, ImagenNv12 *n, unsigned capa, const D3D10_DDI_BOX *b, const void *datos, unsigned fila, unsigned uso)
++{
++   const unsigned x = b ? b->left : 0, y = b ? b->top : 0, an = b ? b->right - x : n->an, al = b ? b->bottom - y : n->al;
++   for (int p = 0; p < 2; p++) {
++      struct pipe_box c;
++      u_box_2d(x >> p, y >> p, (an + p) >> p, (al + p) >> p, &c);
++      pipe->texture_subdata(pipe, n->c[capa].p[p], 0, PIPE_MAP_WRITE | uso, &c, (const uint8_t *)datos + (p ? (size_t)fila * al : 0), fila, 0);
++   }
++}
++
++static void
++Suelta(D3D10DDI_HDEVICE h, Resource *r)
++{
++   ImagenNv12 *n = r->nv12;
++   if (!n) return;
++   for (unsigned i = 0; i < n->capas; i++) {
++      pipe_resource_reference(&n->c[i].p[0], NULL); pipe_resource_reference(&n->c[i].p[1], NULL);
++      free(n->c[i].mapa);
++   }
++   free(n);
++   r->nv12 = NULL;
++}
++
++void APIENTRY
++VideoImagen(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE hr, D3D10DDI_HRTRESOURCE rt)
++{
++   if (p->Format != DXGI_FORMAT_NV12) { CreateResource(h, reinterpret_cast<const D3D10DDIARG_CREATERESOURCE *>(p), hr, rt); return; }
++   struct pipe_context *pipe = CastPipeContext(h);
++   struct pipe_screen *s = pipe->screen;
++   Resource *r = CastResource(hr);
++   memset(r, 0, sizeof *r);
++   T5T("NV12 %ux%u x%u, uso %u, para %x, marcas %x", p->pMipInfoList[0].TexelWidth, p->pMipInfoList[0].TexelHeight, p->ArraySize, p->Usage, p->BindFlags, p->MiscFlags);
++   ImagenNv12 *n = (ImagenNv12 *)calloc(1, sizeof *n + p->ArraySize * sizeof n->c[0]);
++   bool ok = n && p->MipLevels == 1 && p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && !(p->MiscFlags & 0x102 /* compartidas: todavia no */);
++   if (ok) {
++      struct pipe_resource t;
++      n->an = p->pMipInfoList[0].TexelWidth; n->al = p->pMipInfoList[0].TexelHeight; n->capas = p->ArraySize; n->paso = (n->an + 63) & ~63u;
++      memset(&t, 0, sizeof t);
++      t.target = PIPE_TEXTURE_2D; t.depth0 = t.array_size = 1;
++      const bool cpu = p->Usage == D3D10_DDI_USAGE_STAGING;
++      t.usage = cpu ? PIPE_USAGE_STAGING : PIPE_USAGE_DEFAULT;
++      t.bind = cpu ? 0 : PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET;
++      for (unsigned i = 0; ok && i < n->capas; i++)
++         for (int q = 0; q < 2; q++) {
++            t.format = q ? PIPE_FORMAT_R8G8_UNORM : PIPE_FORMAT_R8_UNORM; t.width0 = Ancho(n, q); t.height0 = Alto(n, q);
++            if (!(n->c[i].p[q] = s->resource_create(s, &t))) ok = false;
++         }
++   }
++   r->nv12 = n;
++   if (!ok) {
++      Suelta(h, r);
++      SetError(h, E_OUTOFMEMORY);
++      return;
++   }
++   r->Format = p->Format; r->MipLevels = 1; r->NumSubResources = p->ArraySize;
++   r->transfers = (struct pipe_transfer **)calloc(p->ArraySize, sizeof *r->transfers);
++   pipe_resource_reference(&r->resource, n->c[0].p[0]);
++   if (p->pInitialDataUP)
++      for (unsigned i = 0; i < n->capas; i++) Sube(pipe, n, i, NULL, p->pInitialDataUP[i].pSysMem, p->pInitialDataUP[i].SysMemPitch, 0);
++}
++void APIENTRY
++VideoSueltaImagen(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r) { Suelta(h, CastResource(r)); DestroyResource(h, r); }
++
++void APIENTRY
++VideoAbre(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE hr, UINT sub, D3D10_DDI_MAP como, UINT f, D3D10DDI_MAPPED_SUBRESOURCE *m)
++{
++   ImagenNv12 *n = CastResource(hr)->nv12;
++   if (!n) { ResourceMap(h, hr, sub, como, f, m); return; }
++   struct pipe_context *pipe = CastPipeContext(h);
++   ImagenNv12::Capa &c = n->c[sub];
++   if (!c.mapa) c.mapa = (uint8_t *)malloc((size_t)n->paso * (n->al + Alto(n, 1)));
++   if (!c.mapa) { SetError(h, E_OUTOFMEMORY); return; }
++   c.escribe = como != D3D10_DDI_MAP_READ;
++   if (como == D3D10_DDI_MAP_READ || como == D3D10_DDI_MAP_READWRITE || como == D3D10_DDI_MAP_WRITE)
++      for (int p = 0; p < 2; p++) {
++         struct pipe_transfer *t;
++         const uint8_t *o = (const uint8_t *)pipe_texture_map(pipe, c.p[p], 0, 0, PIPE_MAP_READ, 0, 0, Ancho(n, p), Alto(n, p), &t);
++         if (!o) { SetError(h, E_OUTOFMEMORY); return; }
++         uint8_t *d = c.mapa + (p ? (size_t)n->paso * n->al : 0);
++         for (unsigned y = 0; y < Alto(n, p); y++) memcpy(d + (size_t)y * n->paso, o + (size_t)y * t->stride, Ancho(n, p) << p);
++         pipe_texture_unmap(pipe, t);
++      }
++   m->pData = c.mapa; m->RowPitch = n->paso; m->DepthPitch = n->paso * (n->al + Alto(n, 1));
++}
++void APIENTRY
++VideoCierra(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE hr, UINT sub)
++{
++   ImagenNv12 *n = CastResource(hr)->nv12;
++   if (!n) { ResourceUnmap(h, hr, sub); return; }
++   if (n->c[sub].escribe) Sube(CastPipeContext(h), n, sub, NULL, n->c[sub].mapa, n->paso, PIPE_MAP_DISCARD_WHOLE_RESOURCE);
++   n->c[sub].escribe = false;
++}
++bool
++VideoSube(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT sub, const D3D10_DDI_BOX *b, const void *m, UINT fila)
++{
++   ImagenNv12 *n = CastResource(r)->nv12;
++   if (n) Sube(CastPipeContext(h), n, sub, b, m, fila, 0);
++   return n != NULL;
++}
++bool
++VideoCopia(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE hd, UINT ds, UINT x, UINT y, D3D10DDI_HRESOURCE ho, UINT os, const D3D10_DDI_BOX *b)
++{
++   ImagenNv12 *d = CastResource(hd)->nv12, *o = CastResource(ho)->nv12;
++   if (!d && !o) return false;
++   if (!d || !o) { T5T("copia entre NV12 y otra cosa"); return true; }
++   struct pipe_context *pipe = CastPipeContext(h);
++   const unsigned ox = b ? b->left : 0, oy = b ? b->top : 0, an = b ? b->right - ox : o->an, al = b ? b->bottom - oy : o->al;
++   for (int p = 0; p < 2; p++) {
++      struct pipe_box c;
++      u_box_2d(ox >> p, oy >> p, (an + p) >> p, (al + p) >> p, &c);
++      c.width = MIN2(c.width, (int)Ancho(d, p) - (int)(x >> p)); c.height = MIN2(c.height, (int)Alto(d, p) - (int)(y >> p));
++      if (c.width > 0 && c.height > 0) pipe->resource_copy_region(pipe, d->c[ds].p[p], 0, x >> p, y >> p, 0, o->c[os].p[p], 0, &c);
++   }
++   return true;
++}
++void APIENTRY
++VideoCopiaTodo(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE d, D3D10DDI_HRESOURCE o)
++{
++   if (!CastResource(d)->nv12) { ResourceCopy(h, d, o); return; }
++   for (unsigned i = 0; i < CastResource(d)->nv12->capas; i++) VideoCopia(h, d, i, 0, 0, o, i, NULL);
++}
++
++/* las vistas de un plano: el formato dice cual.  Se hace con la textura de ese plano y esa capa como si fuera la imagen */
++static bool
++Plano(const Resource *r, DXGI_FORMAT f, unsigned capa, Resource *t)
++{
++   const bool color = f == DXGI_FORMAT_R8G8_UNORM || f == DXGI_FORMAT_R8G8_UINT || f == DXGI_FORMAT_R8G8_SNORM || f == DXGI_FORMAT_R8G8_SINT;
++   if (!r->nv12) return false;
++   *t = *r;
++   t->nv12 = NULL;
++   t->resource = r->nv12->c[MIN2(capa, r->nv12->capas - 1)].p[color];
++   return true;
++}
++bool
++VideoVista(D3D10DDI_HDEVICE h, const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *p, D3D10DDI_HSHADERRESOURCEVIEW v, D3D10DDI_HRTSHADERRESOURCEVIEW rt)
++{
++   Resource t;
++   if (p->ResourceDimension != D3D10DDIRESOURCE_TEXTURE2D || !Plano(CastResource(p->hDrvResource), p->Format, p->Tex2D.FirstArraySlice, &t)) return false;
++   D3D10_1DDIARG_CREATESHADERRESOURCEVIEW c = *p;
++   c.hDrvResource.pDrvPrivate = &t; c.Tex2D.FirstArraySlice = 0; c.Tex2D.ArraySize = 1; c.Tex2D.MostDetailedMip = 0; c.Tex2D.MipLevels = 1;
++   CreateShaderResourceView1(h, &c, v, rt);
++   return true;
++}
++void APIENTRY
++VideoDestino(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERENDERTARGETVIEW *p, D3D10DDI_HRENDERTARGETVIEW v, D3D10DDI_HRTRENDERTARGETVIEW rt)
++{
++   Resource t;
++   D3D10DDIARG_CREATERENDERTARGETVIEW c = *p;
++   if (p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && Plano(CastResource(p->hDrvResource), p->Format, p->Tex2D.FirstArraySlice, &t)) {
++      c.hDrvResource.pDrvPrivate = &t; c.Tex2D.FirstArraySlice = 0; c.Tex2D.ArraySize = 1; c.Tex2D.MipSlice = 0;
++   }
++   CreateRenderTargetView(h, &c, v, rt);
++}
++
++/* ---------------- procesador de video ---------------- */
++
++struct Lista { D3D11_1DDI_VIDEO_PROCESSOR_CONTENT_DESC d; };
++struct VistaVideo { Resource *r; unsigned capa, nivel; };
++#define CANALES 4
++struct Canal { bool con_src, con_dst; RECT src, dst; bool con_alfa; float alfa; unsigned giro; D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE cs; };
++struct Procesador { bool con_dst; RECT dst; bool fondo_yuv; float fondo[4]; D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE cs; Canal c[CANALES]; };
++
++struct Video {
++   struct pipe_context *pipe;
++   void *vs, *fs[2], *velems, *ras, *dsa, *mezcla[2], *muestra;
++   bool ok;
++};
++
++template <class T, class H> static T *De(H h) { return static_cast<T *>(h.pDrvPrivate); }
++
++static void *
++Pixel(struct pipe_context *pipe, bool yuv)
++{
++   static const char txt[] =
++      "FRAG\nDCL IN[0], GENERIC[0], LINEAR\nDCL OUT[0], COLOR\nDCL SAMP[0]\nDCL SAMP[1]\nDCL SVIEW[0], 2D, FLOAT\nDCL SVIEW[1], 2D, FLOAT\n"
++      "DCL CONST[0][0..5]\nDCL TEMP[0..2]\nIMM[0] FLT32 { 1.0, 0.0, 0.0, 0.0 }\n"
++      "MAX TEMP[1].xy, IN[0].xyyy, CONST[0][4].xyyy\nMIN TEMP[1].xy, TEMP[1].xyyy, CONST[0][4].zwww\n"
++      "TEX TEMP[0], TEMP[1], SAMP[0], 2D\n%s"
++      "MAD OUT[0].w, TEMP[0].wwww, CONST[0][3].xxxx, CONST[0][3].yyyy\nMOV TEMP[0].w, IMM[0].xxxx\n"
++      "DP4 OUT[0].x, TEMP[0], CONST[0][0]\nDP4 OUT[0].y, TEMP[0], CONST[0][1]\nDP4 OUT[0].z, TEMP[0], CONST[0][2]\nEND\n";
++   static const char color[] =
++      "MAX TEMP[1].xy, IN[0].xyyy, CONST[0][5].xyyy\nMIN TEMP[1].xy, TEMP[1].xyyy, CONST[0][5].zwww\n"
++      "TEX TEMP[2], TEMP[1], SAMP[1], 2D\nMOV TEMP[0].yz, TEMP[2].xxyy\n";
++   char b[sizeof txt + sizeof color];
++   struct tgsi_token tok[512];
++   struct pipe_shader_state st;
++   snprintf(b, sizeof b, txt, yuv ? color : "");
++   if (!tgsi_text_translate(b, tok, ARRAYSIZE(tok))) return NULL;
++   memset(&st, 0, sizeof st);
++   pipe_shader_state_from_tgsi(&st, tok);
++   return pipe->create_fs_state(pipe, &st);
++}
++
++static Video *
++Prepara(Device *d)
++{
++   if (d->video) return d->video;
++   Video *v = d->video = (Video *)calloc(1, sizeof *v);
++   if (!v) return NULL;
++   struct pipe_screen *s = d->pipe->screen;
++   struct pipe_context *p = v->pipe = s->context_create(s, NULL, 0);
++   if (!p) return v;
++   const enum tgsi_semantic que[] = { TGSI_SEMANTIC_POSITION, TGSI_SEMANTIC_GENERIC };
++   const unsigned cual[] = { 0, 0 };
++   v->vs = util_make_vertex_passthrough_shader(p, 2, que, cual, false);
++   v->fs[0] = Pixel(p, false); v->fs[1] = Pixel(p, true);
++   struct pipe_vertex_element ve[2];
++   memset(ve, 0, sizeof ve);
++   for (int i = 0; i < 2; i++) { ve[i].src_offset = i * 16; ve[i].src_stride = 32; ve[i].src_format = PIPE_FORMAT_R32G32B32A32_FLOAT; }
++   v->velems = p->create_vertex_elements_state(p, 2, ve);
++   struct pipe_rasterizer_state ra;
++   memset(&ra, 0, sizeof ra);
++   ra.half_pixel_center = 1; ra.scissor = 1; ra.depth_clip_near = ra.depth_clip_far = 1; ra.cull_face = PIPE_FACE_NONE; ra.fill_front = ra.fill_back = PIPE_POLYGON_MODE_FILL;
++   v->ras = p->create_rasterizer_state(p, &ra);
++   struct pipe_depth_stencil_alpha_state ds;
++   memset(&ds, 0, sizeof ds);
++   v->dsa = p->create_depth_stencil_alpha_state(p, &ds);
++   for (int i = 0; i < 2; i++) {
++      struct pipe_blend_state b;
++      memset(&b, 0, sizeof b);
++      b.rt[0].colormask = PIPE_MASK_RGBA;
++      if (i) {
++         b.rt[0].blend_enable = 1; b.rt[0].rgb_func = b.rt[0].alpha_func = PIPE_BLEND_ADD;
++         b.rt[0].rgb_src_factor = PIPE_BLENDFACTOR_SRC_ALPHA; b.rt[0].rgb_dst_factor = b.rt[0].alpha_dst_factor = PIPE_BLENDFACTOR_INV_SRC_ALPHA; b.rt[0].alpha_src_factor = PIPE_BLENDFACTOR_ONE;
++      }
++      v->mezcla[i] = p->create_blend_state(p, &b);
++   }
++   struct pipe_sampler_state sa;
++   memset(&sa, 0, sizeof sa);
++   sa.wrap_s = sa.wrap_t = sa.wrap_r = PIPE_TEX_WRAP_CLAMP_TO_EDGE; sa.min_img_filter = sa.mag_img_filter = PIPE_TEX_FILTER_LINEAR; sa.min_mip_filter = PIPE_TEX_MIPFILTER_NONE;
++   v->muestra = p->create_sampler_state(p, &sa);
++   v->ok = v->vs && v->fs[0] && v->fs[1] && v->velems && v->ras && v->dsa && v->mezcla[0] && v->mezcla[1] && v->muestra;
++   return v;
++}
++void
++VideoFin(Device *d)
++{
++   if (!d->video) return;
++   if (d->video->pipe) d->video->pipe->destroy(d->video->pipe);
++   free(d->video);
++   d->video = NULL;
++}
++
++/* m[fila][columna]: de lo que se lee a RGB completo, o de RGB completo a lo que se escribe */
++typedef float M4[4][4];
++static void
++Colores(const D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE &c, bool yuv, bool hacia, M4 m)
++{
++   memset(m, 0, sizeof(M4));
++   m[3][3] = 1;
++   if (!yuv) {                          /* RGB: completo o de 16 a 235 */
++      const float e = c.RGB_Range ? 219.f / 255 : 1, d = c.RGB_Range ? 16.f / 255 : 0;
++      for (int i = 0; i < 3; i++) { m[i][i] = hacia ? e : 1 / e; m[i][3] = hacia ? d : -d / e; }
++      return;
++   }
++   const float r = c.YCbCr_Matrix ? .2126f : .299f, b = c.YCbCr_Matrix ? .0722f : .114f, g = 1 - r - b;
++   const bool todo = c.Nominal_Range == 2;
++   const float ye = todo ? 1 : 219.f / 255, yd = todo ? 0 : 16.f / 255, ce = todo ? 1 : 224.f / 255, cd = 128.f / 255;
++   if (hacia) {
++      const float f[3][3] = { { r, g, b }, { -r / (2 * (1 - b)), -g / (2 * (1 - b)), .5f }, { .5f, -g / (2 * (1 - r)), -b / (2 * (1 - r)) } };
++      for (int i = 0; i < 3; i++) { for (int j = 0; j < 3; j++) m[i][j] = f[i][j] * (i ? ce : ye); m[i][3] = i ? cd : yd; }
++   } else {
++      const float f[3][3] = { { 1, 0, 2 * (1 - r) }, { 1, -2 * b * (1 - b) / g, -2 * r * (1 - r) / g }, { 1, 2 * (1 - b), 0 } };
++      for (int i = 0; i < 3; i++) { m[i][0] = f[i][0] / ye; m[i][1] = f[i][1] / ce; m[i][2] = f[i][2] / ce; m[i][3] = -m[i][0] * yd - (m[i][1] + m[i][2]) * cd; }
++   }
++}
++static void
++Por(const M4 a, const M4 b, M4 m)
++{ for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { m[i][j] = 0; for (int k = 0; k < 4; k++) m[i][j] += a[i][k] * b[k][j]; } }
++
++static HRESULT APIENTRY
++Pasa(D3D10DDI_HDEVICE h, D3D11_1DDI_HVIDEOPROCESSOR hp, D3D11_1DDI_HVIDEOPROCESSOROUTPUTVIEW hs, UINT, UINT nc, const D3D11_1DDI_VIDEO_PROCESSOR_STREAM *st)
++{
++   Device *d = CastDevice(h);
++   Video *v = Prepara(d);
++   Procesador *pr = De<Procesador>(hp);
++   VistaVideo *sal = De<VistaVideo>(hs);
++   if (!v || !v->ok || !sal || !sal->r) return E_OUTOFMEMORY;
++   struct pipe_context *p = v->pipe;
++   ImagenNv12 *sn = sal->r->nv12;
++   const int san = sn ? sn->an : u_minify(sal->r->resource->width0, sal->nivel), sal_al = sn ? sn->al : u_minify(sal->r->resource->height0, sal->nivel);
++   RECT todo = { 0, 0, san, sal_al }, zona = pr->con_dst ? pr->dst : todo;
++   zona.left = MAX2(zona.left, 0); zona.top = MAX2(zona.top, 0); zona.right = MIN2(zona.right, san); zona.bottom = MIN2(zona.bottom, sal_al);
++   if (zona.right <= zona.left || zona.bottom <= zona.top) return S_OK;
++
++   for (UINT i = 0; i < nc && i < CANALES; i++)
++      if (st[i].Enable && st[i].hInputSurface.pDrvPrivate) LimpiaSiEsDeWindows(d, De<VistaVideo>(st[i].hInputSurface)->r->resource);
++   d->pipe->flush(d->pipe, NULL, 0);    /* lo que el programa haya dibujado antes, antes */
++   d->tanda++;
++
++   M4 hacia;
++   Colores(pr->cs, sn != NULL, true, hacia);
++   p->bind_vs_state(p, v->vs); p->bind_vertex_elements_state(p, v->velems); p->bind_rasterizer_state(p, v->ras); p->bind_depth_stencil_alpha_state(p, v->dsa);
++   p->set_sample_mask(p, ~0u);
++   void *mu[2] = { v->muestra, v->muestra };
++   p->bind_sampler_states(p, MESA_SHADER_FRAGMENT, 0, 2, mu);
++
++   for (int pl = 0; pl < (sn ? 2 : 1); pl++) {
++      struct pipe_framebuffer_state fb;
++      memset(&fb, 0, sizeof fb);
++      struct pipe_surface &su = fb.cbufs[0];
++      su.texture = sn ? sn->c[sal->capa].p[pl] : sal->r->resource;
++      su.format = su.texture->format; su.level = sn ? 0 : sal->nivel; su.first_layer = su.last_layer = sn ? 0 : sal->capa;
++      fb.nr_cbufs = 1; fb.width = sn ? Ancho(sn, pl) : san; fb.height = sn ? Alto(sn, pl) : sal_al; fb.layers = 1;
++      struct pipe_scissor_state sc;
++      sc.minx = zona.left >> pl; sc.miny = zona.top >> pl; sc.maxx = (zona.right + pl) >> pl; sc.maxy = (zona.bottom + pl) >> pl;
++
++      bool cubre = false;
++      for (UINT i = 0; i < nc && i < CANALES; i++) {
++         const RECT &q = pr->c[i].con_dst ? pr->c[i].dst : todo;
++         if (st[i].Enable && !pr->c[i].con_alfa && q.left <= zona.left && q.top <= zona.top && q.right >= zona.right && q.bottom >= zona.bottom) cubre = true;
++      }
++      if (!cubre) {
++         M4 de; float f[4] = { pr->fondo[0], pr->fondo[1], pr->fondo[2], 1 }, o[4] = { 0, 0, 0, 1 };
++         if (pr->fondo_yuv != (sn != NULL)) {
++            Colores(pr->cs, pr->fondo_yuv, false, de);
++            M4 m; Por(hacia, de, m);
++            for (int i = 0; i < 3; i++) o[i] = m[i][0] * f[0] + m[i][1] * f[1] + m[i][2] * f[2] + m[i][3];
++         } else memcpy(o, f, sizeof o);
++         union pipe_color_union cu;
++         memset(&cu, 0, sizeof cu);
++         if (pl) { cu.f[0] = o[1]; cu.f[1] = o[2]; } else memcpy(cu.f, o, sizeof o);
++         p->clear_render_target(p, &su, &cu, sc.minx, sc.miny, sc.maxx - sc.minx, sc.maxy - sc.miny, false);
++      }
++      p->set_framebuffer_state(p, &fb);
++      p->set_scissor_states(p, 0, 1, &sc);
++      struct pipe_viewport_state vp;
++      memset(&vp, 0, sizeof vp);
++      vp.scale[0] = vp.translate[0] = fb.width / 2.f; vp.scale[1] = vp.translate[1] = fb.height / 2.f; vp.scale[2] = vp.translate[2] = .5f;
++      vp.swizzle_x = PIPE_VIEWPORT_SWIZZLE_POSITIVE_X; vp.swizzle_y = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Y; vp.swizzle_z = PIPE_VIEWPORT_SWIZZLE_POSITIVE_Z; vp.swizzle_w = PIPE_VIEWPORT_SWIZZLE_POSITIVE_W;
++      p->set_viewport_states(p, 0, 1, &vp);
++
++      for (UINT i = 0; i < nc && i < CANALES; i++) {
++         const VistaVideo *e = st[i].Enable ? De<VistaVideo>(st[i].hInputSurface) : NULL;
++         if (!e || !e->r) continue;
++         const Canal &c = pr->c[i];
++         ImagenNv12 *en = e->r->nv12;
++         struct pipe_resource *tx[2] = { en ? en->c[e->capa].p[0] : e->r->resource, en ? en->c[e->capa].p[1] : NULL };
++         const float an = en ? en->an : u_minify(tx[0]->width0, e->nivel), al = en ? en->al : u_minify(tx[0]->height0, e->nivel);
++         const RECT ent = { 0, 0, (LONG)an, (LONG)al }, &o = c.con_src ? c.src : ent, &q = c.con_dst ? c.dst : todo;
++         struct pipe_sampler_view *vi[2] = { NULL, NULL };
++         for (int k = 0; k < (en ? 2 : 1); k++) {
++            struct pipe_sampler_view t;
++            u_sampler_view_default_template(&t, tx[k], tx[k]->format);
++            t.target = PIPE_TEXTURE_2D; t.u.tex.first_level = t.u.tex.last_level = en ? 0 : e->nivel; t.u.tex.first_layer = t.u.tex.last_layer = en ? 0 : e->capa;
++            vi[k] = p->create_sampler_view(p, tx[k], &t);
++         }
++         M4 de, m;
++         Colores(c.cs, en != NULL, false, de);
++         Por(hacia, de, m);
++         if (en && sn && !memcmp(&c.cs, &pr->cs, sizeof c.cs)) { memset(m, 0, sizeof m); m[0][0] = m[1][1] = m[2][2] = m[3][3] = 1; }
++         float k[6][4];
++         memcpy(k, m, 3 * sizeof k[0]);
++         if (pl) { memcpy(k[0], m[1], sizeof k[0]); memcpy(k[1], m[2], sizeof k[0]); }
++         k[3][0] = c.con_alfa && !en ? c.alfa : 0; k[3][1] = c.con_alfa ? (en ? c.alfa : 0) : 1; k[3][2] = k[3][3] = 0;
++         for (int z = 0; z < 2; z++) {  /* no leer fuera del recorte: medio punto de brillo, o de color */
++            const float bx = (z ? 1.f : .5f) / an, by = (z ? 1.f : .5f) / al;
++            k[4 + z][0] = o.left / an + bx; k[4 + z][1] = o.top / al + by; k[4 + z][2] = o.right / an - bx; k[4 + z][3] = o.bottom / al - by;
++         }
++         struct pipe_constant_buffer cb;
++         memset(&cb, 0, sizeof cb);
++         cb.user_buffer = k; cb.buffer_size = sizeof k;
++         p->set_constant_buffer(p, MESA_SHADER_FRAGMENT, 0, &cb);
++
++         const float dx[4] = { (float)q.left, (float)q.right, (float)q.right, (float)q.left }, dy[4] = { (float)q.top, (float)q.top, (float)q.bottom, (float)q.bottom };
++         const float tu[4] = { o.left / an, o.right / an, o.right / an, o.left / an }, tv[4] = { o.top / al, o.top / al, o.bottom / al, o.bottom / al };
++         float vb[4][8];
++         for (int j = 0; j < 4; j++) {
++            const int g = (j + 4 - (c.giro & 3)) & 3;
++            const float w[8] = { dx[j] * 2 / san - 1, dy[j] * 2 / sal_al - 1, 0, 1, tu[g], tv[g], 0, 1 };
++            memcpy(vb[j], w, sizeof w);
++         }
++         struct pipe_vertex_buffer b;
++         memset(&b, 0, sizeof b);
++         b.buffer.resource = pipe_buffer_create_with_data(p, PIPE_BIND_VERTEX_BUFFER, PIPE_USAGE_STREAM, sizeof vb, vb);
++         struct pipe_resource *suelta = b.buffer.resource;
++         p->set_vertex_buffers(p, 1, &b);
++         p->bind_fs_state(p, v->fs[en != NULL]);
++         p->bind_blend_state(p, v->mezcla[c.con_alfa]);
++         p->set_sampler_views(p, MESA_SHADER_FRAGMENT, 0, en ? 2 : 1, en ? 0 : 1, vi);
++         util_draw_arrays(p, MESA_PRIM_TRIANGLE_FAN, 0, 4);
++         p->set_sampler_views(p, MESA_SHADER_FRAGMENT, 0, 0, 2, NULL);
++         for (int z = 0; z < 2; z++) if (vi[z]) p->sampler_view_release(p, vi[z]);
++         p->set_vertex_buffers(p, 0, NULL);
++         pipe_resource_reference(&suelta, NULL);
++      }
++   }
++   struct pipe_framebuffer_state nada;
++   memset(&nada, 0, sizeof nada);
++   p->set_framebuffer_state(p, &nada);
++   p->flush(p, NULL, 0);
++   return S_OK;
++}
++
++static UINT
++Vale(DXGI_FORMAT f)                     /* 1 para leer, 2 para escribir */
++{
++   switch (f) {
++   case DXGI_FORMAT_NV12: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R10G10B10A2_UNORM: case DXGI_FORMAT_R16G16B16A16_FLOAT: return 3;
++   default: return 0;
++   }
++}
++void
++VideoFormato(DXGI_FORMAT f, UINT *caps)
++{
++   if (f == DXGI_FORMAT_NV12) *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET;
++   if (Vale(f) && *caps != D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) *caps |= D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT | D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_OUTPUT;
++}
++
++static HRESULT APIENTRY CreaLista(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSORENUM *a, D3D11_1DDI_HVIDEOPROCESSORENUM h, D3D11_1DDI_HRTVIDEOPROCESSORENUM) { De<Lista>(h)->d = a->Desc; return S_OK; }
++static SIZE_T APIENTRY TamLista(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSORENUM *) { return sizeof(Lista); }
++static void APIENTRY MiraFormato(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSORENUM, DXGI_FORMAT f, UINT *p) { *p = Vale(f); }
++static void APIENTRY
++MiraCaps(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSORENUM, D3D11_1DDI_VIDEO_PROCESSOR_CAPS *p)
++{
++   memset(p, 0, sizeof *p);
++   p->DeviceCaps = D3D11_1DDI_VIDEO_PROCESSOR_DEVICE_CAPS_RGB_RANGE_CONVERSION | D3D11_1DDI_VIDEO_PROCESSOR_DEVICE_CAPS_YCbCr_MATRIX_CONVERSION | D3D11_1DDI_VIDEO_PROCESSOR_DEVICE_CAPS_NOMINAL_RANGE;
++   p->FeatureCaps = D3D11_1DDI_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION | D3D11_1DDI_VIDEO_PROCESSOR_FEATURE_CAPS_ALPHA_STREAM;
++   p->RateConversionCapsCount = 1; p->MaxInputStreams = p->MaxStreamStates = CANALES;
++}
++static void APIENTRY MiraRitmo(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSORENUM, UINT, D3D11_1DDI_VIDEO_PROCESSOR_RATE_CONVERSION_CAPS *p) { memset(p, 0, sizeof *p); }
++static void APIENTRY MiraFiltro(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSORENUM, D3D11_1DDI_VIDEO_PROCESSOR_FILTER, D3D11_1DDI_VIDEO_PROCESSOR_FILTER_RANGE *p) { memset(p, 0, sizeof *p); }
++static SIZE_T APIENTRY TamProc(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOR *) { return sizeof(Procesador); }
++static HRESULT APIENTRY
++CreaProc(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOR *, D3D11_1DDI_HVIDEOPROCESSOR h, D3D11_1DDI_HRTVIDEOPROCESSOR)
++{
++   Procesador *p = De<Procesador>(h);
++   memset(p, 0, sizeof *p);
++   for (Canal &c : p->c) c.alfa = 1;
++   return S_OK;
++}
++static void APIENTRY PonZona(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, BOOL si, const RECT *r) { Procesador *p = De<Procesador>(h); p->con_dst = si && r; if (r) p->dst = *r; }
++static void APIENTRY PonFondo(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, BOOL yuv, const D3D11_1DDI_VIDEO_COLOR *c) { Procesador *p = De<Procesador>(h); p->fondo_yuv = yuv; memcpy(p->fondo, &c->RGBA, sizeof p->fondo); }
++static void APIENTRY PonColor(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, const D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE *c) { De<Procesador>(h)->cs = *c; }
++static Canal *ElCanal(D3D11_1DDI_HVIDEOPROCESSOR h, UINT i) { static Canal nadie; return i < CANALES ? &De<Procesador>(h)->c[i] : &nadie; }
++static void APIENTRY PonColorC(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, UINT i, const D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE *c) { ElCanal(h, i)->cs = *c; }
++static void APIENTRY PonOrigen(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, UINT i, BOOL si, const RECT *r) { Canal *c = ElCanal(h, i); c->con_src = si && r; if (r) c->src = *r; }
++static void APIENTRY PonDestino(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, UINT i, BOOL si, const RECT *r) { Canal *c = ElCanal(h, i); c->con_dst = si && r; if (r) c->dst = *r; }
++static void APIENTRY PonAlfa(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, UINT i, BOOL si, FLOAT a) { Canal *c = ElCanal(h, i); c->con_alfa = si; c->alfa = a; }
++static void APIENTRY PonGiro(D3D10DDI_HDEVICE, D3D11_1DDI_HVIDEOPROCESSOR h, UINT i, BOOL si, D3D11_1DDI_VIDEO_PROCESSOR_ROTATION g) { ElCanal(h, i)->giro = si ? g : 0; }
++static HRESULT Mira(VistaVideo *v, D3D10DDI_HRESOURCE r, UINT capa, UINT nivel) { v->r = CastResource(r); v->capa = capa; v->nivel = nivel; return S_OK; }
++static SIZE_T APIENTRY TamEntra(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSORINPUTVIEW *) { return sizeof(VistaVideo); }
++static HRESULT APIENTRY Entra(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSORINPUTVIEW *a, D3D11_1DDI_HVIDEOPROCESSORINPUTVIEW h, D3D11_1DDI_HRTVIDEOPROCESSORINPUTVIEW) { return Mira(De<VistaVideo>(h), a->hDrvResource, a->FirstArraySlice, a->MipSlice); }
++static SIZE_T APIENTRY TamSale(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOROUTPUTVIEW *) { return sizeof(VistaVideo); }
++static HRESULT APIENTRY Sale(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOROUTPUTVIEW *a, D3D11_1DDI_HVIDEOPROCESSOROUTPUTVIEW h, D3D11_1DDI_HRTVIDEOPROCESSOROUTPUTVIEW) { return Mira(De<VistaVideo>(h), a->hDrvResource, a->FirstArraySlice, a->MipSlice); }
++static void APIENTRY Ninguno(D3D10DDI_HDEVICE, UINT *n) { *n = 0; }
++static void APIENTRY NoVale(D3D10DDI_HDEVICE, const GUID *, DXGI_FORMAT, BOOL *p) { *p = FALSE; }
++static void APIENTRY NingunaForma(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *, UINT *n) { *n = 0; }
++static HRESULT APIENTRY SinProteger(D3D10DDI_HDEVICE, const GUID *, const GUID *, D3D11_1DDI_VIDEO_CONTENT_PROTECTION_CAPS *p) { memset(p, 0, sizeof *p); return S_OK; }
++
++/* lo que no hay: las que contestan dicen que no, las demas no hacen nada */
++template <class R> struct No { static R da() { return R(); } };
++template <> struct No<HRESULT> { static HRESULT da() { return E_NOTIMPL; } };
++template <class R, class... A> static R APIENTRY Nada(A...) { return No<R>::da(); }
++template <class R, class... A> static void SinNada(R(APIENTRY *&p)(A...)) { p = Nada<R, A...>; }
++
++void
++VideoTabla(D3D11_1DDI_VIDEODEVICEFUNCS *t)
++{
++#define S(f) SinNada(t->f)
++   S(pfnGetVideoDecoderProfileCount); S(pfnGetVideoDecoderProfile); S(pfnCheckVideoDecoderFormat); S(pfnGetVideoDecoderConfigCount);
++   S(pfnGetVideoDecoderConfig); S(pfnGetVideoDecoderBufferTypeCount); S(pfnGetVideoDecoderBufferInfo); S(pfnCalcPrivateVideoDecoderSize);
++   S(pfnCreateVideoDecoder); S(pfnDestroyVideoDecoder); S(pfnVideoDecoderExtension); S(pfnVideoDecoderBeginFrame);
++   S(pfnVideoDecoderEndFrame); S(pfnVideoDecoderSubmitBuffers); S(pfnCalcPrivateVideoProcessorEnumSize); S(pfnCreateVideoProcessorEnum);
++   S(pfnDestroyVideoProcessorEnum); S(pfnCheckVideoProcessorFormat); S(pfnGetVideoProcessorCaps); S(pfnGetVideoProcessorRateConversionCaps);
++   S(pfnGetVideoProcessorCustomRate); S(pfnGetVideoProcessorFilterRange); S(pfnCalcPrivateVideoProcessorSize); S(pfnCreateVideoProcessor);
++   S(pfnDestroyVideoProcessor); S(pfnVideoProcessorSetOutputTargetRect); S(pfnVideoProcessorSetOutputBackgroundColor); S(pfnVideoProcessorSetOutputColorSpace);
++   S(pfnVideoProcessorSetOutputAlphaFillMode); S(pfnVideoProcessorSetOutputConstriction); S(pfnVideoProcessorSetOutputStereoMode); S(pfnVideoProcessorSetOutputExtension);
++   S(pfnVideoProcessorGetOutputExtension); S(pfnVideoProcessorSetStreamFrameFormat); S(pfnVideoProcessorSetStreamColorSpace); S(pfnVideoProcessorSetStreamOutputRate);
++   S(pfnVideoProcessorSetStreamSourceRect); S(pfnVideoProcessorSetStreamDestRect); S(pfnVideoProcessorSetStreamAlpha); S(pfnVideoProcessorSetStreamPalette);
++   S(pfnVideoProcessorSetStreamPixelAspectRatio); S(pfnVideoProcessorSetStreamLumaKey); S(pfnVideoProcessorSetStreamStereoFormat); S(pfnVideoProcessorSetStreamAutoProcessingMode);
++   S(pfnVideoProcessorSetStreamFilter); S(pfnVideoProcessorSetStreamExtension); S(pfnVideoProcessorGetStreamExtension); S(pfnVideoProcessorBlt);
++   S(pfnCalcPrivateVideoDecoderOutputViewSize); S(pfnCreateVideoDecoderOutputView); S(pfnDestroyVideoDecoderOutputView); S(pfnCalcPrivateVideoProcessorInputViewSize);
++   S(pfnCreateVideoProcessorInputView); S(pfnDestroyVideoProcessorInputView); S(pfnCalcPrivateVideoProcessorOutputViewSize); S(pfnCreateVideoProcessorOutputView);
++   S(pfnDestroyVideoProcessorOutputView); S(pfnVideoProcessorInputViewReadAfterWriteHazard); S(pfnGetContentProtectionCaps); S(pfnGetCryptoKeyExchangeType);
++   S(pfnCalcPrivateCryptoSessionSize); S(pfnCreateCryptoSession); S(pfnDestroyCryptoSession); S(pfnGetCertificateSize);
++   S(pfnGetCertificate); S(pfnNegotiateCryptoSessionKeyExchange); S(pfnEncryptionBlt); S(pfnDecryptionBlt);
++   S(pfnStartSessionKeyRefresh); S(pfnFinishSessionKeyRefresh); S(pfnGetEncryptionBltKey); S(pfnCalcPrivateAuthenticatedChannelSize);
++   S(pfnCreateAuthenticatedChannel); S(pfnDestroyAuthenticatedChannel); S(pfnNegotiateAuthenticatedChannelKeyExchange); S(pfnQueryAuthenticatedChannel);
++   S(pfnConfigureAuthenticatedChannel); S(pfnVideoDecoderGetHandle); S(pfnCryptoSessionGetHandle); S(pfnVideoProcessorSetStreamRotation);
++   S(pfnGetCaptureHandle);
++#undef S
++   t->pfnGetVideoDecoderProfileCount = Ninguno; t->pfnCheckVideoDecoderFormat = NoVale; t->pfnGetVideoDecoderConfigCount = NingunaForma; t->pfnGetVideoDecoderBufferTypeCount = NingunaForma;
++   t->pfnGetContentProtectionCaps = SinProteger;
++   t->pfnCalcPrivateVideoProcessorEnumSize = TamLista; t->pfnCreateVideoProcessorEnum = CreaLista;
++   t->pfnCheckVideoProcessorFormat = MiraFormato; t->pfnGetVideoProcessorCaps = MiraCaps; t->pfnGetVideoProcessorRateConversionCaps = MiraRitmo; t->pfnGetVideoProcessorFilterRange = MiraFiltro;
++   t->pfnCalcPrivateVideoProcessorSize = TamProc; t->pfnCreateVideoProcessor = CreaProc;
++   t->pfnVideoProcessorSetOutputTargetRect = PonZona; t->pfnVideoProcessorSetOutputBackgroundColor = PonFondo; t->pfnVideoProcessorSetOutputColorSpace = PonColor;
++   t->pfnVideoProcessorSetStreamColorSpace = PonColorC; t->pfnVideoProcessorSetStreamSourceRect = PonOrigen; t->pfnVideoProcessorSetStreamDestRect = PonDestino;
++   t->pfnVideoProcessorSetStreamAlpha = PonAlfa; t->pfnVideoProcessorSetStreamRotation = PonGiro; t->pfnVideoProcessorBlt = Pasa;
++   t->pfnCalcPrivateVideoProcessorInputViewSize = TamEntra; t->pfnCreateVideoProcessorInputView = Entra;
++   t->pfnCalcPrivateVideoProcessorOutputViewSize = TamSale; t->pfnCreateVideoProcessorOutputView = Sale;
++}
 diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
-index 614db91..4316e7b 100644
+index 614db91..58c1273 100644
 --- a/src/gallium/frontends/d3d10umd/meson.build
 +++ b/src/gallium/frontends/d3d10umd/meson.build
 @@ -15,6 +15,7 @@ libd3d10umd = static_library(
@@ -4415,11 +4994,12 @@ index 614db91..4316e7b 100644
      'OutputMerger.cpp',
      'Query.cpp',
      'Rasterizer.cpp',
-@@ -23,6 +24,7 @@ libd3d10umd = static_library(
+@@ -23,6 +24,8 @@ libd3d10umd = static_library(
      'ShaderDump.cpp',
      'ShaderParse.c',
      'ShaderTGSI.c',
 +    'Traza.cpp',
++    'Video.cpp',
      'D3DKMT.cpp',
    ),
    c_args : _c_args_d3d10umd,

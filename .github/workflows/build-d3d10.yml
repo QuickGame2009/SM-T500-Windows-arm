@@ -133,6 +133,15 @@ jobs:
             if (-not $q.WaitForExit(240000)) { $q.Kill(); "NO ACABA"; $mal = 1 } elseif ($q.ExitCode) { "salida $($q.ExitCode)"; $mal = 1 }
             Get-Content "$g.err", "$g.txt" -ErrorAction SilentlyContinue
           }
+          "======== con la version 11.1 de la interfaz (Once.cpp y Video.cpp)"; $env:T500_DDI11 = 1
+          foreach ($p in "once-soft2d /2d", "once-soft", "once-fd", "once-fd2d /2d", "once-comparafd /compara", "once-video /video", "once-videofd /video") {
+            $g, $o = $p.Split(" ", 2); $env:GALLIUM_DRIVER = if ($g -match "soft|video$") { "softpipe" } else { "freedreno" }; "---- $g"
+            $q = Start-Process .\T500CuboD3D.exe -ArgumentList "$o 3 /prueba $g.txt" -PassThru -RedirectStandardError "$g.err"
+            $null = $q.Handle
+            if (-not $q.WaitForExit(240000)) { $q.Kill(); "NO ACABA"; $mal = 1 } elseif ($q.ExitCode) { "salida $($q.ExitCode)"; if ($g -ne "once-videofd" -or $q.ExitCode -lt 0) { $mal = 1 } }
+            Get-Content "$g.err", "$g.txt" -ErrorAction SilentlyContinue
+          }
+          $env:T500_DDI11 = $null
           New-Item -ItemType Directory C:\T500Traza -Force | Out-Null; Set-Content C:\T500Traza\apunta.txt si; $env:GALLIUM_DRIVER = "freedreno"
           $q = Start-Process .\T500CuboD3D.exe -ArgumentList "/2d /desde 17 /hasta 17 /prueba traza17.txt" -PassThru; if (-not $q.WaitForExit(120000)) { $q.Kill() }; Copy-Item C:\T500Traza\traza.txt .\traza-rayas.txt -ErrorAction SilentlyContinue
           "---- medidor (t500_mide.c)"; Set-Content C:\T500Traza\mide.txt si; Remove-Item C:\T500Traza\apunta.txt
