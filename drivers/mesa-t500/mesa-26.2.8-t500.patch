@@ -3315,7 +3315,7 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..f4dc4d9
+index 0000000..b690c15
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
 @@ -0,0 +1,395 @@
@@ -3354,8 +3354,8 @@ index 0000000..f4dc4d9
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
 +   FILE *f = fopen(d, "r");
-+   if (!f)                              /* sin lista: los navegadores y el Reproductor, que son los que piden video */
-+      return si = !_stricmp(n, "msedge.exe") || !_stricmp(n, "chrome.exe") || !_stricmp(n, "Microsoft.Media.Player.exe");
++   if (!f)                              /* sin lista: los navegadores de Chromium, que asi descodifican con Venus (probado con Edge) */
++      return si = !_stricmp(n, "msedge.exe") || !_stricmp(n, "chrome.exe") ? 2 : 0;
 +   while (fgets(l, sizeof l, f)) {      /* programa.exe [2]     el 2, con nivel 11_0 */
 +      int k = 1;
 +      if (sscanf(l, "%127s %d", q, &k) >= 1 && (!strcmp(q, "*") || !_stricmp(q, n))) si = k;
