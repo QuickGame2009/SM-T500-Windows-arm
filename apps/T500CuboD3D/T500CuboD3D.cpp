@@ -98,6 +98,7 @@ static int Mueve(int seg)
     }
     Apunta("MOVER UNA VENTANA: %.1f imagenes por segundo, %d de %d a tirones, la peor %.0f ms (%08lX)", n / (double)seg, lentas, n, peor * 1000, (unsigned long)h); DestroyWindow(w); return 0;
 }
+#include "arrastra.h"
 #include "compartir.h"
 #include "dosd.h"
 #include "cambia.h"
@@ -109,6 +110,7 @@ int main(int n, char **a)
     int cubos = 3; bool warp = false, compara = false, tarjeta = false, compartir = false, llave = false, adreno = false, dosd = false; IDXGIAdapter1 *ad = nullptr; unsigned long long abre = 0; HRESULT h; char tit[200];
     for (int i = 1; i < n; i++) { if (!strcmp(a[i], "/warp")) warp = true; else if (!strcmp(a[i], "/compara")) compara = true; else if (!strcmp(a[i], "/2d")) dosd = true; else if (!strcmp(a[i], "/tarjeta")) tarjeta = true; else if (!strcmp(a[i], "/compartir")) compartir = true; else if (!strcmp(a[i], "/adreno")) adreno = true; else if (!strcmp(a[i], "/llave")) llave = true; else if (!strcmp(a[i], "/abre") && i + 1 < n) abre = strtoull(a[++i], nullptr, 16); else if (!strcmp(a[i], "/hasta") && i + 1 < n) g_Hasta = atoi(a[++i]); else if (!strcmp(a[i], "/desde") && i + 1 < n) g_Desde = atoi(a[++i]); else if (!strcmp(a[i], "/prueba") && i + 1 < n) strncpy(g_Sal, a[++i], MAX_PATH - 1); else if (atoi(a[i]) > 0) cubos = std::min(400, atoi(a[i])); }
     for (int i = 1; i + 1 < n; i++) if (!strcmp(a[i], "/mueve")) return Mueve(std::max(1, atoi(a[i + 1])));
+    for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/arrastra")) return Arrastra(a[i + 1], std::max(1, atoi(a[i + 2])), i + 3 < n && !strcmp(a[i + 3], "dedo"));
     AddVectoredExceptionHandler(1, Revienta);
     if (abre) return Abre(abre, llave);
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }

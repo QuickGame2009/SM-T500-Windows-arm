@@ -38,6 +38,22 @@ static ULONG64 Ahora(VOID) { return KeQueryInterruptTime() / 10000; }
 #define RELOJES 64u
 #define RELOJ(n) (0x400u + ((n) % RELOJES) * 16)
 static ULONG g_Contado; static ULONG64 g_Ocupada, g_FinAntes;
+/* cuanto se lleva cada programa */
+#include "../common/t500gpu_programas.h"
+NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
+static T500GPU_PROGRAMA g_Prog[T500GPU_N_PROGRAMAS]; static ULONG g_ProgUlt[T500GPU_N_PROGRAMAS]; static UCHAR g_De[RELOJES];
+static UCHAR Quien(ULONG N)             /* con el candado, en el programa que manda el trabajo N */
+{
+    const ULONG pid = HandleToULong(PsGetCurrentProcessId()); ULONG i, v = 0;
+    for (i = 0; i < T500GPU_N_PROGRAMAS && g_Prog[i].Pid != pid; i++) if (!g_Prog[i].Pid || (g_Prog[v].Pid && N - g_ProgUlt[i] > N - g_ProgUlt[v])) v = i;
+    if (i == T500GPU_N_PROGRAMAS) {
+        const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess());
+        i = v; RtlZeroMemory(&g_Prog[i], sizeof(g_Prog[i])); g_Prog[i].Pid = pid;
+        for (ULONG k = 0; n && k < 15 && n[k]; k++) g_Prog[i].Nombre[k] = n[k];
+    }
+    g_ProgUlt[i] = N; g_Prog[i].Trabajos++;
+    return (UCHAR)i;
+}
 static PUCHAR g_Tsens; static ULONG64 g_CalorMs, g_SubeMs;
 static ULONG Hecho(VOID) { return g_T[5].Va ? *(volatile ULONG *)(g_T[5].Va + 0x200) : g_Mandado; }
 static BOOLEAN Acabado(ULONG N) { return (LONG)(Hecho() - N) >= 0; }
@@ -50,7 +66,7 @@ static VOID Contar(VOID)                /* con el candado */
         const volatile ULONG64 *r = (const volatile ULONG64 *)(g_T[5].Va + RELOJ(++g_Contado));
         ULONG64 a = r[0]; const ULONG64 b = r[1];
         if (a < g_FinAntes) a = g_FinAntes;
-        if (b > a && b - a < 19200000ull * 4) g_Ocupada += b - a;
+        if (b > a && b - a < 19200000ull * 4) { g_Ocupada += b - a; g_Prog[g_De[g_Contado % RELOJES]].Us += b - a; }
         g_FinAntes = b;
     }
 }
@@ -348,6 +364,7 @@ static NTSTATUS Manda(const T500GPU_TRABAJO *T, ULONG *Num)
         Orden(0x3E, 3); Pon(0x980 | (2u << 18) | (1u << 30)); Pon(VA_NOTAS + RELOJ(g_Mandado + 1)); Pon(0);
         for (ULONG i = 0; i < T->N; i++) { Orden(0x3F, 3); Pon(T->Ib[i].Va); Pon(0); Pon(T->Ib[i].Bytes / 4); }
         g_Mandado++;
+        g_De[g_Mandado % RELOJES] = Quien(g_Mandado);
         Orden(0x46, 4); Pon(0x04 | (1u << 30)); Pon(VA_NOTAS + RELOJ(g_Mandado) + 8); Pon(0); Pon(0);
         Orden(0x46, 4); Pon(0x04); Pon(VA_NOTAS + 0x200); Pon(0); Pon(g_Mandado);       /* al acabar y vaciar sus caches, apuntar el numero */
         __dsb(_ARM64_BARRIER_SY);
@@ -462,6 +479,17 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             T500GPU_K k = { 0 };
             st = KAbre(*(ULONG *)e, &k);
             if (NT_SUCCESS(st)) { *(T500GPU_K *)s = k; sale = sizeof(k); }
+        }
+        break;
+    case IOCTL_T500GPU_PROGRAMAS:
+        if (NT_SUCCESS(st = WdfRequestRetrieveOutputBuffer(R, sizeof(g_Prog), &s, NULL))) {
+            T500GPU_PROGRAMA *q = (T500GPU_PROGRAMA *)s;
+            WdfWaitLockAcquire(g_Candado, NULL);
+            Contar();
+            RtlCopyMemory(q, g_Prog, sizeof(g_Prog));
+            WdfWaitLockRelease(g_Candado);
+            for (ULONG i = 0; i < T500GPU_N_PROGRAMAS; i++) q[i].Us = q[i].Us * 10 / 192;       /* dentro van en marcas de 19,2 MHz */
+            sale = sizeof(g_Prog);
         }
         break;
     case IOCTL_T500GPU_K_ULTIMO:

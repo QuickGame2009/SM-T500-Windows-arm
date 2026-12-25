@@ -49,7 +49,7 @@ function Prueba($nombre, $video, $mas) {
   Cierra; Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
   $script:avisos = New-Object Collections.ArrayList; $script:tarea = $null; [void]$script:txt.Clear()
   $pag = ([Uri]"$aqui\prueba.html").AbsoluteUri
-  Start-Process $edge -ArgumentList (@("--user-data-dir=`"$perfil`"", '--remote-debugging-port=9333', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--enable-logging', '--log-level=0', '--start-maximized') + $mas + "--app=`"$pag`"")
+  Start-Process $edge -ArgumentList (@("--user-data-dir=`"$perfil`"", '--remote-debugging-port=9333', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--enable-logging', '--log-level=0', '--start-maximized') + $mas + $(if ($script:normal) { "`"$pag`"" } else { "--app=`"$pag`"" }))
   $p = $null
   for ($i = 0; $i -lt 40 -and -not $p; $i++) { Start-Sleep 1; try { $p = (Invoke-RestMethod 'http://127.0.0.1:9333/json' -TimeoutSec 3) | Where-Object { $_.url -like '*prueba.html*' } | Select-Object -First 1 } catch {} }
   if (-not $p) { Di 'Edge no contesta.'; return }
@@ -62,13 +62,13 @@ function Prueba($nombre, $video, $mas) {
   $a = @{}; Mios | ForEach-Object { $a[[int]$_.ProcessId] = 1 }
   $cpu = { $h = @{}; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $h[$_.Id] = $_.TotalProcessorTime.TotalSeconds }; $h }
   $c0 = & $cpu; $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum; $t0 = Get-Date; $q = @()
-  $mv = if ($script:mueve) { Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList '/mueve 10' -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardOutput "$aqui\mueve.txt" }
+  $mv = if ($script:mueve) { Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList $script:mueve -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardOutput "$aqui\mueve.txt" }
   foreach ($i in 0, 1) {
     $r = Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = 'dime()' }) 5000; $q += $r.result.result.value
     if (-not $i) { [void](Lee $ws 0 6000); Foto $script:foto; $script:foto++; [void](Lee $ws 0 6000) }
   }
   $s = ((Get-Date) - $t0).TotalSeconds
-  if ($mv) { [void]$mv.WaitForExit(8000); Get-Content "$aqui\mueve.txt" -ErrorAction SilentlyContinue | ForEach-Object { Di "  $_" } }
+  if ($mv) { [void]$mv.WaitForExit(20000); Get-Content "$aqui\mueve.txt" -ErrorAction SilentlyContinue | ForEach-Object { Di "  $_" } }
   Di ('segundo|imagenes|perdidas|tamano|estado|error:  {0}   ->   {1}   en {2:N1} s' -f $q[0], $q[1], $s)
   $c1 = & $cpu; $g = 0; foreach ($k in $c1.Keys) { $g += $c1[$k] - [double]$c0[$k] }
   Di ('procesador (100 = un nucleo): Edge {0:N0}, pantalla (dwm) {1:N0}' -f ($g * 100 / $s), (((Get-Process dwm | Measure-Object CPU -Sum).Sum - $d0) * 100 / $s))

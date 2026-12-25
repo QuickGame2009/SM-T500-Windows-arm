@@ -57,7 +57,7 @@ if (-not $edge) { Di 'No encuentro Edge.' } else {
     $dib = 'T500Completa.log', 'T500Dibujo.log' | ForEach-Object { "$env:windir\$_" } | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } | Select-Object -Last 1; $antes = @(Get-Content $dib -ErrorAction SilentlyContinue).Count
     Prueba '1. H.264' 'h264.mp4' @()
     Prueba '2. HEVC' 'hevc.mp4' @()
-    $script:mueve = $true
+    $script:mueve = '/mueve 10'
     Prueba '3. VP9, moviendo una ventana encima' 'vp9.webm' @()
     Di ''; Di "==== $dib"; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -notmatch 'imagen \d|CreateResource|unsupported format|^.{8} .{0,30}(memoria de|memoria est)' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
 }

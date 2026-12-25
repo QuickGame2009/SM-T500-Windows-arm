@@ -1,7 +1,8 @@
 /* completa.h - la mitad de la pantalla de la tarjeta entera.  Lo incluye T500Dibujo.c con T500_COMPLETA.
  *
  * Windows (dwm) compone el escritorio con la GPU en una imagen y pide que se vea (SetVidPnSourceAddress).  Un hilo espera a que la GPU acabe,
- * la gira con el rotador a la imagen de la DPU que no se ve y pide el cambio; en el refresco siguiente se le dice a Windows cual se esta viendo.
+ * la gira con el rotador a la imagen de la DPU que no se ve y pide el cambio.  A Windows se le dice que ya se ve en el refresco siguiente a EMPEZAR con ella,
+ * no al acabar: la anterior ya esta girada y puede volver a pintar en ella mientras.  Antes iba todo en fila y no cabia en un refresco.
  * Los modos, el panel, el brillo y la energia los sigue llevando lo que ya habia (bdd_*.cxx, dpu.cxx).
  */
 #pragma once
@@ -19,12 +20,12 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     VISTA v = { 0 };
     LARGE_INTEGER f, a = KeQueryPerformanceCounter(&f), b;
     BOOLEAN ok;
+    DpuDireccion(d->Dir);
     if (d->Nombre) GpuAcaba(d->Trabajo);
     b = KeQueryPerformanceCounter(NULL);
     ok = Ve(&v, d, d->Dir);
     if (ok) ok = BddEnsena(d->Nombre ? d->K.Mdl : v.Mdl, v.Va, (LONG)d->Paso, d->Ancho, d->Alto);
     NoVe(&v);
-    DpuDireccion(d->Dir);
     if (ok) g_Pan.Vistas++; else g_Pan.Mal++;
     static LONG gpu;
     if (d->Nombre) {            /* cada 200 imagenes seguidas de la GPU: a cuantas por segundo y donde se va el tiempo */
