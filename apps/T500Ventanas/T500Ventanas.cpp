@@ -10,7 +10,7 @@
 #include <dwmapi.h>
 #include "../../drivers/common/t500tactil.h"
 #ifndef MODO
-#define MODO 1
+#define MODO 0
 #endif
 static HANDLE g_Hay; static HWND volatile g_Win;
 static bool Pide(HANDLE h, DWORD c, ULONG v) { DWORD n; return DeviceIoControl(h, c, &v, sizeof(v), nullptr, 0, &n, nullptr) != 0; }
@@ -22,8 +22,8 @@ static void Escribe(const char *t)
     wcscat_s(p, L"\\T500Ventanas.txt"); WIN32_FILE_ATTRIBUTE_DATA d; const bool llena = GetFileAttributesExW(p, GetFileExInfoStandard, &d) && d.nFileSizeLow > 64 * 1024;
     if (FILE *f = _wfopen(p, llena ? L"w" : L"a")) { SYSTEMTIME q; GetLocalTime(&q); fprintf(f, "%02u:%02u:%02u %s\n", q.wHour, q.wMinute, q.wSecond, t); fclose(f); }
 }
-// como tratar a las que no son Edge: C:\Windows\T500Gpu\modo.txt (se mira en cada arrastre).  0 = sin freno, 1 = igual que Edge (medido con el Bloc de notas: de 50-327 ms de retraso a 8-11), 2 = ademas un fotograma para pintarse (peor)
-static int Modo() { wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); wchar_t *b = wcsrchr(p, L'\\'); if (!b || b - p > MAX_PATH - 12) return MODO; wcscpy(b, L"\\modo.txt"); int c = 0; if (FILE *f = _wfopen(p, L"r")) { c = fgetc(f); fclose(f); } return c >= '0' && c <= '2' ? c - '0' : MODO; }
+// como tratar a las que no son Edge: C:\Windows\T500Gpu\modo.txt (se mira en cada arrastre).  0 = sin freno, 1 = igual que Edge (medido con el Bloc de notas: de 50-327 ms de retraso a 8-11), 2 = ademas un fotograma para pintarse (peor), 3 = la mitad de los toques, a ritmo fijo y sin esperar a la ventana
+static int Modo() { wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); wchar_t *b = wcsrchr(p, L'\\'); if (!b || b - p > MAX_PATH - 12) return MODO; wcscpy(b, L"\\modo.txt"); int c = 0; if (FILE *f = _wfopen(p, L"r")) { c = fgetc(f); fclose(f); } return c >= '0' && c <= '3' ? c - '0' : MODO; }
 static LONG WINAPI Revienta(EXCEPTION_POINTERS *e)
 {
     HMODULE m = nullptr; char n[MAX_PATH] = "?", t[400]; void *d = e->ExceptionRecord->ExceptionAddress;
@@ -67,6 +67,7 @@ static DWORD WINAPI Lleva(void *)
         while (Arrastrando(w)) {
             RECT s0, s1; GetWindowRect(w, &s0); { const double a0 = Ahora(); if (pedido && a0 - pedido > callado) callado = a0 - pedido; }
             if (permiso ? (ResetEvent(enviado), SetEvent(permiso), WaitForSingleObject(enviado, 200) == WAIT_OBJECT_0) : Pide(h, IOCTL_T500TACTIL_SIGUE, 200)) n++; else { nada++; Sleep(5); continue; }        // con raton no hay toques: se queda aqui esperando
+            if (modo == 3) { pedido = Ahora(); Sleep(12); continue; }        // el tactil manda 117 por segundo y la pantalla pinta 60
             DWORD_PTR r; const double e = Ahora(); double tope = media * 2.5 < .03 ? .03 : media * 2.5 > .25 ? .25 : media * 2.5; if (!edge && tope > CORAZON) tope = CORAZON; pedido = e;
             do { Sleep(1); GetWindowRect(w, &s1); } while (!memcmp(&s0, &s1, sizeof(s0)) && Ahora() - e < tope && Arrastrando(w));     // hasta que se note; si el dedo va en una direccion que no cambia el tamano, no se nota nunca
             if (memcmp(&s0, &s1, sizeof(s0))) media += (Ahora() - e - media) * .2; else { igual++; golpes += Ahora() - e; }

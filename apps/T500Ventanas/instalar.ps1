@@ -38,7 +38,7 @@ Remove-Item $txt, "$env:windir\T500Gpu\modo.txt" -ErrorAction SilentlyContinue
 Start-ScheduledTask T500Ventanas; Start-Sleep 4
 $n = @(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count; Di "abiertos ahora: $n (tienen que ser 2)"
 if ($n -lt 2) { Di "tarea: $((Get-ScheduledTaskInfo T500Ventanas).LastTaskResult)"; Write-Host 'No se ha abierto. Mandame resultado.txt' -ForegroundColor Yellow; exit 1 }
-Write-Host ''; Write-Host 'PUESTO. Ahora usa la tablet con normalidad 3 o 4 minutos: cambia de tamano con el dedo Edge (con YouTube) y tambien otras ventanas.' -ForegroundColor Green
+Write-Host ''; Write-Host 'PUESTO. Ahora usa la tablet con normalidad 3 o 4 minutos: cambia de tamano con el dedo Edge (con YouTube).' -ForegroundColor Green
 Write-Host 'No cierres esta ventana.'; Read-Host 'Cuando acabes, vuelve aqui y pulsa Intro' | Out-Null
 $e = Read-Host 'Edge: 1 = bien, 2 = mejor pero no del todo, 3 = igual que siempre, 4 = peor'; $o = Read-Host 'Las demas ventanas: 1 = bien, 2 = a golpes, 3 = con retraso, 4 = como si se soltara el dedo'
 Di "Edge: $e; las demas: $o; abiertos al acabar: $(@(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count)"
