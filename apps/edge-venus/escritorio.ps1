@@ -58,7 +58,7 @@ function Mide($que, $titulo, $modo, $nombre) {
 }
 $libro = "$aqui\medir-t500.txt"; Set-Content $libro ((1..400 | ForEach-Object { "linea $_ de una prueba" }) -join "`r`n"); New-Item -ItemType Directory "$aqui\carpeta-t500" -Force | Out-Null; 1..60 | ForEach-Object { Set-Content "$aqui\carpeta-t500\archivo $_.txt" 'x' }
 Write-Host 'Primero mido solo, 1 minuto. No toques la pantalla ni el raton.' -ForegroundColor Yellow
-Di "transparencia: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize').EnableTransparency)"; Start-Process notepad "`"$libro`""; Start-Process explorer "`"$aqui\carpeta-t500`""; Start-Sleep 6
+Di "transparencia: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize').EnableTransparency)"; Start-Process notepad "`"$libro`""; Start-Process explorer "`"$aqui\carpeta-t500`""; Start-Sleep 15
 foreach ($q in 'medir-t500', 'carpeta-t500') { foreach ($d in 'dedo', '') { Mide $q $q $d } }
 Write-Host ''; Write-Host 'Ahora cambia ventanas de tamano sin parar 3 o 4 minutos: Edge con YouTube, el Explorador, el Administrador de tareas... No cierres esta.' -ForegroundColor Green
 Read-Host 'Cuando acabes, pulsa Intro aqui' | Out-Null
@@ -68,5 +68,7 @@ Di "respuesta: $r"
 Di '==== errores desde que se encendio'
 Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = $arranque; Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'T500|dwm\.exe|Pantalla SM' -or $_.ProviderName -match 'Display|Dwm|Resource-Exhaustion|BugCheck' } | Select-Object -First 15 | ForEach-Object { $x = $_.Message -replace '\s+', ' '; Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $x.Substring(0, [Math]::Min(300, $x.Length))) }
 Errores
+Di '==== quien gasta la memoria de la GPU'; Get-Content "$env:windir\T500Gpu.log" -ErrorAction SilentlyContinue | Select-String -Pattern 'MEMORIA|no se puede:|^\S+\s{2,}\S.*\(\d+\): \d+ MB en' | Select-Object -Last 90 | ForEach-Object { Di "  $($_.Line)" }
+Di "T500Ventanas abiertos: $(@(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count)"
 Di '==== T500Ventanas.txt'; Get-Content "$env:LOCALAPPDATA\T500Ventanas.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60 | ForEach-Object { Di "  $_" }
 Write-Host 'HECHO. Mandame resultado.txt' -ForegroundColor Green
