@@ -9,11 +9,24 @@ Di '==== fallos que apunto Windows (5 horas)'
 Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddHours(-5); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'T500|dwm\.exe|Pantalla SM' -or $_.ProviderName -match 'Display|Dwm|Desktop Window|Resource-Exhaustion|Kernel-Power|BugCheck|SystemErrorReporting' } | Select-Object -First 20 | ForEach-Object { $x = $_.Message -replace '\s+', ' '; Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $x.Substring(0, [Math]::Min(450, $x.Length))) }
 Di "encendida desde: $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)"; Get-ChildItem "$env:windir\Minidump\*.dmp", "$env:windir\MEMORY.DMP" -ErrorAction SilentlyContinue | Select-Object -Last 5 | ForEach-Object { Di "  volcado: $($_.Name) $($_.LastWriteTime)" }
 foreach ($l in 'T500Completa.log', 'T500Display.log', 'T500Gpu.log') { Di "==== $l"; Get-Content "$env:windir\$l" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'imagen de Windows|fuera la memoria' } | Select-Object -Last 25 | ForEach-Object { Di "  $_" } }
-if (Test-Path $exe) { & $exe /fuera; Start-Sleep 2 }
-Get-Process T500Ventanas -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Di '==== memoria'
+$o = Get-CimInstance Win32_OperatingSystem; Di "  libre $([int]($o.FreePhysicalMemory / 1024)) de $([int]($o.TotalVisibleMemorySize / 1024)) MB; reservada $([int](($o.TotalVirtualMemorySize - $o.FreeVirtualMemory) / 1024)) de $([int]($o.TotalVirtualMemorySize / 1024)) MB"
+Get-CimInstance Win32_PageFileUsage | ForEach-Object { Di "  archivo de paginacion $($_.Name): $($_.CurrentUsage) de $($_.AllocatedBaseSize) MB, lo mas $($_.PeakUsage)" }
+Get-Process | Group-Object ProcessName | ForEach-Object { [pscustomobject]@{ n = $_.Name; c = $_.Count; w = ($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB; p = ($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB } } | Sort-Object p -Descending | Select-Object -First 12 | ForEach-Object { Di ('  {0} ({1}): usa {2:N0} MB, suyos {3:N0}' -f $_.n, $_.c, $_.w, $_.p) }
+foreach ($l in Get-ChildItem "$env:windir\T500*.log*") { $q = @(Select-String -Path $l.FullName -Pattern 'sin memoria|no hay memoria|C0000017|C000009A|OUTOFMEMORY|8007000E' -ErrorAction SilentlyContinue | Select-Object -Last 40); if ($q) { Di "==== $($l.Name), avisos de memoria: $($q.Count)"; $q | ForEach-Object { Di "  $($_.Line)" } } }
+# primero la tarea, que lo volveria a abrir
+Unregister-ScheduledTask T500Ventanas -Confirm:$false -ErrorAction SilentlyContinue
+if (Test-Path $exe) { Start-Process "$aqui\T500Ventanas.exe" -ArgumentList '/fuera' -Wait; Start-Sleep 1 }
 New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null
-Copy-Item "$aqui\T500Ventanas.exe" $exe -Force; Unblock-File $exe
-if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$aqui\T500Ventanas.exe").Hash) { Di 'NO SE HA COPIADO. Mandame resultado.txt'; exit 1 }
+for ($i = 0; $i -lt 10; $i++) {
+    Get-Process T500Ventanas -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+    Remove-Item "$exe.viejo*" -Force -ErrorAction SilentlyContinue
+    if (Test-Path $exe) { Move-Item $exe "$exe.viejo$(Get-Random)" -Force -ErrorAction SilentlyContinue }
+    Copy-Item "$aqui\T500Ventanas.exe" $exe -Force -ErrorAction SilentlyContinue
+    if ((Get-Item $exe -ErrorAction SilentlyContinue).Length -eq (Get-Item "$aqui\T500Ventanas.exe").Length -and -not (Compare-Object (Get-Content $exe -Encoding Byte) (Get-Content "$aqui\T500Ventanas.exe" -Encoding Byte))) { $puesto = $true; break }
+}
+if (-not $puesto) { Di "NO SE HA COPIADO: $($Error[0]). Mandame resultado.txt"; exit 1 }
+Unblock-File $exe
 Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' T500Ventanas -ErrorAction SilentlyContinue
 $d = (New-ScheduledTaskTrigger -AtLogOn), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2))
 Register-ScheduledTask T500Ventanas -Force -Action (New-ScheduledTaskAction -Execute $exe) -Trigger $d -Principal (New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited) `
