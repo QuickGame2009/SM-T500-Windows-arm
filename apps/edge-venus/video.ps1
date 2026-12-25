@@ -1,8 +1,38 @@
-# Abre un Edge aparte con tres videos y apunta quien los descodifica (por el protocolo de las herramientas de desarrollo).
+# Pone las DLL nuevas, prueba el video de la GPU y abre un Edge aparte con varios videos y apunta quien los descodifica (por el protocolo de las herramientas de desarrollo).
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $perfil = "$env:TEMP\t500-edge"
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
-Set-Content -Path $sal -Value "Edge y Venus, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
+Remove-Item "$aqui\foto*.jpg", "$aqui\gpu*.txt", "$aqui\resultado.zip" -ErrorAction SilentlyContinue
+Set-Content -Path $sal -Value "Video por la GPU, $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -Encoding UTF8
+# lo del video queda apagado para el uso normal: solo lo encienden estas pruebas
+New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null; Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII
+foreach ($d in 'System32', 'SysWOW64') {
+    foreach ($f in Get-ChildItem "$aqui\$d\*.dll" | Sort-Object { $_.Name -notmatch '_' }, Name) {
+        $dll = "$env:windir\$d\$($f.Name)"
+        if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -eq (Get-FileHash $f.FullName).Hash) { continue }
+        if (Test-Path $dll) { Remove-Item "$dll.viejo*" -ErrorAction SilentlyContinue; Move-Item $dll "$dll.viejo$(Get-Random)" -ErrorAction SilentlyContinue }
+        Copy-Item $f.FullName $dll -Force
+        if ((Get-Item $dll -ErrorAction SilentlyContinue).Length -ne $f.Length) { Di "No puedo copiar $d\$($f.Name): reinicia y prueba otra vez."; exit 1 }
+    }
+}
+Di 'DLL nuevas puestas'
+$env:T500_DDI11 = '1'; $env:T500_DICE = '1'
+foreach ($o in '/video', '/2d') {
+    $n = 'gpu' + $o.Substring(1); Di ''; Di "==== la GPU sin Edge: $o"
+    $p = Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList "/adreno $o /prueba $n.txt" -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardError "$aqui\$n.err.txt"; $null = $p.Handle
+    if (-not $p.WaitForExit(90000)) { $p.Kill(); Di 'NO ACABA' } else { Di ('salida {0:X8}' -f $p.ExitCode) }
+    Get-Content "$aqui\$n.txt", "$aqui\$n.err.txt" -ErrorAction SilentlyContinue | Select-Object -First 90 | ForEach-Object { Di "  $_" }
+}
+$env:T500_DICE = $null
+Add-Type -AssemblyName System.Drawing
+function Foto($n) {      # y dice si se ve algo: en negro, todos los puntos salen iguales
+    try {
+        $b = New-Object Drawing.Bitmap 2000, 1200; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $v = @{}
+        for ($y = 300; $y -lt 900; $y += 50) { for ($x = 400; $x -lt 1600; $x += 50) { $v[($b.GetPixel($x, $y).ToArgb() -band 0xF8F8F8)] = 1 } }
+        $c = New-Object Drawing.Bitmap $b, 1000, 600; $c.Save("$aqui\foto$n.jpg", [Drawing.Imaging.ImageFormat]::Jpeg); $c.Dispose(); $g.Dispose(); $b.Dispose()
+        Di "  en la pantalla hay $($v.Count) colores distintos$(if ($v.Count -lt 8) { ': NO SE VE' } else { ': se ve' })"
+    } catch { Di "  foto: $_" }
+}
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { Di 'No encuentro Edge.'; exit 1 }
 Di "Edge $((Get-Item $edge).VersionInfo.ProductVersion)"
@@ -30,7 +60,7 @@ icacls $aqui /grant '*S-1-15-2-1:(OI)(CI)RX' '*S-1-15-2-2:(OI)(CI)RX' /q | Out-N
 
 function Mios { Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*t500-edge*' } }
 function Cierra { Mios | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 2 }
-$script:n = 0
+$script:n = 0; $script:foto = 1
 function Manda($ws, $m, $p) {
   $script:n++; $b = [Text.Encoding]::UTF8.GetBytes((@{ id = $script:n; method = $m; params = $p } | ConvertTo-Json -Compress -Depth 5))
   $ws.SendAsync([ArraySegment[byte]]::new($b), 'Text', $true, [Threading.CancellationToken]::None).Wait(); $script:n
@@ -69,7 +99,7 @@ function Prueba($nombre, $video, $mas) {
   $c0 = & $cpu; $d0 = (Get-Process dwm | Measure-Object CPU -Sum).Sum; $t0 = Get-Date; $q = @()
   foreach ($i in 0, 1) {
     $r = Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = 'dime()' }) 5000; $q += $r.result.result.value
-    if (-not $i) { [void](Lee $ws 0 12000) }
+    if (-not $i) { [void](Lee $ws 0 6000); Foto $script:foto; $script:foto++; [void](Lee $ws 0 6000) }
   }
   $s = ((Get-Date) - $t0).TotalSeconds
   Di ('segundo|imagenes|perdidas|tamano|estado|error:  {0}   ->   {1}   en {2:N1} s' -f $q[0], $q[1], $s)
@@ -82,17 +112,20 @@ function Prueba($nombre, $video, $mas) {
   $pr = [ordered]@{}
   foreach ($o in $script:avisos) {
     foreach ($y in $o.params.properties) { if ($y.name -match 'Renderer|Decoder|video_tracks|resolution') { $pr[$y.name] = $y.value } }
-    foreach ($y in $o.params.messages | Where-Object { $_.message -notmatch 'av_read_frame|DecryptingVideo' }) { Di "  aviso $($y.level): $($y.message)" }
+    foreach ($y in $o.params.messages | Where-Object { $_.message -notmatch 'av_read_frame|DecryptingVideo' }) { Di "  aviso $($y.level): $($y.message)"  }
     foreach ($y in $o.params.errors) { Di "  ERROR: $($y | ConvertTo-Json -Compress -Depth 6)" }
   }
   foreach ($k in $pr.Keys) { Di "  $k = $($pr[$k])" }
   $ws.Dispose(); Cierra
   $l = "$perfil\chrome_debug.log"; if (Test-Path $l) { Get-Content $l | Where-Object { $_ -match 'edia|MF|D3D|dcomp' } | Select-Object -Last 15 | ForEach-Object { Di "  registro: $_" } }
 }
-$mf = '--enable-features=MediaFoundationClearPlayback'
-Prueba '1. H.264 1080p, Edge normal' 'h264.mp4' @()
-Prueba '2. H.264 1080p, Edge con los descodificadores de Windows' 'h264.mp4' @($mf)
-Prueba '3. VP9 1080p, Edge con los descodificadores de Windows' 'vp9.webm' @($mf)
+$mf = '--enable-features=MediaFoundationClearPlayback,MediaFoundationClearRendering:strategy/{0}'
+Prueba '1. H.264, Edge normal con la DLL nueva' 'h264.mp4' @()
+Prueba '2. H.264 con Venus, presentacion directa' 'h264.mp4' @($mf -f 'direct-composition')
+Prueba '3. H.264 con Venus, imagen a imagen' 'h264.mp4' @($mf -f 'frame-server')
+$env:T500_DDI11 = '0'
+Prueba '4. H.264 con Venus, imagen a imagen, sin el video de la GPU' 'h264.mp4' @($mf -f 'frame-server')
 Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host ''; Write-Host 'HECHO. Mandame resultado.txt' -ForegroundColor Green
+Write-Host ''; Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$aqui\foto*.jpg" | ForEach-Object FullName))
+Write-Host 'HECHO. Mandame resultado.zip' -ForegroundColor Green

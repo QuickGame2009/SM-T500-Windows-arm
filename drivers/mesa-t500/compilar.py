@@ -62,6 +62,9 @@ if wdk:
         shutil.copy2(v[0], os.path.join(mesa, 'include', 'winddk', h))
 b = W + '/b'
 if not os.path.exists(b + '/build.ninja'): run(sys.executable, '-m', 'mesonbuild.mesonmain', 'setup', b, mesa, '--cross-file', W + '/cruz.ini', *nat, '--default-library=static', *('-D' + x for x in op.split()))
-run(sys.executable, '-m', 'ninja', '-k', '0', '-C', b, *objetivo)
+falta = False                                   # el enlazador solo avisa de lo que falta, y luego revienta al usarlo
+with subprocess.Popen([sys.executable, '-m', 'ninja', '-k', '0', '-C', b, *objetivo], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as n:
+    for l in n.stdout: sys.stdout.buffer.write(l); sys.stdout.buffer.flush(); falta |= b'undefined symbol' in l
+if n.returncode or falta: sys.exit('no compila' if n.returncode else 'faltan funciones: mira "undefined symbol"')
 for d in glob.glob(b + '/src/gallium/targets/*/*.dll') + glob.glob(b + '/src/gallium/targets/d3d10umd/*.pdb') + ([] if falsa else glob.glob(b + '/src/gallium/targets/wgl/*.pdb')): shutil.copy(d, salida)
 print(os.listdir(salida))

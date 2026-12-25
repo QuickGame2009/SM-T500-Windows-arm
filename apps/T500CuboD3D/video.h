@@ -56,6 +56,7 @@ static int VideoPrueba(ID3D11Device *d, ID3D11DeviceContext *c)
         if (fondo) { const unsigned char *p = (unsigned char *)m.pData + fy * m.RowPitch + fx * 4; for (int i = 0; i < 3; i++) if (abs(p[i] - fondo[i]) > 2) { Apunta("    fondo: sale %d %d %d", p[2], p[1], p[0]); k++; break; } }
         c->Unmap(lergb, 0); Apunta("  %-34s %s (diferencia mayor %d)", que, k ? "MAL" : "bien", peor); if (k) mal++; return 0; };
     const RECT ent = { 0, 0, VA_, VL_ }, tod = { 0, 0, 1280, 768 }, rec = { 80, 64, 560, 320 }, cen = { 200, 100, 1000, 700 };
+    vc->VideoProcessorSetStreamColorSpace(vp, 0, &cs); vc->VideoProcessorSetOutputColorSpace(vp, &sal);      // sin esto Windows pide RGB de 16 a 235
     PV(vc->VideoProcessorBlt(vp, vo, 0, 1, &st)); if (mira("a RGB, al doble (601)", ent, tod, 0, false, 0, 0, nullptr)) return 1;
     cs.YCbCr_Matrix = 1; vc->VideoProcessorSetStreamColorSpace(vp, 0, &cs); vc->VideoProcessorSetOutputColorSpace(vp, &sal);
     PV(vc->VideoProcessorBlt(vp, vo, 0, 1, &st)); if (mira("a RGB, al doble (709)", ent, tod, 0, true, 0, 0, nullptr)) return 1;

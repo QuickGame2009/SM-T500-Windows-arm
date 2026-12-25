@@ -42,7 +42,9 @@ static LONG CALLBACK Revienta(EXCEPTION_POINTERS *e)
     ya = true; Apunta("FALLO %08lX", (unsigned long)c);
     void *p[48]; const int k = CaptureStackBackTrace(0, 48, p, nullptr); SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES); SymInitialize(GetCurrentProcess(), ".", TRUE);
     ApuntaDir(e->ExceptionRecord->ExceptionAddress); for (int i = 0; i < k; i++) ApuntaDir(p[i]);
-    if (!e->ExceptionRecord->ExceptionAddress) {     // llamada a una funcion vacia: quien la hacia
+    HMODULE de = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)e->ExceptionRecord->ExceptionAddress, &de)) {     // llamada a donde no hay nada: quien la hacia
+        Apunta("  acceso %llu a %llX", (unsigned long long)e->ExceptionRecord->ExceptionInformation[0], (unsigned long long)e->ExceptionRecord->ExceptionInformation[1]);
 #if defined(_M_X64) || defined(__x86_64__)
         void **q = (void **)e->ContextRecord->Rsp; Apunta("  llamada vacia desde (cx %llX, dx %llX):", e->ContextRecord->Rcx, e->ContextRecord->Rdx);
 #elif defined(_M_IX86) || defined(__i386__)
