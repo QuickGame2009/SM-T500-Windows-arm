@@ -16,7 +16,7 @@ static HRESULT Mitad(ID3D11Device *d, ID3D11DeviceContext *c, ID3D11Texture2D *t
     static const char S[] = "cbuffer C : register(b0) { float4 k; }; float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); } float4 ps() : SV_Target { return k; }";
     ID3DBlob *v, *p, *er = nullptr; ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11Buffer *b; ID3D11RasterizerState *rs; ID3D11RenderTargetView *rt; HRESULT h; D3D11_TEXTURE2D_DESC e; t->GetDesc(&e);
 #define SI(x) if (FAILED(h = (x))) { Apunta("  falla %s (%08lX)", #x, (unsigned long)h); return h; }
-    SI(D3DCompile(S, sizeof(S) - 1, nullptr, nullptr, nullptr, "vs", "vs_4_0", 0, 0, &v, &er)); SI(D3DCompile(S, sizeof(S) - 1, nullptr, nullptr, nullptr, "ps", "ps_4_0", 0, 0, &p, &er));
+    SI(D3DCompile(S, sizeof(S) - 1, nullptr, nullptr, nullptr, "vs", PERFIL("vs_4_0"), 0, 0, &v, &er)); SI(D3DCompile(S, sizeof(S) - 1, nullptr, nullptr, nullptr, "ps", PERFIL("ps_4_0"), 0, 0, &p, &er));
     SI(d->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs)); SI(d->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps));
     const D3D11_BUFFER_DESC bu = { 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER }; const D3D11_SUBRESOURCE_DATA da = { col }; SI(d->CreateBuffer(&bu, &da, &b));
     D3D11_RASTERIZER_DESC ra = {}; ra.FillMode = D3D11_FILL_SOLID; ra.CullMode = D3D11_CULL_NONE; ra.ScissorEnable = TRUE; ra.DepthClipEnable = TRUE; SI(d->CreateRasterizerState(&ra, &rs)); SI(d->CreateRenderTargetView(t, nullptr, &rt));

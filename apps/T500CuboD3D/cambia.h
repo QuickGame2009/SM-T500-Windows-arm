@@ -17,7 +17,7 @@ static int Cambia(IDXGIAdapter1 *ad)
     WNDCLASSA wc = {}; wc.lpfnWndProc = Ventana; wc.lpszClassName = "T500Cambia"; wc.hInstance = GetModuleHandleA(nullptr); RegisterClassA(&wc); int mal = 0;
     for (const Forma5 &f : F) {
         ID3D11Device *d; ID3D11DeviceContext *c; IDXGIFactory2 *fa; IDXGIDevice *dx; IDXGISwapChain1 *sc = nullptr; ID3D11Texture2D *bb; ID3D11RenderTargetView *rv = nullptr; HRESULT h; MSG m; const char *paso = "dispositivo";
-        const D3D_FEATURE_LEVEL fl[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; int n = 0; double t0 = 0; COLORREF v = 0; IDCompositionDevice *cd = nullptr; IDCompositionTarget *ct = nullptr; IDCompositionVisual *cv = nullptr;
+        const D3D_FEATURE_LEVEL fl[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; int n = 0; double t0 = 0; COLORREF v = 0; IDCompositionDevice *cd = nullptr; IDCompositionTarget *ct = nullptr; IDCompositionVisual *cv = nullptr;
         HWND w = CreateWindowExA(WS_EX_TOPMOST | (f.compo ? WS_EX_NOREDIRECTIONBITMAP : 0), "T500Cambia", f.nombre, WS_POPUP | WS_VISIBLE, 300, 200, 800, 500, nullptr, nullptr, wc.hInstance, nullptr);
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 2, D3D11_SDK_VERSION, &d, nullptr, &c);
         if (SUCCEEDED(h)) {

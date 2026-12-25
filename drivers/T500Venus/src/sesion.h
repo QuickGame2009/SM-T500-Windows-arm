@@ -354,20 +354,21 @@ static VOID CerrarSesion(VOID)
 static NTSTATUS AbrirSesion(const VENUS_ABRIR *A)
 {
     static const ULONG codec[] = { 0, 2, 0x2000, 0x4000 };
-    ULONG mb = (ALINEA(A->Ancho, 16) / 16) * (ALINEA(A->Alto, 16) / 16), ne, tam; REQ *r;
-    if (A->Codec < VENUS_H264 || A->Codec > VENUS_VP9 || A->Ancho < 128 || A->Alto < 128 || A->Ancho > 1920 || A->Alto > 1920 ||
+    ULONG mb = (ALINEA(A->Ancho, 16) / 16) * (ALINEA(A->Alto, 16) / 16), ne, tam, cod = A->Codec & 0xFF; REQ *r;
+    if (cod < VENUS_H264 || cod > VENUS_VP9 || (A->Codec & ~(0xFFu | VENUS_EN_ORDEN)) || A->Ancho < 128 || A->Alto < 128 || A->Ancho > 1920 || A->Alto > 1920 ||
         ((A->Ancho | A->Alto) & 1) || mb > 8160) return STATUS_NOT_SUPPORTED;
     if (!VenusEncender()) return STATUS_DEVICE_NOT_READY;
     if (mb != g_MbAntes) { SoltarBufs(); g_MbAntes = mb; }
     RtlZeroMemory(&g_S, sizeof(g_S));
-    g_S.VisAn = A->Ancho; g_S.VisAl = A->Alto; g_S.Codec = A->Codec; g_S.T0 = KeQueryPerformanceCounter(NULL).QuadPart;
-    { ULONG p[5] = { 20, 0x10007, SES, 2, codec[A->Codec] }; if (!Mandar(p)) return STATUS_DEVICE_NOT_READY; }     /* 2 = descodificar */
+    g_S.VisAn = A->Ancho; g_S.VisAl = A->Alto; g_S.Codec = cod; g_S.T0 = KeQueryPerformanceCounter(NULL).QuadPart;
+    { ULONG p[5] = { 20, 0x10007, SES, 2, codec[cod] }; if (!Mandar(p)) return STATUS_DEVICE_NOT_READY; }     /* 2 = descodificar */
     g_S.Abierta = TRUE;
     if (!Atender(0x20006, 2000, "abrir sesion")) { g_S.Muerta = TRUE; goto mal; }
     Prop(0x1001, 3, B_IN, 128, 128);                    /* como Linux: se empieza con el minimo y el firmware dice el de verdad */
     Prop(0x2002, 1, 1, 0, 0);                           /* nucleo 1 */
     Prop(0x100300B, 1, 1, 0, 0);                        /* avisar siempre del tamano */
     Prop(0x1003002, 2, 0x808010, 0x20080040, 0);        /* color de relleno: negro */
+    if (A->Codec & VENUS_EN_ORDEN) Prop(0x1203005, 1, 0x1000002, 0, 0);         /* cada imagen segun se descodifica */
     if (!ConfSalida(128, 128, 4) || !(r = Pedir(B_IN))) goto mal;
     ne = g_S.NEnt = min(max(r->Min, 4u), 8u);
     tam = max(r->Tam, max(512u * 1024, ALINEA(mb * 192, 4096)));        /* la mitad de la imagen sin comprimir */
@@ -376,7 +377,7 @@ static NTSTATUS AbrirSesion(const VENUS_ABRIR *A)
     if (!Interna(TRUE)) goto mal;
     if (!Orden(0x211001) || !Atender(0x221001, 2000, "cargar") || !Orden(0x211002) || !Atender(0x221002, 2000, "empezar")) { g_S.Muerta = TRUE; goto mal; }
     g_S.Empezada = TRUE;
-    Log("sesion abierta: codec %u, %ux%u (%u ms)", A->Codec, A->Ancho, A->Alto, Ms(g_S.T0));
+    Log("sesion abierta: codec %X, %ux%u (%u ms)", A->Codec, A->Ancho, A->Alto, Ms(g_S.T0));
     return STATUS_SUCCESS;
 mal:
     CerrarSesion();

@@ -12,6 +12,7 @@
 #define VENUS_H264 1
 #define VENUS_HEVC 2
 #define VENUS_VP9  3
+#define VENUS_EN_ORDEN 0x100                         /* con el codec: dar cada imagen segun se descodifica, no en el orden de verlas (H.264) */
 
 typedef struct { ULONG Version, Codec, Ancho, Alto; } VENUS_ABRIR;
 

@@ -36,6 +36,13 @@ static const Escena ESCENAS[] = {
     { "matriz de texturas", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return ta.Sample(sp, float3(i.u, i.u.x * 1.9)); }" },
     { "solo comparar", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return i.u.x < .5 ? tz.SampleCmpLevelZero(sc, i.u, .5) : tz.Sample(sp, i.u).xxxx; }" },
 };
+// solo con nivel 11_0
+static const Escena ESCENAS11[] = {
+    { "bits", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { uint x = (uint)i.p.x * 2657 + (uint)i.p.y * 40503; int z = (int)x - 2000000; return float4(countbits(x) / 32.0, firstbithigh(x) / 32.0, firstbitlow(x) / 32.0, 1) * .5 + float4((reversebits(x) >> 24) / 255.0, firstbithigh(z) / 32.0, ((x >> 5) & 63) / 63.0, 0) * .5; }" },
+    { "campos y medias", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { uint x = (uint)i.p.x * 77 + (uint)i.p.y; int s = (int)(x << 20) >> 26; uint h = f32tof16(i.u.x * 3.7); return float4((x >> 3 & 31) / 31.0, s / 64.0 + .5, f16tof32(h) / 4, (h & 255) / 255.0); }" },
+    { "derivadas y 1/x", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { float v = i.u.x * i.u.x + i.u.y; return float4(ddx_fine(v) * 40, ddy_coarse(i.u.y) * 60, rcp(i.u.x + 1.5), abs(ddx_coarse(i.u.x)) * 60); }" },
+    { "gather 5.0", VS_TODO, nullptr, COMUN "float4 main(V i) : SV_Target { return i.u.y < .5 ? t.GatherGreen(sp, i.u) : t.GatherBlue(sp, i.u, int2(i.u.x * 3, 1)); }" },
+};
 static const int LE = 128;
 
 template <class T> static void Suelta(T *&p) { if (p) p->Release(); p = nullptr; }
@@ -53,15 +60,15 @@ static bool PintaEscena(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned
 {
     HRESULT h; const int N = sizeof(ESCENAS) / sizeof(*ESCENAS); const bool mez = k == N;
     static const Escena M = { "mezcla y profundidad", COMUN "cbuffer Q : register(b2) { float4 q; }; V main(uint i : SV_VertexID, uint n : SV_InstanceID, float3 p : P) { V o; o.p = float4(p.xy * .5 + float2(n * .4 - .5, n * .2 - .3), .2 + n * .2 + p.z * .1, 1); o.u = float2(n / 4.0, i / 4.0); return o; }", nullptr, COMUN "float4 main(V i) : SV_Target { return float4(i.u, .5, .6); }" };
-    const Escena &e = mez ? M : ESCENAS[k];
+    const Escena &e = mez ? M : k > N ? ESCENAS11[k - N - 1] : ESCENAS[k];
     c->ClearState();
     ID3D11Texture2D *rt, *le, *zt; ID3D11RenderTargetView *rv; ID3D11DepthStencilView *zv; ID3DBlob *b, *vb; ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11GeometryShader *gs = nullptr;
     D3D11_TEXTURE2D_DESC td = { (UINT)LE, (UINT)LE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET }; VP(d->CreateTexture2D(&td, nullptr, &rt)); VP(d->CreateRenderTargetView(rt, nullptr, &rv));
     td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ; VP(d->CreateTexture2D(&td, nullptr, &le));
     td.Usage = D3D11_USAGE_DEFAULT; td.CPUAccessFlags = 0; td.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL; VP(d->CreateTexture2D(&td, nullptr, &zt)); VP(d->CreateDepthStencilView(zt, nullptr, &zv));
-    VP(Shader(e.vs, "vs_4_0", &vb)); VP(d->CreateVertexShader(vb->GetBufferPointer(), vb->GetBufferSize(), nullptr, &vs));
-    VP(Shader(e.ps, "ps_4_0", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps));
-    if (e.gs) { VP(Shader(e.gs, "gs_4_0", &b)); VP(d->CreateGeometryShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &gs)); }
+    VP(Shader(e.vs, PERFIL("vs_4_0"), &vb)); VP(d->CreateVertexShader(vb->GetBufferPointer(), vb->GetBufferSize(), nullptr, &vs));
+    VP(Shader(e.ps, PERFIL("ps_4_0"), &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps));
+    if (e.gs) { VP(Shader(e.gs, PERFIL("gs_4_0"), &b)); VP(d->CreateGeometryShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &gs)); }
     // texturas
     static unsigned char px[64][64][4], ar[2][32][32][4]; static unsigned pu[16][16][4]; static float pz[64][64]; static bool he;
     if (!he) { he = true; for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) { px[y][x][0] = (unsigned char)(x * 4); px[y][x][1] = (unsigned char)(y * 4); px[y][x][2] = (unsigned char)((x ^ y) & 8 ? 255 : 0); px[y][x][3] = 255; pz[y][x] = (x + y) / 128.f; pu[y & 15][x & 15][0] = x & 15; pu[y & 15][x & 15][1] = y & 15; pu[y & 15][x & 15][2] = (x * y) & 15; ar[y & 1][y >> 1][x >> 1][x & 1] = (unsigned char)(x * y); } }
@@ -116,13 +123,13 @@ static DWORD WINAPI Vigila(void *yo)
 }
 static int Compara(ID3D11Device *d, ID3D11DeviceContext *c)
 {
-    const int N = sizeof(ESCENAS) / sizeof(*ESCENAS); ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_10_0; int mal = 0;
-    static unsigned char A[LE * LE * 4], B[LE * LE * 4]; static unsigned hoja[LE * 2][LE * (N + 1)];
+    const int N = sizeof(ESCENAS) / sizeof(*ESCENAS); ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = g_Once ? D3D_FEATURE_LEVEL_11_0 : D3D_FEATURE_LEVEL_10_0; int mal = 0; const int T = g_Once ? N + (int)(sizeof(ESCENAS11) / sizeof(*ESCENAS11)) : N;
+    static unsigned char A[LE * LE * 4], B[LE * LE * 4]; static unsigned hoja[LE * 2][LE * (N + 1 + sizeof(ESCENAS11) / sizeof(*ESCENAS11))];
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
     HANDLE yo; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &yo, 0, FALSE, DUPLICATE_SAME_ACCESS); CreateThread(nullptr, 0, Vigila, yo, 0, nullptr);
-    for (int k = g_Desde; k <= N; k++) {
+    for (int k = g_Desde; k <= T; k++) {
         g_Turno = g_Turno + 1;
-        const char *q = k < N ? ESCENAS[k].nombre : "mezcla y profundidad"; Apunta("escena %d: %s", k, q);
+        const char *q = k < N ? ESCENAS[k].nombre : k > N ? ESCENAS11[k - N - 1].nombre : "mezcla y profundidad"; Apunta("escena %d: %s", k, q);
         memset(A, 0, sizeof(A)); if (!PintaEscena(wd, wc, k, B)) { Apunta("  WARP no puede"); continue; }
         if (!PintaEscena(d, c, k, A)) { mal++; continue; }
         int dis = 0, max = 0; for (int i = 0; i < LE * LE; i++) { int m = 0; for (int j = 0; j < 4; j++) m = std::max(m, abs(A[i * 4 + j] - B[i * 4 + j])); if (m > 3) dis++; max = std::max(max, m); }
@@ -130,7 +137,7 @@ static int Compara(ID3D11Device *d, ID3D11DeviceContext *c)
         for (int y = 0; y < LE; y++) for (int x = 0; x < LE; x++) { const unsigned char *u = A + (y * LE + x) * 4, *v = B + (y * LE + x) * 4; hoja[y][k * LE + x] = u[0] << 16 | u[1] << 8 | u[2]; hoja[LE + y][k * LE + x] = v[0] << 16 | v[1] << 8 | v[2]; }
     }
     char nm[MAX_PATH + 8]; snprintf(nm, sizeof(nm), "%s.bmp", g_Sal);
-    if (FILE *f = fopen(nm, "wb")) { BITMAPFILEHEADER fh = { 0x4D42, 54 + (DWORD)sizeof(hoja), 0, 0, 54 }; BITMAPINFOHEADER bh = { 40, LE * (N + 1), -LE * 2, 1, 32 }; fwrite(&fh, 14, 1, f); fwrite(&bh, 40, 1, f); fwrite(hoja, sizeof(hoja), 1, f); fclose(f); }
-    Apunta("%d escenas mal de %d", mal, N + 1);
+    if (FILE *f = fopen(nm, "wb")) { BITMAPFILEHEADER fh = { 0x4D42, 54 + (DWORD)sizeof(hoja), 0, 0, 54 }; BITMAPINFOHEADER bh = { 40, (LONG)(sizeof(hoja) / 4 / (LE * 2)), -LE * 2, 1, 32 }; fwrite(&fh, 14, 1, f); fwrite(&bh, 40, 1, f); fwrite(hoja, sizeof(hoja), 1, f); fclose(f); }
+    Apunta("%d escenas mal de %d", mal, T + 1);
     return 0;
 }

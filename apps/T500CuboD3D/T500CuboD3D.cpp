@@ -19,6 +19,10 @@ static const char HLSL[] =
     "float4 ps(V i) : SV_Target { float l = .25 + .75 * max(dot(normalize(i.n), normalize(float3(.4, .7, -.6))), 0); return float4(t.Sample(s, i.u).rgb * c.rgb * l, 1); }\n";
 struct Cte { float m[16], r[16], c[4]; };
 static char g_Sal[MAX_PATH]; static bool g_Fin;
+static const bool g_Once = getenv("T500_DDI11") && atoi(getenv("T500_DDI11")) == 2;       // con nivel 11_0 y shaders 5.0
+static const D3D_FEATURE_LEVEL g_Nivel = g_Once ? D3D_FEATURE_LEVEL_11_0 : D3D_FEATURE_LEVEL_10_1;
+static const char *Perfil(const char *p) { return !g_Once ? p : *p == 'v' ? "vs_5_0" : *p == 'p' ? "ps_5_0" : "gs_5_0"; }
+#define PERFIL(p) Perfil(p)
 
 static void Apunta(const char *f, ...)
 {
@@ -111,13 +115,13 @@ int main(int n, char **a)
     if (adreno && CreaTarjeta(nullptr, nullptr, true, &ad)) return 2;
     for (int i = 1; i < n; i++) if (!strcmp(a[i], "/cambia")) return Cambia(ad);
     for (int i = 1; i < n; i++) if (!strcmp(a[i], "/video")) {
-        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
         Apunta("dispositivo con video: %08lX", (unsigned long)h); if (FAILED(h)) h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
         if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h); return VideoPrueba(d, c);
     }
     if (dosd) {     // con la Adreno (/adreno), con WARP (/warp) o con la DLL de al lado
-        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
         Apunta("nivel %X", (unsigned)sale); DosD(d, c); ComparaUno(d, c); return 0;
     }
@@ -126,7 +130,7 @@ int main(int n, char **a)
     HWND w = CreateWindowA("T500CuboD3D", "T500CuboD3D", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 60, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, wc.hInstance, nullptr);
     HMODULE sw = nullptr;
     if (!warp && !adreno && !(sw = LoadLibraryA("libgallium_d3d10.dll"))) return Mal("cargar libgallium_d3d10.dll", HRESULT_FROM_WIN32(GetLastError()));
-    DXGI_SWAP_CHAIN_DESC sd = {}; const D3D_FEATURE_LEVEL fl[] = { D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale;
+    DXGI_SWAP_CHAIN_DESC sd = {}; const D3D_FEATURE_LEVEL fl[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale;
     sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1; sd.OutputWindow = w; sd.Windowed = TRUE;
     ID3D11Device *d; ID3D11DeviceContext *c; IDXGISwapChain *sc; ID3D11Texture2D *bb, *z, *tx; ID3D11RenderTargetView *rt; ID3D11DepthStencilView *dv; ID3DBlob *vb, *pb, *er = nullptr; ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11InputLayout *il;
     ID3D11Buffer *v, *cb; ID3D11ShaderResourceView *sv; ID3D11SamplerState *ss; ID3D11RasterizerState *rs;
@@ -139,8 +143,8 @@ int main(int n, char **a)
     VA(d->CreateRenderTargetView(bb, nullptr, &rt));
     D3D11_TEXTURE2D_DESC zd = bd; zd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; zd.BindFlags = D3D11_BIND_DEPTH_STENCIL; zd.MipLevels = zd.ArraySize = 1; zd.MiscFlags = 0; zd.Usage = D3D11_USAGE_DEFAULT; zd.CPUAccessFlags = 0;
     VA(d->CreateTexture2D(&zd, nullptr, &z)); VA(d->CreateDepthStencilView(z, nullptr, &dv));
-    h = D3DCompile(HLSL, sizeof(HLSL) - 1, nullptr, nullptr, nullptr, "vs", "vs_4_0", 0, 0, &vb, &er); if (FAILED(h)) return Mal(er ? (char *)er->GetBufferPointer() : "vs", h);
-    h = D3DCompile(HLSL, sizeof(HLSL) - 1, nullptr, nullptr, nullptr, "ps", "ps_4_0", 0, 0, &pb, &er); if (FAILED(h)) return Mal(er ? (char *)er->GetBufferPointer() : "ps", h);
+    h = D3DCompile(HLSL, sizeof(HLSL) - 1, nullptr, nullptr, nullptr, "vs", PERFIL("vs_4_0"), 0, 0, &vb, &er); if (FAILED(h)) return Mal(er ? (char *)er->GetBufferPointer() : "vs", h);
+    h = D3DCompile(HLSL, sizeof(HLSL) - 1, nullptr, nullptr, nullptr, "ps", PERFIL("ps_4_0"), 0, 0, &pb, &er); if (FAILED(h)) return Mal(er ? (char *)er->GetBufferPointer() : "ps", h);
     VA(d->CreateVertexShader(vb->GetBufferPointer(), vb->GetBufferSize(), nullptr, &vs)); VA(d->CreatePixelShader(pb->GetBufferPointer(), pb->GetBufferSize(), nullptr, &ps));
     const D3D11_INPUT_ELEMENT_DESC ie[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
     VA(d->CreateInputLayout(ie, 3, vb->GetBufferPointer(), vb->GetBufferSize(), &il));

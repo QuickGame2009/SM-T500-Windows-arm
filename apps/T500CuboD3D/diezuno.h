@@ -21,8 +21,8 @@ static bool PintaUno(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned ch
 {
     const Uno &e = UNOS[k]; HRESULT h; ID3DBlob *b; ID3D11VertexShader *vs, *vt; ID3D11PixelShader *ps = nullptr, *pt; const bool dos = k == N1 - 1;
     c->ClearState();
-    VP(Shader(VS_TODO, "vs_4_1", &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs));
-    if (e.ps) { VP(Shader(e.ps, "ps_4_1", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); }
+    VP(Shader(VS_TODO, PERFIL("vs_4_1"), &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs));
+    if (e.ps) { VP(Shader(e.ps, PERFIL("ps_4_1"), &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); }
     ID3D11Texture2D *rt[2], *le, *tx, *cu, *ms, *mz; ID3D11RenderTargetView *rv[2], *mv; ID3D11DepthStencilView *zv; ID3D11ShaderResourceView *sv[5] = {};
     D3D11_TEXTURE2D_DESC td = { (UINT)LE, (UINT)LE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET };
     for (int i = 0; i < 2; i++) { VP(d->CreateTexture2D(&td, nullptr, &rt[i])); VP(d->CreateRenderTargetView(rt[i], nullptr, &rv[i])); }
@@ -39,8 +39,8 @@ static bool PintaUno(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned ch
     if (e.tri) {
         UINT q = 0; d->CheckMultisampleQualityLevels(DXGI_FORMAT_R8G8B8A8_UNORM, 4, &q); if (!q) { Apunta("  sin 4 muestras"); return false; }
         const UINT L = e.ps ? LE / 2 : LE; const D3D11_VIEWPORT vm = { 0, 0, (float)L, (float)L, 0, 1 };
-        VP(Shader(C1 "V main(uint i : SV_VertexID) { V o; o.u = float2(i & 1, i >> 1); o.p = float4(i == 0 ? -.9 : i == 1 ? .8 : -.3, i == 0 ? -.7 : i == 1 ? -.4 : .95, .2 + i * .3, 1); return o; }", "vs_4_1", &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vt));
-        VP(Shader(e.tri, "ps_4_1", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &pt));
+        VP(Shader(C1 "V main(uint i : SV_VertexID) { V o; o.u = float2(i & 1, i >> 1); o.p = float4(i == 0 ? -.9 : i == 1 ? .8 : -.3, i == 0 ? -.7 : i == 1 ? -.4 : .95, .2 + i * .3, 1); return o; }", PERFIL("vs_4_1"), &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vt));
+        VP(Shader(e.tri, PERFIL("ps_4_1"), &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &pt));
         t = { L, L, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 4, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE }; VP(d->CreateTexture2D(&t, nullptr, &ms)); VP(d->CreateRenderTargetView(ms, nullptr, &mv)); VP(d->CreateShaderResourceView(ms, nullptr, &sv[3]));
         t.Format = DXGI_FORMAT_R24G8_TYPELESS; t.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE; VP(d->CreateTexture2D(&t, nullptr, &mz));
         D3D11_DEPTH_STENCIL_VIEW_DESC dz = {}; dz.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dz.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS; VP(d->CreateDepthStencilView(mz, &dz, &zv)); vd = {}; vd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS; VP(d->CreateShaderResourceView(mz, &vd, &sv[4]));
@@ -57,7 +57,7 @@ static bool PintaUno(ID3D11Device *d, ID3D11DeviceContext *c, int k, unsigned ch
 }
 static int ComparaUno(ID3D11Device *d, ID3D11DeviceContext *c)
 {
-    static unsigned char A[LE * LE * 4], B[LE * LE * 4]; static unsigned hoja[LE * 2][LE * N1]; ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_10_1; int mal = 0;
+    static unsigned char A[LE * LE * 4], B[LE * LE * 4]; static unsigned hoja[LE * 2][LE * N1]; ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = g_Nivel; int mal = 0;
     if (d->GetFeatureLevel() < fl) { Apunta("DIRECT3D 10.1: NO"); return 1; }
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
     for (int k = 0; k < N1; k++) {

@@ -16,13 +16,30 @@ foreach ($d in 'System32', 'SysWOW64') {
     }
 }
 Di 'DLL nuevas puestas'
-$env:T500_DDI11 = '1'; $env:T500_DICE = '1'
-foreach ($o in '/video', '/2d') {
-    $n = 'gpu' + $o.Substring(1); Di ''; Di "==== la GPU sin Edge: $o"
-    $p = Start-Process "$aqui\T500CuboD3D.exe" -ArgumentList "/adreno $o /prueba $n.txt" -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardError "$aqui\$n.err.txt"; $null = $p.Handle
-    if (-not $p.WaitForExit(90000)) { $p.Kill(); Di 'NO ACABA' } else { Di ('salida {0:X8}' -f $p.ExitCode) }
-    Get-Content "$aqui\$n.txt", "$aqui\$n.err.txt" -ErrorAction SilentlyContinue | Select-Object -First 90 | ForEach-Object { Di "  $_" }
+if (Test-Path "$aqui\T500Venus") {
+    Di 'driver de Venus nuevo...'
+    foreach ($c in Get-ChildItem "$aqui\T500Venus\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+    & "$aqui\T500Instalar.exe" quitar ROOT\T500Venus | Out-Null
+    & "$aqui\T500Instalar.exe" instalar "$aqui\T500Venus\T500Venus.inf" ROOT\T500Venus | ForEach-Object { Di "  $_" }
+    Start-Sleep 4
+    $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq 'T500Venus' | Select-Object -First 1
+    Di "Venus: $($v.Status), version $((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data)"
 }
+$env:T500_DDI11 = '2'; $env:T500_DICE = '1'
+function Lanza($que, $exe, $o, $n, $seg, $max) {
+    Di ''; Di "==== $que"
+    $p = Start-Process "$aqui\$exe" -ArgumentList $o -WorkingDirectory $aqui -PassThru -NoNewWindow -RedirectStandardOutput "$aqui\$n.sal.txt" -RedirectStandardError "$aqui\$n.err.txt"; $null = $p.Handle
+    if (-not $p.WaitForExit($seg * 1000)) { $p.Kill(); Di 'NO ACABA' } else { Di ('salida {0:X8}' -f $p.ExitCode) }
+    Get-Content "$aqui\$n.sal.txt", "$aqui\$n.err.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'FormatTranslate|GUIDs|^\[.*\{|GetCaps' } | Select-Object -First $max | ForEach-Object { Di "  $_" }
+}
+Remove-Item "$aqui\gpu*.txt" -ErrorAction SilentlyContinue
+Lanza 'video con la GPU (nivel 11_0)' 'T500CuboD3D.exe' '/adreno /video /prueba gpu1.txt' 'gpu1' 90 40
+Lanza 'escenas de Direct3D (nivel 11_0)' 'T500CuboD3D.exe' '/tarjeta /prueba gpu2.txt' 'gpu2' 120 80
+Lanza 'Venus por Direct3D: H.264 pequeno' 'T500Dxva.exe' 'h.mp4 /adreno' 'gpu3' 60 25
+Lanza 'Venus por Direct3D: VP9 pequeno' 'T500Dxva.exe' 'v.webm /adreno' 'gpu4' 60 25
+Lanza 'Venus por Direct3D: H.264 1080p' 'T500Dxva.exe' 'h264.mp4 /adreno /n 60' 'gpu5' 90 25
+Lanza 'Venus por Direct3D: VP9 1080p' 'T500Dxva.exe' 'vp9.webm /adreno /n 60' 'gpu6' 90 25
+Lanza 'Venus por Direct3D: H.264 1080p, velocidad' 'T500Dxva.exe' 'h264.mp4 /adreno /sin /n 300' 'gpu7' 90 20
 $env:T500_DICE = $null
 Add-Type -AssemblyName System.Drawing
 function Foto($n) {      # y dice si se ve algo: en negro, todos los puntos salen iguales
@@ -117,15 +134,13 @@ function Prueba($nombre, $video, $mas) {
   }
   foreach ($k in $pr.Keys) { Di "  $k = $($pr[$k])" }
   $ws.Dispose(); Cierra
-  $l = "$perfil\chrome_debug.log"; if (Test-Path $l) { Get-Content $l | Where-Object { $_ -match 'edia|MF|D3D|dcomp' } | Select-Object -Last 15 | ForEach-Object { Di "  registro: $_" } }
+  $l = "$perfil\chrome_debug.log"; if (Test-Path $l) { Get-Content $l | Where-Object { $_ -match 'edia|MF|D3D|dcomp' } | Select-Object -Last 25 | ForEach-Object { Di "  registro: $_" } }
 }
-$mf = '--enable-features=MediaFoundationClearPlayback,MediaFoundationClearRendering:strategy/{0}'
-Prueba '1. H.264, Edge normal con la DLL nueva' 'h264.mp4' @()
-Prueba '2. H.264 con Venus, presentacion directa' 'h264.mp4' @($mf -f 'direct-composition')
-Prueba '3. H.264 con Venus, imagen a imagen' 'h264.mp4' @($mf -f 'frame-server')
+Prueba '1. H.264, Edge con nivel 11_0' 'h264.mp4' @()
+Prueba '2. VP9, Edge con nivel 11_0' 'vp9.webm' @()
 $env:T500_DDI11 = '0'
-Prueba '4. H.264 con Venus, imagen a imagen, sin el video de la GPU' 'h264.mp4' @($mf -f 'frame-server')
-Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
+Prueba '3. VP9, Edge como hasta ahora' 'vp9.webm' @()
+Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ''; Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$aqui\foto*.jpg" | ForEach-Object FullName))
 Write-Host 'HECHO. Mandame resultado.zip' -ForegroundColor Green

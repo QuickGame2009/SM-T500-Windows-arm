@@ -1052,7 +1052,7 @@ index 7a5c162..ca5bd01 100644
 +
 +#endif
 diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
-index fc917f2..fbdfe11 100644
+index fc917f2..b8b2bc1 100644
 --- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
 +++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
 @@ -69,6 +69,15 @@ struct ttn_compile {
@@ -1198,7 +1198,7 @@ index fc917f2..fbdfe11 100644
     } else if (tgsi_src->File == TGSI_FILE_SAMPLER ||
                tgsi_src->File == TGSI_FILE_IMAGE ||
                tgsi_src->File == TGSI_FILE_BUFFER) {
-@@ -1473,6 +1513,210 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
+@@ -1473,6 +1513,212 @@ ttn_txq(struct ttn_compile *c, nir_def **src)
                                  &qlv->def, 3);
  }
  
@@ -1290,6 +1290,8 @@ index fc917f2..fbdfe11 100644
 +   t->sampler_dim = dim;
 +   t->is_array = array;
 +   t->is_shadow = shadow;
++   if (op == TGSI_OPCODE_GATHER4)       /* en los shaders 5.0, el canal va con el muestreador */
++      t->component = inst->Src[2].Register.SwizzleX;
 +   t->coord_components = info ? 0 : ncoord - (op == TGSI_OPCODE_LODQ && array);
 +   t->texture_index = sview;
 +   t->sampler_index = info || ld ? 0 : inst->Src[2].Register.Index;
@@ -1409,7 +1411,7 @@ index fc917f2..fbdfe11 100644
  static enum glsl_base_type
  get_image_base_type(struct tgsi_full_instruction *tgsi_inst)
  {
-@@ -1805,6 +2049,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
+@@ -1805,6 +2051,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
     [TGSI_OPCODE_I64ABS] = nir_op_iabs,
  };
  
@@ -1419,7 +1421,7 @@ index fc917f2..fbdfe11 100644
  static void
  ttn_emit_instruction(struct ttn_compile *c)
  {
-@@ -1948,14 +2195,46 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1948,14 +2197,46 @@ ttn_emit_instruction(struct ttn_compile *c)
     case TGSI_OPCODE_TXB2:
     case TGSI_OPCODE_TXF:
     case TGSI_OPCODE_TG4:
@@ -1467,7 +1469,7 @@ index fc917f2..fbdfe11 100644
     case TGSI_OPCODE_LOAD:
     case TGSI_OPCODE_STORE:
        dst = ttn_mem(c, src);
-@@ -1982,6 +2261,8 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1982,6 +2263,8 @@ ttn_emit_instruction(struct ttn_compile *c)
  
     case TGSI_OPCODE_BGNLOOP:
        nir_loop_add_continue_construct(nir_push_loop(&c->build));
@@ -1476,7 +1478,7 @@ index fc917f2..fbdfe11 100644
        break;
  
     case TGSI_OPCODE_BRK:
-@@ -1989,10 +2270,11 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1989,10 +2272,11 @@ ttn_emit_instruction(struct ttn_compile *c)
        break;
  
     case TGSI_OPCODE_CONT:
@@ -1489,7 +1491,22 @@ index fc917f2..fbdfe11 100644
        nir_pop_loop(&c->build, NULL);
        break;
  
-@@ -2131,10 +2413,10 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2000,6 +2284,14 @@ ttn_emit_instruction(struct ttn_compile *c)
+       ttn_barrier(b);
+       break;
+ 
++   case TGSI_OPCODE_PK2H:
++      dst = nir_replicate(b, nir_pack_half_2x16(b, nir_trim_vector(b, src[0], 2)), 4);
++      break;
++
++   case TGSI_OPCODE_UP2H:
++      dst = nir_pad_vector_imm_int(b, nir_unpack_half_2x16(b, ttn_channel(b, src[0], X)), 0, 4);
++      break;
++
+    case TGSI_OPCODE_DDX:
+       dst = nir_ddx(b, src[0]);
+       break;
+@@ -2131,10 +2423,10 @@ ttn_add_output_stores(struct ttn_compile *c)
              store_value = nir_channel(b, store_value, 0);
           }
           if (var->data.location == VARYING_SLOT_CLIP_DIST0)
@@ -1503,7 +1520,7 @@ index fc917f2..fbdfe11 100644
              else
                 store_mask = 0;
           }
-@@ -2150,8 +2432,8 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2150,8 +2442,8 @@ ttn_add_output_stores(struct ttn_compile *c)
           nir_def *zero = nir_imm_zero(b, 1, 32);
           unsigned offset = var->data.location == VARYING_SLOT_CLIP_DIST1 ? 4 : 0;
           unsigned size = var->data.location == VARYING_SLOT_CLIP_DIST1 ?
@@ -1514,7 +1531,7 @@ index fc917f2..fbdfe11 100644
           for (unsigned i = offset; i < size; i++) {
              /* deref the array member and store each component */
              nir_deref_instr *component_deref = nir_build_deref_array_imm(b, deref, i);
-@@ -2176,6 +2458,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2176,6 +2468,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
     ASSERTED int ret;
  
     ret = tgsi_parse_init(&parser, tgsi_tokens);
@@ -1522,7 +1539,7 @@ index fc917f2..fbdfe11 100644
     assert(ret == TGSI_PARSE_OK);
  
     while (!tgsi_parse_end_of_tokens(&parser)) {
-@@ -2188,7 +2471,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2188,7 +2481,13 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
           break;
  
        case TGSI_TOKEN_TYPE_INSTRUCTION:
@@ -1537,7 +1554,7 @@ index fc917f2..fbdfe11 100644
              /* We have to be conservative and add output stores before each return.
               * Hopefully stores will be optimized out later if not actually required */
              ttn_add_output_stores(c);
-@@ -2329,6 +2618,25 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2329,6 +2628,25 @@ ttn_compile_init(const void *tgsi_tokens,
        case TGSI_PROPERTY_NUM_CLIPDIST_ENABLED:
           s->info.clip_distance_array_size = value;
           break;
@@ -1563,7 +1580,7 @@ index fc917f2..fbdfe11 100644
        case TGSI_PROPERTY_LEGACY_MATH_RULES:
           s->info.use_legacy_math_rules = value;
           break;
-@@ -2361,9 +2669,17 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2361,9 +2679,17 @@ ttn_compile_init(const void *tgsi_tokens,
  
     c->num_samp_types = scan.file_max[TGSI_FILE_SAMPLER_VIEW] + 1;
     c->samp_types = rzalloc_array(c, nir_alu_type, c->num_samp_types);
@@ -1582,7 +1599,7 @@ index fc917f2..fbdfe11 100644
  
     nir_validate_shader(c->build.shader, "TTN: after parsing TGSI and creating the NIR shader");
  
-@@ -2461,7 +2777,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2461,7 +2787,7 @@ lower_clipdistance_to_array(nir_shader *nir)
     nir_variable *dist0 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST0);
     nir_variable *dist1 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST1);
     /* resize VARYING_SLOT_CLIP_DIST0 to the full array size */
@@ -1591,7 +1608,7 @@ index fc917f2..fbdfe11 100644
     struct set *deletes = _mesa_set_create(NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
     nir_foreach_function_impl(impl, nir) {
        bool func_progress = false;
-@@ -2485,7 +2801,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2485,7 +2811,7 @@ lower_clipdistance_to_array(nir_shader *nir)
              uint32_t wrmask = nir_intrinsic_write_mask(intr);
              unsigned offset = var == dist1 ? 4 : 0;
              /* iterate over the store's writemask for components */
@@ -2145,7 +2162,7 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..cb45d45 100644
+index 80e8a4e..d0720eb 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -2157,7 +2174,7 @@ index 80e8a4e..cb45d45 100644
  #include "Format.h"
  
  #include "Debug.h"
-@@ -48,13 +50,14 @@
+@@ -48,15 +50,16 @@
  #include "util/u_framebuffer.h"
  
  
@@ -2171,8 +2188,11 @@ index 80e8a4e..cb45d45 100644
 -static void APIENTRY CheckFormatSupport(D3D10DDI_HDEVICE hDevice, DXGI_FORMAT Format,
 +void APIENTRY CheckFormatSupport(D3D10DDI_HDEVICE hDevice, DXGI_FORMAT Format,
                                 __out UINT *pFormatCaps);
- static void APIENTRY CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,
+-static void APIENTRY CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,
++void APIENTRY CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,
                                            DXGI_FORMAT Format,
+                                           UINT SampleCount,
+                                           __out UINT *pNumQualityLevels);
 @@ -118,6 +121,7 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     case D3D10_1_x_DDI_INTERFACE_VERSION:
     case D3D10_1_7_DDI_INTERFACE_VERSION:
@@ -2357,29 +2377,31 @@ index 80e8a4e..cb45d45 100644
  
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.h b/src/gallium/frontends/d3d10umd/Device.h
-index 5edd76d..042e4a5 100644
+index 5edd76d..1d1d10f 100644
 --- a/src/gallium/frontends/d3d10umd/Device.h
 +++ b/src/gallium/frontends/d3d10umd/Device.h
-@@ -41,4 +41,6 @@ SIZE_T APIENTRY CalcPrivateDeviceSize(D3D10DDI_HADAPTER hAdapter,
+@@ -41,4 +41,7 @@ SIZE_T APIENTRY CalcPrivateDeviceSize(D3D10DDI_HADAPTER hAdapter,
  HRESULT APIENTRY CreateDevice(D3D10DDI_HADAPTER hAdapter,
                       __in D3D10DDIARG_CREATEDEVICE *pCreateData);
  
++void APIENTRY CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice, DXGI_FORMAT Format, UINT SampleCount, __out UINT *pNumQualityLevels);
 +void APIENTRY CheckFormatSupport(D3D10DDI_HDEVICE hDevice, DXGI_FORMAT Format, __out UINT *pFormatCaps);
 +
  #endif   /* DEVICE_H */
 diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
-index 3bf231e..2e30ac0 100644
+index 3bf231e..64a6fe8 100644
 --- a/src/gallium/frontends/d3d10umd/Draw.cpp
 +++ b/src/gallium/frontends/d3d10umd/Draw.cpp
-@@ -33,6 +33,7 @@
+@@ -33,6 +33,8 @@
  
  #include "Draw.h"
  #include "State.h"
++#include "Once.h"
 +#include "Traza.h"
  #include "Shader.h"
  
  #include "Debug.h"
-@@ -64,6 +65,10 @@ update_velems(Device *pDevice)
+@@ -64,6 +66,10 @@ update_velems(Device *pDevice)
        for (unsigned i = 0; i < state->count; i++)
           state->velems[i].src_stride = pDevice->vertex_strides[state->velems[i].vertex_buffer_index];
        cso_set_vertex_elements(pDevice->cso, state);
@@ -2390,7 +2412,7 @@ index 3bf231e..2e30ac0 100644
     }
  
     pDevice->velems_changed = false;
-@@ -76,9 +81,16 @@ update_velems(Device *pDevice)
+@@ -76,9 +82,18 @@ update_velems(Device *pDevice)
   * state are incorrect and we need to remap them back to the correct
   * state.
   */
@@ -2399,6 +2421,8 @@ index 3bf231e..2e30ac0 100644
  static void
  ResolveState(Device *pDevice)
  {
++   if (pDevice->pendientes)
++      VideoAntesDeDibujar(pDevice);
 +   if (pDevice->cerradas)
 +      for (unsigned s = 0; s < MESA_SHADER_STAGES; s++)
 +         for (unsigned i = 0; i < 16; i++)
@@ -2407,7 +2431,7 @@ index 3bf231e..2e30ac0 100644
     if (pDevice->bound_empty_gs && pDevice->bound_vs &&
         pDevice->bound_vs->state.tokens) {
        Shader *gs = pDevice->bound_empty_gs;
-@@ -105,7 +117,19 @@ ResolveState(Device *pDevice)
+@@ -105,7 +120,19 @@ ResolveState(Device *pDevice)
     update_velems(pDevice);
  
     if (pDevice->vbuffers_changed) {
@@ -2428,7 +2452,7 @@ index 3bf231e..2e30ac0 100644
        pDevice->vbuffers_changed = false;
     }
  }
-@@ -161,6 +185,8 @@ Draw(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -161,6 +188,8 @@ Draw(D3D10DDI_HDEVICE hDevice,   // IN
                      pDevice->primitive,
                      StartVertexLocation,
                      VertexCount);
@@ -2437,7 +2461,7 @@ index 3bf231e..2e30ac0 100644
  }
  
  
-@@ -213,6 +239,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -213,6 +242,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
     info.restart_index = restart_index;
  
     pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
@@ -2446,7 +2470,7 @@ index 3bf231e..2e30ac0 100644
  
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
-@@ -255,6 +283,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -255,6 +286,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
                                VertexCountPerInstance,
                                StartInstanceLocation,
                                InstanceCount);
@@ -2455,7 +2479,7 @@ index 3bf231e..2e30ac0 100644
  }
  
  
-@@ -316,6 +346,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -316,6 +349,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
     info.restart_index = restart_index;
  
     pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
@@ -2636,14 +2660,14 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..513b8f3
+index 0000000..f4dc4d9
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,395 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
-+ * Solo para los programas de C:\Windows\T500Gpu\once.txt (un nombre por linea, * = todos) o con T500_DDI11=1; los demas siguen con la 10.1.
++ * Solo para los programas de C:\Windows\T500Gpu\once.txt (uno por linea, * = todos, con un 2 detras para el nivel 11_0) o con T500_DDI11=1 o 2; los demas siguen con la 10.1.
 + */
 +#include "DriverIncludes.h"
 +#include <stdio.h>
@@ -2662,28 +2686,26 @@ index 0000000..513b8f3
 +#include "Traza.h"
 +#include "util/format/u_format.h"
 +
-+bool
++int
 +Quiere11(void)
 +{
 +   static int si = -1;
 +   if (si >= 0) return si;
 +   si = 0;
 +   const char *e = getenv("T500_DDI11");
-+   if (e) return si = atoi(e) != 0;
-+   char p[MAX_PATH] = "", d[MAX_PATH] = "", l[128];
++   if (e) return si = atoi(e);
++   char p[MAX_PATH] = "", d[MAX_PATH] = "", l[128], q[128];
 +   GetModuleFileNameA(NULL, p, sizeof p);
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
 +   FILE *f = fopen(d, "r");
 +   if (!f)                              /* sin lista: los navegadores y el Reproductor, que son los que piden video */
 +      return si = !_stricmp(n, "msedge.exe") || !_stricmp(n, "chrome.exe") || !_stricmp(n, "Microsoft.Media.Player.exe");
-+   {
-+      while (fgets(l, sizeof l, f)) {
-+         l[strcspn(l, "\r\n \t")] = 0;
-+         if (l[0] && (!strcmp(l, "*") || !_stricmp(l, n))) si = 1;
-+      }
-+      fclose(f);
++   while (fgets(l, sizeof l, f)) {      /* programa.exe [2]     el 2, con nivel 11_0 */
++      int k = 1;
++      if (sscanf(l, "%127s %d", q, &k) >= 1 && (!strcmp(q, "*") || !_stricmp(q, n))) si = k;
 +   }
++   fclose(f);
 +   return si;
 +}
 +
@@ -2848,6 +2870,24 @@ index 0000000..513b8f3
 +   }
 +}
 +
++/* los que el nivel 11_0 exige poder escribir desde un shader (UAV) */
++static bool
++escribible(DXGI_FORMAT f)
++{
++   switch (f) {
++   case DXGI_FORMAT_R32G32B32A32_FLOAT: case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32A32_SINT:
++   case DXGI_FORMAT_R16G16B16A16_FLOAT: case DXGI_FORMAT_R16G16B16A16_UNORM: case DXGI_FORMAT_R16G16B16A16_UINT: case DXGI_FORMAT_R16G16B16A16_SNORM: case DXGI_FORMAT_R16G16B16A16_SINT:
++   case DXGI_FORMAT_R32G32_FLOAT: case DXGI_FORMAT_R32G32_UINT: case DXGI_FORMAT_R32G32_SINT:
++   case DXGI_FORMAT_R10G10B10A2_UNORM: case DXGI_FORMAT_R10G10B10A2_UINT: case DXGI_FORMAT_R11G11B10_FLOAT:
++   case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UINT: case DXGI_FORMAT_R8G8B8A8_SNORM: case DXGI_FORMAT_R8G8B8A8_SINT:
++   case DXGI_FORMAT_R16G16_FLOAT: case DXGI_FORMAT_R16G16_UNORM: case DXGI_FORMAT_R16G16_UINT: case DXGI_FORMAT_R16G16_SNORM: case DXGI_FORMAT_R16G16_SINT:
++   case DXGI_FORMAT_R32_FLOAT: case DXGI_FORMAT_R32_UINT: case DXGI_FORMAT_R32_SINT:
++   case DXGI_FORMAT_R8G8_UNORM: case DXGI_FORMAT_R8G8_UINT: case DXGI_FORMAT_R8G8_SNORM: case DXGI_FORMAT_R8G8_SINT:
++   case DXGI_FORMAT_R16_FLOAT: case DXGI_FORMAT_R16_UNORM: case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R16_SNORM: case DXGI_FORMAT_R16_SINT:
++   case DXGI_FORMAT_R8_UNORM: case DXGI_FORMAT_R8_UINT: case DXGI_FORMAT_R8_SNORM: case DXGI_FORMAT_R8_SINT: case DXGI_FORMAT_A8_UNORM: return true;
++   default: return false;
++   }
++}
 +/* en la 11.1 hay que decir mas cosas de cada formato */
 +static void APIENTRY
 +Formato11(D3D10DDI_HDEVICE h, DXGI_FORMAT f, UINT *caps)
@@ -2863,6 +2903,17 @@ index 0000000..513b8f3
 +      if (s->is_format_supported(s, p, PIPE_BUFFER, 0, 0, PIPE_BIND_SAMPLER_VIEW)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_BUFFER;
 +      *caps |= D3D11_1DDI_FORMAT_SUPPORT_SHADER_GATHER;
 +   }
++   if (Quiere11() == 2 && escribible(f)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES;
++#ifdef T500_FALSA
++   if (getenv("T500_FORMATOS")) { fprintf(stderr, "once: formato %d %s: %x\n", f, FormatToName(f), *caps); fflush(stderr); }
++#endif
++}
++/* el nivel 11_0 exige 8 muestras.  La GPU tiene 4: se dice que si y se usan 4 (VideoImagen) */
++static void APIENTRY
++Muestras11(D3D10DDI_HDEVICE h, DXGI_FORMAT f, UINT n, UINT *q)
++{
++   *q = 0;
++   CheckMultisampleQualityLevels(h, f, Quiere11() == 2 && n == 8 ? 4 : n, q);
 +}
 +static void APIENTRY
 +Pregunta11(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATEQUERY *p, D3D10DDI_HQUERY q, D3D10DDI_HRTQUERY rt)
@@ -2966,7 +3017,7 @@ index 0000000..513b8f3
 +   t->pfnCreateVertexShader = Shader11<CreateVertexShader>; t->pfnCreateGeometryShader = Shader11<CreateGeometryShader>; t->pfnCreatePixelShader = Shader11<CreatePixelShader>;
 +   t->pfnCalcPrivateGeometryShaderWithStreamOutput = TamGeoSale11; t->pfnCreateGeometryShaderWithStreamOutput = GeoSale11;
 +   t->pfnCreateQuery = Pregunta11; t->pfnQueryGetData = Respuesta11;
-+   t->pfnCheckFormatSupport = Formato11;
++   t->pfnCheckFormatSupport = Formato11; t->pfnCheckMultisampleQualityLevels = Muestras11;
 +   t->pfnPsSetShaderWithIfaces = ConIfaces11<PsSetShader>; t->pfnVsSetShaderWithIfaces = ConIfaces11<VsSetShader>; t->pfnGsSetShaderWithIfaces = ConIfaces11<GsSetShader>;
 +   t->pfnDynamicConstantBufferMapNoOverwrite = ResourceMap;
 +   t->pfnCheckDirectFlipSupport = SinCambio11;
@@ -2985,6 +3036,7 @@ index 0000000..513b8f3
 +   S(pfnSetResourceMinLOD); S(pfnCopyStructureCount); S(pfnRecycleCommandList); S(pfnRecycleCreateCommandList); S(pfnRecycleCreateDeferredContext); S(pfnRecycleDestroyCommandList);
 +   S(pfnDiscard); S(pfnAssignDebugBinary);
 +#undef S
++   if (Quiere11() == 2) DecodPrepara();
 +   if (c->ppfnRetrieveSubObject) *c->ppfnRetrieveSubObject = Trozo11;
 +
 +   DXGI1_2_DDI_BASE_FUNCTIONS *d = c->DXGIBaseDDI.pDXGIDDIBaseFunctions3;
@@ -2996,22 +3048,28 @@ index 0000000..513b8f3
 +Capacidades11(const D3D10_2DDIARG_GETCAPS *p)
 +{
 +   memset(p->pData, 0, p->DataSize);
++#ifdef T500_FALSA
++   fprintf(stderr, "GetCaps %u, %u bytes\n", p->Type, p->DataSize); fflush(stderr);
++#endif
 +   if (p->Type == D3D11DDICAPS_3DPIPELINESUPPORT && p->DataSize >= sizeof(D3D11DDI_3DPIPELINESUPPORT_CAPS))
 +      static_cast<D3D11DDI_3DPIPELINESUPPORT_CAPS *>(p->pData)->Caps =
-+         D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0) | D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1);
++         D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0) | D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1) |
++         (Quiere11() == 2 ? D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_11_0) : 0);
++   if (p->Type == D3D11DDICAPS_SHADER && Quiere11() == 2 && p->DataSize >= sizeof(D3D11DDI_SHADER_CAPS))     /* sin esto Windows no deja el 11_0 */
++      static_cast<D3D11DDI_SHADER_CAPS *>(p->pData)->Caps = D3D11DDICAPS_SHADER_COMPUTE_PLUS_RAW_AND_STRUCTURED_BUFFERS_IN_SHADER_4_X;
 +   return S_OK;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.h b/src/gallium/frontends/d3d10umd/Once.h
 new file mode 100644
-index 0000000..a150326
+index 0000000..fb48cc5
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,35 @@
 +#ifndef ONCE_H
 +#define ONCE_H
 +/* la version 11.1 de la interfaz de Direct3D (Once.cpp) */
 +#include "DriverIncludes.h"
-+bool Quiere11(void);
++int Quiere11(void);                    /* 0: la 10.1 de siempre; 1: la 11.1 con nivel 10_1; 2: la 11.1 con nivel 11_0 */
 +void Tabla11(D3D10DDIARG_CREATEDEVICE *c);
 +HRESULT Capacidades11(const D3D10_2DDIARG_GETCAPS *p);
 +/* imagenes NV12 y procesador de video (Video.cpp) */
@@ -3027,6 +3085,20 @@ index 0000000..a150326
 +void VideoFormato(DXGI_FORMAT f, UINT *caps);
 +void VideoTabla(D3D11_1DDI_VIDEODEVICEFUNCS *t);
 +void VideoFin(struct Device *d);
++void VideoAntesDeDibujar(struct Device *d);
++/* entre Video.cpp y Decod.cpp */
++void VideoPendiente(struct Resource *r, unsigned capa, uint64_t n);
++bool VideoEsDe(const struct Resource *r, unsigned capa, const struct pipe_resource *t);
++void VideoTamano(const struct Resource *r, unsigned *an, unsigned *al);
++void VideoRecibe(struct Device *d, struct Resource *r, unsigned capa, const uint8_t *p, unsigned paso, unsigned an, unsigned al);
++SIZE_T VideoTamSalida(void);
++bool VideoCreaSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, D3D10DDI_HRESOURCE r, unsigned capa);
++void VideoSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, struct Resource **r, unsigned *capa);
++void DecodTabla(D3D11_1DDI_VIDEODEVICEFUNCS *t);
++void DecodPrepara(void);
++void DecodEspera(struct Device *d, uint64_t n);
++void DecodSueltaImagen(struct Resource *r);
++void DecodEsperaTextura(struct Device *d, const struct pipe_resource *t);
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 index 2a38864..d693644 100644
@@ -3757,10 +3829,10 @@ index df6ffa1..996327b 100644
  }
  
 diff --git a/src/gallium/frontends/d3d10umd/ShaderParse.c b/src/gallium/frontends/d3d10umd/ShaderParse.c
-index 5f6f566..edcaa72 100644
+index 5f6f566..6e7412b 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderParse.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderParse.c
-@@ -177,10 +177,10 @@ opcode_info[D3D10_SB_NUM_OPCODES] = {
+@@ -177,10 +177,44 @@ opcode_info[D3D10_SB_NUM_OPCODES] = {
     {_(D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP),               0, 0, OP_DCL},
     {_(D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS),                 0, 0, OP_DCL},
     {_(D3D10_SB_OPCODE_RESERVED0),                        0, 0, OP_NOT_DONE},
@@ -3771,11 +3843,45 @@ index 5f6f566..edcaa72 100644
 +   {_(D3D10_1_SB_OPCODE_LOD),                            1, 3, 0},
 +   {_(D3D10_1_SB_OPCODE_GATHER4),                        1, 3, 0},
 +   {_(D3D10_1_SB_OPCODE_SAMPLE_POS),                     1, 2, 0},
-+   {_(D3D10_1_SB_OPCODE_SAMPLE_INFO),                    1, 1, 0}
++   {_(D3D10_1_SB_OPCODE_SAMPLE_INFO),                    1, 1, 0},
++   /* ---- Direct3D 11 (shaders 5.0) ---- */
++   [D3D11_SB_OPCODE_BUFINFO] = {_(D3D11_SB_OPCODE_BUFINFO), 1, 1, 0},
++   [D3D11_SB_OPCODE_DERIV_RTX_COARSE] = {_(D3D11_SB_OPCODE_DERIV_RTX_COARSE), 1, 1, OP_SATURATE},
++   [D3D11_SB_OPCODE_DERIV_RTX_FINE] = {_(D3D11_SB_OPCODE_DERIV_RTX_FINE), 1, 1, OP_SATURATE},
++   [D3D11_SB_OPCODE_DERIV_RTY_COARSE] = {_(D3D11_SB_OPCODE_DERIV_RTY_COARSE), 1, 1, OP_SATURATE},
++   [D3D11_SB_OPCODE_DERIV_RTY_FINE] = {_(D3D11_SB_OPCODE_DERIV_RTY_FINE), 1, 1, OP_SATURATE},
++   [D3D11_SB_OPCODE_GATHER4_PO] = {_(D3D11_SB_OPCODE_GATHER4_PO), 1, 4, 0},
++   [D3D11_SB_OPCODE_RCP] = {_(D3D11_SB_OPCODE_RCP), 1, 1, OP_SATURATE},
++   [D3D11_SB_OPCODE_F32TOF16] = {_(D3D11_SB_OPCODE_F32TOF16), 1, 1, 0},
++   [D3D11_SB_OPCODE_F16TOF32] = {_(D3D11_SB_OPCODE_F16TOF32), 1, 1, 0},
++   [D3D11_SB_OPCODE_UADDC] = {_(D3D11_SB_OPCODE_UADDC), 2, 2, 0},
++   [D3D11_SB_OPCODE_USUBB] = {_(D3D11_SB_OPCODE_USUBB), 2, 2, 0},
++   [D3D11_SB_OPCODE_COUNTBITS] = {_(D3D11_SB_OPCODE_COUNTBITS), 1, 1, 0},
++   [D3D11_SB_OPCODE_FIRSTBIT_HI] = {_(D3D11_SB_OPCODE_FIRSTBIT_HI), 1, 1, 0},
++   [D3D11_SB_OPCODE_FIRSTBIT_LO] = {_(D3D11_SB_OPCODE_FIRSTBIT_LO), 1, 1, 0},
++   [D3D11_SB_OPCODE_FIRSTBIT_SHI] = {_(D3D11_SB_OPCODE_FIRSTBIT_SHI), 1, 1, 0},
++   [D3D11_SB_OPCODE_UBFE] = {_(D3D11_SB_OPCODE_UBFE), 1, 3, 0},
++   [D3D11_SB_OPCODE_IBFE] = {_(D3D11_SB_OPCODE_IBFE), 1, 3, 0},
++   [D3D11_SB_OPCODE_BFI] = {_(D3D11_SB_OPCODE_BFI), 1, 4, 0},
++   [D3D11_SB_OPCODE_BFREV] = {_(D3D11_SB_OPCODE_BFREV), 1, 1, 0},
++   [D3D11_SB_OPCODE_SWAPC] = {_(D3D11_SB_OPCODE_SWAPC), 2, 3, 0},
++   [D3D11_SB_OPCODE_EVAL_SNAPPED] = {_(D3D11_SB_OPCODE_EVAL_SNAPPED), 1, 2, 0},
++   [D3D11_SB_OPCODE_EVAL_SAMPLE_INDEX] = {_(D3D11_SB_OPCODE_EVAL_SAMPLE_INDEX), 1, 2, 0},
++   [D3D11_SB_OPCODE_EVAL_CENTROID] = {_(D3D11_SB_OPCODE_EVAL_CENTROID), 1, 1, 0},
++   [D3D11_SB_OPCODE_EMIT_STREAM] = {_(D3D11_SB_OPCODE_EMIT_STREAM), 0, 1, 0},
++   [D3D11_SB_OPCODE_CUT_STREAM] = {_(D3D11_SB_OPCODE_CUT_STREAM), 0, 1, 0},
++   [D3D11_SB_OPCODE_EMITTHENCUT_STREAM] = {_(D3D11_SB_OPCODE_EMITTHENCUT_STREAM), 0, 1, 0},
++   [D3D11_SB_OPCODE_DCL_STREAM] = {_(D3D11_SB_OPCODE_DCL_STREAM), 0, 1, 0},
++   [D3D11_SB_OPCODE_GATHER4_C] = {_(D3D11_SB_OPCODE_GATHER4_C), 0, 0, OP_NOT_DONE},
++   [D3D11_SB_OPCODE_GATHER4_PO_C] = {_(D3D11_SB_OPCODE_GATHER4_PO_C), 0, 0, OP_NOT_DONE},
++   [D3D11_SB_OPCODE_LD_RAW] = {_(D3D11_SB_OPCODE_LD_RAW), 0, 0, OP_NOT_DONE},
++   [D3D11_SB_OPCODE_LD_STRUCTURED] = {_(D3D11_SB_OPCODE_LD_STRUCTURED), 0, 0, OP_NOT_DONE},
++   [D3D11_SB_OPCODE_DCL_RESOURCE_RAW] = {_(D3D11_SB_OPCODE_DCL_RESOURCE_RAW), 0, 0, OP_NOT_DONE},
++   [D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED] = {_(D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED), 0, 0, OP_NOT_DONE},
  };
  
  #undef _
-@@ -220,7 +220,7 @@ static void
+@@ -220,7 +254,7 @@ static void
  parse_relative_operand(const unsigned **curr,
                         struct Shader_relative_operand *operand)
  {
@@ -3784,7 +3890,7 @@ index 5f6f566..edcaa72 100644
     assert(DECODE_D3D10_SB_OPERAND_NUM_COMPONENTS(**curr) == D3D10_SB_OPERAND_4_COMPONENT);
     assert(DECODE_D3D10_SB_OPERAND_4_COMPONENT_SELECTION_MODE(**curr) == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE);
  
-@@ -233,11 +233,11 @@ parse_relative_operand(const unsigned **curr,
+@@ -233,11 +267,11 @@ parse_relative_operand(const unsigned **curr,
     assert(DECODE_D3D10_SB_OPERAND_INDEX_REPRESENTATION(0, **curr) == D3D10_SB_OPERAND_INDEX_IMMEDIATE32);
  
     if (DECODE_D3D10_SB_OPERAND_INDEX_DIMENSION(**curr) == D3D10_SB_OPERAND_INDEX_1D) {
@@ -3798,7 +3904,7 @@ index 5f6f566..edcaa72 100644
        operand->index[0].imm = **curr;
        (*curr)++;
        operand->index[1].imm = **curr;
-@@ -348,6 +348,9 @@ Shader_parse_opcode(struct Shader_parser *parser,
+@@ -348,6 +382,9 @@ Shader_parse_opcode(struct Shader_parser *parser,
     case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
        opcode->specific.global_flags.refactoring_allowed = DECODE_D3D10_SB_GLOBAL_FLAGS(*curr) ? 1 : 0;
        break;
@@ -3808,7 +3914,39 @@ index 5f6f566..edcaa72 100644
     default:
        /* Parse opcode-specific control bits */
        if (info->flags & OP_DCL) {
-@@ -426,8 +429,7 @@ Shader_parse_opcode(struct Shader_parser *parser,
+@@ -389,10 +426,7 @@ Shader_parse_opcode(struct Shader_parser *parser,
+ 
+    curr++;
+ 
+-   if (opcode_is_extended) {
+-      /* NOTE: DECODE_IS_D3D10_SB_OPCODE_DOUBLE_EXTENDED is broken.
+-       */
+-      assert(!((*curr & D3D10_SB_OPERAND_DOUBLE_EXTENDED_MASK) >> D3D10_SB_OPERAND_DOUBLE_EXTENDED_SHIFT));
++   while (opcode_is_extended) {          /* en los 5.0 puede haber hasta tres seguidos */
+ 
+       switch (DECODE_D3D10_SB_EXTENDED_OPCODE_TYPE(*curr)) {
+       case D3D10_SB_EXTENDED_OPCODE_EMPTY:
+@@ -402,14 +436,16 @@ Shader_parse_opcode(struct Shader_parser *parser,
+          opcode->imm_texel_offset.v = DECODE_IMMEDIATE_D3D10_SB_ADDRESS_OFFSET(D3D10_SB_IMMEDIATE_ADDRESS_OFFSET_V, *curr);
+          opcode->imm_texel_offset.w = DECODE_IMMEDIATE_D3D10_SB_ADDRESS_OFFSET(D3D10_SB_IMMEDIATE_ADDRESS_OFFSET_W, *curr);
+          break;
+-      default:
+-         assert(0);
++      default:                          /* la forma y el tipo de la textura: ya se sabe por su declaracion */
++         break;
+       }
+ 
++      opcode_is_extended = *curr >> 31;
+       curr++;
+    }
+ 
+-   if (info->flags & OP_NOT_DONE) {
++   if (!info->name || (info->flags & OP_NOT_DONE)) {
++      debug_printf("shader: instruccion %u sin hacer\n", opcode->type);
+       /* XXX: Need to figure out the number of operands for this opcode.
+        *      Should be okay to continue execution -- we have enough info
+        *      to skip to the next instruction.
+@@ -426,8 +462,7 @@ Shader_parse_opcode(struct Shader_parser *parser,
     /* Destination operands. */
     for (i = 0; i < info->num_dst; i++) {
        D3D10_SB_OPERAND_NUM_COMPONENTS num_components;
@@ -3818,7 +3956,7 @@ index 5f6f566..edcaa72 100644
  
        num_components = DECODE_D3D10_SB_OPERAND_NUM_COMPONENTS(*curr);
        if (num_components == D3D10_SB_OPERAND_4_COMPONENT) {
-@@ -445,6 +447,8 @@ Shader_parse_opcode(struct Shader_parser *parser,
+@@ -445,6 +480,8 @@ Shader_parse_opcode(struct Shader_parser *parser,
        }
  
        parse_operand(&curr, &opcode->dst[i].base);
@@ -3840,10 +3978,10 @@ index a9500ff..6723a0d 100644
     D3D10_SB_NAME dcl_siv_name;
     D3D10_SB_RESOURCE_RETURN_TYPE dcl_resource_ret_type[4];
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-index 653cb96..3bdedb9 100644
+index 653cb96..2701122 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-@@ -172,10 +172,10 @@ static struct dx10_opcode_xlate opcode_xlate[D3D10_SB_NUM_OPCODES] = {
+@@ -172,10 +172,37 @@ static struct dx10_opcode_xlate opcode_xlate[D3D10_SB_NUM_OPCODES] = {
     {D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP,               OF_FLOAT, TGSI_EXPAND},
     {D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS,                 OF_FLOAT, TGSI_LOG_UNSUPPORTED},
     {D3D10_SB_OPCODE_RESERVED0,                        OF_FLOAT, TGSI_LOG_UNSUPPORTED},
@@ -3854,11 +3992,38 @@ index 653cb96..3bdedb9 100644
 +   {D3D10_1_SB_OPCODE_LOD,                            OF_FLOAT, TGSI_EXPAND},
 +   {D3D10_1_SB_OPCODE_GATHER4,                        OF_FLOAT, TGSI_EXPAND},
 +   {D3D10_1_SB_OPCODE_SAMPLE_POS,                     OF_FLOAT, TGSI_EXPAND},
-+   {D3D10_1_SB_OPCODE_SAMPLE_INFO,                    OF_FLOAT, TGSI_EXPAND}
++   {D3D10_1_SB_OPCODE_SAMPLE_INFO,                    OF_FLOAT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_BUFINFO] = {D3D11_SB_OPCODE_BUFINFO, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_DERIV_RTX_COARSE] = {D3D11_SB_OPCODE_DERIV_RTX_COARSE, OF_FLOAT, TGSI_OPCODE_DDX},
++   [D3D11_SB_OPCODE_DERIV_RTX_FINE] = {D3D11_SB_OPCODE_DERIV_RTX_FINE, OF_FLOAT, TGSI_OPCODE_DDX_FINE},
++   [D3D11_SB_OPCODE_DERIV_RTY_COARSE] = {D3D11_SB_OPCODE_DERIV_RTY_COARSE, OF_FLOAT, TGSI_OPCODE_DDY},
++   [D3D11_SB_OPCODE_DERIV_RTY_FINE] = {D3D11_SB_OPCODE_DERIV_RTY_FINE, OF_FLOAT, TGSI_OPCODE_DDY_FINE},
++   [D3D11_SB_OPCODE_GATHER4_PO] = {D3D11_SB_OPCODE_GATHER4_PO, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_RCP] = {D3D11_SB_OPCODE_RCP, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_F32TOF16] = {D3D11_SB_OPCODE_F32TOF16, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_F16TOF32] = {D3D11_SB_OPCODE_F16TOF32, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_UADDC] = {D3D11_SB_OPCODE_UADDC, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_USUBB] = {D3D11_SB_OPCODE_USUBB, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_COUNTBITS] = {D3D11_SB_OPCODE_COUNTBITS, OF_UINT, TGSI_OPCODE_POPC},
++   [D3D11_SB_OPCODE_FIRSTBIT_HI] = {D3D11_SB_OPCODE_FIRSTBIT_HI, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_FIRSTBIT_LO] = {D3D11_SB_OPCODE_FIRSTBIT_LO, OF_UINT, TGSI_OPCODE_LSB},
++   [D3D11_SB_OPCODE_FIRSTBIT_SHI] = {D3D11_SB_OPCODE_FIRSTBIT_SHI, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_UBFE] = {D3D11_SB_OPCODE_UBFE, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_IBFE] = {D3D11_SB_OPCODE_IBFE, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_BFI] = {D3D11_SB_OPCODE_BFI, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_BFREV] = {D3D11_SB_OPCODE_BFREV, OF_UINT, TGSI_OPCODE_BREV},
++   [D3D11_SB_OPCODE_SWAPC] = {D3D11_SB_OPCODE_SWAPC, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_EVAL_SNAPPED] = {D3D11_SB_OPCODE_EVAL_SNAPPED, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_EVAL_SAMPLE_INDEX] = {D3D11_SB_OPCODE_EVAL_SAMPLE_INDEX, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_EVAL_CENTROID] = {D3D11_SB_OPCODE_EVAL_CENTROID, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_EMIT_STREAM] = {D3D11_SB_OPCODE_EMIT_STREAM, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_CUT_STREAM] = {D3D11_SB_OPCODE_CUT_STREAM, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_EMITTHENCUT_STREAM] = {D3D11_SB_OPCODE_EMITTHENCUT_STREAM, OF_UINT, TGSI_EXPAND},
++   [D3D11_SB_OPCODE_DCL_STREAM] = {D3D11_SB_OPCODE_DCL_STREAM, OF_UINT, TGSI_EXPAND},
  };
  
  #define SHADER_MAX_TEMPS 4096
-@@ -208,6 +208,8 @@ struct Shader_xlate {
+@@ -208,6 +235,8 @@ struct Shader_xlate {
  
     struct ureg_dst temps[SHADER_MAX_TEMPS];
     struct ureg_dst output_depth;
@@ -3867,7 +4032,7 @@ index 653cb96..3bdedb9 100644
     struct Shader_resource resources[SHADER_MAX_RESOURCES];
     struct ureg_src sv[SHADER_MAX_RESOURCES];
     struct ureg_src samplers[SHADER_MAX_SAMPLERS];
-@@ -261,12 +263,10 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+@@ -261,12 +290,10 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
  
     case D3D10_SB_INTERPOLATION_LINEAR_CENTROID:
     case D3D10_SB_INTERPOLATION_LINEAR_SAMPLE: // DX10.1
@@ -3880,7 +4045,7 @@ index 653cb96..3bdedb9 100644
        return TGSI_INTERPOLATE_LINEAR;
     }
  
-@@ -274,6 +274,22 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
+@@ -274,6 +301,22 @@ translate_interpolation(D3D10_SB_INTERPOLATION_MODE interpolation)
     return TGSI_INTERPOLATE_LINEAR;
  }
  
@@ -3903,7 +4068,7 @@ index 653cb96..3bdedb9 100644
  static uint
  translate_system_name(D3D10_SB_NAME name)
  {
-@@ -299,6 +315,7 @@ translate_system_name(D3D10_SB_NAME name)
+@@ -299,6 +342,7 @@ translate_system_name(D3D10_SB_NAME name)
     case D3D10_SB_NAME_IS_FRONT_FACE:
        return TGSI_SEMANTIC_FACE;
     case D3D10_SB_NAME_SAMPLE_INDEX:
@@ -3911,7 +4076,7 @@ index 653cb96..3bdedb9 100644
     default:
        LOG_UNSUPPORTED(true);
        return TGSI_SEMANTIC_GENERIC;
-@@ -410,6 +427,7 @@ swizzle_reg(struct ureg_src src, uint writemask,
+@@ -410,6 +454,7 @@ swizzle_reg(struct ureg_src src, uint writemask,
     case D3D10_SB_NAME_VIEWPORT_ARRAY_INDEX:
     case D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX:
     case D3D10_SB_NAME_IS_FRONT_FACE:
@@ -3919,7 +4084,7 @@ index 653cb96..3bdedb9 100644
        return ureg_scalar(src, TGSI_SWIZZLE_X);
     default: {
        const struct swizzle_mapping *swizzle =
-@@ -575,15 +593,19 @@ dcl_ps_input(struct Shader_xlate *sx,
+@@ -575,15 +620,19 @@ dcl_ps_input(struct Shader_xlate *sx,
     assert(dst->base.index_dim == 1);
     assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
  
@@ -3941,7 +4106,7 @@ index 653cb96..3bdedb9 100644
  static void
  dcl_ps_sgv_input(struct Shader_xlate *sx,
                   struct ureg_program *ureg,
-@@ -603,12 +625,19 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
+@@ -603,12 +652,19 @@ dcl_ps_sgv_input(struct Shader_xlate *sx,
                      TGSI_FS_COORD_PIXEL_CENTER_HALF_INTEGER);
     }
  
@@ -3963,7 +4128,7 @@ index 653cb96..3bdedb9 100644
        /* We need to map gallium's front_face to the one expected
         * by D3D10 */
        struct ureg_dst tmp = ureg_DECL_temporary(ureg);
-@@ -635,7 +664,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
+@@ -635,7 +691,10 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
     assert(dst->base.index_dim == 1);
     assert(dst->base.index[0].imm < SHADER_MAX_INPUTS);
  
@@ -3975,7 +4140,7 @@ index 653cb96..3bdedb9 100644
                              translate_system_name(dcl_siv_name),
                              0,
                              translate_interpolation(dcl_in_ps_interp));
-@@ -646,6 +678,11 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
+@@ -646,6 +705,11 @@ dcl_ps_siv_input(struct Shader_xlate *sx,
        struct ureg_dst tmp = ureg_DECL_temporary(ureg);
  
        ureg_MOV(ureg, tmp, reg);
@@ -3987,7 +4152,7 @@ index 653cb96..3bdedb9 100644
        ureg_RCP(ureg, ureg_writemask(tmp, TGSI_WRITEMASK_W),
                 ureg_scalar(ureg_src(tmp), TGSI_SWIZZLE_W));
        reg = ureg_src(tmp);
-@@ -752,6 +789,10 @@ translate_operand(struct Shader_xlate *sx,
+@@ -752,6 +816,10 @@ translate_operand(struct Shader_xlate *sx,
        reg = sx->output_depth;
        break;
  
@@ -3998,7 +4163,7 @@ index 653cb96..3bdedb9 100644
     case D3D10_SB_OPERAND_TYPE_INPUT_PRIMITIVEID:
        assert(operand->index_dim == 0);
  
-@@ -769,7 +810,6 @@ translate_operand(struct Shader_xlate *sx,
+@@ -769,7 +837,6 @@ translate_operand(struct Shader_xlate *sx,
     case D3D10_SB_OPERAND_TYPE_LABEL:
     case D3D10_SB_OPERAND_TYPE_NULL:
     case D3D10_SB_OPERAND_TYPE_RASTERIZER:
@@ -4006,7 +4171,7 @@ index 653cb96..3bdedb9 100644
     default:
        /* XXX: Translate more operands types.
         */
-@@ -844,7 +884,8 @@ translate_dst_operand(struct Shader_xlate *sx,
+@@ -844,7 +911,8 @@ translate_dst_operand(struct Shader_xlate *sx,
     }
  
     /* oDepth often has an empty writemask */
@@ -4016,7 +4181,7 @@ index 653cb96..3bdedb9 100644
        reg = ureg_writemask(reg, writemask);
     }
  
-@@ -1033,7 +1074,7 @@ translate_src_operand(struct Shader_xlate *sx,
+@@ -1033,7 +1101,7 @@ translate_src_operand(struct Shader_xlate *sx,
           reg = sx->imms;
           reg.Index += operand->base.index[0].imm;
           reg = ureg_src_indirect(
@@ -4025,7 +4190,7 @@ index 653cb96..3bdedb9 100644
              translate_relative_operand(sx, &operand->base.index[0].rel));
           break;
        default:
-@@ -1292,6 +1333,17 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1292,11 +1360,26 @@ Shader_tgsi_translate(const unsigned *code,
     assert(ureg);
     sx.ureg = ureg;
  
@@ -4043,7 +4208,16 @@ index 653cb96..3bdedb9 100644
     while (Shader_parse_opcode(&parser, &opcode)) {
        const struct dx10_opcode_xlate *ox;
  
-@@ -1391,9 +1443,6 @@ Shader_tgsi_translate(const unsigned *code,
+       assert(opcode.type < D3D10_SB_NUM_OPCODES);
+       ox = &opcode_xlate[opcode.type];
++      if (ox->type != opcode.type) {    /* las del nivel 11 sin hacer; Shader_parse_opcode ya lo ha dicho */
++         Shader_opcode_free(&opcode);
++         continue;
++      }
+ 
+       switch (opcode.type) {
+       case D3D10_SB_OPCODE_EXP:
+@@ -1391,9 +1474,6 @@ Shader_tgsi_translate(const unsigned *code,
           break;
  
        case D3D10_SB_OPCODE_LD_MS:
@@ -4053,7 +4227,7 @@ index 653cb96..3bdedb9 100644
        case D3D10_SB_OPCODE_LD:
           if (st_debug & ST_DEBUG_OLD_TEX_OPS) {
              unsigned resource = opcode.src[1].base.index[0].imm;
-@@ -1412,11 +1461,14 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1412,11 +1492,14 @@ Shader_tgsi_translate(const unsigned *code,
                       sx.samplers[resource]);
           }
           else {
@@ -4070,7 +4244,7 @@ index 653cb96..3bdedb9 100644
                               translate_dst_operand(&sx, &opcode.dst[0],
                                                     opcode.saturate),
                               srcreg);
-@@ -1998,6 +2050,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1998,6 +2081,9 @@ Shader_tgsi_translate(const unsigned *code,
  
                 sx.output_depth = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_POSITION, 0, TGSI_WRITEMASK_Z, 0, 1);
                 sx.output_depth = ureg_writemask(sx.output_depth, TGSI_WRITEMASK_Z);
@@ -4080,7 +4254,7 @@ index 653cb96..3bdedb9 100644
              } else {
                 /* Color outputs. */
                 assert(opcode.dst[0].base.index_dim == 1);
-@@ -2127,8 +2182,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2127,8 +2213,9 @@ Shader_tgsi_translate(const unsigned *code,
              sx.indexable_temp_offsets[opcode.specific.dcl_indexable_temp.index] =
                 sx.declared_temps;
  
@@ -4091,7 +4265,7 @@ index 653cb96..3bdedb9 100644
              }
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
-@@ -2222,6 +2278,50 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2222,6 +2309,186 @@ Shader_tgsi_translate(const unsigned *code,
           ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
           ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
           break;
@@ -4139,10 +4313,146 @@ index 653cb96..3bdedb9 100644
 +         ureg_release_temporary(ureg, r1);
 +      }
 +         break;
++      /* ---- Direct3D 11, shaders 5.0 ---- */
++#define FUENTE(n, f) translate_src_operand(&sx, &opcode.src[n], f)
++#define DESTINO(n) translate_dst_operand(&sx, &opcode.dst[n], opcode.saturate)
++#define HAY(n) (opcode.dst[n].base.type != D3D10_SB_OPERAND_TYPE_NULL)
++      case D3D11_SB_OPCODE_RCP: {               /* en Direct3D 11, por canales */
++         struct ureg_dst d = DESTINO(0), t = ureg_DECL_temporary(ureg);
++         for (i = 0; i < 4; i++)
++            ureg_RCP(ureg, ureg_writemask(t, 1 << i), ureg_scalar(FUENTE(0, OF_FLOAT), i));
++         ureg_MOV(ureg, d, ureg_src(t));
++         ureg_release_temporary(ureg, t);
++      }
++         break;
++      case D3D11_SB_OPCODE_F32TOF16:
++      case D3D11_SB_OPCODE_F16TOF32: {
++         const bool a16 = opcode.type == D3D11_SB_OPCODE_F32TOF16;
++         struct ureg_dst t = ureg_DECL_temporary(ureg), u = ureg_DECL_temporary(ureg);
++         for (i = 0; i < 4; i++) {
++            if (a16) {
++               ureg_MOV(ureg, u, ureg_imm1f(ureg, 0));
++               ureg_MOV(ureg, ureg_writemask(u, TGSI_WRITEMASK_X), ureg_scalar(FUENTE(0, OF_FLOAT), i));
++               ureg_PK2H(ureg, ureg_writemask(t, 1 << i), ureg_src(u));
++            } else {
++               ureg_UP2H(ureg, u, ureg_scalar(FUENTE(0, OF_UINT), i));
++               ureg_MOV(ureg, ureg_writemask(t, 1 << i), ureg_scalar(ureg_src(u), TGSI_SWIZZLE_X));
++            }
++         }
++         ureg_MOV(ureg, DESTINO(0), ureg_src(t));
++         ureg_release_temporary(ureg, t);
++         ureg_release_temporary(ureg, u);
++      }
++         break;
++      case D3D11_SB_OPCODE_UADDC:
++      case D3D11_SB_OPCODE_USUBB: {
++         const bool suma = opcode.type == D3D11_SB_OPCODE_UADDC;
++         struct ureg_dst t = ureg_DECL_temporary(ureg), u = ureg_DECL_temporary(ureg);
++         struct ureg_src a = FUENTE(0, OF_UINT), b = FUENTE(1, OF_UINT);
++         if (suma) {
++            ureg_UADD(ureg, t, a, b);
++            ureg_USLT(ureg, u, ureg_src(t), a);
++         } else {
++            ureg_INEG(ureg, u, b);
++            ureg_UADD(ureg, t, a, ureg_src(u));
++            ureg_USLT(ureg, u, a, b);
++         }
++         ureg_AND(ureg, u, ureg_src(u), ureg_imm1u(ureg, 1));
++         if (HAY(0)) ureg_MOV(ureg, DESTINO(0), ureg_src(t));
++         if (HAY(1)) ureg_MOV(ureg, DESTINO(1), ureg_src(u));
++         ureg_release_temporary(ureg, t);
++         ureg_release_temporary(ureg, u);
++      }
++         break;
++      case D3D11_SB_OPCODE_SWAPC: {
++         struct ureg_dst t = ureg_DECL_temporary(ureg), u = ureg_DECL_temporary(ureg);
++         ureg_UCMP(ureg, t, FUENTE(0, OF_UINT), FUENTE(2, OF_UINT), FUENTE(1, OF_UINT));
++         ureg_UCMP(ureg, u, FUENTE(0, OF_UINT), FUENTE(1, OF_UINT), FUENTE(2, OF_UINT));
++         if (HAY(0)) ureg_MOV(ureg, DESTINO(0), ureg_src(t));
++         if (HAY(1)) ureg_MOV(ureg, DESTINO(1), ureg_src(u));
++         ureg_release_temporary(ureg, t);
++         ureg_release_temporary(ureg, u);
++      }
++         break;
++      case D3D11_SB_OPCODE_FIRSTBIT_HI:
++      case D3D11_SB_OPCODE_FIRSTBIT_SHI: {      /* Direct3D cuenta desde arriba; -1 si no hay */
++         struct ureg_dst t = ureg_DECL_temporary(ureg), u = ureg_DECL_temporary(ureg);
++         if (opcode.type == D3D11_SB_OPCODE_FIRSTBIT_HI)
++            ureg_UMSB(ureg, t, FUENTE(0, OF_UINT));
++         else
++            ureg_IMSB(ureg, t, FUENTE(0, OF_INT));
++         ureg_INEG(ureg, u, ureg_src(t));
++         ureg_UADD(ureg, u, ureg_src(u), ureg_imm1u(ureg, 31));
++         ureg_ISGE(ureg, t, ureg_src(t), ureg_imm1i(ureg, 0));
++         ureg_UCMP(ureg, DESTINO(0), ureg_src(t), ureg_src(u), ureg_imm1i(ureg, -1));
++         ureg_release_temporary(ureg, t);
++         ureg_release_temporary(ureg, u);
++      }
++         break;
++      case D3D11_SB_OPCODE_UBFE:
++      case D3D11_SB_OPCODE_IBFE:
++      case D3D11_SB_OPCODE_BFI: {               /* ancho y desplazamiento: solo cuentan 5 bits */
++         struct ureg_dst w = ureg_DECL_temporary(ureg), o = ureg_DECL_temporary(ureg);
++         ureg_AND(ureg, w, FUENTE(0, OF_UINT), ureg_imm1u(ureg, 31));
++         ureg_AND(ureg, o, FUENTE(1, OF_UINT), ureg_imm1u(ureg, 31));
++         if (opcode.type == D3D11_SB_OPCODE_BFI)
++            ureg_BFI(ureg, DESTINO(0), FUENTE(3, OF_UINT), FUENTE(2, OF_UINT), ureg_src(o), ureg_src(w));
++         else if (opcode.type == D3D11_SB_OPCODE_UBFE)
++            ureg_UBFE(ureg, DESTINO(0), FUENTE(2, OF_UINT), ureg_src(o), ureg_src(w));
++         else
++            ureg_IBFE(ureg, DESTINO(0), FUENTE(2, OF_INT), ureg_src(o), ureg_src(w));
++         ureg_release_temporary(ureg, w);
++         ureg_release_temporary(ureg, o);
++      }
++         break;
++      case D3D11_SB_OPCODE_BUFINFO: {
++         struct ureg_dst t = ureg_DECL_temporary(ureg);
++         struct ureg_src s = FUENTE(0, OF_UINT);
++         s.SwizzleX = TGSI_SWIZZLE_X; s.SwizzleY = TGSI_SWIZZLE_Y; s.SwizzleZ = TGSI_SWIZZLE_Z; s.SwizzleW = TGSI_SWIZZLE_W;
++         ureg_SVIEWINFO(ureg, t, ureg_imm1u(ureg, 0), s);
++         ureg_MOV(ureg, DESTINO(0), ureg_scalar(ureg_src(t), TGSI_SWIZZLE_X));
++         ureg_release_temporary(ureg, t);
++      }
++         break;
++      case D3D11_SB_OPCODE_GATHER4_PO: {        /* el desplazamiento, en un registro */
++         struct ureg_src srcreg[3];
++         struct ureg_dst t = ureg_DECL_temporary(ureg), d = DESTINO(0);
++         struct tgsi_texture_offset o;
++         ureg_MOV(ureg, t, FUENTE(1, OF_INT));
++         memset(&o, 0, sizeof o);
++         o.File = t.File; o.Index = t.Index; o.SwizzleX = TGSI_SWIZZLE_X; o.SwizzleY = TGSI_SWIZZLE_Y; o.SwizzleZ = TGSI_SWIZZLE_Z;
++         srcreg[0] = FUENTE(0, OF_FLOAT); srcreg[1] = FUENTE(2, OF_UINT); srcreg[2] = FUENTE(3, OF_UINT);
++         ureg_tex_insn(ureg, TGSI_OPCODE_GATHER4, &d, 1, TGSI_TEXTURE_UNKNOWN, &o, 1, srcreg, 3);
++         ureg_release_temporary(ureg, t);
++      }
++         break;
++      case D3D11_SB_OPCODE_EVAL_SNAPPED:        /* de momento, el valor de siempre */
++      case D3D11_SB_OPCODE_EVAL_SAMPLE_INDEX:
++      case D3D11_SB_OPCODE_EVAL_CENTROID:
++         ureg_MOV(ureg, DESTINO(0), FUENTE(0, OF_FLOAT));
++         break;
++      case D3D11_SB_OPCODE_EMIT_STREAM:
++         if (!opcode.src[0].base.index[0].imm)
++            ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
++         break;
++      case D3D11_SB_OPCODE_CUT_STREAM:
++         if (!opcode.src[0].base.index[0].imm)
++            ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
++         break;
++      case D3D11_SB_OPCODE_EMITTHENCUT_STREAM:
++         if (!opcode.src[0].base.index[0].imm) {
++            ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
++            ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
++         }
++         break;
++#undef FUENTE
++#undef DESTINO
++#undef HAY
++      case D3D11_SB_OPCODE_DCL_STREAM:
        case D3D10_SB_OPCODE_DCL_INDEX_RANGE:
        case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
           /* Ignore */
-@@ -2301,6 +2401,13 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2301,6 +2568,13 @@ Shader_tgsi_translate(const unsigned *code,
     if (st_debug & ST_DEBUG_TGSI) {
        tgsi_dump(tokens, 0);
     }
@@ -4157,7 +4467,7 @@ index 653cb96..3bdedb9 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..e01e465 100644
+index 7c7f2c2..636d557 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -35,8 +35,8 @@
@@ -4190,7 +4500,7 @@ index 7c7f2c2..e01e465 100644
  
     D3DDDI_DEVICECALLBACKS KTCallbacks;
     D3D10DDI_CORELAYER_DEVICECALLBACKS UMCallbacks;
-@@ -109,6 +114,10 @@ struct Device
+@@ -109,6 +114,11 @@ struct Device
     ElementLayout *element_layout;
     BOOL velems_changed;
     BOOL vbuffers_changed;
@@ -4198,10 +4508,11 @@ index 7c7f2c2..e01e465 100644
 +   struct DepthStencilState *dss;
 +
 +   struct Video *video;           /* Video.cpp */
++   unsigned pendientes;           /* imagenes que Venus aun no ha dado (Decod.cpp) */
  };
  
  
-@@ -142,11 +151,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,11 +152,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -4216,7 +4527,7 @@ index 7c7f2c2..e01e465 100644
        pDevice->UMCallbacks.pfnSetErrorCb(pDevice->hRTCoreLayer, hr);
     }
  }
-@@ -161,8 +173,21 @@ struct Resource
+@@ -161,8 +174,22 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -4230,6 +4541,7 @@ index 7c7f2c2..e01e465 100644
 +   struct Resource *sig;
 +
 +   struct ImagenNv12 *nv12;       /* Video.cpp */
++   uint8_t *cpu; size_t tcpu;     /* lo que el programa le da al descodificador: memoria normal */
  };
  
 +void LimpiaSiEsDeWindows(struct Device *pDevice, struct pipe_resource *r);     /* Resource.cpp: antes de que la GPU la lea */
@@ -4238,7 +4550,7 @@ index 7c7f2c2..e01e465 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +298,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +300,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -4246,7 +4558,7 @@ index 7c7f2c2..e01e465 100644
  };
  
  
-@@ -388,6 +414,7 @@ struct Query
+@@ -388,6 +416,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;
@@ -4507,13 +4819,13 @@ index 0000000..3134c8b
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/Video.cpp b/src/gallium/frontends/d3d10umd/Video.cpp
 new file mode 100644
-index 0000000..211922c
+index 0000000..833a3f6
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Video.cpp
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,581 @@
 +/*
 + * Video.cpp - imagenes NV12 y el "procesador de video" de Direct3D 11.1 (ID3D11VideoDevice): pasar de YUV a RGB, ampliar, recortar y girar.
-+ * Descodificar, todavia no: se dice que no hay ningun codec.
++ * Descodificar: Decod.cpp.
 + *
 + * Una imagen NV12 son dos texturas por capa: el brillo (R8, entera) y el color (R8G8, a la mitad).  Direct3D la ve como una sola:
 + * al abrirla para la CPU se le da una copia con las dos seguidas.  Solo existe con la version 11.1 de la interfaz (Once.cpp).
@@ -4539,7 +4851,7 @@ index 0000000..211922c
 +
 +struct ImagenNv12 {
 +   unsigned an, al, capas, paso;
-+   struct Capa { struct pipe_resource *p[2]; uint8_t *mapa; bool escribe; } c[1];
++   struct Capa { struct pipe_resource *p[2]; uint8_t *mapa; bool escribe; uint64_t espera; /* la tiene que dar Venus */ } c[1];
 +};
 +
 +static unsigned Ancho(const ImagenNv12 *n, int p) { return p ? (n->an + 1) / 2 : n->an; }
@@ -4556,11 +4868,38 @@ index 0000000..211922c
 +   }
 +}
 +
++/* si la tiene que dar Venus, que la de ya */
++static void
++Lista1(Device *d, ImagenNv12 *n, unsigned capa) { if (n && n->c[capa].espera) DecodEspera(d, n->c[capa].espera); }
++void VideoPendiente(Resource *r, unsigned capa, uint64_t n) { if (capa < r->nv12->capas) r->nv12->c[capa].espera = n; }
++bool VideoEsDe(const Resource *r, unsigned capa, const struct pipe_resource *t) { return r->nv12->c[capa].p[0] == t || r->nv12->c[capa].p[1] == t; }
++void VideoTamano(const Resource *r, unsigned *an, unsigned *al) { *an = r->nv12->an; *al = r->nv12->al; }
++void
++VideoRecibe(Device *d, Resource *r, unsigned capa, const uint8_t *p, unsigned paso, unsigned an, unsigned al)
++{
++   ImagenNv12 *n = r->nv12;
++   const unsigned w = MIN2(an, n->an), h = MIN2(al, n->al);
++   for (int q = 0; q < 2; q++) {
++      struct pipe_box c;
++      u_box_2d(0, 0, (w + q) >> q, (h + q) >> q, &c);
++      d->pipe->texture_subdata(d->pipe, n->c[capa].p[q], 0, PIPE_MAP_WRITE | (w == n->an && h == n->al ? PIPE_MAP_DISCARD_WHOLE_RESOURCE : 0), &c, p + (q ? (size_t)paso * al : 0), paso, 0);
++   }
++}
++/* antes de dibujar: si lee una imagen que Venus no ha dado todavia, esperarla */
++void
++VideoAntesDeDibujar(Device *d)
++{
++   for (unsigned e = 0; e < MESA_SHADER_STAGES && d->pendientes; e++)
++      for (unsigned i = 0; i < PIPE_MAX_SHADER_SAMPLER_VIEWS && d->pendientes; i++)
++         if (d->sampler_views[e][i]) DecodEsperaTextura(d, d->sampler_views[e][i]->texture);
++}
++
 +static void
 +Suelta(D3D10DDI_HDEVICE h, Resource *r)
 +{
 +   ImagenNv12 *n = r->nv12;
 +   if (!n) return;
++   DecodSueltaImagen(r);
 +   for (unsigned i = 0; i < n->capas; i++) {
 +      pipe_resource_reference(&n->c[i].p[0], NULL); pipe_resource_reference(&n->c[i].p[1], NULL);
 +      free(n->c[i].mapa);
@@ -4572,6 +4911,15 @@ index 0000000..211922c
 +void APIENTRY
 +VideoImagen(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE hr, D3D10DDI_HRTRESOURCE rt)
 +{
++   if (p->ResourceDimension == D3D10DDIRESOURCE_BUFFER && (p->BindFlags & D3D11_DDI_BIND_DECODER)) {
++      Resource *r = CastResource(hr);
++      memset(r, 0, sizeof *r);
++      r->buffer = true; r->NumSubResources = 1; r->tcpu = p->pMipInfoList[0].TexelWidth;
++      r->cpu = (uint8_t *)calloc(1, r->tcpu);
++      r->transfers = (struct pipe_transfer **)calloc(1, sizeof *r->transfers);
++      if (!r->cpu) SetError(h, E_OUTOFMEMORY);
++      return;
++   }
 +   if (p->Format != DXGI_FORMAT_NV12) { CreateResource(h, reinterpret_cast<const D3D10DDIARG_CREATERESOURCE *>(p), hr, rt); return; }
 +   struct pipe_context *pipe = CastPipeContext(h);
 +   struct pipe_screen *s = pipe->screen;
@@ -4607,17 +4955,19 @@ index 0000000..211922c
 +      for (unsigned i = 0; i < n->capas; i++) Sube(pipe, n, i, NULL, p->pInitialDataUP[i].pSysMem, p->pInitialDataUP[i].SysMemPitch, 0);
 +}
 +void APIENTRY
-+VideoSueltaImagen(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r) { Suelta(h, CastResource(r)); DestroyResource(h, r); }
++VideoSueltaImagen(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r) { Suelta(h, CastResource(r)); free(CastResource(r)->cpu); CastResource(r)->cpu = NULL; DestroyResource(h, r); }
 +
 +void APIENTRY
 +VideoAbre(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE hr, UINT sub, D3D10_DDI_MAP como, UINT f, D3D10DDI_MAPPED_SUBRESOURCE *m)
 +{
 +   ImagenNv12 *n = CastResource(hr)->nv12;
++   if (CastResource(hr)->cpu) { m->pData = CastResource(hr)->cpu; m->RowPitch = m->DepthPitch = (UINT)CastResource(hr)->tcpu; return; }
 +   if (!n) { ResourceMap(h, hr, sub, como, f, m); return; }
 +   struct pipe_context *pipe = CastPipeContext(h);
 +   ImagenNv12::Capa &c = n->c[sub];
 +   if (!c.mapa) c.mapa = (uint8_t *)malloc((size_t)n->paso * (n->al + Alto(n, 1)));
 +   if (!c.mapa) { SetError(h, E_OUTOFMEMORY); return; }
++   Lista1(CastDevice(h), n, sub);
 +   c.escribe = como != D3D10_DDI_MAP_READ;
 +   if (como == D3D10_DDI_MAP_READ || como == D3D10_DDI_MAP_READWRITE || como == D3D10_DDI_MAP_WRITE)
 +      for (int p = 0; p < 2; p++) {
@@ -4634,6 +4984,7 @@ index 0000000..211922c
 +VideoCierra(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE hr, UINT sub)
 +{
 +   ImagenNv12 *n = CastResource(hr)->nv12;
++   if (CastResource(hr)->cpu) return;
 +   if (!n) { ResourceUnmap(h, hr, sub); return; }
 +   if (n->c[sub].escribe) Sube(CastPipeContext(h), n, sub, NULL, n->c[sub].mapa, n->paso, PIPE_MAP_DISCARD_WHOLE_RESOURCE);
 +   n->c[sub].escribe = false;
@@ -4652,6 +5003,8 @@ index 0000000..211922c
 +   if (!d && !o) return false;
 +   if (!d || !o) { T5T("copia entre NV12 y otra cosa"); return true; }
 +   struct pipe_context *pipe = CastPipeContext(h);
++   Lista1(CastDevice(h), o, os);
++   Lista1(CastDevice(h), d, ds);
 +   const unsigned ox = b ? b->left : 0, oy = b ? b->top : 0, an = b ? b->right - ox : o->an, al = b ? b->bottom - oy : o->al;
 +   for (int p = 0; p < 2; p++) {
 +      struct pipe_box c;
@@ -4704,6 +5057,17 @@ index 0000000..211922c
 +
 +struct Lista { D3D11_1DDI_VIDEO_PROCESSOR_CONTENT_DESC d; };
 +struct VistaVideo { Resource *r; unsigned capa, nivel; };
++SIZE_T VideoTamSalida(void) { return sizeof(VistaVideo); }
++bool
++VideoCreaSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, D3D10DDI_HRESOURCE r, unsigned capa)
++{
++   VistaVideo *v = static_cast<VistaVideo *>(h.pDrvPrivate);
++   v->r = CastResource(r); v->capa = capa; v->nivel = 0;
++   return v->r && v->r->nv12 && capa < v->r->nv12->capas;
++}
++void
++VideoSalida(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW h, Resource **r, unsigned *capa)
++{ const VistaVideo *v = static_cast<const VistaVideo *>(h.pDrvPrivate); *r = v->r; *capa = v->capa; }
 +#define CANALES 4
 +struct Canal { bool con_src, con_dst; RECT src, dst; bool con_alfa; float alfa; unsigned giro; D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE cs; };
 +struct Procesador { bool con_dst; RECT dst; bool fondo_yuv; float fondo[4]; D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE cs; Canal c[CANALES]; };
@@ -4832,7 +5196,11 @@ index 0000000..211922c
 +   if (zona.right <= zona.left || zona.bottom <= zona.top) return S_OK;
 +
 +   for (UINT i = 0; i < nc && i < CANALES; i++)
-+      if (st[i].Enable && st[i].hInputSurface.pDrvPrivate) LimpiaSiEsDeWindows(d, De<VistaVideo>(st[i].hInputSurface)->r->resource);
++      if (st[i].Enable && st[i].hInputSurface.pDrvPrivate) {
++         const VistaVideo *e = De<VistaVideo>(st[i].hInputSurface);
++         LimpiaSiEsDeWindows(d, e->r->resource);
++         Lista1(d, e->r->nv12, e->capa);
++      }
 +   d->pipe->flush(d->pipe, NULL, 0);    /* lo que el programa haya dibujado antes, antes */
 +   d->tanda++;
 +
@@ -4951,7 +5319,7 @@ index 0000000..211922c
 +void
 +VideoFormato(DXGI_FORMAT f, UINT *caps)
 +{
-+   if (f == DXGI_FORMAT_NV12) *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET;
++   if (f == DXGI_FORMAT_NV12) *caps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET | (Quiere11() == 2 ? D3D11_1DDI_FORMAT_SUPPORT_DECODER_OUTPUT : 0);
 +   if (Vale(f) && *caps != D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) *caps |= D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT | D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_OUTPUT;
 +}
 +
@@ -4991,9 +5359,6 @@ index 0000000..211922c
 +static HRESULT APIENTRY Entra(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSORINPUTVIEW *a, D3D11_1DDI_HVIDEOPROCESSORINPUTVIEW h, D3D11_1DDI_HRTVIDEOPROCESSORINPUTVIEW) { return Mira(De<VistaVideo>(h), a->hDrvResource, a->FirstArraySlice, a->MipSlice); }
 +static SIZE_T APIENTRY TamSale(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOROUTPUTVIEW *) { return sizeof(VistaVideo); }
 +static HRESULT APIENTRY Sale(D3D10DDI_HDEVICE, const D3D11_1DDIARG_CREATEVIDEOPROCESSOROUTPUTVIEW *a, D3D11_1DDI_HVIDEOPROCESSOROUTPUTVIEW h, D3D11_1DDI_HRTVIDEOPROCESSOROUTPUTVIEW) { return Mira(De<VistaVideo>(h), a->hDrvResource, a->FirstArraySlice, a->MipSlice); }
-+static void APIENTRY Ninguno(D3D10DDI_HDEVICE, UINT *n) { *n = 0; }
-+static void APIENTRY NoVale(D3D10DDI_HDEVICE, const GUID *, DXGI_FORMAT, BOOL *p) { *p = FALSE; }
-+static void APIENTRY NingunaForma(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *, UINT *n) { *n = 0; }
 +static HRESULT APIENTRY SinProteger(D3D10DDI_HDEVICE, const GUID *, const GUID *, D3D11_1DDI_VIDEO_CONTENT_PROTECTION_CAPS *p) { memset(p, 0, sizeof *p); return S_OK; }
 +
 +/* lo que no hay: las que contestan dicen que no, las demas no hacen nada */
@@ -5028,7 +5393,7 @@ index 0000000..211922c
 +   S(pfnConfigureAuthenticatedChannel); S(pfnVideoDecoderGetHandle); S(pfnCryptoSessionGetHandle); S(pfnVideoProcessorSetStreamRotation);
 +   S(pfnGetCaptureHandle);
 +#undef S
-+   t->pfnGetVideoDecoderProfileCount = Ninguno; t->pfnCheckVideoDecoderFormat = NoVale; t->pfnGetVideoDecoderConfigCount = NingunaForma; t->pfnGetVideoDecoderBufferTypeCount = NingunaForma;
++   DecodTabla(t);
 +   t->pfnGetContentProtectionCaps = SinProteger;
 +   t->pfnCalcPrivateVideoProcessorEnumSize = TamLista; t->pfnCreateVideoProcessorEnum = CreaLista;
 +   t->pfnCheckVideoProcessorFormat = MiraFormato; t->pfnGetVideoProcessorCaps = MiraCaps; t->pfnGetVideoProcessorRateConversionCaps = MiraRitmo; t->pfnGetVideoProcessorFilterRange = MiraFiltro;
@@ -5040,10 +5405,16 @@ index 0000000..211922c
 +   t->pfnCalcPrivateVideoProcessorOutputViewSize = TamSale; t->pfnCreateVideoProcessorOutputView = Sale;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
-index 614db91..58c1273 100644
+index 614db91..1fefd77 100644
 --- a/src/gallium/frontends/d3d10umd/meson.build
 +++ b/src/gallium/frontends/d3d10umd/meson.build
-@@ -15,6 +15,7 @@ libd3d10umd = static_library(
+@@ -10,11 +10,13 @@ libd3d10umd = static_library(
+   files(
+     'Adapter.cpp',
+     'Debug.cpp',
++    'Decod.cpp',
+     'Device.cpp',
+     'Draw.cpp',
      'DxgiFns.cpp',
      'Format.cpp',
      'InputAssembly.cpp',
@@ -5051,7 +5422,7 @@ index 614db91..58c1273 100644
      'OutputMerger.cpp',
      'Query.cpp',
      'Rasterizer.cpp',
-@@ -23,6 +24,8 @@ libd3d10umd = static_library(
+@@ -23,6 +25,8 @@ libd3d10umd = static_library(
      'ShaderDump.cpp',
      'ShaderParse.c',
      'ShaderTGSI.c',
