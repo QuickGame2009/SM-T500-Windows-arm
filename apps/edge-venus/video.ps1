@@ -7,7 +7,7 @@ Set-Content -Path $sal -Value "Video por la GPU, $(Get-Date -Format 'yyyy-MM-dd 
 # lo del video queda apagado para el uso normal: solo lo encienden estas pruebas
 New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null; Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII
 foreach ($d in 'System32', 'SysWOW64') {
-    foreach ($f in Get-ChildItem "$aqui\$d\*.dll" | Sort-Object { $_.Name -notmatch '_' }, Name) {
+    foreach ($f in Get-ChildItem "$aqui\$d\*.dll" -ErrorAction SilentlyContinue | Sort-Object { $_.Name -notmatch '_' }, Name) {
         $dll = "$env:windir\$d\$($f.Name)"
         if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -eq (Get-FileHash $f.FullName).Hash) { continue }
         if (Test-Path $dll) { Remove-Item "$dll.viejo*" -ErrorAction SilentlyContinue; Move-Item $dll "$dll.viejo$(Get-Random)" -ErrorAction SilentlyContinue }
@@ -35,7 +35,6 @@ function Lanza($que, $exe, $o, $n, $seg, $max) {
 Remove-Item "$aqui\gpu*.txt" -ErrorAction SilentlyContinue
 Lanza 'video con la GPU (nivel 11_0)' 'T500CuboD3D.exe' '/adreno /video /prueba gpu1.txt' 'gpu1' 90 40
 Lanza 'Venus por Direct3D: H.264' 'T500Dxva.exe' 'h.mp4 /adreno' 'gpu3' 60 12
-Lanza 'lo que ve Edge (ANGLE), nivel 11_0' 'T500Angle.exe' "/carpeta `"$aqui\angle`"" 'gpu5' 60 40
 $env:T500_DICE = $null
 . "$aqui\edge.ps1"
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -67,10 +66,11 @@ $dib = 'T500Completa.log', 'T500Dibujo.log' | ForEach-Object { "$env:windir\$_" 
 $env:T500_DDI11 = '2'; Set-Content "$env:windir\T500Gpu\once.txt" 'msedge.exe 2' -Encoding ASCII
 Prueba '1. H.264, Edge con nivel 11_0' 'h264.mp4' @()
 Prueba '2. VP9, Edge con nivel 11_0' 'vp9.webm' @()
-Prueba '3. H.264, sin capas de video' 'h264.mp4' @('--disable-direct-composition-video-overlays')
-Prueba '4. VP9, sin capas de video' 'vp9.webm' @('--disable-direct-composition-video-overlays')
+$script:otra = "setInterval(() => v.style.height = (45 + Math.random() * 43) + 'vh', 700)"
+Prueba '3. VP9, cambiando de tamano' 'vp9.webm' @()
+Prueba '4. H.264, cambiando de tamano' 'h264.mp4' @()
 Set-Content "$env:windir\T500Gpu\once.txt" 'ninguno' -Encoding ASCII; $env:T500_DDI11 = $null
-Di ''; Di "==== $dib (lo que ha dicho el driver dentro de Edge)"; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -notmatch 'imagen \d|CreateResource' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
+Di ''; Di "==== $dib (lo que ha dicho el driver dentro de Edge)"; Get-Content $dib -ErrorAction SilentlyContinue | Select-Object -Skip $antes | Where-Object { $_ -notmatch 'imagen \d|CreateResource|unsupported format|^.{8} .{0,30}(memoria de|memoria est)' } | Select-Object -First 150 | ForEach-Object { Di "  $_" }
 Di ''; Di '==== T500Venus.log'; Get-Content "$env:SystemRoot\T500Venus.log" -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Di $_ }
 Remove-Item $perfil -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ''; Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path (@($sal) + @(Get-ChildItem "$aqui\foto*.jpg", "$aqui\registro*.txt", "$aqui\tarjeta*.json" -ErrorAction SilentlyContinue | ForEach-Object FullName))

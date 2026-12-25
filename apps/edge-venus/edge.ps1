@@ -57,6 +57,7 @@ function Prueba($nombre, $video, $mas) {
   try { $ws.ConnectAsync([Uri]$p.webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait(8000) | Out-Null } catch { Di "Edge no deja mirar: $_"; return }
   [void](Lee $ws (Manda $ws 'Media.enable' @{}) 5000); Start-Sleep 3
   [void](Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = "empieza('$video')" }) 5000)
+  if ($script:otra) { [void](Lee $ws (Manda $ws 'Runtime.evaluate' @{ expression = $script:otra }) 5000) }
   [void](Lee $ws 0 5000)
   $a = @{}; Mios | ForEach-Object { $a[[int]$_.ProcessId] = 1 }
   $cpu = { $h = @{}; Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $a[$_.Id] } | ForEach-Object { $h[$_.Id] = $_.TotalProcessorTime.TotalSeconds }; $h }
@@ -81,6 +82,7 @@ function Prueba($nombre, $video, $mas) {
     foreach ($y in $o.params.errors) { Di "  ERROR: $($y | ConvertTo-Json -Compress -Depth 6)" }
   }
   foreach ($k in $pr.Keys) { Di "  $k = $($pr[$k])" }
+  $o = Get-CimInstance Win32_OperatingSystem; Di "  memoria libre: $([int]($o.FreePhysicalMemory / 1024)) de $([int]($o.TotalVisibleMemorySize / 1024)) MB"
   $ws.Dispose(); Info; Cierra
   $l = "$perfil\chrome_debug.log"; if (Test-Path $l) { Copy-Item $l "$aqui\registro$($script:foto - 1).txt"; Get-Content $l | Where-Object { $_ -match 'edia|MF|D3D|dcomp|gpu|angle|gl\\' } | Select-Object -Last 25 | ForEach-Object { Di "  registro: $_" } }
 }

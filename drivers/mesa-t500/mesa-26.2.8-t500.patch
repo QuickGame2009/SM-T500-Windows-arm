@@ -27,10 +27,27 @@ index 36dea4e..8880b72 100644
  /**
   * Helper for allocating sequence #s where zero is a non-valid seqno
 diff --git a/src/freedreno/drm/freedreno_bo.c b/src/freedreno/drm/freedreno_bo.c
-index 6eda810..6397f08 100644
+index 6eda810..5ff9df3 100644
 --- a/src/freedreno/drm/freedreno_bo.c
 +++ b/src/freedreno/drm/freedreno_bo.c
-@@ -473,8 +473,10 @@ fd_bo_fini_common(struct fd_bo *bo)
+@@ -142,6 +142,16 @@ bo_new(struct fd_device *dev, uint32_t size, uint32_t flags,
+       return bo;
+ 
+    bo = dev->funcs->bo_new(dev, size, flags);
++#ifdef _WIN32
++   if (!bo) {                           /* sin memoria: soltar la que se guarda para luego, que Windows haga sitio, y otra vez */
++      bool t500_haz_sitio(uint32_t tam, unsigned vez);
++      for (unsigned v = 0; !bo && v < 12; v++) {
++         if (!v) { fd_bo_cache_cleanup(&dev->bo_cache, 0); fd_bo_cache_cleanup(&dev->ring_cache, 0); }
++         if (!t500_haz_sitio(size, v)) break;
++         bo = dev->funcs->bo_new(dev, size, flags);
++      }
++   }
++#endif
+    if (!bo)
+       return NULL;
+ 
+@@ -473,8 +483,10 @@ fd_bo_fini_common(struct fd_bo *bo)
  
     fd_bo_fini_fences(bo);
  
@@ -41,7 +58,7 @@ index 6eda810..6397f08 100644
  
     if (handle) {
        simple_mtx_lock(&table_lock);
-@@ -618,8 +620,13 @@ fd_bo_map_os_mmap(struct fd_bo *bo)
+@@ -618,8 +630,13 @@ fd_bo_map_os_mmap(struct fd_bo *bo)
     if (ret) {
        return NULL;
     }
@@ -134,10 +151,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..4169889
+index 0000000..9159178
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,383 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -388,6 +405,25 @@ index 0000000..4169889
 +   }
 +   e_n++; e_ms += (double)(b.QuadPart - a.QuadPart) * 1000 / f.QuadPart;
 +   return ok;
++}
++
++/* El nucleo pide paginas libres y no espera a que las haya.  Pedirlas aqui, tocarlas y soltarlas hace que Windows las quite de donde no se usan */
++bool t500_haz_sitio(uint32_t tam, unsigned vez);
++bool
++t500_haz_sitio(uint32_t tam, unsigned vez)
++{
++   MEMORYSTATUSEX m = { .dwLength = sizeof(m) };
++   const size_t n = (size_t)tam * 2 + (8u << 20);
++   GlobalMemoryStatusEx(&m);
++   if (!vez || vez == 11) {
++      char t[160];
++      snprintf(t, sizeof(t), "t500: sin memoria para %u KB (intento %u); libres %u de %u MB\n", tam >> 10, vez, (unsigned)(m.ullAvailPhys >> 20), (unsigned)(m.ullTotalPhys >> 20));
++      t500_apunta(t);
++   }
++   volatile char *p = VirtualAlloc(NULL, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++   if (p) { for (size_t i = 0; i < n; i += 4096) p[i] = 1; VirtualFree((void *)p, 0, MEM_RELEASE); }
++   if (vez) Sleep(vez < 4 ? 5 : 30);    /* la que se acaba de soltar se libera cuando la GPU acaba con ella */
++   return true;
 +}
 +
 +static int
@@ -3221,6 +3257,26 @@ index ea61523..31b8b66 100644
  
     return S_OK;
  }
+diff --git a/src/gallium/frontends/d3d10umd/Format.cpp b/src/gallium/frontends/d3d10umd/Format.cpp
+index 57076f2..89212e6 100644
+--- a/src/gallium/frontends/d3d10umd/Format.cpp
++++ b/src/gallium/frontends/d3d10umd/Format.cpp
+@@ -268,11 +268,12 @@ FormatTranslate(DXGI_FORMAT Format, BOOL depth)
+    case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
+       return PIPE_FORMAT_R10G10B10A2_UNORM;
+ 
+-   default:
+-      DebugPrintf("%s: unsupported format %s\n",
+-                  __func__, FormatToName(Format));
++   default: {
++      static bool dicho[256];           /* una vez: los avisos al registro son contados */
++      if ((unsigned)Format < 256 && !dicho[Format]) { dicho[Format] = true; DebugPrintf("%s: unsupported format %s\n", __func__, FormatToName(Format)); }
+       return PIPE_FORMAT_NONE;
+    }
++   }
+ }
+ 
+ 
 diff --git a/src/gallium/frontends/d3d10umd/InputAssembly.cpp b/src/gallium/frontends/d3d10umd/InputAssembly.cpp
 index d36a070..286803e 100644
 --- a/src/gallium/frontends/d3d10umd/InputAssembly.cpp
