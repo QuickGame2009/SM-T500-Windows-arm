@@ -47,7 +47,7 @@ static int Programas(T500GPU_PROGRAMA *p)
     if (!DeviceIoControl(h, IOCTL_T500GPU_PROGRAMAS, nullptr, 0, p, sizeof(*p) * T500GPU_N_PROGRAMAS, &n, nullptr)) n = 0;
     CloseHandle(h); return (int)(n / sizeof(*p));
 }
-static int Arrastra(const char *trozo, int seg, bool dedo, bool esq, bool turno)
+static int Arrastra(const char *trozo, int seg, bool dedo, bool esq, bool turno, bool lado)
 {
     const HANDLE permiso = turno ? Aviso("Local\\T500Permiso") : nullptr, enviado = turno ? Aviso("Local\\T500Enviado") : nullptr; int pedidos = 0;
     double echado = 0;
@@ -57,7 +57,7 @@ static int Arrastra(const char *trozo, int seg, bool dedo, bool esq, bool turno)
         if (!pIni || !pToca || !pIni(1, 3 /* sin dibujar el toque */)) { Apunta("no puedo hacer de dedo: %lu", GetLastError()); return 1; }
     }
     HWND w = g_Busca; ShowWindow(w, SW_RESTORE); Sleep(700); const int pa = GetSystemMetrics(SM_CXSCREEN); const bool chica = pa < 1400; if (chica) SetWindowPos(w, HWND_TOPMOST, 60, 40, 900, 640, 0); else SetWindowPos(w, nullptr, 300, 150, 1100, 760, SWP_NOZORDER); SetForegroundWindow(w); Sleep(1500);
-    RECT r0, r; GetWindowRect(w, &r0); const int ox = (r0.right - r0.left) / 2, oy = 14, x0 = esq ? r0.right - 3 : r0.left + ox, y0 = esq ? r0.bottom - 3 : r0.top + oy;
+    RECT r0, r; GetWindowRect(w, &r0); const int ox = (r0.right - r0.left) / 2, oy = 14, x0 = esq ? r0.right - 3 : r0.left + ox, y0 = lado ? (r0.top + r0.bottom) / 2 : esq ? r0.bottom - 3 : r0.top + oy;
     static T500GPU_PROGRAMA a[T500GPU_N_PROGRAMAS], b[T500GPU_N_PROGRAMAS]; const int na = Programas(a);
     { const HWND q = GetAncestor(WindowFromPoint({ x0, y0 }), GA_ROOT); if (q != w) { char c[100] = "", t[100] = ""; GetClassNameA(q, c, 100); GetWindowTextA(q, t, 100); Apunta("ojo: en %d,%d hay otra ventana: %s \"%s\"", x0, y0, c, t); } }
     if (!Punta(x0, y0, 0, dedo)) { Apunta("no puedo apoyar: %lu", GetLastError()); return 1; }
@@ -72,14 +72,14 @@ static int Arrastra(const char *trozo, int seg, bool dedo, bool esq, bool turno)
         Sleep(8); GetWindowRect(w, &r);
         if (memcmp(&r, &ant, sizeof(r))) { sitios++; if (ult && t - ult > parada) parada = t - ult; ult = t; ant = r; }
         if (t > .5) {
-            const double cx = esq ? r.right - 3 : r.left + ox, cy = esq ? r.bottom - 3 : r.top + oy, d = hypot(x - cx, y - cy); suma += d; if (d > peor) peor = d; n++;
+            const double cx = esq ? r.right - 3 : r.left + ox, cy = lado ? y : esq ? r.bottom - 3 : r.top + oy, d = hypot(x - cx, y - cy); suma += d; if (d > peor) peor = d; n++;
             double mejor = 1e9, cuando = t; for (int i = 1; i < 256 && k - i >= 0; i++) { const int j = (k - i) & 255; const double e = hypot(px[j] - cx, py[j] - cy); if (e < mejor - .5) { mejor = e; cuando = pt[j]; } }
             const double l = t - cuando; tarde += l; nt++; if (l > tpeor) tpeor = l;
         }
     }
     Punta(x, y, 2, dedo); const double fin = Hora(); double sigue = 0;
     while (Hora() - fin < 3) { Sleep(4); GetWindowRect(w, &r); if (memcmp(&r, &ant, sizeof(r))) { ant = r; sigue = Hora() - fin; } }
-    Apunta("%s (%s): %.1f sitios por segundo, el paron mas largo %.0f ms; va %.0f puntos por detras (peor %.0f), %.0f ms de retraso (peor %.0f); al soltar sigue moviendose %.0f ms", esq ? "CAMBIAR DE TAMANO" : "ARRASTRAR", dedo ? "dedo" : "raton",
+    Apunta("%s (%s): %.1f sitios por segundo, el paron mas largo %.0f ms; va %.0f puntos por detras (peor %.0f), %.0f ms de retraso (peor %.0f); al soltar sigue moviendose %.0f ms", lado ? "CAMBIAR POR UN LADO" : esq ? "CAMBIAR DE TAMANO" : "ARRASTRAR", dedo ? "dedo" : "raton",
            sitios / (double)seg, parada * 1000, n ? suma / n : 0, peor, nt ? tarde * 1000 / nt : 0, tpeor * 1000, sigue * 1000);
     if (turno) Apunta("  T500Ventanas ha pedido %d toques", pedidos);
     const int nb = Programas(b); const double s = seg + 3;

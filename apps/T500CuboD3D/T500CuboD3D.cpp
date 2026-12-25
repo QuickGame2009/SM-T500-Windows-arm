@@ -112,7 +112,7 @@ int main(int n, char **a)
     for (int i = 1; i + 1 < n; i++) if (!strcmp(a[i], "/mueve")) return Mueve(std::max(1, atoi(a[i + 1])));
     for (int i = 1; i + 4 < n; i++) if (!strcmp(a[i], "/frena")) return Frena(a[i + 1], atoi(a[i + 2]), atoi(a[i + 3]), atoi(a[i + 4]));
     for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/lenta")) return VentanaLenta(atoi(a[i + 1]), std::max(1, atoi(a[i + 2])));
-    for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/arrastra")) return Arrastra(a[i + 1], std::max(1, atoi(a[i + 2])), i + 3 < n && !strcmp(a[i + 3], "dedo"), !strcmp(a[n - 1], "esquina"), i + 4 < n && !strcmp(a[i + 4], "turno"));
+    for (int i = 1; i + 2 < n; i++) if (!strcmp(a[i], "/arrastra")) return Arrastra(a[i + 1], std::max(1, atoi(a[i + 2])), i + 3 < n && !strcmp(a[i + 3], "dedo"), !strcmp(a[n - 1], "esquina") || !strcmp(a[n - 1], "lado"), i + 4 < n && !strcmp(a[i + 4], "turno"), !strcmp(a[n - 1], "lado"));
     AddVectoredExceptionHandler(1, Revienta);
     if (abre) return Abre(abre, llave);
     if (tarjeta || compartir) { ID3D11Device *d; ID3D11DeviceContext *c; if (int r = CreaTarjeta(&d, &c, true)) return r; int m = compartir ? Compartir(d, c) : 0; return tarjeta ? m + Compara(d, c) : m; }
