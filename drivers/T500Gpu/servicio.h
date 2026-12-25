@@ -10,11 +10,11 @@
 #define VA_INI   0x40000000u
 #define VA_PAGS  ((0x100000000ull - VA_INI) >> 12)
 #define MAX_BO   65536u
-#define MAX_MEM  (900u << 20)
+#define MAX_MEM  (1200u << 20)         /* el escritorio (dwm), sin tope: si se le niega memoria se cierra (C00001AD) */
 #define VEL_ALTA (g_Cuelgues ? 3u : 4u)     /* g_Vel: 900 MHz; si se ha parado alguna vez, 745 */
 #define APAGA_MS 10000u
 
-typedef struct MEM { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; struct MEM *Sig; } MEM;                 /* la memoria */
+typedef struct MEM { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; struct MEM *Sig; ULONG Vista; } MEM;                 /* la memoria */
 typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
 VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
 static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
@@ -168,6 +168,37 @@ static NTSTATUS Entregar(MEM *M, WDFFILEOBJECT F, T500GPU_MEM *S)
     S->Dir = (ULONG64)(ULONG_PTR)b->User; S->Tam = M->Tam; S->Marcas = M->Cache ? T500GPU_CON_CACHE : 0; S->Id = id; S->Va = M->Va;
     return STATUS_SUCCESS;
 }
+/* quien tiene la memoria de la GPU, al registro.  Con el candado */
+static ULONG g_NuevaN; static ULONG64 g_NuevaT, g_NuevaPeor;
+static VOID CuentaMem(PCSTR Motivo)
+{
+    static struct { PEPROCESS P; ULONG Tam, N; } q[24]; static ULONG vuelta;
+    ULONG n = 0, una = 0, sueltas = 0, ajenas = 0, cuantas = 0; LARGE_INTEGER f;
+    KeQueryPerformanceCounter(&f);
+    RtlZeroMemory(q, sizeof(q)); vuelta++;
+    for (ULONG i = 1; i < MAX_BO; i++) {
+        const BO *b = g_Bo[i]; ULONG k;
+        if (!b) continue;
+        cuantas++;
+        if (b->M->Vista != vuelta) { b->M->Vista = vuelta; una += b->M->Tam; if (b->M->Ajena) ajenas += b->M->Tam; }
+        if (!b->Proc) { sueltas += b->M->Tam; continue; }
+        for (k = 0; k < n && q[k].P != b->Proc; k++) ;
+        if (k == n) { if (n == ARRAYSIZE(q)) continue; q[n++].P = b->Proc; }
+        q[k].Tam += b->M->Tam; q[k].N++;
+    }
+    Log("MEMORIA (%s): %u MB en %u trozos; de Windows %u, soltadas esperando a la GPU %u, solo sujetas %u MB; %u peticiones, %u us cada una, la peor %u", Motivo, g_Mem >> 20, cuantas, ajenas >> 20, sueltas >> 20, (g_Mem - una) >> 20,
+        g_NuevaN, g_NuevaN ? (ULONG)(g_NuevaT * 1000000 / f.QuadPart / g_NuevaN) : 0, (ULONG)(g_NuevaPeor * 1000000 / f.QuadPart));
+    g_NuevaN = 0; g_NuevaT = g_NuevaPeor = 0;
+    for (ULONG v = 0; v < 10; v++) {
+        ULONG m = 0; PCSTR s;
+        for (ULONG k = 1; k < n; k++) if (q[k].Tam > q[m].Tam) m = k;
+        if (!n || !q[m].Tam) break;
+        s = PsGetProcessImageFileName(q[m].P);
+        Log("  %s (%u): %u MB en %u trozos", s ? s : "?", HandleToULong(PsGetProcessId(q[m].P)), q[m].Tam >> 20, q[m].N);
+        q[m].Tam = 0;
+    }
+}
+static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess()); return n && !strcmp(n, "dwm.exe"); }
 static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del programa */
 {
     PHYSICAL_ADDRESS cero, alto; MEM *m; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
@@ -175,6 +206,7 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
     if (!S->Tam || (S->Tam & 0xFFF) || S->Tam > (256u << 20) || (S->Marcas & ~T500GPU_CON_CACHE)) return STATUS_INVALID_PARAMETER;
     m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ);
     if (!m) return st;
+    PCSTR falla = "Windows no da paginas"; static ULONG64 avisado; const ULONG64 t0 = KeQueryPerformanceCounter(NULL).QuadPart;
     m->Tam = S->Tam; m->Cache = S->Marcas != 0; m->Refs = 1;
     if (m->Tam >= 0x100000) {           /* las grandes, en trozos seguidos de 64 KB si se puede: Venus va mas rapido asi (T500Venus, Memoria) */
         PHYSICAL_ADDRESS salto;
@@ -182,14 +214,25 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
         m->Mdl = MmAllocatePagesForMdlEx(cero, alto, salto, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_NO_WAIT);
     }
     if (!m->Mdl) m->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
-    if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); return st; }
     WdfWaitLockAcquire(g_Candado, NULL);
-    if (g_Mem + m->Tam <= MAX_MEM && PonerEnGpu(m)) {
+    if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); m = NULL; }
+    else if (g_Mem + m->Tam > MAX_MEM && !EsDwm()) falla = "se llega al tope";
+    else if (!PonerEnGpu(m)) falla = "no hay direcciones de la GPU";
+    else {
         g_Mem += m->Tam;
+        falla = "no cabe en el programa";
         st = Entregar(m, F, S);
         if (NT_SUCCESS(st) && m->Cache) { __try { T500Olvidar((PVOID)(ULONG_PTR)S->Dir, m->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { } }     /* los ceros, a la RAM ya: que no caigan luego encima de lo que escriba la GPU */
     }
-    SueltaMem(m);
+    if (m) SueltaMem(m);
+    {
+        const ULONG64 t = KeQueryPerformanceCounter(NULL).QuadPart - t0;
+        g_NuevaN++; g_NuevaT += t; if (t > g_NuevaPeor) g_NuevaPeor = t;
+    }
+    if (!NT_SUCCESS(st)) {
+        Limpiar();
+        if (Ahora() - avisado > 2000) { avisado = Ahora(); Log("%s (%u) pide %u KB y no se puede: %s", PsGetProcessImageFileName(PsGetCurrentProcess()), HandleToULong(PsGetCurrentProcessId()), S->Tam >> 10, falla); CuentaMem("ha fallado"); }
+    }
     WdfWaitLockRelease(g_Candado);
     return st;
 }
@@ -401,6 +444,10 @@ static VOID Vigila(PVOID C)
             Espera(50);
             WdfWaitLockAcquire(g_Candado, NULL);
             Limpiar();
+            {                           /* de vez en cuando, si ha cambiado mucho */
+                static ULONG antes; static ULONG64 cuando; const ULONG dif = g_Mem > antes ? g_Mem - antes : antes - g_Mem;
+                if (Ahora() - cuando > 20000 && dif > (48u << 20)) { cuando = Ahora(); antes = g_Mem; CuentaMem("cada rato"); }
+            }
             if (g_Encendida) {
                 const ULONG h = Hecho();
                 const ULONG64 t = Ahora();

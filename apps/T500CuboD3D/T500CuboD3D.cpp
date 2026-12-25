@@ -124,6 +124,20 @@ int main(int n, char **a)
         Apunta("dispositivo con video: %08lX", (unsigned long)h); if (FAILED(h)) h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
         if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h); return VideoPrueba(d, c);
     }
+    // /tamanos: lo que hace una ventana al cambiar de tamano (dos imagenes nuevas de otro tamano cada vez).  Para ver cuanta memoria se queda
+    for (int i = 1; i < n; i++) if (!strcmp(a[i], "/tamanos")) {
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll"); int mal = 0;
+        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, nullptr, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
+        for (int v = 0; v < 300; v++) {
+            ID3D11Texture2D *t[3] = {}; for (int k = 0; k < 3; k++) {
+                D3D11_TEXTURE2D_DESC q = {}; q.Width = 850 + (int)(550 * sin(v * .13)); q.Height = 550 + (int)(300 * cos(v * .1)); q.MipLevels = q.ArraySize = q.SampleDesc.Count = 1; q.Format = DXGI_FORMAT_B8G8R8A8_UNORM; q.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                ID3D11RenderTargetView *r; const float co[] = { 0, .5f, 1, 1 }; if (FAILED(d->CreateTexture2D(&q, nullptr, &t[k]))) { mal++; continue; } if (SUCCEEDED(d->CreateRenderTargetView(t[k], nullptr, &r))) { c->ClearRenderTargetView(r, co); r->Release(); }
+            }
+            if (t[0] && t[1]) c->CopyResource(t[1], t[0]);
+            c->Flush(); for (auto x : t) if (x) x->Release(); Sleep(8);
+        }
+        Sleep(3000); c->Flush(); Apunta("300 tamanos, %d fallos", mal); return mal != 0;
+    }
     if (dosd) {     // con la Adreno (/adreno), con WARP (/warp) o con la DLL de al lado
         ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; D3D_FEATURE_LEVEL sale; HMODULE m = ad || warp ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);

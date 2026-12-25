@@ -27,17 +27,30 @@ index 36dea4e..8880b72 100644
  /**
   * Helper for allocating sequence #s where zero is a non-valid seqno
 diff --git a/src/freedreno/drm/freedreno_bo.c b/src/freedreno/drm/freedreno_bo.c
-index 6eda810..5ff9df3 100644
+index 6eda810..493cde1 100644
 --- a/src/freedreno/drm/freedreno_bo.c
 +++ b/src/freedreno/drm/freedreno_bo.c
-@@ -142,6 +142,16 @@ bo_new(struct fd_device *dev, uint32_t size, uint32_t flags,
+@@ -123,7 +123,11 @@ bo_new(struct fd_device *dev, uint32_t size, uint32_t flags,
+ {
+    struct fd_bo *bo = NULL;
+ 
++#ifdef _WIN32
++   if (size <= 128 * 1024) {            /* SM-T500: los trozos no se devuelven nunca, asi que solo lo pequeno: las imagenes de una ventana que cambia de tamano se quedaban ahi */
++#else
+    if (size < FD_BO_HEAP_BLOCK_SIZE) {
++#endif
+       uint32_t alloc_flags = flags & ~_FD_BO_HINTS;
+       if ((alloc_flags == 0) && dev->default_heap)
+          bo = fd_bo_heap_alloc(dev->default_heap, size, flags);
+@@ -142,6 +146,17 @@ bo_new(struct fd_device *dev, uint32_t size, uint32_t flags,
        return bo;
  
     bo = dev->funcs->bo_new(dev, size, flags);
 +#ifdef _WIN32
 +   if (!bo) {                           /* sin memoria: soltar la que se guarda para luego, que Windows haga sitio, y otra vez */
 +      bool t500_haz_sitio(uint32_t tam, unsigned vez);
-+      for (unsigned v = 0; !bo && v < 12; v++) {
++      unsigned t500_vueltas(void);
++      for (unsigned v = 0, n = t500_vueltas(); !bo && v < n; v++) {
 +         if (!v) { fd_bo_cache_cleanup(&dev->bo_cache, 0); fd_bo_cache_cleanup(&dev->ring_cache, 0); }
 +         if (!t500_haz_sitio(size, v)) break;
 +         bo = dev->funcs->bo_new(dev, size, flags);
@@ -47,7 +60,7 @@ index 6eda810..5ff9df3 100644
     if (!bo)
        return NULL;
  
-@@ -473,8 +483,10 @@ fd_bo_fini_common(struct fd_bo *bo)
+@@ -473,8 +488,10 @@ fd_bo_fini_common(struct fd_bo *bo)
  
     fd_bo_fini_fences(bo);
  
@@ -58,7 +71,7 @@ index 6eda810..5ff9df3 100644
  
     if (handle) {
        simple_mtx_lock(&table_lock);
-@@ -618,8 +630,13 @@ fd_bo_map_os_mmap(struct fd_bo *bo)
+@@ -618,8 +635,13 @@ fd_bo_map_os_mmap(struct fd_bo *bo)
     if (ret) {
        return NULL;
     }
@@ -72,6 +85,94 @@ index 6eda810..5ff9df3 100644
  }
  
  /* For internal use only, does not check FD_BO_NOMAP: */
+diff --git a/src/freedreno/drm/freedreno_bo_cache.c b/src/freedreno/drm/freedreno_bo_cache.c
+index fc9e35f..c6df3a4 100644
+--- a/src/freedreno/drm/freedreno_bo_cache.c
++++ b/src/freedreno/drm/freedreno_bo_cache.c
+@@ -31,8 +31,9 @@
+    } while (0)
+ 
+ static void
+-bo_remove_from_bucket(struct fd_bo_bucket *bucket, struct fd_bo *bo)
++bo_remove_from_bucket(struct fd_bo_cache *cache, struct fd_bo_bucket *bucket, struct fd_bo *bo)
+ {
++   cache->guardado -= bo->size;
+    list_delinit(&bo->node);
+    BO_CACHE_DEC(bucket, count);
+ }
+@@ -164,7 +165,7 @@ fd_bo_cache_cleanup(struct fd_bo_cache *cache, time_t time)
+          }
+ 
+          VG_BO_OBTAIN(bo);
+-         bo_remove_from_bucket(bucket, bo);
++         bo_remove_from_bucket(cache, bucket, bo);
+          BO_CACHE_INC(bucket, expired);
+          list_addtail(&bo->node, &freelist);
+          fd_alloc_log(bo, FD_ALLOC_CACHE, FD_ALLOC_NONE);
+@@ -203,7 +204,7 @@ get_bucket(struct fd_bo_cache *cache, uint32_t size)
+ }
+ 
+ static struct fd_bo *
+-find_in_bucket(struct fd_bo_bucket *bucket, uint32_t flags)
++find_in_bucket(struct fd_bo_cache *cache, struct fd_bo_bucket *bucket, uint32_t flags)
+ {
+    struct fd_bo *bo = NULL;
+ 
+@@ -220,7 +221,7 @@ find_in_bucket(struct fd_bo_bucket *bucket, uint32_t flags)
+       }
+       if (entry->alloc_flags == flags) {
+          bo = entry;
+-         bo_remove_from_bucket(bucket, bo);
++         bo_remove_from_bucket(cache, bucket, bo);
+          break;
+       }
+    }
+@@ -247,7 +248,7 @@ retry:
+    if (bucket) {
+       *size = bucket->size;
+       simple_mtx_lock(&cache->lock);
+-      bo = find_in_bucket(bucket, flags);
++      bo = find_in_bucket(cache, bucket, flags);
+       simple_mtx_unlock(&cache->lock);
+       if (bo) {
+          VG_BO_OBTAIN(bo);
+@@ -283,6 +284,11 @@ fd_bo_cache_free(struct fd_bo_cache *cache, struct fd_bo *bo)
+ 
+    struct fd_bo_bucket *bucket = get_bucket(cache, bo->size);
+ 
++#ifdef _WIN32
++   /* SM-T500, 2,7 GB para todo: guardar poco.  Al cambiar una ventana de tamano se sueltan imagenes de MB que ya no valen */
++   if (bo->size >= 256 * 1024 && cache->guardado + bo->size > 24u << 20)
++      return -1;
++#endif
+    /* see if we can be green and recycle: */
+    if (bucket) {
+       struct timespec time;
+@@ -296,6 +302,7 @@ fd_bo_cache_free(struct fd_bo_cache *cache, struct fd_bo *bo)
+ 
+       simple_mtx_lock(&cache->lock);
+       list_addtail(&bo->node, &bucket->list);
++      cache->guardado += bo->size;
+       BO_CACHE_INC(bucket, count);
+       simple_mtx_unlock(&cache->lock);
+ 
+diff --git a/src/freedreno/drm/freedreno_bo_heap.c b/src/freedreno/drm/freedreno_bo_heap.c
+index 7439e49..4638864 100644
+--- a/src/freedreno/drm/freedreno_bo_heap.c
++++ b/src/freedreno/drm/freedreno_bo_heap.c
+@@ -233,6 +233,12 @@ fd_bo_heap_alloc(struct fd_bo_heap *heap, uint32_t size, uint32_t flags)
+       heap->blocks[idx] = fd_bo_new(
+             heap->dev, FD_BO_HEAP_BLOCK_SIZE, heap->flags | _FD_BO_HINT_HEAP,
+             "heap-%x-block-%u", heap->flags, idx);
++      if (!heap->blocks[idx]) {         /* sin memoria: antes reventaba aqui abajo */
++         util_vma_heap_free(&heap->heap, offset, size);
++         simple_mtx_unlock(&heap->lock);
++         free(s);
++         return NULL;
++      }
+       if (heap->flags == RING_FLAGS)
+          fd_bo_mark_for_dump(heap->blocks[idx]);
+    }
 diff --git a/src/freedreno/drm/freedreno_device.c b/src/freedreno/drm/freedreno_device.c
 index 6c64e64..c532990 100644
 --- a/src/freedreno/drm/freedreno_device.c
@@ -103,10 +204,30 @@ index 53b7228..5a2f6c2 100644
     pipe->control = fd_bo_map(pipe->control_mem);
  
 diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
-index 3a243b6..5f540e9 100644
+index 3a243b6..26a9640 100644
 --- a/src/freedreno/drm/freedreno_priv.h
 +++ b/src/freedreno/drm/freedreno_priv.h
-@@ -496,8 +496,8 @@ bool fd_dbg(void);
+@@ -114,6 +114,7 @@ struct fd_bo_cache {
+    struct fd_bo_bucket cache_bucket[14 * 4];
+    int num_buckets;
+    time_t time;
++   uint32_t guardado;       /* SM-T500: bytes que se guardan para luego */
+ };
+ 
+ /* Probably good for the block size to be a multiple of an available
+@@ -121,7 +122,11 @@ struct fd_bo_cache {
+  * and SMMU support, 2MB is that overlap.  (Well, 4kb is as well, but
+  * too small to be practical ;-))
+  */
++#ifdef _WIN32
++#define FD_BO_HEAP_BLOCK_SIZE (1024 * 1024)     /* SM-T500: cada programa coge al menos dos; con 4 MB, unos 30 programas se llevaban mas de 200 */
++#else
+ #define FD_BO_HEAP_BLOCK_SIZE (4 * 1024 * 1024)
++#endif
+ 
+ /* Zero is an invalid handle, use it to indicate buffers that have been sub-
+  * allocated from a larger backing heap block buffer.
+@@ -496,8 +501,8 @@ bool fd_dbg(void);
        mesa_loge("%s:%d: " fmt, __func__, __LINE__, ##__VA_ARGS__);             \
     } while (0)
  
@@ -151,10 +272,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..9159178
+index 0000000..822467e
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,396 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -274,7 +395,7 @@ index 0000000..9159178
 +void t500_apunta(const char *t) { }
 +/* Para probar en un PC, sin GPU: la memoria es de verdad, los trabajos se guardan en T5G_DIR (los lee a_t5g.py) y se dan por hechos */
 +static void *f_dir(uint32_t va) { for (int i = 1; i < MAX_BO; i++) if (bos[i].dir && va - bos[i].va < bos[i].tam) return (char *)bos[i].dir + (va - bos[i].va); abort(); }
-+static uint32_t f_id = 1, f_va = 0x40000000, f_n;
++static uint32_t f_id = 1, f_va = 0x40000000, f_n, f_tam[MAX_BO]; static uint64_t f_ahora, f_mas;
 +static bool
 +pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
 +{
@@ -288,7 +409,12 @@ index 0000000..9159178
 +      for (unsigned i = 0; i < n; i++) { memset(&y, 0, sizeof(y)); y.t = 88; y.ml = 199; DWORD64 d; fprintf(stderr, " < %s", de(GetCurrentProcess(), (DWORD64)(uintptr_t)v[i], &d, &y) ? y.nombre : "?"); }
 +      fprintf(stderr, "\n"); fflush(stderr);
 +      goto nueva;
-+   } else if (c == IOCTL_T500GPU_NUEVA) nueva: { T500GPU_MEM *m = s; m->Dir = (uintptr_t)VirtualAlloc(NULL, m->Tam, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); m->Id = f_id++; m->Va = f_va; f_va += m->Tam; }
++   } else if (c == IOCTL_T500GPU_NUEVA) nueva: { T500GPU_MEM *m = s; m->Dir = (uintptr_t)VirtualAlloc(NULL, m->Tam, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); m->Id = f_id++; m->Va = f_va; f_va += m->Tam;
++      static bool dice; static int ya = -1; if (ya < 0) { ya = getenv("T500_MEMORIA") != NULL; } dice = ya;
++      f_ahora += m->Tam; if (dice && f_ahora > f_mas + (4u << 20)) { f_mas = f_ahora; fprintf(stderr, "MEMORIA: %u MB en uso\n", (unsigned)(f_ahora >> 20)); fflush(stderr); }
++      if (m->Id < MAX_BO) f_tam[m->Id] = m->Tam; }
++   else if (c == IOCTL_T500GPU_SUELTA) { const DWORD i = *(DWORD *)e; if (i < MAX_BO) { f_ahora -= f_tam[i]; f_tam[i] = 0; }
++      static unsigned k; if (getenv("T500_MEMORIA") && !(++k % 100)) { fprintf(stderr, "MEMORIA: baja a %u MB\n", (unsigned)(f_ahora >> 20)); fflush(stderr); } }
 +   else if (c == IOCTL_T500GPU_MANDA) {
 +      const T500GPU_TRABAJO *t = e; const char *d = getenv("T5G_DIR"); char n[300]; uint32_t h[2] = { t->N, 0 }; FILE *f;
 +      *(DWORD *)s = ++f_n;
@@ -408,6 +534,14 @@ index 0000000..9159178
 +}
 +
 +/* El nucleo pide paginas libres y no espera a que las haya.  Pedirlas aqui, tocarlas y soltarlas hace que Windows las quite de donde no se usan */
++unsigned t500_vueltas(void);
++unsigned
++t500_vueltas(void)                      /* el escritorio insiste mas: si se le dice que no hay memoria, se cierra */
++{
++   static unsigned n;
++   if (!n) { char p[MAX_PATH] = ""; const DWORD l = GetModuleFileNameA(NULL, p, sizeof(p)); n = l > 8 && l < sizeof(p) && !_stricmp(p + l - 8, "\\dwm.exe") ? 80 : 12; }
++   return n;
++}
 +bool t500_haz_sitio(uint32_t tam, unsigned vez);
 +bool
 +t500_haz_sitio(uint32_t tam, unsigned vez)
