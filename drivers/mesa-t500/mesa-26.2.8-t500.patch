@@ -2012,18 +2012,21 @@ index b04379b..15a8cbe 100644
  )
 +endif
 diff --git a/src/gallium/frontends/d3d10umd/Adapter.cpp b/src/gallium/frontends/d3d10umd/Adapter.cpp
-index 63104c0..b1ada82 100644
+index 63104c0..1756b92 100644
 --- a/src/gallium/frontends/d3d10umd/Adapter.cpp
 +++ b/src/gallium/frontends/d3d10umd/Adapter.cpp
-@@ -36,6 +36,7 @@
+@@ -34,8 +34,10 @@
+ #include "DriverIncludes.h"
+ #include "Device.h"
  #include "State.h"
++#include "Once.h"
  
  #include "Debug.h"
 +#include "freedreno/drm/t500/t500dibujo.h"
  
  #include "util/u_memory.h"
  
-@@ -44,6 +45,22 @@ EXTERN_C struct pipe_screen *
+@@ -44,6 +46,22 @@ EXTERN_C struct pipe_screen *
  d3d10_create_screen(void);
  
  
@@ -2046,7 +2049,7 @@ index 63104c0..b1ada82 100644
  static HRESULT APIENTRY CloseAdapter(D3D10DDI_HADAPTER hAdapter);
  
  static unsigned long numAdapters = 0;
-@@ -86,6 +103,7 @@ OpenAdapterCommon(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
+@@ -86,6 +104,7 @@ OpenAdapterCommon(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
     }
  
     pOpenData->hAdapter.pDrvPrivate = pAdaptor;
@@ -2054,6 +2057,33 @@ index 63104c0..b1ada82 100644
  
     pOpenData->pAdapterFuncs->pfnCalcPrivateDeviceSize = CalcPrivateDeviceSize;
     pOpenData->pAdapterFuncs->pfnCreateDevice = CreateDevice;
+@@ -177,12 +196,15 @@ GetSupportedVersions(D3D10DDI_HADAPTER hAdapter,
+ {
+    LOG_ENTRYPOINT();
+ 
++   const unsigned once = Quiere11() ? 1 : 0;
+    if (pSupportedDDIInterfaceVersions &&
+-       *puEntries < ARRAYSIZE(SupportedDDIInterfaceVersions)) {
++       *puEntries < ARRAYSIZE(SupportedDDIInterfaceVersions) + once) {
+       return E_OUTOFMEMORY;
+    }
+ 
+-   *puEntries = ARRAYSIZE(SupportedDDIInterfaceVersions);
++   *puEntries = ARRAYSIZE(SupportedDDIInterfaceVersions) + once;
++   if (pSupportedDDIInterfaceVersions && once)
++      pSupportedDDIInterfaceVersions[ARRAYSIZE(SupportedDDIInterfaceVersions)] = D3D11_1_DDI_SUPPORTED;
+ 
+    if (pSupportedDDIInterfaceVersions) {
+       memcpy(pSupportedDDIInterfaceVersions,
+@@ -209,6 +231,8 @@ GetCaps(D3D10DDI_HADAPTER hAdapter,
+         const D3D10_2DDIARG_GETCAPS *pData)
+ {
+    LOG_ENTRYPOINT();
++   if (Quiere11())
++      return Capacidades11(pData);
+    memset(pData->pData, 0, pData->DataSize);
+    return S_OK;
+ }
 diff --git a/src/gallium/frontends/d3d10umd/Debug.cpp b/src/gallium/frontends/d3d10umd/Debug.cpp
 index 17f7292..edbf92b 100644
 --- a/src/gallium/frontends/d3d10umd/Debug.cpp
@@ -2115,18 +2145,19 @@ index efdf318..e186040 100644
  #define LOG_UNSUPPORTED_ENTRYPOINT() DebugPrintf("%s XXX\n", __func__)
  
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..b361a54 100644
+index 80e8a4e..cabe050 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
-@@ -40,6 +40,7 @@
+@@ -40,6 +40,8 @@
  #include "Resource.h"
  #include "Shader.h"
  #include "State.h"
++#include "Once.h"
 +#include "Traza.h"
  #include "Format.h"
  
  #include "Debug.h"
-@@ -48,6 +49,7 @@
+@@ -48,6 +50,7 @@
  #include "util/u_framebuffer.h"
  
  
@@ -2134,7 +2165,15 @@ index 80e8a4e..b361a54 100644
  static void APIENTRY DestroyDevice(D3D10DDI_HDEVICE hDevice);
  static void APIENTRY RelocateDeviceFuncs(D3D10DDI_HDEVICE hDevice,
                                  __in struct D3D10DDI_DEVICEFUNCS *pDeviceFunctions);
-@@ -151,12 +153,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -118,6 +121,7 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+    case D3D10_1_x_DDI_INTERFACE_VERSION:
+    case D3D10_1_7_DDI_INTERFACE_VERSION:
+ #endif
++   case D3D11_1_DDI_INTERFACE_VERSION:
+       break;
+    default:
+       DebugPrintf("%s: unsupported interface version 0x%08x\n",
+@@ -151,12 +155,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pDevice->pDXGIBaseCallbacks = pCreateData->DXGIBaseDDI.pDXGIBaseCallbacks;
  
     pDevice->draw_so_target = NULL;
@@ -2160,18 +2199,21 @@ index 80e8a4e..b361a54 100644
  
     /*
      * Fill in the D3D10 DDI functions
-@@ -294,7 +309,9 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -294,7 +311,12 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pCreateData->DXGIBaseDDI.pDXGIDDIBaseFunctions->pfnBlt =
        _Blt;
  
 -   if (0) {
++   if (pCreateData->Interface == D3D11_1_DDI_INTERFACE_VERSION)
++      Tabla11(pCreateData);
++
 +   if (d3d10_tarjeta) {
 +      /* La tarjeta de verdad comparte sus imagenes con dwm.  Con NO_REDIRECTION, Windows rechaza cada imagen de una ventana
 +       * (C01E0342 en D3DKMTPresent) y las de DirectComposition pierden el dispositivo (Edge): medido el 24-dic */
        return S_OK;
     } else {
        // Tell DXGI to not use the shared resource presentation path when
-@@ -343,6 +360,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -343,6 +365,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -2184,7 +2226,7 @@ index 80e8a4e..b361a54 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +378,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +383,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -2199,7 +2241,7 @@ index 80e8a4e..b361a54 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +445,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +450,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -2235,7 +2277,7 @@ index 80e8a4e..b361a54 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +482,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +487,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -2243,7 +2285,7 @@ index 80e8a4e..b361a54 100644
  }
  
  
-@@ -494,6 +547,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -494,6 +552,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        }
  #endif
     }
@@ -2257,7 +2299,7 @@ index 80e8a4e..b361a54 100644
  }
  
  
-@@ -517,8 +577,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +582,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -2298,6 +2340,17 @@ index 80e8a4e..b361a54 100644
  }
  
  
+diff --git a/src/gallium/frontends/d3d10umd/Device.h b/src/gallium/frontends/d3d10umd/Device.h
+index 5edd76d..042e4a5 100644
+--- a/src/gallium/frontends/d3d10umd/Device.h
++++ b/src/gallium/frontends/d3d10umd/Device.h
+@@ -41,4 +41,6 @@ SIZE_T APIENTRY CalcPrivateDeviceSize(D3D10DDI_HADAPTER hAdapter,
+ HRESULT APIENTRY CreateDevice(D3D10DDI_HADAPTER hAdapter,
+                      __in D3D10DDIARG_CREATEDEVICE *pCreateData);
+ 
++void APIENTRY CheckFormatSupport(D3D10DDI_HDEVICE hDevice, DXGI_FORMAT Format, __out UINT *pFormatCaps);
++
+ #endif   /* DEVICE_H */
 diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
 index 3bf231e..2e30ac0 100644
 --- a/src/gallium/frontends/d3d10umd/Draw.cpp
@@ -2395,6 +2448,18 @@ index 3bf231e..2e30ac0 100644
  
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
+diff --git a/src/gallium/frontends/d3d10umd/DriverIncludes.h b/src/gallium/frontends/d3d10umd/DriverIncludes.h
+index 3da92ee..bfd638f 100644
+--- a/src/gallium/frontends/d3d10umd/DriverIncludes.h
++++ b/src/gallium/frontends/d3d10umd/DriverIncludes.h
+@@ -39,6 +39,7 @@
+ #include <winddk_compat.h>
+ 
+ #define D3D10DDI_MINOR_HEADER_VERSION 2
++#define D3D11DDI_MINOR_HEADER_VERSION 3      /* D3D11_1DDI: Once.cpp */
+ 
+ /* Unfortunately WinDDK's d3d10umddi.h defines D3D10.x constants as global
+  * const variables instead of preprocessor defines, causing LINK to fail due
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 index ea61523..31b8b66 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
@@ -2553,6 +2618,360 @@ index d36a070..286803e 100644
     pDevice->velems_changed = true;
  
  }
+diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
+new file mode 100644
+index 0000000..4bbfc32
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Once.cpp
+@@ -0,0 +1,334 @@
++/*
++ * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
++ * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
++ * Solo para los programas de C:\Windows\T500Gpu\once.txt (un nombre por linea, * = todos) o con T500_DDI11=1; los demas siguen con la 10.1.
++ */
++#include "DriverIncludes.h"
++#include <stdio.h>
++#include "State.h"
++#include "Device.h"
++#include "Draw.h"
++#include "DxgiFns.h"
++#include "Format.h"
++#include "InputAssembly.h"
++#include "OutputMerger.h"
++#include "Query.h"
++#include "Rasterizer.h"
++#include "Resource.h"
++#include "Shader.h"
++#include "Once.h"
++#include "Traza.h"
++#include "util/format/u_format.h"
++
++bool
++Quiere11(void)
++{
++   static int si = -1;
++   if (si >= 0) return si;
++   si = 0;
++   const char *e = getenv("T500_DDI11");
++   if (e) return si = atoi(e) != 0;
++   char p[MAX_PATH] = "", d[MAX_PATH] = "", l[128];
++   GetModuleFileNameA(NULL, p, sizeof p);
++   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
++   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
++   if (FILE *f = fopen(d, "r")) {
++      while (fgets(l, sizeof l, f)) {
++         l[strcspn(l, "\r\n \t")] = 0;
++         if (l[0] && (!strcmp(l, "*") || !_stricmp(l, n))) si = 1;
++      }
++      fclose(f);
++   }
++   return si;
++}
++
++/* lo que no hay con nivel 10_1: teselado, calculo, listas de ordenes, mosaicos... */
++template <class R, class... A> static R APIENTRY Nada(A...) { return R(); }
++template <class R, class... A> static void SinNada(R(APIENTRY *&p)(A...)) { p = Nada<R, A...>; }
++
++static void APIENTRY
++Sube11(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, UINT s, const D3D10_DDI_BOX *b, const void *m, UINT fila, UINT capa, UINT)
++{ ResourceUpdateSubResourceUP(h, r, s, b, m, fila, capa); }
++static void APIENTRY
++Copia11(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE d, UINT ds, UINT x, UINT y, UINT z, D3D10DDI_HRESOURCE o, UINT os, const D3D10_DDI_BOX *b, UINT)
++{ ResourceCopyRegion(h, d, ds, x, y, z, o, os, b); }
++
++template <mesa_shader_stage E>
++static void APIENTRY
++Constantes11(D3D10DDI_HDEVICE h, UINT desde, UINT n, const D3D10DDI_HRESOURCE *r, const UINT *primera, const UINT *cuantas)
++{
++   struct pipe_context *pipe = CastPipeContext(h);
++   for (UINT i = 0; i < n; i++) {
++      struct pipe_constant_buffer cb;
++      memset(&cb, 0, sizeof cb);
++      cb.buffer = CastPipeResource(r[i]);
++      if (cb.buffer) {
++         const unsigned a = primera ? MIN2(primera[i] * 16, cb.buffer->width0) : 0, t = cb.buffer->width0 - a;
++         cb.buffer_offset = a; cb.buffer_size = cuantas ? MIN2(cuantas[i] * 16, t) : t;
++      }
++      pipe->set_constant_buffer(pipe, E, desde + i, &cb);
++   }
++}
++static void APIENTRY
++Destinos11(D3D10DDI_HDEVICE h, const D3D10DDI_HRENDERTARGETVIEW *v, UINT n, UINT borra, D3D10DDI_HDEPTHSTENCILVIEW p,
++           const D3D11DDI_HUNORDEREDACCESSVIEW *, const UINT *, UINT, UINT, UINT, UINT)
++{ SetRenderTargets(h, v, n, borra, p); }
++static BOOL APIENTRY
++Vacia11(D3D10DDI_HDEVICE h, UINT)
++{
++   struct pipe_context *pipe = CastPipeContext(h);
++   pipe->flush(pipe, NULL, 0);
++   CastDevice(h)->tanda++;
++   return TRUE;
++}
++
++/* D3D11DDIARG_CREATERESOURCE y las vistas empiezan igual que las de 10 y 10.1 */
++static const D3D10DDIARG_CREATERESOURCE *De(const D3D11DDIARG_CREATERESOURCE *p) { return reinterpret_cast<const D3D10DDIARG_CREATERESOURCE *>(p); }
++static const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *De(const D3D11DDIARG_CREATESHADERRESOURCEVIEW *p) { return reinterpret_cast<const D3D10_1DDIARG_CREATESHADERRESOURCEVIEW *>(p); }
++static_assert(offsetof(D3D11DDIARG_CREATERESOURCE, pPrimaryDesc) == offsetof(D3D10DDIARG_CREATERESOURCE, pPrimaryDesc), "CREATERESOURCE");
++static_assert(offsetof(D3D11DDIARG_CREATESHADERRESOURCEVIEW, Tex2D) == offsetof(D3D10_1DDIARG_CREATESHADERRESOURCEVIEW, Tex2D), "CREATESHADERRESOURCEVIEW");
++static_assert(offsetof(D3D11_1_DDI_RASTERIZER_DESC, AntialiasedLineEnable) == offsetof(D3D10_DDI_RASTERIZER_DESC, AntialiasedLineEnable), "RASTERIZER_DESC");
++
++static SIZE_T APIENTRY TamImagen11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p) { return CalcPrivateResourceSize(h, De(p)); }
++static void APIENTRY Imagen11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATERESOURCE *p, D3D10DDI_HRESOURCE r, D3D10DDI_HRTRESOURCE rt) { CreateResource(h, De(p), r, rt); }
++static SIZE_T APIENTRY TamVista11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATESHADERRESOURCEVIEW *p) { return CalcPrivateShaderResourceViewSize1(h, De(p)); }
++static void APIENTRY
++Vista11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATESHADERRESOURCEVIEW *p, D3D10DDI_HSHADERRESOURCEVIEW v, D3D10DDI_HRTSHADERRESOURCEVIEW rt)
++{
++   D3D11DDIARG_CREATESHADERRESOURCEVIEW c = *p;
++   if (c.ResourceDimension == D3D11DDIRESOURCE_BUFFEREX) {        /* sin las banderas (vista cruda) es la de siempre */
++      c.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
++      c.Buffer.FirstElement = p->BufferEx.FirstElement; c.Buffer.NumElements = p->BufferEx.NumElements;
++   }
++   CreateShaderResourceView1(h, De(&c), v, rt);
++}
++static D3D10DDIARG_CREATEDEPTHSTENCILVIEW
++De(const D3D11DDIARG_CREATEDEPTHSTENCILVIEW *p)
++{
++   D3D10DDIARG_CREATEDEPTHSTENCILVIEW c;
++   c.hDrvResource = p->hDrvResource; c.Format = p->Format; c.ResourceDimension = p->ResourceDimension;
++   static_assert(sizeof c.Tex2D >= sizeof c.Tex1D && sizeof c.Tex2D >= sizeof c.TexCube, "DEPTHSTENCILVIEW");
++   memcpy(&c.Tex2D, &p->Tex2D, sizeof c.Tex2D);
++   return c;
++}
++static SIZE_T APIENTRY TamProf11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATEDEPTHSTENCILVIEW *p) { const D3D10DDIARG_CREATEDEPTHSTENCILVIEW c = De(p); return CalcPrivateDepthStencilViewSize(h, &c); }
++static void APIENTRY
++Prof11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATEDEPTHSTENCILVIEW *p, D3D10DDI_HDEPTHSTENCILVIEW v, D3D10DDI_HRTDEPTHSTENCILVIEW rt)
++{ const D3D10DDIARG_CREATEDEPTHSTENCILVIEW c = De(p); CreateDepthStencilView(h, &c, v, rt); }
++
++static SIZE_T APIENTRY TamMezcla11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_BLEND_DESC *) { return CalcPrivateBlendStateSize1(h, NULL); }
++static void APIENTRY
++Mezcla11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_BLEND_DESC *p, D3D10DDI_HBLENDSTATE m, D3D10DDI_HRTBLENDSTATE rt)
++{
++   D3D10_1_DDI_BLEND_DESC c;
++   memset(&c, 0, sizeof c);
++   c.AlphaToCoverageEnable = p->AlphaToCoverageEnable; c.IndependentBlendEnable = p->IndependentBlendEnable;
++   for (unsigned i = 0; i < ARRAYSIZE(c.RenderTarget); i++) {
++      const D3D11_1_DDI_RENDER_TARGET_BLEND_DESC &o = p->RenderTarget[i]; D3D10_DDI_RENDER_TARGET_BLEND_DESC1 &d = c.RenderTarget[i];
++      d.BlendEnable = o.BlendEnable; d.SrcBlend = o.SrcBlend; d.DestBlend = o.DestBlend; d.BlendOp = o.BlendOp;
++      d.SrcBlendAlpha = o.SrcBlendAlpha; d.DestBlendAlpha = o.DestBlendAlpha; d.BlendOpAlpha = o.BlendOpAlpha; d.RenderTargetWriteMask = o.RenderTargetWriteMask;
++   }
++   CreateBlendState1(h, &c, m, rt);
++}
++static SIZE_T APIENTRY TamCaras11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_RASTERIZER_DESC *p) { return CalcPrivateRasterizerStateSize(h, reinterpret_cast<const D3D10_DDI_RASTERIZER_DESC *>(p)); }
++static void APIENTRY
++Caras11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_RASTERIZER_DESC *p, D3D10DDI_HRASTERIZERSTATE r, D3D10DDI_HRTRASTERIZERSTATE rt)
++{ CreateRasterizerState(h, reinterpret_cast<const D3D10_DDI_RASTERIZER_DESC *>(p), r, rt); }
++
++/* las firmas de los shaders: las mismas, con dos datos de mas en cada una */
++struct Firmas {
++   D3D10DDIARG_SIGNATURE_ENTRY e[2][64];
++   D3D10DDIARG_STAGE_IO_SIGNATURES f;
++   template <class T> static UINT pasa(D3D10DDIARG_SIGNATURE_ENTRY *d, const T *o, UINT n)
++   {
++      n = o ? MIN2(n, 64u) : 0;
++      for (UINT i = 0; i < n; i++) { d[i].SystemValue = o[i].SystemValue; d[i].Register = o[i].Register; d[i].Mask = o[i].Mask; }
++      return n;
++   }
++   Firmas(const D3D11_1DDIARG_STAGE_IO_SIGNATURES *p)
++   {
++      memset(this, 0, sizeof *this);
++      f.pInputSignature = e[0]; f.NumInputSignatureEntries = pasa(e[0], ENTRA(p), p->NumInputSignatureEntries);
++      f.pOutputSignature = e[1]; f.NumOutputSignatureEntries = pasa(e[1], SALE(p), p->NumOutputSignatureEntries);
++   }
++   /* segun las cabeceras, el nombre bueno es uno u otro */
++   template <class S> static auto ENTRA(const S *p) -> decltype(p->pInputSignatureDeprecated) { return p->pInputSignatureDeprecated; }
++   template <class S> static auto SALE(const S *p) -> decltype(p->pOutputSignatureDeprecated) { return p->pOutputSignatureDeprecated; }
++};
++static SIZE_T APIENTRY TamShader11(D3D10DDI_HDEVICE h, const UINT *c, const D3D11_1DDIARG_STAGE_IO_SIGNATURES *) { return CalcPrivateShaderSize(h, c, NULL); }
++template <void (APIENTRY *F)(D3D10DDI_HDEVICE, const UINT *, D3D10DDI_HSHADER, D3D10DDI_HRTSHADER, const D3D10DDIARG_STAGE_IO_SIGNATURES *)>
++static void APIENTRY
++Shader11(D3D10DDI_HDEVICE h, const UINT *c, D3D10DDI_HSHADER s, D3D10DDI_HRTSHADER rt, const D3D11_1DDIARG_STAGE_IO_SIGNATURES *f)
++{ Firmas g(f); F(h, c, s, rt, &g.f); }
++static SIZE_T APIENTRY
++TamGeoSale11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT *, const D3D11_1DDIARG_STAGE_IO_SIGNATURES *)
++{ return CalcPrivateGeometryShaderWithStreamOutput(h, NULL, NULL); }
++static void APIENTRY
++GeoSale11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT *p, D3D10DDI_HSHADER s, D3D10DDI_HRTSHADER rt, const D3D11_1DDIARG_STAGE_IO_SIGNATURES *f)
++{
++   Firmas g(f);
++   D3D10DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY e[256];
++   D3D10DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT c;
++   memset(&c, 0, sizeof c);
++   c.pShaderCode = p->pShaderCode; c.pOutputStreamDecl = e; c.StreamOutputStrideInBytes = p->NumStrides ? p->BufferStridesInBytes[0] : 0;
++   for (UINT i = 0; i < p->NumEntries && c.NumEntries < ARRAYSIZE(e); i++)
++      if (!p->pOutputStreamDecl[i].Stream) {
++         e[c.NumEntries].OutputSlot = p->pOutputStreamDecl[i].OutputSlot; e[c.NumEntries].RegisterIndex = p->pOutputStreamDecl[i].RegisterIndex;
++         e[c.NumEntries++].RegisterMask = p->pOutputStreamDecl[i].RegisterMask;
++      }
++   CreateGeometryShaderWithStreamOutput(h, &c, s, rt, &g.f);
++}
++template <void (APIENTRY *F)(D3D10DDI_HDEVICE, D3D10DDI_HSHADER)>
++static void APIENTRY
++ConIfaces11(D3D10DDI_HDEVICE h, D3D10DDI_HSHADER s, UINT, const UINT *, const D3D11DDIARG_POINTERDATA *) { F(h, s); }
++
++static void APIENTRY
++SinCambio11(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE, D3D10DDI_HRESOURCE, UINT, BOOL *p) { *p = FALSE; }
++static void APIENTRY
++Borra11(D3D10DDI_HDEVICE h, D3D11DDI_HANDLETYPE t, void *v, const FLOAT color[4], const D3D10_DDI_RECT *r, UINT n)
++{
++   D3D10DDI_HRENDERTARGETVIEW hv; hv.pDrvPrivate = v;
++   if (t != D3D10DDI_HT_RENDERTARGETVIEW) return;
++   FLOAT c[4] = { color[0], color[1], color[2], color[3] };
++   if (!n) { ClearRenderTargetView(h, hv, c); return; }
++   struct pipe_context *pipe = CastPipeContext(h);
++   struct pipe_surface *s = CastPipeRenderTargetView(hv);
++   union pipe_color_union u;
++   for (unsigned i = 0; i < 4; i++)
++      if (util_format_is_pure_uint(s->format)) u.ui[i] = (unsigned)MAX2(c[i], 0.0f); else if (util_format_is_pure_sint(s->format)) u.i[i] = (int)c[i]; else u.f[i] = c[i];
++   const int an = u_minify(s->texture->width0, s->level), al = u_minify(s->texture->height0, s->level);
++   for (UINT i = 0; i < n; i++) {
++      const int x0 = MAX2((int)r[i].left, 0), y0 = MAX2((int)r[i].top, 0), x1 = MIN2((int)r[i].right, an), y1 = MIN2((int)r[i].bottom, al);
++      if (x1 > x0 && y1 > y0) pipe->clear_render_target(pipe, s, &u, x0, y0, x1 - x0, y1 - y0, false);
++   }
++}
++
++/* en la 11.1 hay que decir mas cosas de cada formato */
++static void APIENTRY
++Formato11(D3D10DDI_HDEVICE h, DXGI_FORMAT f, UINT *caps)
++{
++   struct pipe_screen *s = CastPipeContext(h)->screen;
++   CheckFormatSupport(h, f, caps);
++   if (*caps == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) return;
++   const enum pipe_format p = FormatTranslate(f, false);
++   if (s->is_format_supported(s, p, PIPE_BUFFER, 0, 0, PIPE_BIND_VERTEX_BUFFER)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_VERTEX_BUFFER;
++   if (*caps & D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE) {
++      if (s->is_format_supported(s, p, PIPE_BUFFER, 0, 0, PIPE_BIND_SAMPLER_VIEW)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_BUFFER;
++      *caps |= D3D11_1DDI_FORMAT_SUPPORT_SHADER_GATHER;
++   }
++}
++static void APIENTRY
++Pregunta11(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATEQUERY *p, D3D10DDI_HQUERY q, D3D10DDI_HRTQUERY rt)
++{
++   D3D10DDIARG_CREATEQUERY c = *p;
++   if (c.Query == D3D11DDI_QUERY_PIPELINESTATS) c.Query = D3D10DDI_QUERY_PIPELINESTATS;
++   else if (c.Query >= D3D11DDI_QUERY_STREAMOUTPUTSTATS_STREAM0 && c.Query <= D3D11DDI_QUERY_STREAMOUTPUTSTATS_STREAM3) c.Query = D3D10DDI_QUERY_STREAMOUTPUTSTATS;
++   else if (c.Query >= D3D11DDI_QUERY_STREAMOVERFLOWPREDICATE_STREAM0 && c.Query <= D3D11DDI_QUERY_STREAMOVERFLOWPREDICATE_STREAM3) c.Query = D3D10DDI_QUERY_STREAMOVERFLOWPREDICATE;
++   CreateQuery(h, &c, q, rt);
++}
++static void APIENTRY
++Respuesta11(D3D10DDI_HDEVICE h, D3D10DDI_HQUERY q, void *d, UINT t, UINT banderas)
++{
++   if (d && t > sizeof(D3D10_DDI_QUERY_DATA_PIPELINE_STATISTICS) && t <= sizeof(D3D11_DDI_QUERY_DATA_PIPELINE_STATISTICS)) memset(d, 0, t);
++   QueryGetData(h, q, d, t, banderas);
++}
++
++static HRESULT APIENTRY
++Trozo11(D3D10DDI_HDEVICE, UINT32 cual, SIZE_T, void *, SIZE_T, void *)
++{
++   T5T("RetrieveSubObject %u", cual);
++   return E_NOTIMPL;                    /* el video, en la fase siguiente */
++}
++
++static HRESULT APIENTRY
++Junta11(DXGI_DDI_ARG_RESOLVESHAREDRESOURCE *p)
++{
++   struct pipe_context *pipe = CastPipeDevice(p->hDevice);
++   pipe->flush(pipe, NULL, 0);
++   return S_OK;
++}
++static HRESULT APIENTRY
++Blt1(DXGI_DDI_ARG_BLT1 *b)
++{
++   struct pipe_context *pipe = CastPipeDevice(b->hDevice);
++   Resource *d = CastResource(b->hDstResource), *o = CastResource(b->hSrcResource);
++   struct pipe_blit_info i;
++   memset(&i, 0, sizeof i);
++   i.src.resource = o->resource; i.src.format = o->resource->format; i.src.level = b->SrcSubresource % (o->resource->last_level + 1);
++   i.src.box.x = b->SrcLeft; i.src.box.y = b->SrcTop; i.src.box.z = b->SrcSubresource / (o->resource->last_level + 1);
++   i.src.box.width = b->SrcRight - b->SrcLeft; i.src.box.height = b->SrcBottom - b->SrcTop; i.src.box.depth = 1;
++   i.dst.resource = d->resource; i.dst.format = d->resource->format; i.dst.level = b->DstSubresource % (d->resource->last_level + 1);
++   i.dst.box.x = b->DstLeft; i.dst.box.y = b->DstTop; i.dst.box.z = b->DstSubresource / (d->resource->last_level + 1);
++   i.dst.box.width = b->DstRight - b->DstLeft; i.dst.box.height = b->DstBottom - b->DstTop; i.dst.box.depth = 1;
++   i.mask = PIPE_MASK_RGBA;
++   i.filter = i.src.box.width == i.dst.box.width && i.src.box.height == i.dst.box.height ? PIPE_TEX_FILTER_NEAREST : PIPE_TEX_FILTER_LINEAR;
++   LimpiaSiEsDeWindows(CastDevice(b->hDevice), o->resource);
++   pipe->blit(pipe, &i);
++   return S_OK;
++}
++static HRESULT APIENTRY Ofrece11(DXGI_DDI_ARG_OFFERRESOURCES *) { return S_OK; }        /* no se le quita la memoria a nadie */
++static HRESULT APIENTRY
++Reclama11(DXGI_DDI_ARG_RECLAIMRESOURCES *p)
++{
++   if (p->pDiscarded) for (UINT i = 0; i < p->Resources; i++) p->pDiscarded[i] = FALSE;
++   return S_OK;
++}
++
++/* CreateDevice ya ha puesto lo de 10: la tabla de la 11.1 empieza por las mismas funciones y en el mismo orden */
++void
++Tabla11(D3D10DDIARG_CREATEDEVICE *c)
++{
++   D3D11_1DDI_DEVICEFUNCS *t = c->p11_1DeviceFuncs;
++   static_assert(offsetof(D3D11_1DDI_DEVICEFUNCS, pfnSetTextFilterSize) == offsetof(D3D10DDI_DEVICEFUNCS, pfnSetTextFilterSize), "DEVICEFUNCS");
++   t->pfnDefaultConstantBufferUpdateSubresourceUP = t->pfnResourceUpdateSubresourceUP = Sube11;
++   t->pfnResourceCopyRegion = t->pfnResourceConvertRegion = Copia11;
++   t->pfnResourceConvert = ResourceCopy;
++   t->pfnVsSetConstantBuffers = Constantes11<MESA_SHADER_VERTEX>;
++   t->pfnPsSetConstantBuffers = Constantes11<MESA_SHADER_FRAGMENT>;
++   t->pfnGsSetConstantBuffers = Constantes11<MESA_SHADER_GEOMETRY>;
++   t->pfnSetRenderTargets = Destinos11;
++   t->pfnFlush = Vacia11;
++   SinNada(t->pfnRelocateDeviceFuncs);
++   t->pfnCalcPrivateResourceSize = TamImagen11; t->pfnCreateResource = Imagen11;
++   t->pfnCalcPrivateShaderResourceViewSize = TamVista11; t->pfnCreateShaderResourceView = Vista11;
++   t->pfnCalcPrivateDepthStencilViewSize = TamProf11; t->pfnCreateDepthStencilView = Prof11;
++   t->pfnCalcPrivateBlendStateSize = TamMezcla11; t->pfnCreateBlendState = Mezcla11;
++   t->pfnCalcPrivateRasterizerStateSize = TamCaras11; t->pfnCreateRasterizerState = Caras11;
++   t->pfnCalcPrivateShaderSize = TamShader11;
++   t->pfnCreateVertexShader = Shader11<CreateVertexShader>; t->pfnCreateGeometryShader = Shader11<CreateGeometryShader>; t->pfnCreatePixelShader = Shader11<CreatePixelShader>;
++   t->pfnCalcPrivateGeometryShaderWithStreamOutput = TamGeoSale11; t->pfnCreateGeometryShaderWithStreamOutput = GeoSale11;
++   t->pfnCreateQuery = Pregunta11; t->pfnQueryGetData = Respuesta11;
++   t->pfnCheckFormatSupport = Formato11;
++   t->pfnPsSetShaderWithIfaces = ConIfaces11<PsSetShader>; t->pfnVsSetShaderWithIfaces = ConIfaces11<VsSetShader>; t->pfnGsSetShaderWithIfaces = ConIfaces11<GsSetShader>;
++   t->pfnDynamicConstantBufferMapNoOverwrite = ResourceMap;
++   t->pfnCheckDirectFlipSupport = SinCambio11;
++   t->pfnClearView = Borra11;
++
++#define S(f) SinNada(t->f)
++   S(pfnDrawIndexedInstancedIndirect); S(pfnDrawInstancedIndirect); S(pfnCommandListExecute);
++   S(pfnHsSetShaderResources); S(pfnHsSetShader); S(pfnHsSetSamplers); S(pfnHsSetConstantBuffers);
++   S(pfnDsSetShaderResources); S(pfnDsSetShader); S(pfnDsSetSamplers); S(pfnDsSetConstantBuffers); S(pfnCreateHullShader); S(pfnCreateDomainShader);
++   S(pfnCheckDeferredContextHandleSizes); S(pfnCalcDeferredContextHandleSize); S(pfnCalcPrivateDeferredContextSize); S(pfnCreateDeferredContext);
++   S(pfnAbandonCommandList); S(pfnCalcPrivateCommandListSize); S(pfnCreateCommandList); S(pfnDestroyCommandList); S(pfnCalcPrivateTessellationShaderSize);
++   S(pfnHsSetShaderWithIfaces); S(pfnDsSetShaderWithIfaces); S(pfnCsSetShaderWithIfaces);
++   S(pfnCreateComputeShader); S(pfnCsSetShader); S(pfnCsSetShaderResources); S(pfnCsSetSamplers); S(pfnCsSetConstantBuffers);
++   S(pfnCalcPrivateUnorderedAccessViewSize); S(pfnCreateUnorderedAccessView); S(pfnDestroyUnorderedAccessView);
++   S(pfnClearUnorderedAccessViewUint); S(pfnClearUnorderedAccessViewFloat); S(pfnCsSetUnorderedAccessViews); S(pfnDispatch); S(pfnDispatchIndirect);
++   S(pfnSetResourceMinLOD); S(pfnCopyStructureCount); S(pfnRecycleCommandList); S(pfnRecycleCreateCommandList); S(pfnRecycleCreateDeferredContext); S(pfnRecycleDestroyCommandList);
++   S(pfnDiscard); S(pfnAssignDebugBinary); S(pfnResetPrimitiveID); S(pfnSetVertexPipelineOutput);
++#undef S
++   if (c->ppfnRetrieveSubObject) *c->ppfnRetrieveSubObject = Trozo11;
++
++   DXGI1_2_DDI_BASE_FUNCTIONS *d = c->DXGIBaseDDI.pDXGIDDIBaseFunctions3;
++   d->pfnResolveSharedResource = Junta11; d->pfnBlt1 = Blt1; d->pfnOfferResources = Ofrece11; d->pfnReclaimResources = Reclama11;
++}
++
++HRESULT
++Capacidades11(const D3D10_2DDIARG_GETCAPS *p)
++{
++   memset(p->pData, 0, p->DataSize);
++   if (p->Type == D3D11DDICAPS_3DPIPELINESUPPORT && p->DataSize >= sizeof(D3D11DDI_3DPIPELINESUPPORT_CAPS))
++      static_cast<D3D11DDI_3DPIPELINESUPPORT_CAPS *>(p->pData)->Caps =
++         D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0) | D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1);
++   return S_OK;
++}
+diff --git a/src/gallium/frontends/d3d10umd/Once.h b/src/gallium/frontends/d3d10umd/Once.h
+new file mode 100644
+index 0000000..2705197
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/Once.h
+@@ -0,0 +1,8 @@
++#ifndef ONCE_H
++#define ONCE_H
++/* la version 11.1 de la interfaz de Direct3D (Once.cpp) */
++#include "DriverIncludes.h"
++bool Quiere11(void);
++void Tabla11(D3D10DDIARG_CREATEDEVICE *c);
++HRESULT Capacidades11(const D3D10_2DDIARG_GETCAPS *p);
++#endif
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 index 2a38864..d693644 100644
 --- a/src/gallium/frontends/d3d10umd/OutputMerger.cpp
@@ -3985,10 +4404,18 @@ index 0000000..3134c8b
 +#define T5T(...) do { if (t500_traza) TrazaDi(__VA_ARGS__); } while (0)
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
-index 614db91..4572b1e 100644
+index 614db91..4316e7b 100644
 --- a/src/gallium/frontends/d3d10umd/meson.build
 +++ b/src/gallium/frontends/d3d10umd/meson.build
-@@ -23,6 +23,7 @@ libd3d10umd = static_library(
+@@ -15,6 +15,7 @@ libd3d10umd = static_library(
+     'DxgiFns.cpp',
+     'Format.cpp',
+     'InputAssembly.cpp',
++    'Once.cpp',
+     'OutputMerger.cpp',
+     'Query.cpp',
+     'Rasterizer.cpp',
+@@ -23,6 +24,7 @@ libd3d10umd = static_library(
      'ShaderDump.cpp',
      'ShaderParse.c',
      'ShaderTGSI.c',

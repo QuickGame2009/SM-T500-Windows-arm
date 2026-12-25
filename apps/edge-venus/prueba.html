@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>Edge y Venus</title><style>body{margin:0;background:#111;color:#eee;font:18px sans-serif;text-align:center}video{width:100vw;height:88vh}</style>
+<video id=v muted loop playsinline></video><div id=t>Prueba de video. No toques nada.</div>
+<script>
+let err = '', v = document.getElementById('v');
+v.onerror = () => err = v.error.code + ' ' + v.error.message;
+function empieza(f) { v.src = f; v.play().catch(e => err += ' ' + e); return 'ok'; }
+function dime() { const q = v.getVideoPlaybackQuality(); return [v.currentTime.toFixed(2), q.totalVideoFrames, q.droppedVideoFrames, v.videoWidth + 'x' + v.videoHeight, v.readyState, err].join('|'); }
+</script>
