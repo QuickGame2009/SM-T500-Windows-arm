@@ -6,7 +6,9 @@ Set-Content -Path $sal -Value "T500Ventanas, $(Get-Date -Format 'yyyy-MM-dd HH:m
 Di "abiertos antes: $(@(Get-Process T500Ventanas -ErrorAction SilentlyContinue).Count)"
 Di '==== lo que habia apuntado'; Get-Content $txt -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { Di "  $_" }
 Di '==== fallos que apunto Windows (5 horas)'
-Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddHours(-5); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'T500|dwm\.exe|Pantalla SM' -or $_.ProviderName -match 'Display|Dwm|Desktop Window|Resource-Exhaustion' } | Select-Object -First 20 | ForEach-Object { $x = $_.Message -replace '\s+', ' '; Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $x.Substring(0, [Math]::Min(450, $x.Length))) }
+Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddHours(-5); Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'T500|dwm\.exe|Pantalla SM' -or $_.ProviderName -match 'Display|Dwm|Desktop Window|Resource-Exhaustion|Kernel-Power|BugCheck|SystemErrorReporting' } | Select-Object -First 20 | ForEach-Object { $x = $_.Message -replace '\s+', ' '; Di ('  {0:HH:mm:ss} {1} {2}: {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $x.Substring(0, [Math]::Min(450, $x.Length))) }
+Di "encendida desde: $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)"; Get-ChildItem "$env:windir\Minidump\*.dmp", "$env:windir\MEMORY.DMP" -ErrorAction SilentlyContinue | Select-Object -Last 5 | ForEach-Object { Di "  volcado: $($_.Name) $($_.LastWriteTime)" }
+foreach ($l in 'T500Completa.log', 'T500Display.log', 'T500Gpu.log') { Di "==== $l"; Get-Content "$env:windir\$l" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'imagen de Windows|fuera la memoria' } | Select-Object -Last 25 | ForEach-Object { Di "  $_" } }
 if (Test-Path $exe) { & $exe /fuera; Start-Sleep 2 }
 Get-Process T500Ventanas -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 New-Item -ItemType Directory "$env:windir\T500Gpu" -Force | Out-Null

@@ -1,3 +1,4 @@
+// Compilar con -Wl,--subsystem,windows (-mwindows no basta con zig: sale una ventana de consola y, al cerrarla, se cierra el programa).
 // T500Ventanas - que la ventana no se quede atras del dedo al moverla o cambiarla de tamano.
 // En segundo plano y sin ventana.  Cuando Windows avisa de que se arrastra una, pone el freno del tactil (HimaxSpiTouch, common/t500tactil.h) y le
 // pide el movimiento siguiente solo cuando la ventana ya ha cambiado con el anterior y el programa ha acabado (SendMessage(WM_NULL) no vuelve hasta entonces).
