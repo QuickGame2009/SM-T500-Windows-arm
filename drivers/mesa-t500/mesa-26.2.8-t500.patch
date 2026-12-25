@@ -1647,7 +1647,7 @@ index de22b37..ae787e2 100644
  
     return true;
 diff --git a/src/gallium/auxiliary/tgsi/tgsi_exec.c b/src/gallium/auxiliary/tgsi/tgsi_exec.c
-index eaaa1e1..3e81a7d 100644
+index eaaa1e1..7b9061f 100644
 --- a/src/gallium/auxiliary/tgsi/tgsi_exec.c
 +++ b/src/gallium/auxiliary/tgsi/tgsi_exec.c
 @@ -1515,8 +1515,8 @@ get_index_registers(const struct tgsi_exec_machine *mach,
@@ -1672,6 +1672,33 @@ index eaaa1e1..3e81a7d 100644
           for (int i = 0; i < TGSI_QUAD_SIZE; i++)
              index2D->i[i] += addr->u[i];
  
+@@ -5262,7 +5262,7 @@ exec_instruction(
+       }
+       UPDATE_EXEC_MASK(mach);
+       /* If no channels are taking the then branch, jump to ELSE. */
+-      if (!mach->CondMask)
++      if (!mach->CondMask && inst->Label.Label)     /* sin destino (d3d10umd no lo pone) se sigue sin hacer nada: antes volvia al principio */
+          *pc = inst->Label.Label;
+       break;
+ 
+@@ -5277,7 +5277,7 @@ exec_instruction(
+       }
+       UPDATE_EXEC_MASK(mach);
+       /* If no channels are taking the then branch, jump to ELSE. */
+-      if (!mach->CondMask)
++      if (!mach->CondMask && inst->Label.Label)     /* sin destino (d3d10umd no lo pone) se sigue sin hacer nada: antes volvia al principio */
+          *pc = inst->Label.Label;
+       break;
+ 
+@@ -5291,7 +5291,7 @@ exec_instruction(
+          UPDATE_EXEC_MASK(mach);
+ 
+          /* If no channels are taking ELSE, jump to ENDIF */
+-         if (!mach->CondMask)
++         if (!mach->CondMask && inst->Label.Label)     /* sin destino (d3d10umd no lo pone) se sigue sin hacer nada: antes volvia al principio */
+             *pc = inst->Label.Label;
+       }
+       break;
 diff --git a/src/gallium/auxiliary/util/u_blitter.c b/src/gallium/auxiliary/util/u_blitter.c
 index 0e2c0a7..3e563eb 100644
 --- a/src/gallium/auxiliary/util/u_blitter.c
@@ -2029,7 +2056,7 @@ index b04379b..15a8cbe 100644
  )
 +endif
 diff --git a/src/gallium/frontends/d3d10umd/Adapter.cpp b/src/gallium/frontends/d3d10umd/Adapter.cpp
-index 63104c0..1756b92 100644
+index 63104c0..1a0d228 100644
 --- a/src/gallium/frontends/d3d10umd/Adapter.cpp
 +++ b/src/gallium/frontends/d3d10umd/Adapter.cpp
 @@ -34,8 +34,10 @@
@@ -2066,15 +2093,16 @@ index 63104c0..1756b92 100644
  static HRESULT APIENTRY CloseAdapter(D3D10DDI_HADAPTER hAdapter);
  
  static unsigned long numAdapters = 0;
-@@ -86,6 +104,7 @@ OpenAdapterCommon(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
+@@ -86,6 +104,8 @@ OpenAdapterCommon(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
     }
  
     pOpenData->hAdapter.pDrvPrivate = pAdaptor;
 +   MiraTarjeta(pOpenData);
++   if (Quiere11()) { const char *e = getenv("T500_DDI11"); DebugPrintf("interfaz 11.1, nivel pedido %d (%s)\n", Quiere11(), e ? "variable" : "lista"); }
  
     pOpenData->pAdapterFuncs->pfnCalcPrivateDeviceSize = CalcPrivateDeviceSize;
     pOpenData->pAdapterFuncs->pfnCreateDevice = CreateDevice;
-@@ -177,12 +196,15 @@ GetSupportedVersions(D3D10DDI_HADAPTER hAdapter,
+@@ -177,12 +197,15 @@ GetSupportedVersions(D3D10DDI_HADAPTER hAdapter,
  {
     LOG_ENTRYPOINT();
  
@@ -2092,7 +2120,7 @@ index 63104c0..1756b92 100644
  
     if (pSupportedDDIInterfaceVersions) {
        memcpy(pSupportedDDIInterfaceVersions,
-@@ -209,6 +231,8 @@ GetCaps(D3D10DDI_HADAPTER hAdapter,
+@@ -209,6 +232,8 @@ GetCaps(D3D10DDI_HADAPTER hAdapter,
          const D3D10_2DDIARG_GETCAPS *pData)
  {
     LOG_ENTRYPOINT();
@@ -2101,8 +2129,24 @@ index 63104c0..1756b92 100644
     memset(pData->pData, 0, pData->DataSize);
     return S_OK;
  }
+diff --git a/src/gallium/frontends/d3d10umd/D3DKMT.cpp b/src/gallium/frontends/d3d10umd/D3DKMT.cpp
+index 1769999..c41b0aa 100644
+--- a/src/gallium/frontends/d3d10umd/D3DKMT.cpp
++++ b/src/gallium/frontends/d3d10umd/D3DKMT.cpp
+@@ -495,8 +495,9 @@ D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *pData)
+    case D3DKMT_DEVICESTATE_RESET:
+       pData->ResetState.Value = 0;
+       return STATUS_SUCCESS;
+-   default:
+-      return STATUS_INVALID_PARAMETER;
++   default:                             /* los de despues (PRESENT_DWM, PAGE_FAULT...): sin novedad.  Con un error, el programa cree que se ha perdido la tarjeta */
++      memset(&pData->PresentState, 0, sizeof pData->PresentState);
++      return STATUS_SUCCESS;
+    }
+ }
+ 
 diff --git a/src/gallium/frontends/d3d10umd/Debug.cpp b/src/gallium/frontends/d3d10umd/Debug.cpp
-index 17f7292..edbf92b 100644
+index 17f7292..a368f00 100644
 --- a/src/gallium/frontends/d3d10umd/Debug.cpp
 +++ b/src/gallium/frontends/d3d10umd/Debug.cpp
 @@ -1,7 +1,10 @@
@@ -2116,18 +2160,23 @@ index 17f7292..edbf92b 100644
  
  
  #if MESA_DEBUG
-@@ -34,6 +37,10 @@ DebugPrintf(const char *format, ...)
+@@ -34,6 +37,15 @@ DebugPrintf(const char *format, ...)
      va_end(ap);
  
      OutputDebugStringA(buf);
 +    static int dice = -1;
 +    if (dice < 0) dice = getenv("T500_DICE") != NULL;
 +    if (dice) { fputs(buf, stderr); fflush(stderr); }
++#ifdef T500_FALSA
++    static char nom[MAX_PATH] = "?";    /* T500_FICHERO: un archivo por programa (Edge no deja ver su salida) */
++    if (nom[0] == '?') { const char *e = getenv("T500_FICHERO"); nom[0] = 0; if (e) snprintf(nom, sizeof nom, "%s-%lu.txt", e, GetCurrentProcessId()); }
++    if (nom[0]) { FILE *f = fopen(nom, "a"); if (f) { fputs(buf, f); fclose(f); } }
++#endif
 +    if (d3d10_tarjeta && buf[0] != ' ') t500_apunta(buf);
  }
  
  
-@@ -72,7 +79,7 @@ AssertFail(const char *expr,
+@@ -72,7 +84,7 @@ AssertFail(const char *expr,
  {
     DebugPrintf("%s:%u:%s: Assertion `%s' failed.\n", file, line, function, expr);
  #if defined(__GNUC__)
@@ -2163,10 +2212,10 @@ index efdf318..e186040 100644
  
 diff --git a/src/gallium/frontends/d3d10umd/Decod.cpp b/src/gallium/frontends/d3d10umd/Decod.cpp
 new file mode 100644
-index 0000000..725ecea
+index 0000000..482e35b
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Decod.cpp
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,507 @@
 +/*
 + * Decod.cpp - descodificar video con Venus desde Direct3D (ID3D11VideoDecoder): H.264 y VP9.
 + *
@@ -2280,7 +2329,7 @@ index 0000000..725ecea
 +{
 +   Cierre c;
 +   const DWORD e = Conecta();
-+   if (e) DebugPrintf("Venus no se puede abrir: %lu\n", e);
++   DebugPrintf("nivel 11_0; Venus: %lu\n", e);
 +}
 +
 +static void
@@ -2515,7 +2564,7 @@ index 0000000..725ecea
 +   return Codec(d->Guid) && d->OutputFormat == DXGI_FORMAT_NV12 && w >= 128 && h >= 128 && w <= 1920 && h <= 1920 && !((w | h) & 1) && ((w + 15) / 16) * ((h + 15) / 16) <= 8160;
 +}
 +static bool Hay(void) { return Quiere11() == 2; }
-+static void APIENTRY Perfiles(D3D10DDI_HDEVICE, UINT *n) { *n = Hay() ? 2 : 0; }
++static void APIENTRY Perfiles(D3D10DDI_HDEVICE, UINT *n) { *n = Hay() ? 2 : 0; DebugPrintf("preguntan por los codecs: %u\n", *n); }
 +static void APIENTRY Perfil(D3D10DDI_HDEVICE, UINT i, GUID *g) { *g = i ? P_VP9 : P_H264; }
 +static void APIENTRY MiraFormato(D3D10DDI_HDEVICE, const GUID *g, DXGI_FORMAT f, BOOL *p) { *p = Hay() && Codec(*g) && f == DXGI_FORMAT_NV12; }
 +static void APIENTRY Formas(D3D10DDI_HDEVICE, const D3D11_1DDI_VIDEO_DECODER_DESC *d, UINT *n) { *n = Hay() && Puede(d) ? 1 : 0; }
@@ -2544,11 +2593,12 @@ index 0000000..725ecea
 +{
 +   Decod *q = De<Decod>(hd);
 +   memset(q, 0, sizeof *q);
++   DebugPrintf("descodificador %08lx, %ux%u, formato %u\n", a->Desc.Guid.Data1, a->Desc.SampleWidth, a->Desc.SampleHeight, a->Desc.OutputFormat);
 +   if (!Hay() || !Puede(&a->Desc)) return E_INVALIDARG;
 +   q->codec = Codec(a->Desc.Guid); q->an = a->Desc.SampleWidth; q->al = a->Desc.SampleHeight;
 +   Cierre c;
 +   const DWORD e = Conecta();
-+   T5T("descodificador %u, %ux%u: %lu", q->codec, q->an, q->al, e);
++   if (e) DebugPrintf("Venus no se puede abrir: %lu\n", e);
 +   return e ? E_FAIL : S_OK;
 +}
 +static void APIENTRY
@@ -2674,7 +2724,7 @@ index 0000000..725ecea
 +   t->pfnCalcPrivateVideoDecoderOutputViewSize = TamSalida; t->pfnCreateVideoDecoderOutputView = Salida;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..d0720eb 100644
+index 80e8a4e..1bceea2 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -2833,10 +2883,42 @@ index 80e8a4e..d0720eb 100644
  }
  
  
-@@ -494,6 +553,13 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -444,6 +503,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+  * ----------------------------------------------------------------------
+  */
+ 
++/* softpipe no tiene muestras: en la version de prueba se dice que si (Edge no dibuja sin ellas) y CreateResource usa una */
++#ifdef T500_FALSA
++#define SOBRAN4 (d3d10_tarjeta ? 4 : 0)
++#else
++#define SOBRAN4 4
++#endif
+ void APIENTRY
+ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+                    DXGI_FORMAT Format,       // IN
+@@ -476,7 +541,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+       *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
+ 
+ #if SUPPORT_MSAA
+-      if (screen->is_format_supported(screen, format, PIPE_TEXTURE_2D, 4, 4,
++      if (screen->is_format_supported(screen, format, PIPE_TEXTURE_2D, SOBRAN4, SOBRAN4,
+                                       PIPE_BIND_RENDER_TARGET)) {
+          *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
+       }
+@@ -488,12 +553,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+       *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
+ 
+ #if SUPPORT_MSAA
+-      if (screen->is_format_supported(screen, format, PIPE_TEXTURE_2D, 4, 4,
++      if (screen->is_format_supported(screen, format, PIPE_TEXTURE_2D, SOBRAN4, SOBRAN4,
+                                       PIPE_BIND_RENDER_TARGET)) {
+          *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
        }
  #endif
     }
++#ifdef T500_FALSA
++   if (!SOBRAN4 && util_format_is_depth_or_stencil(format)) *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;     /* como los de su familia */
++#endif
 +   /* las vistas de una sola parte de la profundidad solo se leen (si no, 887A0020 con nivel 10_1) */
 +   if (Format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS || Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT ||
 +       Format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS || Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT)
@@ -2847,7 +2929,7 @@ index 80e8a4e..d0720eb 100644
  }
  
  
-@@ -517,8 +583,39 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +592,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -2883,6 +2965,11 @@ index 80e8a4e..d0720eb 100644
 +        screen->is_format_supported(screen, prof, PIPE_TEXTURE_2D, SampleCount, SampleCount, PIPE_BIND_DEPTH_STENCIL)))
 +      *pNumQualityLevels = 1;
 +#ifdef T500_FALSA
++   if (!d3d10_tarjeta) {                /* lo mismo que diga CheckFormatSupport (SOBRAN4) */
++      UINT caps;
++      CheckFormatSupport(hDevice, f, &caps);
++      *pNumQualityLevels = !(caps & D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED) && (caps & D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET) ? 1 : 0;
++   }
 +   if (getenv("T500_FORMATOS")) { fprintf(stderr, "muestras f%d x%u: %u\n", Format, SampleCount, *pNumQualityLevels); fflush(stderr); }
 +#endif
  }
@@ -3874,7 +3961,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..eb218c3 100644
+index 65729f1..e1489fe 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -3982,7 +4069,17 @@ index 65729f1..eb218c3 100644
        DebugPrintf("%s(%dx%dx%d hResource=%p)\n",
  	       __func__,
  	       pCreateResource->pMipInfoList[0].TexelWidth,
-@@ -307,8 +379,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -294,6 +366,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+    templat.usage      = translate_resource_usage(pCreateResource->Usage);
+ 
+    if (templat.target != PIPE_BUFFER) {
++      /* con nivel 11_0 se dice que hay 8 muestras (Muestras11): se usan las que tenga la GPU */
++      while (templat.nr_samples > 1 && !screen->is_format_supported(screen, templat.format, templat.target, templat.nr_samples, templat.nr_samples, templat.bind))
++         templat.nr_samples = templat.nr_storage_samples = templat.nr_samples / 2;
+       if (!screen->is_format_supported(screen,
+                                        templat.format,
+                                        templat.target,
+@@ -307,8 +382,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -3995,7 +4092,7 @@ index 65729f1..eb218c3 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +393,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -318,6 +396,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -4015,7 +4112,7 @@ index 65729f1..eb218c3 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +506,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +509,69 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -4087,7 +4184,7 @@ index 65729f1..eb218c3 100644
  }
  
  
-@@ -462,6 +611,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +614,25 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -4113,7 +4210,7 @@ index 65729f1..eb218c3 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +691,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +694,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
@@ -4121,7 +4218,7 @@ index 65729f1..eb218c3 100644
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +744,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +747,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -4129,7 +4226,7 @@ index 65729f1..eb218c3 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +861,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +864,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -4137,7 +4234,7 @@ index 65729f1..eb218c3 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +937,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +940,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -4146,7 +4243,7 @@ index 65729f1..eb218c3 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +974,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +977,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -4176,7 +4273,7 @@ index 65729f1..eb218c3 100644
  }
  
  
-@@ -900,6 +1094,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1097,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
@@ -5331,10 +5428,10 @@ index 0000000..3134c8b
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/Video.cpp b/src/gallium/frontends/d3d10umd/Video.cpp
 new file mode 100644
-index 0000000..833a3f6
+index 0000000..744c80b
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Video.cpp
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,583 @@
 +/*
 + * Video.cpp - imagenes NV12 y el "procesador de video" de Direct3D 11.1 (ID3D11VideoDevice): pasar de YUV a RGB, ampliar, recortar y girar.
 + * Descodificar: Decod.cpp.
@@ -5439,7 +5536,7 @@ index 0000000..833a3f6
 +   memset(r, 0, sizeof *r);
 +   T5T("NV12 %ux%u x%u, uso %u, para %x, marcas %x", p->pMipInfoList[0].TexelWidth, p->pMipInfoList[0].TexelHeight, p->ArraySize, p->Usage, p->BindFlags, p->MiscFlags);
 +   ImagenNv12 *n = (ImagenNv12 *)calloc(1, sizeof *n + p->ArraySize * sizeof n->c[0]);
-+   bool ok = n && p->MipLevels == 1 && p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && !(p->MiscFlags & 0x102 /* compartidas: todavia no */);
++   bool ok = n && p->MipLevels == 1 && p->ResourceDimension == D3D10DDIRESOURCE_TEXTURE2D && !(p->MiscFlags & 0x100 /* con llave: todavia no */);
 +   if (ok) {
 +      struct pipe_resource t;
 +      n->an = p->pMipInfoList[0].TexelWidth; n->al = p->pMipInfoList[0].TexelHeight; n->capas = p->ArraySize; n->paso = (n->an + 63) & ~63u;
@@ -5456,10 +5553,12 @@ index 0000000..833a3f6
 +   }
 +   r->nv12 = n;
 +   if (!ok) {
++      DebugPrintf("NV12 %ux%u x%u: no se puede (uso %u, para %x, marcas %x)\n", p->pMipInfoList[0].TexelWidth, p->pMipInfoList[0].TexelHeight, p->ArraySize, p->Usage, p->BindFlags, p->MiscFlags);
 +      Suelta(h, r);
 +      SetError(h, E_OUTOFMEMORY);
 +      return;
 +   }
++   /* Edge y Chrome piden todas las del video como compartidas (marca 2) sin compartirlas con nadie: valen las normales */
 +   r->Format = p->Format; r->MipLevels = 1; r->NumSubResources = p->ArraySize;
 +   r->transfers = (struct pipe_transfer **)calloc(p->ArraySize, sizeof *r->transfers);
 +   pipe_resource_reference(&r->resource, n->c[0].p[0]);
