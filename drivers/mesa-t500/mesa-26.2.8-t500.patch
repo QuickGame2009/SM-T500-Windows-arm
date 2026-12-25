@@ -1816,10 +1816,84 @@ index aa8bf9a..d336a90 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..c1e4033 100644
+index e642299..e17afbf 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
-@@ -749,6 +749,21 @@ fail:
+@@ -23,6 +23,11 @@
+ #include "freedreno_tracepoints.h"
+ #include "util/u_trace_gallium.h"
+ 
++#ifdef _WIN32
++static void t500_mira(struct fd_context *ctx);
++void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt;
++#endif
++
+ static void
+ fd_context_flush(struct pipe_context *pctx, struct pipe_fence_handle **fencep,
+                  unsigned flags) in_dt
+@@ -130,10 +135,61 @@ out:
+    u_trace_context_process(&ctx->trace_context,
+                            !!(flags & PIPE_FLUSH_END_OF_FRAME));
+ 
++#ifdef _WIN32
++   t500_mira(ctx);
++#endif
+    if (FD_DBG(ABORT))
+       assert(pctx->get_device_reset_status(pctx) == PIPE_NO_RESET);
+ }
+ 
++#ifdef _WIN32
++/* SM-T500: mirar en vivo en que se va la GPU en un programa que ya esta abierto (dwm).  Lo que diga C:\\T500Mira\\gpu.txt: opciones de
++ * FD_MESA_DEBUG (sysmem, gmem...) y, con "traza", lo que tarda cada tanda y lo que dibuja, en C:\\T500Mira\\programa-numero-*.txt. */
++#include <windows.h>
++#include "ir3/ir3_gallium.h"
++FILE *t500_dibujos;
++static const struct debug_named_value t500_mira_op[] = {
++   {"sysmem", FD_DBG_SYSMEM, ""}, {"gmem", FD_DBG_GMEM, ""}, {"nobin", FD_DBG_NOBIN, ""}, {"noblit", FD_DBG_NOBLIT, ""},
++   {"noubwc", FD_DBG_NOUBWC, ""}, {"nolrz", FD_DBG_NOLRZ, ""}, DEBUG_NAMED_VALUE_END};
++static void
++t500_mira(struct fd_context *ctx)
++{
++   static ULONGLONG ult; static bool puesto; static uint64_t base; static FILE *sale; static struct u_trace_context *quien;
++   const ULONGLONG t = GetTickCount64();
++   if (t - ult < 200) return;
++   ult = t;
++   char l[200] = ""; FILE *f = GetFileAttributesA("C:\\T500Mira\\gpu.txt") == INVALID_FILE_ATTRIBUTES ? NULL : fopen("C:\\T500Mira\\gpu.txt", "r");
++   if (f) { if (!fgets(l, sizeof(l), f)) l[0] = 0; fclose(f); }
++   if (!f && !puesto) return;
++   if (!puesto) { base = fd_mesa_debug; puesto = true; }
++   fd_mesa_debug = base | debug_parse_flags_option("gpu.txt", l, t500_mira_op, 0);
++   const bool traza = strstr(l, "traza") != NULL;
++   if (traza && !sale) {
++      char p[MAX_PATH], n[MAX_PATH + 60];
++      GetModuleFileNameA(NULL, p, sizeof(p)); const char *b = strrchr(p, '\\');
++      snprintf(n, sizeof(n), "C:\\T500Mira\\%s-%lu-tandas.txt", b ? b + 1 : p, GetCurrentProcessId()); sale = fopen(n, "w");
++      snprintf(n, sizeof(n), "C:\\T500Mira\\%s-%lu-dibujos.txt", b ? b + 1 : p, GetCurrentProcessId()); t500_dibujos = sale ? fopen(n, "w") : NULL;
++      if (sale) { quien = &ctx->trace_context; u_trace_t500(quien, sale, true); }
++   } else if (!traza && sale) {         /* los archivos se quedan abiertos: puede quedar algo por apuntar */
++      u_trace_t500(quien, sale, false); fflush(sale);
++      if (t500_dibujos) fflush(t500_dibujos);
++   }
++}
++void
++t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt
++{
++   const struct pipe_scissor_state *s = fd_context_get_scissor(ctx);
++   const struct ir3_shader *fs = ctx->prog.fs ? ir3_get_shader(ctx->prog.fs) : NULL;
++   fprintf(t500_dibujos, "D %u.%u v%u fs%u:%u,%u zona %u,%u-%u,%u mezcla %u", batch->seqno, batch->num_draws, n, fs ? fs->id : 0, fs && fs->variants ? fs->variants->info.instrs_count : 0,
++           fs && fs->variants ? fs->variants->info.sizedwords : 0, s->minx, s->miny, s->maxx, s->maxy, ctx->blend ? ctx->blend->rt[0].blend_enable : 0);
++   for (unsigned i = 0; i < ctx->tex[MESA_SHADER_FRAGMENT].num_textures && i < 6; i++) {
++      const struct pipe_sampler_view *v = ctx->tex[MESA_SHADER_FRAGMENT].textures[i];
++      if (v && v->texture) fprintf(t500_dibujos, " %ux%u/%u", v->texture->width0, v->texture->height0, v->format);
++   }
++   fputc('\n', t500_dibujos);
++}
++#endif
++
+ static void
+ fd_texture_barrier(struct pipe_context *pctx, unsigned flags) in_dt
+ {
+@@ -749,6 +805,21 @@ fail:
     return NULL;
  }
  
@@ -1841,8 +1915,23 @@ index e642299..c1e4033 100644
  struct pipe_context *
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
+diff --git a/src/gallium/drivers/freedreno/freedreno_draw.c b/src/gallium/drivers/freedreno/freedreno_draw.c
+index 837f03d..5f5ecbb 100644
+--- a/src/gallium/drivers/freedreno/freedreno_draw.c
++++ b/src/gallium/drivers/freedreno/freedreno_draw.c
+@@ -377,6 +377,10 @@ fd_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
+    batch->cost += ctx->draw_cost;
+ 
+    ctx->draw_vbos(ctx, info, drawid_offset, indirect, draws, num_draws, index_offset);
++#ifdef _WIN32
++   extern FILE *t500_dibujos; extern void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt;
++   if (unlikely(t500_dibujos)) t500_dibujo(ctx, batch, draws[0].count);
++#endif
+ 
+    if (unlikely(ctx->stats_users > 0))
+       update_draw_stats(ctx, info, draws, num_draws);
 diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
-index 2ee9b0b..76230de 100644
+index 2ee9b0b..286ddc6 100644
 --- a/src/gallium/drivers/freedreno/freedreno_gmem.c
 +++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
 @@ -731,6 +731,12 @@ fd_gmem_render_tiles(struct fd_batch *batch)
@@ -1858,6 +1947,20 @@ index 2ee9b0b..76230de 100644
  
     /* Layered rendering always needs bypass. */
     for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
+@@ -751,6 +757,13 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+       sysmem = true;
+    }
+ 
++#ifdef _WIN32
++   extern FILE *t500_dibujos;
++   if (unlikely(t500_dibujos))
++      fprintf(t500_dibujos, "T %u submit %u: %ux%u, %u muestras, %u dibujos, borra %x, motivo %x, %s\n", batch->seqno, ctx->submit_count, pfb->width, pfb->height, pfb->samples, batch->num_draws, batch->cleared, batch->gmem_reason,
++              batch->nondraw ? "copia" : sysmem ? "directo" : "trozos");
++#endif
++
+    fd_reset_wfi(batch);
+ 
+    ctx->stats.batch_total++;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
 index ee7b54e..d340853 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
@@ -6886,3 +6989,39 @@ index 71fc7e3..8b81d16 100644
     DWORD dwMilliseconds = (DWORD) ((usecs + 999) / 1000);
     /* Avoid Sleep(O) as that would cause to sleep for an undetermined duration */
     if (dwMilliseconds) {
+diff --git a/src/util/perf/u_trace.c b/src/util/perf/u_trace.c
+index d047016..922d6cc 100644
+--- a/src/util/perf/u_trace.c
++++ b/src/util/perf/u_trace.c
+@@ -481,6 +481,18 @@ u_trace_context_init(struct u_trace_context *utctx,
+    }
+ }
+ 
++/* SM-T500: encender y apagar en vivo (freedreno, t500_mira) */
++void
++u_trace_t500(struct u_trace_context *utctx, FILE *out, bool on)
++{
++   if (on) {
++      utctx->out = out;
++      utctx->out_printer = &txt_printer;
++      p_atomic_set(&utctx->enabled_traces, U_TRACE_TYPE_PRINT);
++   } else
++      p_atomic_set(&utctx->enabled_traces, 0);
++}
++
+ static void
+ free_tracepoint_ranges_entry(struct hash_entry *entry)
+ {
+diff --git a/src/util/perf/u_trace.h b/src/util/perf/u_trace.h
+index b8ad95e..db1849a 100644
+--- a/src/util/perf/u_trace.h
++++ b/src/util/perf/u_trace.h
+@@ -328,6 +328,8 @@ void u_trace_context_init(struct u_trace_context *utctx,
+                           u_trace_delete_flush_data delete_flush_data);
+ void u_trace_context_fini(struct u_trace_context *utctx);
+ 
++void u_trace_t500(struct u_trace_context *utctx, FILE *out, bool on);
++
+ /**
+  * Flush (trigger processing) of traces previously flushed to the
+  * trace-context by u_trace_flush().
