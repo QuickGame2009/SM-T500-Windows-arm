@@ -4,5 +4,6 @@
 let err = '', v = document.getElementById('v');
 v.onerror = () => err = v.error.code + ' ' + v.error.message;
 function empieza(f) { v.src = f; v.play().catch(e => err += ' ' + e); return 'ok'; }
+if (location.hash) empieza(location.hash.slice(1));
 function dime() { const q = v.getVideoPlaybackQuality(); return [v.currentTime.toFixed(2), q.totalVideoFrames, q.droppedVideoFrames, v.videoWidth + 'x' + v.videoHeight, v.readyState, err].join('|'); }
 </script>

@@ -74,6 +74,13 @@ typedef struct _DEVICE_CONTEXT {
     LARGE_INTEGER QpcFreq;
     PVOID       PintaObj, PintaReg;             /* \Callback\T500Pinta (lo avisa T500Display en cada imagen) */
     volatile LONG Horizontal;                   /* 1 = Windows cree que el panel es de 2000x1200 */
+    /* de uno en uno (turno.c) */
+    WDFDEVICE   Turno;
+    WDFFILEOBJECT FrenoDe;
+    volatile LONG Freno, Permiso;
+    KEVENT      Enviado;
+    ULONG       Dedos;                          /* los que habia en el ultimo informe enviado */
+    ULONGLONG   UltEnvio;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetDeviceContext)

@@ -1816,7 +1816,7 @@ index aa8bf9a..d336a90 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..e17afbf 100644
+index e642299..9233f71 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -23,6 +23,11 @@
@@ -1825,13 +1825,13 @@ index e642299..e17afbf 100644
  
 +#ifdef _WIN32
 +static void t500_mira(struct fd_context *ctx);
-+void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt;
++void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n, unsigned start, int bias) in_dt;
 +#endif
 +
  static void
  fd_context_flush(struct pipe_context *pctx, struct pipe_fence_handle **fencep,
                   unsigned flags) in_dt
-@@ -130,10 +135,61 @@ out:
+@@ -130,10 +135,90 @@ out:
     u_trace_context_process(&ctx->trace_context,
                             !!(flags & PIPE_FLUSH_END_OF_FRAME));
  
@@ -1847,6 +1847,7 @@ index e642299..e17afbf 100644
 + * FD_MESA_DEBUG (sysmem, gmem...) y, con "traza", lo que tarda cada tanda y lo que dibuja, en C:\\T500Mira\\programa-numero-*.txt. */
 +#include <windows.h>
 +#include "ir3/ir3_gallium.h"
++#include "nir_serialize.h"
 +FILE *t500_dibujos;
 +static const struct debug_named_value t500_mira_op[] = {
 +   {"sysmem", FD_DBG_SYSMEM, ""}, {"gmem", FD_DBG_GMEM, ""}, {"nobin", FD_DBG_NOBIN, ""}, {"noblit", FD_DBG_NOBLIT, ""},
@@ -1876,10 +1877,38 @@ index e642299..e17afbf 100644
 +   }
 +}
 +void
-+t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt
++t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n, unsigned start, int bias) in_dt
 +{
 +   const struct pipe_scissor_state *s = fd_context_get_scissor(ctx);
 +   const struct ir3_shader *fs = ctx->prog.fs ? ir3_get_shader(ctx->prog.fs) : NULL;
++   /* los sombreadores largos, una vez cada uno, para compilarlos fuera de la tablet; y sus vertices */
++   static unsigned vistos[24], nv, nd;
++   const unsigned largo = fs && fs->variants ? fs->variants->info.instrs_count : 0;
++   if (largo > 60) {
++      bool ya = false;
++      for (unsigned i = 0; i < nv; i++) ya |= vistos[i] == fs->id;
++      if (!ya && nv < ARRAY_SIZE(vistos)) {
++         char p[80]; struct blob b; FILE *f;
++         vistos[nv++] = fs->id;
++         blob_init(&b);
++         nir_serialize(&b, fs->nir, false);
++         snprintf(p, sizeof(p), "C:\\T500Mira\\fs%u.nir", fs->id);
++         if ((f = fopen(p, "wb"))) { fwrite(b.data, 1, b.size, f); fclose(f); }
++         snprintf(p, sizeof(p), "C:\\T500Mira\\fs%u.txt", fs->id);
++         if ((f = fopen(p, "w"))) { nir_print_shader(fs->nir, f); fclose(f); }
++         blob_finish(&b);
++      }
++   }
++   if (largo > 300 && nd < 8 && ctx->vtx.vertexbuf.count) {
++      const struct pipe_vertex_buffer *vb = &ctx->vtx.vertexbuf.vb[0];
++      struct pipe_resource *r = vb->is_user_buffer ? NULL : vb->buffer.resource;
++      const float *q = r ? (const float *)((const char *)fd_bo_map(fd_resource(r)->bo) + vb->buffer_offset) : NULL;
++      const unsigned paso = ctx->vtx.vtx ? ctx->vtx.vtx->strides[0] / 4 : 0;
++      nd++;
++      fprintf(t500_dibujos, "V fs%u, %u indices desde %u + %d, paso %u:", fs->id, n, start, bias, paso * 4);
++      if (q && paso) for (unsigned i = 0; i < 140 && vb->buffer_offset + (bias + i + 1) * paso * 4 <= r->width0; i++) fprintf(t500_dibujos, " %.1f,%.1f", q[(bias + i) * paso], q[(bias + i) * paso + 1]);
++      fputc('\n', t500_dibujos);
++   }
 +   fprintf(t500_dibujos, "D %u.%u v%u fs%u:%u,%u zona %u,%u-%u,%u mezcla %u", batch->seqno, batch->num_draws, n, fs ? fs->id : 0, fs && fs->variants ? fs->variants->info.instrs_count : 0,
 +           fs && fs->variants ? fs->variants->info.sizedwords : 0, s->minx, s->miny, s->maxx, s->maxy, ctx->blend ? ctx->blend->rt[0].blend_enable : 0);
 +   for (unsigned i = 0; i < ctx->tex[MESA_SHADER_FRAGMENT].num_textures && i < 6; i++) {
@@ -1893,7 +1922,7 @@ index e642299..e17afbf 100644
  static void
  fd_texture_barrier(struct pipe_context *pctx, unsigned flags) in_dt
  {
-@@ -749,6 +805,21 @@ fail:
+@@ -749,6 +834,21 @@ fail:
     return NULL;
  }
  
@@ -1916,7 +1945,7 @@ index e642299..e17afbf 100644
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_draw.c b/src/gallium/drivers/freedreno/freedreno_draw.c
-index 837f03d..5f5ecbb 100644
+index 837f03d..fe7fc72 100644
 --- a/src/gallium/drivers/freedreno/freedreno_draw.c
 +++ b/src/gallium/drivers/freedreno/freedreno_draw.c
 @@ -377,6 +377,10 @@ fd_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
@@ -1924,8 +1953,8 @@ index 837f03d..5f5ecbb 100644
  
     ctx->draw_vbos(ctx, info, drawid_offset, indirect, draws, num_draws, index_offset);
 +#ifdef _WIN32
-+   extern FILE *t500_dibujos; extern void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n) in_dt;
-+   if (unlikely(t500_dibujos)) t500_dibujo(ctx, batch, draws[0].count);
++   extern FILE *t500_dibujos; extern void t500_dibujo(struct fd_context *ctx, struct fd_batch *batch, unsigned n, unsigned start, int bias) in_dt;
++   if (unlikely(t500_dibujos)) t500_dibujo(ctx, batch, draws[0].count, draws[0].start, draws[0].index_bias);
 +#endif
  
     if (unlikely(ctx->stats_users > 0))

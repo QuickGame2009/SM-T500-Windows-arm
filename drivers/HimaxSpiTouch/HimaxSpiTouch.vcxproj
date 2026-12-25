@@ -64,6 +64,7 @@
     <ClCompile Include="src\fileio.c" />
     <ClCompile Include="src\report.c" />
     <ClCompile Include="src\vhf.c" />
+    <ClCompile Include="src\turno.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\device.h" />
