@@ -2120,7 +2120,7 @@ index 2ee9b0b..286ddc6 100644
  
     ctx->stats.batch_total++;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..e38bc6a 100644
+index ee7b54e..575846b 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -2255,7 +2255,7 @@ index ee7b54e..e38bc6a 100644
     const uint64_t mod = DRM_FORMAT_MOD_INVALID;
 +#ifdef _WIN32
 +   /* SM-T500: con 132 KB de memoria interna, 4 muestras por punto salen carisimas y algun juego (Half-Life) las pide de serie.
-+    * La imagen se hace con 2 (o las que diga t500_muestras), que suavizan los bordes por la mitad; Mesa sigue creyendo que son 4 */
++    * La imagen se hace con las que diga t500_muestras (1, sin suavizado, si no hay suavizado.txt); Mesa sigue creyendo que son 4 */
 +   struct pipe_resource una;
 +   if (t500_muestras && tmpl->nr_samples > t500_muestras) {
 +      una = *tmpl;
@@ -6963,7 +6963,7 @@ index 0000000..8e9952a
 +#define IOCTL_VENUS_DEVUELVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91D, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra ULONG (Indice) */
 +#define IOCTL_VENUS_NOTA    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x915, METHOD_BUFFERED,   FILE_ANY_ACCESS)   /* texto para el registro; solo con Parameters\\Notas = 1 */
 diff --git a/src/gallium/frontends/wgl/stw_context.c b/src/gallium/frontends/wgl/stw_context.c
-index f0f543c..86f98b2 100644
+index f0f543c..14894ee 100644
 --- a/src/gallium/frontends/wgl/stw_context.c
 +++ b/src/gallium/frontends/wgl/stw_context.c
 @@ -26,6 +26,8 @@
@@ -7000,19 +7000,24 @@ index f0f543c..86f98b2 100644
        ret = _mesa_share_state(ctx2->st->ctx, ctx1->st->ctx);
        ctx1->shared = true;
        ctx2->shared = true;
-@@ -257,6 +270,11 @@ stw_create_context_attribs(HDC hdc, INT iLayerPlane, struct stw_context *shareCt
+@@ -257,6 +270,16 @@ stw_create_context_attribs(HDC hdc, INT iLayerPlane, struct stw_context *shareCt
                              st_context_invalidate_state);
     }
  
 +   {
 +      const char *h = getenv("T500_HILOS");     /* 0: todo en el hilo del programa */
-+      if (!h || *h != '0')
++#if defined(__aarch64__)
++      const bool si = h && *h != '0';           /* medido el 26-dic: sin traducir a ARM no compensa (148 a 132 por segundo) */
++#else
++      const bool si = !h || *h != '0';
++#endif
++      if (si)
 +         _mesa_glthread_init(ctx->st->ctx);     /* solo si el driver sabe (map_unsynchronized_thread_safe) */
 +   }
     return ctx;
  
  no_st_ctx:
-@@ -299,6 +317,7 @@ stw_create_context_handle(struct stw_context *ctx, DHGLRC handle)
+@@ -299,6 +322,7 @@ stw_create_context_handle(struct stw_context *ctx, DHGLRC handle)
  void
  stw_destroy_context(struct stw_context *ctx)
  {
@@ -7020,7 +7025,7 @@ index f0f543c..86f98b2 100644
     if (ctx->hud) {
        hud_destroy(ctx->hud, NULL);
     }
-@@ -324,6 +343,7 @@ DrvDeleteContext(DHGLRC dhglrc)
+@@ -324,6 +348,7 @@ DrvDeleteContext(DHGLRC dhglrc)
  
     if (ctx) {
        struct stw_context *curctx = stw_current_context();
@@ -7028,7 +7033,7 @@ index f0f543c..86f98b2 100644
  
        /* Unbind current if deleting current context. */
        if (curctx == ctx)
-@@ -436,6 +456,9 @@ stw_make_current(struct stw_framebuffer *fb, struct stw_framebuffer *fbRead, str
+@@ -436,6 +461,9 @@ stw_make_current(struct stw_framebuffer *fb, struct stw_framebuffer *fbRead, str
        return false;
  
     old_ctx = stw_current_context();
@@ -7258,7 +7263,7 @@ index 3a194b3..0ebdecb 100644
    link_args : gallium_wgl_link_args,
    name_prefix : '',
 diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
-index ade8397..6d4b082 100644
+index ade8397..318bef6 100644
 --- a/src/gallium/targets/wgl/wgl.c
 +++ b/src/gallium/targets/wgl/wgl.c
 @@ -73,6 +73,28 @@ static bool use_d3d12 = false;
@@ -7305,8 +7310,8 @@ index ade8397..6d4b082 100644
 +      }
 +      if (screen) {
 +         extern unsigned t500_muestras;
-+         const char *m = getenv("T500_MUESTRAS");       /* 1: sin suavizado; 2, lo normal; 4: el que pida el programa */
-+         t500_muestras = m && atoi(m) > 0 ? atoi(m) : 2;
++         const char *m = getenv("T500_MUESTRAS");       /* 1: sin suavizado, lo normal; con el archivo, el que pida el programa (a costa de fps) */
++         t500_muestras = m && atoi(m) > 0 ? atoi(m) : GetFileAttributesA("C:\\Windows\\T500Gpu\\suavizado.txt") == INVALID_FILE_ATTRIBUTES ? 1 : 0;
 +         use_freedreno = true;
 +      }
 +   }
