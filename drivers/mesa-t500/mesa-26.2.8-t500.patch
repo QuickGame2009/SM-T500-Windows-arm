@@ -3317,7 +3317,7 @@ index 0000000..2019c20
 +   t->pfnCalcPrivateVideoDecoderOutputViewSize = TamSalida; t->pfnCreateVideoDecoderOutputView = Salida;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..eb60791 100644
+index 80e8a4e..e1a70a5 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -3412,15 +3412,16 @@ index 80e8a4e..eb60791 100644
        return S_OK;
     } else {
        // Tell DXGI to not use the shared resource presentation path when
-@@ -326,6 +354,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -326,6 +354,8 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     struct pipe_context *pipe = pDevice->pipe;
  
     pipe->flush(pipe, NULL, 0);
++   pipe->screen->fence_reference(pipe->screen, &pDevice->anterior, NULL);
 +   VideoFin(pDevice);
  
     for (i = 0; i < PIPE_MAX_SO_BUFFERS; ++i) {
        pipe_so_target_reference(&pDevice->so_targets[i], NULL);
-@@ -343,6 +372,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -343,6 +373,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -3433,7 +3434,7 @@ index 80e8a4e..eb60791 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +390,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +391,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -3448,7 +3449,7 @@ index 80e8a4e..eb60791 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +457,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +458,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3484,7 +3485,7 @@ index 80e8a4e..eb60791 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +494,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +495,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -3492,7 +3493,7 @@ index 80e8a4e..eb60791 100644
  }
  
  
-@@ -444,6 +509,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -444,6 +510,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3505,7 +3506,7 @@ index 80e8a4e..eb60791 100644
  void APIENTRY
  CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
                     DXGI_FORMAT Format,       // IN
-@@ -476,7 +547,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -476,7 +548,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
  
  #if SUPPORT_MSAA
@@ -3514,7 +3515,7 @@ index 80e8a4e..eb60791 100644
                                        PIPE_BIND_RENDER_TARGET)) {
           *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
        }
-@@ -488,12 +559,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -488,12 +560,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
  
  #if SUPPORT_MSAA
@@ -3538,7 +3539,7 @@ index 80e8a4e..eb60791 100644
  }
  
  
-@@ -517,8 +598,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +599,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -3727,7 +3728,7 @@ index 3da92ee..bfd638f 100644
  /* Unfortunately WinDDK's d3d10umddi.h defines D3D10.x constants as global
   * const variables instead of preprocessor defines, causing LINK to fail due
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..297bab7 100644
+index ea61523..0ef198d 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 @@ -35,9 +35,13 @@
@@ -3744,7 +3745,7 @@ index ea61523..297bab7 100644
  #include "util/format/u_format.h"
  
  
-@@ -61,7 +65,33 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -61,7 +65,48 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     struct Device *device = CastDevice(pPresentData->hDevice);
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
@@ -3756,6 +3757,21 @@ index ea61523..297bab7 100644
 +   if (aviso) {
 +      struct pipe_screen *pantalla = device->pipe->screen;
 +      pantalla->fence_finish(pantalla, device->pipe, aviso, 0);
++      /* SM-T500: Windows no ve lo que mandamos a la GPU y no puede frenar a los juegos (la cola de 3 imagenes de siempre).  Uno que iba mas rapido
++       * que la GPU la llenaba de imagenes sin parar, y el escritorio, que espera su turno detras, acababa a una por segundo */
++      if (device->anterior) {
++         LARGE_INTEGER f, a, b;
++         static LONG n, lentas;
++         QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
++         const bool ok = pantalla->fence_finish(pantalla, device->pipe, device->anterior, 1000000000ull);
++         QueryPerformanceCounter(&b);
++         if ((b.QuadPart - a.QuadPart) * 1000 / f.QuadPart >= 5) lentas++;
++         if (!ok || InterlockedIncrement(&n) == 3000) {
++            DebugPrintf("freno: %s; %ld de %ld imagenes han esperado a la GPU\n", ok ? "va bien" : "una imagen tarda mas de 1 s", lentas, n);
++            if (n >= 3000) n = lentas = 0;
++         }
++      }
++      pantalla->fence_reference(pantalla, &device->anterior, aviso);
 +      pantalla->fence_reference(pantalla, &aviso, NULL);
 +   }
 +   device->tanda++;
@@ -3779,7 +3795,7 @@ index ea61523..297bab7 100644
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
-@@ -114,8 +144,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+@@ -114,8 +159,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -3801,7 +3817,7 @@ index ea61523..297bab7 100644
     return S_OK;
  }
  
-@@ -185,6 +227,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +242,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -3821,7 +3837,7 @@ index ea61523..297bab7 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +311,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +326,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {
@@ -6221,7 +6237,7 @@ index 653cb96..2701122 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..9a8f7ee 100644
+index 7c7f2c2..6739af1 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -35,8 +35,8 @@
@@ -6243,7 +6259,7 @@ index 7c7f2c2..9a8f7ee 100644
  struct Device
  {
     struct pipe_context *pipe;
-@@ -95,9 +96,14 @@ struct Device
+@@ -95,9 +96,15 @@ struct Device
  
     HANDLE hDevice;
     HANDLE hContext;
@@ -6254,11 +6270,12 @@ index 7c7f2c2..9a8f7ee 100644
  
     D3DDDI_DEVICECALLBACKS KTCallbacks;
     D3D10DDI_CORELAYER_DEVICECALLBACKS UMCallbacks;
++   struct pipe_fence_handle *anterior;      /* la imagen de antes: no se manda otra hasta que la GPU la acabe */
 +   PFND3D11DDI_PERFORM_AMORTIZED_PROCESSING_CB pfnAtrasado;      /* que Windows suelte lo que el programa ya ha tirado */
     DXGI_DDI_BASE_CALLBACKS *pDXGIBaseCallbacks;
  
     INT LastEmittedQuerySeqNo;
-@@ -109,6 +115,11 @@ struct Device
+@@ -109,6 +116,11 @@ struct Device
     ElementLayout *element_layout;
     BOOL velems_changed;
     BOOL vbuffers_changed;
@@ -6270,7 +6287,7 @@ index 7c7f2c2..9a8f7ee 100644
  };
  
  
-@@ -142,18 +153,25 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,18 +154,25 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -6296,7 +6313,7 @@ index 7c7f2c2..9a8f7ee 100644
     DXGI_FORMAT Format;
     UINT MipLevels;
     UINT NumSubResources;
-@@ -161,8 +179,22 @@ struct Resource
+@@ -161,8 +180,22 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -6319,7 +6336,7 @@ index 7c7f2c2..9a8f7ee 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +305,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +306,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -6327,7 +6344,7 @@ index 7c7f2c2..9a8f7ee 100644
  };
  
  
-@@ -388,6 +421,7 @@ struct Query
+@@ -388,6 +422,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;
