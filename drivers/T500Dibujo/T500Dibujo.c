@@ -335,6 +335,9 @@ static NTSTATUS APIENTRY CreaCtx(IN_CONST_HANDLE Ap, INOUT_PDXGKARG_CREATECONTEX
 /* ---- memoria ---- */
 NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
 static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess()); return n && !_stricmp(n, "dwm.exe"); }     /* la unica que cambia la imagen de la pantalla */
+#ifdef T500_COMPLETA
+static BOOLEAN SuPantalla(VOID);          /* completa.h: lo que se ve ahora es de un programa que se ha quedado con la pantalla */
+#endif
 static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCATION c)
 {
     UNREFERENCED_PARAMETER(Ad);
@@ -498,7 +501,12 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     if (p->Flags.Flip && de && de->Nombre && (!dwm || de->DeDwm)) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo).  La de un juego que ensena dwm ya lo tiene de cuando la presento */
     if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG veces; if (InterlockedIncrement(&veces) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
     if (redirigida && !dwm) hayRedir = TRUE;
-    if (p->Flags.Flip && !dwm && !redirigida && hayRedir) {         /* Windows cambia la imagen el solo, sin dwm (independent flip): como las de dwm, sin paquete */
+#ifdef T500_COMPLETA
+    const BOOLEAN suya = de && de->Libre[0] == 1 && !redirigida && SuPantalla();        /* un juego de Direct3D 9 que se ha quedado con la pantalla */
+#else
+    const BOOLEAN suya = FALSE;
+#endif
+    if (p->Flags.Flip && !dwm && !redirigida && (hayRedir || suya)) {         /* Windows cambia la imagen el solo, sin dwm (independent flip): como las de dwm, sin paquete */
         static LONG veces;
         if (InterlockedIncrement(&veces) <= 5) DI("programa %u: cambia la pantalla el solo, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
         return STATUS_SUCCESS;

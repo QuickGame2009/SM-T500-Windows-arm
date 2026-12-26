@@ -79,6 +79,14 @@ static VOID PantallaOlvida(DATOS *d)
     KeReleaseMutex(&g_Pan.Llave, FALSE);
 }
 
+static BOOLEAN SuPantalla(VOID)
+{
+    BOOLEAN si;
+    KeWaitForSingleObject(&g_Pan.Llave, Executive, KernelMode, FALSE, NULL);
+    si = (g_Pan.Nueva && g_Pan.Nueva->Libre[0] == 1) || (!g_Pan.Nueva && g_Pan.Ahora && g_Pan.Ahora->Libre[0] == 1);
+    KeReleaseMutex(&g_Pan.Llave, FALSE);
+    return si;
+}
 /* a cualquier nivel, tambien desde una interrupcion */
 static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDPNSOURCEADDRESS p)
 {

@@ -1,0 +1,153 @@
+// T500Nueve.cpp - pinta escenas con Direct3D 9 y las guarda.  Con /dll RUTA, la Direct3D 9 de Windows usa esa DLL como driver (solo en este programa), sin instalar nada: sirve para comparar con la de Windows en un PC.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d9.h>
+#include <stdio.h>
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+static const UINT W = 320, H = 240;
+static WCHAR g_dll[MAX_PATH]; static FILE *g_f; static const char *g_que = "";
+static void Di(const char *f, ...) { va_list v; va_start(v, f); char b[600]; vsnprintf(b, sizeof b, f, v); va_end(v); fprintf(stderr, "%s\n", b); if (g_f) { fprintf(g_f, "%s\n", b); fflush(g_f); } }
+#define T(x) do { HRESULT h_ = (x); if (FAILED(h_)) Di("  %s: linea %d: %08lX  %s", g_que, __LINE__, (unsigned long)h_, #x); } while (0)
+
+// ---- que Windows abra nuestra DLL: se cambia el principio de D3DKMTQueryAdapterInfo en este proceso
+struct Pide { UINT Tarjeta, Tipo; void *Datos; UINT Tam; };
+struct Nombre { UINT Version; WCHAR Ruta[MAX_PATH]; };
+typedef LONG (WINAPI *FN)(Pide *);
+static BYTE *g_fn, g_viejo[16], g_nuevo[16]; static UINT g_n; static CRITICAL_SECTION g_cs;
+static void Escribe(const BYTE *b) { DWORD v; VirtualProtect(g_fn, g_n, PAGE_EXECUTE_READWRITE, &v); memcpy(g_fn, b, g_n); VirtualProtect(g_fn, g_n, v, &v); FlushInstructionCache(GetCurrentProcess(), g_fn, g_n); }
+static LONG WINAPI Mia(Pide *p)
+{
+    EnterCriticalSection(&g_cs);
+    Escribe(g_viejo); const LONG s = ((FN)g_fn)(p); Escribe(g_nuevo);
+    LeaveCriticalSection(&g_cs);
+    if (p->Tipo == 1 && p->Tam >= sizeof(Nombre)) { Nombre *n = (Nombre *)p->Datos; Di("  Windows pregunta el driver (version %u): %08lX, \"%ls\"", n->Version, (unsigned long)s, s >= 0 ? n->Ruta : L""); lstrcpynW(n->Ruta, g_dll, MAX_PATH); return 0; }
+    return s;
+}
+static void Engancha()
+{
+    InitializeCriticalSection(&g_cs);
+    HMODULE m = LoadLibraryA("win32u.dll"); g_fn = m ? (BYTE *)GetProcAddress(m, "NtGdiDdDDIQueryAdapterInfo") : nullptr;
+    if (!g_fn) g_fn = (BYTE *)GetProcAddress(LoadLibraryA("gdi32.dll"), "D3DKMTQueryAdapterInfo");
+#if defined(_M_X64) || defined(__x86_64__)
+    static const BYTE j[6] = { 0xFF, 0x25, 0, 0, 0, 0 }; void *q = (void *)Mia; memcpy(g_nuevo, j, 6); memcpy(g_nuevo + 6, &q, 8); g_n = 14;
+#else
+    g_nuevo[0] = 0xE9; INT d = (INT)((BYTE *)Mia - (g_fn + 5)); memcpy(g_nuevo + 1, &d, 4); g_n = 5;
+#endif
+    memcpy(g_viejo, g_fn, g_n); Escribe(g_nuevo);
+}
+
+typedef HRESULT (WINAPI *COMP)(LPCVOID, SIZE_T, LPCSTR, const void *, void *, LPCSTR, LPCSTR, UINT, UINT, IUnknown **, IUnknown **);
+struct Blob : IUnknown { virtual void *STDMETHODCALLTYPE P() = 0; virtual SIZE_T STDMETHODCALLTYPE N() = 0; };
+static const DWORD *Compila(const char *s, const char *perfil)
+{
+    static COMP c = (COMP)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile"); IUnknown *b = nullptr, *e = nullptr;
+    if (!c || FAILED(c(s, strlen(s), "x", nullptr, nullptr, "main", perfil, 0, 0, &b, &e))) { Di("  shader %s: %s", perfil, e ? (char *)((Blob *)e)->P() : "?"); return nullptr; }
+    return (const DWORD *)((Blob *)b)->P();
+}
+static IDirect3DDevice9 *D; static IDirect3DSurface9 *g_rt, *g_z;
+struct VC { float x, y, z, w; DWORD c; }; struct VT { float x, y, z, u, v; }; struct VN { float x, y, z, nx, ny, nz; };
+static void Matriz(D3DMATRIX *m, float a, float z) { memset(m, 0, sizeof *m); m->_11 = cosf(a); m->_13 = -sinf(a); m->_31 = sinf(a); m->_33 = cosf(a); m->_22 = m->_44 = 1; m->_43 = z; }
+static void Persp(D3DMATRIX *m) { memset(m, 0, sizeof *m); const float h = 1.7f, n = .5f, f = 20; m->_11 = h * H / W; m->_22 = h; m->_33 = f / (f - n); m->_34 = 1; m->_43 = -n * f / (f - n); }
+static IDirect3DTexture9 *Ajedrez(D3DFORMAT f, UINT niveles, D3DPOOL pool, DWORD uso = 0)
+{
+    IDirect3DTexture9 *t = nullptr; T(D->CreateTexture(64, 64, niveles, uso, f, pool, &t, nullptr)); if (!t) return nullptr;
+    static const DWORD col[7] = { 0xFFFF4020, 0xFF20FF40, 0xFF4020FF, 0xFFFFFF00, 0xFF00FFFF, 0xFFFF00FF, 0xFFFFFFFF };
+    for (UINT n = 0; n < t->GetLevelCount(); n++) { D3DLOCKED_RECT r; T(t->LockRect(n, &r, nullptr, 0)); const UINT s = 64 >> n ? 64 >> n : 1;
+        if (f == D3DFMT_DXT1) for (UINT y = 0; y < (s + 3) / 4; y++) for (UINT x = 0; x < (s + 3) / 4; x++) { WORD *q = (WORD *)((BYTE *)r.pBits + y * r.Pitch + x * 8); q[0] = 0xF800; q[1] = 0x07FF; *(DWORD *)(q + 2) = (x + y) & 1 ? 0x55AA00FF : 0xE4E4E4E4; }
+        else for (UINT y = 0; y < s; y++) for (UINT x = 0; x < s; x++) { const DWORD c = ((x * 8 / s + y * 8 / s) & 1) ? col[n] : 0xFF202020 | (x * 4 << 16) | (y * 4); if (f == D3DFMT_R5G6B5) ((WORD *)((BYTE *)r.pBits + y * r.Pitch))[x] = (WORD)((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 0x1F)); else ((DWORD *)((BYTE *)r.pBits + y * r.Pitch))[x] = c; }
+        T(t->UnlockRect(n)); }
+    return t;
+}
+static void Normal()
+{
+    static const D3DMATRIX id = { { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } } }; D3DVIEWPORT9 v = { 0, 0, W, H, 0, 1 };
+    IDirect3DStateBlock9 *s = nullptr; (void)s;
+    D->SetRenderTarget(0, g_rt); D->SetDepthStencilSurface(g_z); D->SetViewport(&v); D->SetVertexShader(nullptr); D->SetPixelShader(nullptr); for (UINT i = 0; i < 4; i++) D->SetTexture(i, nullptr);
+    D->SetTransform(D3DTS_WORLD, &id); D->SetTransform(D3DTS_VIEW, &id); D->SetTransform(D3DTS_PROJECTION, &id);
+    D->SetRenderState(D3DRS_LIGHTING, 0); D->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); D->SetRenderState(D3DRS_ZENABLE, 0); D->SetRenderState(D3DRS_ALPHABLENDENABLE, 0); D->SetRenderState(D3DRS_ALPHATESTENABLE, 0); D->SetRenderState(D3DRS_FOGENABLE, 0); D->SetRenderState(D3DRS_SCISSORTESTENABLE, 0);
+    D->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE); D->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE); D->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE); D->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE); D->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT); D->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    D->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF203050, 1, 0);
+}
+static void Tri(DWORD a = 0xFF) { a <<= 24; const VC v[3] = { { 160.5f, 20.5f, .5f, 1, a | 0xFF0000 }, { 300.5f, 220.5f, .5f, 1, a | 0x00FF00 }, { 20.5f, 220.5f, .5f, 1, a | 0x0000FF } }; T(D->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE)); T(D->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, v, sizeof(VC))); }
+static void Suelo() // un plano que se aleja, con textura: prueba niveles, transformaciones y memorias MANAGED
+{
+    const VT v[4] = { { -4, -1, 1, 0, 0 }, { 4, -1, 1, 4, 0 }, { -4, -1, 15, 0, 8 }, { 4, -1, 15, 4, 8 } }; const WORD x[6] = { 0, 1, 2, 2, 1, 3 };
+    IDirect3DVertexBuffer9 *vb; IDirect3DIndexBuffer9 *ib; void *p; D3DMATRIX m; Persp(&m); T(D->SetTransform(D3DTS_PROJECTION, &m));
+    T(D->CreateVertexBuffer(sizeof v, 0, D3DFVF_XYZ | D3DFVF_TEX1, D3DPOOL_MANAGED, &vb, nullptr)); T(vb->Lock(0, 0, &p, 0)); memcpy(p, v, sizeof v); vb->Unlock(); T(D->CreateIndexBuffer(sizeof x, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib, nullptr)); T(ib->Lock(0, 0, &p, 0)); memcpy(p, x, sizeof x); ib->Unlock();
+    T(D->SetStreamSource(0, vb, 0, sizeof(VT))); T(D->SetIndices(ib)); T(D->SetFVF(D3DFVF_XYZ | D3DFVF_TEX1)); T(D->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, 4, 0, 2)); D->SetStreamSource(0, nullptr, 0, 0); D->SetIndices(nullptr); vb->Release(); ib->Release();
+}
+static void Cuadro(float x0, float y0, float x1, float y1) { struct V { float x, y, z, w, u, v; } v[4] = { { x0, y0, 0, 1, 0, 0 }, { x1, y0, 0, 1, 1, 0 }, { x0, y1, 0, 1, 0, 1 }, { x1, y1, 0, 1, 1, 1 } }; T(D->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1)); T(D->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof v[0])); }
+static void Cubo(bool luz)
+{
+    VN v[36]; WORD n = 0; static const float c[6][3][3] = { { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, { { -1, 0, 0 }, { 0, 0, 1 }, { 0, 1, 0 } }, { { 0, 1, 0 }, { 0, 0, 1 }, { 1, 0, 0 } }, { { 0, -1, 0 }, { 1, 0, 0 }, { 0, 0, 1 } }, { { 0, 0, 1 }, { 1, 0, 0 }, { 0, 1, 0 } }, { { 0, 0, -1 }, { 0, 1, 0 }, { 1, 0, 0 } } };
+    static const int q[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { -1, 1 }, { 1, -1 }, { 1, 1 } };
+    for (int f = 0; f < 6; f++) for (int i = 0; i < 6; i++, n++) { float *p = &v[n].x; for (int k = 0; k < 3; k++) { p[k] = c[f][0][k] + q[i][0] * c[f][1][k] + q[i][1] * c[f][2][k]; p[3 + k] = c[f][0][k]; } }
+    D3DMATRIX m; Persp(&m); D->SetTransform(D3DTS_PROJECTION, &m); Matriz(&m, .6f, 5); D->SetTransform(D3DTS_WORLD, &m); D->SetRenderState(D3DRS_ZENABLE, 1); D->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL); D->SetRenderState(D3DRS_ZWRITEENABLE, 1);
+    if (luz) { D3DLIGHT9 l = {}; l.Type = D3DLIGHT_DIRECTIONAL; l.Diffuse.r = l.Diffuse.g = 1; l.Diffuse.b = .5f; l.Direction.x = .5f; l.Direction.y = -.6f; l.Direction.z = .62f; D3DMATERIAL9 a = {}; a.Diffuse.r = a.Diffuse.g = a.Diffuse.b = a.Diffuse.a = a.Ambient.r = a.Ambient.g = a.Ambient.b = 1; T(D->SetLight(0, &l)); T(D->LightEnable(0, TRUE)); T(D->SetMaterial(&a)); D->SetRenderState(D3DRS_AMBIENT, 0xFF303030); D->SetRenderState(D3DRS_LIGHTING, 1); }
+    T(D->SetFVF(D3DFVF_XYZ | D3DFVF_NORMAL)); T(D->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 12, v, sizeof(VN)));
+}
+static void Escena(int e)
+{
+    IDirect3DTexture9 *t = nullptr; Normal(); T(D->BeginScene());
+    switch (e) {
+    case 0: g_que = "triangulo"; Tri(); break;
+    case 1: g_que = "textura"; t = Ajedrez(D3DFMT_A8R8G8B8, 1, D3DPOOL_MANAGED); D->SetTexture(0, t); Cuadro(20, 20, 300, 220); break;
+    case 2: g_que = "niveles"; t = Ajedrez(D3DFMT_X8R8G8B8, 0, D3DPOOL_MANAGED); D->SetTexture(0, t); D->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT); Suelo(); break;
+    case 3: g_que = "luces"; Cubo(true); break;
+    case 4: g_que = "mezcla"; D->SetRenderState(D3DRS_ALPHABLENDENABLE, 1); D->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); D->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA); Tri(0x80); break;
+    case 5: { g_que = "shaders"; const DWORD *a = Compila("float4x4 m : register(c0); struct S { float4 p : POSITION; float2 t : TEXCOORD0; }; S main(float3 p : POSITION, float2 t : TEXCOORD0) { S s; s.p = mul(float4(p, 1), m); s.t = t; return s; }", "vs_2_0"), *b = Compila("sampler s : register(s0); float4 k : register(c0); float4 main(float2 t : TEXCOORD0) : COLOR { float4 c = tex2D(s, t); return c * k + float4(frac(t * 2), 0, 0) * .3; }", "ps_2_0");
+        IDirect3DVertexShader9 *vs = nullptr; IDirect3DPixelShader9 *ps = nullptr; if (!a || !b) break; T(D->CreateVertexShader(a, &vs)); T(D->CreatePixelShader(b, &ps)); D3DMATRIX p, q; Persp(&p); for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) q.m[i][j] = p.m[j][i]; T(D->SetVertexShaderConstantF(0, &q._11, 4)); const float k[4] = { .6f, .8f, 1, 1 }; T(D->SetPixelShaderConstantF(0, k, 1));
+        t = Ajedrez(D3DFMT_A8R8G8B8, 1, D3DPOOL_MANAGED); D->SetTexture(0, t); T(D->SetVertexShader(vs)); T(D->SetPixelShader(ps)); Suelo(); D->SetVertexShader(nullptr); D->SetPixelShader(nullptr); if (vs) vs->Release(); if (ps) ps->Release(); break; }
+    case 6: { g_que = "shaders 3"; const DWORD *a = Compila("struct S { float4 p : POSITION; float4 t : TEXCOORD0; }; S main(float4 p : POSITION) { S s; s.p = p; s.t = p; return s; }", "vs_3_0"), *b = Compila("float4 k[4] : register(c0); int n : register(i0); float4 main(float4 t : TEXCOORD0, float2 v : VPOS) : COLOR { float4 c = 0; [loop] for (int i = 0; i < 6; i++) { if (t.x * t.x + t.y * t.y < i * .2) break; c += k[i % 4] * .25; } return c + float4(0, 0, v.x / 640, 0); }", "ps_3_0");
+        IDirect3DVertexShader9 *vs = nullptr; IDirect3DPixelShader9 *ps = nullptr; if (!a || !b) break; T(D->CreateVertexShader(a, &vs)); T(D->CreatePixelShader(b, &ps)); static const float k[16] = { 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1 }; T(D->SetPixelShaderConstantF(0, k, 4)); static const float v[4][3] = { { -.9f, .9f, .5f }, { .9f, .9f, .5f }, { -.9f, -.9f, .5f }, { .9f, -.9f, .5f } }; T(D->SetVertexShader(vs)); T(D->SetPixelShader(ps)); D->SetFVF(D3DFVF_XYZ); T(D->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, 12)); D->SetVertexShader(nullptr); D->SetPixelShader(nullptr); if (vs) vs->Release(); if (ps) ps->Release(); break; }
+    case 7: { g_que = "pintar en textura"; IDirect3DSurface9 *s = nullptr; T(D->CreateTexture(128, 128, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t, nullptr)); if (!t) break; T(t->GetSurfaceLevel(0, &s)); T(D->SetDepthStencilSurface(nullptr)); T(D->SetRenderTarget(0, s)); T(D->Clear(0, nullptr, D3DCLEAR_TARGET, 0xFF00A040, 1, 0)); const D3DRECT r = { 10, 10, 60, 100 }; T(D->Clear(1, &r, D3DCLEAR_TARGET, 0xFFE0E000, 1, 0)); T(D->SetRenderTarget(0, g_rt)); D->SetDepthStencilSurface(g_z); const RECT q = { 200, 20, 300, 90 }; T(D->StretchRect(s, nullptr, g_rt, &q, D3DTEXF_NONE)); D->SetTexture(0, t); Cuadro(20, 60, 180, 220); s->Release(); break; }
+    case 8: g_que = "DXT1"; t = Ajedrez(D3DFMT_DXT1, 1, D3DPOOL_MANAGED); D->SetTexture(0, t); Cuadro(20, 20, 300, 220); break;
+    case 9: g_que = "565 dinamica"; t = Ajedrez(D3DFMT_R5G6B5, 1, D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC); D->SetTexture(0, t); Cuadro(20, 20, 300, 220); break;
+    case 10: { g_que = "vertices dinamicos"; IDirect3DVertexBuffer9 *vb; T(D->CreateVertexBuffer(8 * 3 * sizeof(VC), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &vb, nullptr)); T(D->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE)); T(D->SetStreamSource(0, vb, 0, sizeof(VC)));
+        for (int i = 0; i < 20; i++) { VC *p; const UINT o = i % 8 * 3; T(vb->Lock(o * sizeof(VC), 3 * sizeof(VC), (void **)&p, o ? D3DLOCK_NOOVERWRITE : D3DLOCK_DISCARD)); const float x = 20.5f + i % 5 * 60, y = 20.5f + i / 5 * 50; const VC v[3] = { { x, y, 0, 1, 0xFF000000u | (DWORD)i * 0x0C0600 }, { x + 50, y, 0, 1, 0xFFFFFFFF }, { x, y + 40, 0, 1, 0xFF00FFFF } }; memcpy(p, v, sizeof v); vb->Unlock(); T(D->DrawPrimitive(D3DPT_TRIANGLELIST, o, 1)); } D->SetStreamSource(0, nullptr, 0, 0); vb->Release(); break; }
+    case 11: { g_que = "tijera y niebla"; const RECT r = { 60, 40, 260, 200 }; D->SetScissorRect(&r); D->SetRenderState(D3DRS_SCISSORTESTENABLE, 1); D->SetRenderState(D3DRS_FOGENABLE, 1); D->SetRenderState(D3DRS_FOGCOLOR, 0xFFC0C0C0); D->SetRenderState(D3DRS_FOGTABLEMODE, D3DFOG_LINEAR); float a = 3, b = 7; D->SetRenderState(D3DRS_FOGSTART, *(DWORD *)&a); D->SetRenderState(D3DRS_FOGEND, *(DWORD *)&b); Cubo(true); break; }
+    }
+    T(D->EndScene()); if (t) { D->SetTexture(0, nullptr); t->Release(); }
+}
+// ---- lo que contesta un driver a las preguntas de Windows (/mira dll)
+struct AbreT { HANDLE Tarjeta; UINT Interfaz, Version; const void *Avisos; void **Funciones; UINT VersionDriver; };
+struct Capa { int Tipo; void *Info, *Datos; UINT Tam; };
+static HRESULT WINAPI NoSe(HANDLE, const void *) { return E_NOTIMPL; }
+static void Mira(const char *ruta)
+{
+    typedef HRESULT (WINAPI *AB)(AbreT *); typedef HRESULT (WINAPI *CA)(HANDLE, const Capa *);
+    AB ab = (AB)GetProcAddress(LoadLibraryA(ruta), "OpenAdapter"); static const void *av[8] = { (void *)NoSe, (void *)NoSe, (void *)NoSe }; void *fn[8] = {}; AbreT t = { (HANDLE)(UINT_PTR)0x40000040, 9, 0xE000, av, fn, 0 };
+    Di("mirar %s: %p", ruta, ab); if (!ab) return; HRESULT h = ab(&t); Di("abrir: %08lX, version %X", (unsigned long)h, t.VersionDriver); if (FAILED(h)) return; CA ca = (CA)fn[0];
+    static DWORD d[4000]; auto P = [&](int q, UINT tam, void *info = nullptr) { memset(d, 0, sizeof d); Capa c = { q, info, d, tam }; return ca(t.Tarjeta, &c); };
+    h = P(13, 304); Di("CAPS9 %08lX", (unsigned long)h); for (int i = 0; i < 76; i++) Di("  K%02d %08lX", i, d[i]);
+    P(6, 4); UINT n = d[0]; P(7, n * 4); for (UINT i = 0; i < n; i++) Di("  pregunta %lu", d[i]);
+    P(3, 4); n = d[0]; P(4, n * 20); for (UINT i = 0; i < n; i++) Di("  F %08lX op %08lX flip %lX blt %lX bits %lu", d[i * 5], d[i * 5 + 1], d[i * 5 + 2], d[i * 5 + 3], d[i * 5 + 4]);
+}
+static LONG WINAPI Cae(EXCEPTION_POINTERS *e)
+{
+    HMODULE m = nullptr; char r[MAX_PATH] = ""; BYTE *p = (BYTE *)e->ExceptionRecord->ExceptionAddress; GetModuleHandleExA(6, (LPCSTR)p, &m); GetModuleFileNameA(m, r, MAX_PATH);
+    Di("SE HA CAIDO en \"%s\": %08lX en %s+%llX", g_que, e->ExceptionRecord->ExceptionCode, r, (unsigned long long)(p - (BYTE *)m));
+    void *f[24]; const USHORT k = CaptureStackBackTrace(0, 24, f, nullptr); for (USHORT i = 0; i < k; i++) { m = nullptr; r[0] = 0; GetModuleHandleExA(6, (LPCSTR)f[i], &m); GetModuleFileNameA(m, r, MAX_PATH); Di("    %s+%llX", strrchr(r, '\\') ? strrchr(r, '\\') + 1 : r, (unsigned long long)((BYTE *)f[i] - (BYTE *)m)); }
+    TerminateProcess(GetCurrentProcess(), 9); return 1;
+}
+int main(int n, char **a)
+{
+    SetUnhandledExceptionFilter(Cae);
+    const char *sal = "nueve", *dll = nullptr, *ref = nullptr; for (int i = 1; i < n; i++) if (!strcmp(a[i], "/dll") && i + 1 < n) dll = a[++i]; else if (!strcmp(a[i], "/sal") && i + 1 < n) sal = a[++i]; else if (!strcmp(a[i], "/compara") && i + 1 < n) ref = a[++i];
+    if (n > 2 && !strcmp(a[1], "/mira")) { Mira(a[2]); return 0; }
+    char b[300]; snprintf(b, sizeof b, "%s.txt", sal); g_f = fopen(b, "w"); if (dll) { MultiByteToWideChar(CP_ACP, 0, dll, -1, g_dll, MAX_PATH); Engancha(); }
+    WNDCLASSA c = {}; c.lpfnWndProc = DefWindowProcA; c.lpszClassName = "T500Nueve"; RegisterClassA(&c); HWND w = CreateWindowA("T500Nueve", "Direct3D 9", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, W + 16, H + 39, nullptr, nullptr, nullptr, nullptr);
+    IDirect3D9 *d = Direct3DCreate9(D3D_SDK_VERSION); D3DCAPS9 k = {}; D3DADAPTER_IDENTIFIER9 id = {}; if (!d) { Di("sin Direct3D 9"); return 1; } d->GetAdapterIdentifier(0, 0, &id); Di("%s, %s", id.Description, id.Driver);
+    HRESULT h = d->GetDeviceCaps(0, D3DDEVTYPE_HAL, &k); Di("capacidades %08lX: vertices %lX, puntos %lX, textura %lu, destinos %lu", (unsigned long)h, k.VertexShaderVersion, k.PixelShaderVersion, k.MaxTextureWidth, k.NumSimultaneousRTs);
+    D3DPRESENT_PARAMETERS p = {}; p.BackBufferWidth = W; p.BackBufferHeight = H; p.BackBufferFormat = D3DFMT_X8R8G8B8; p.BackBufferCount = 1; p.SwapEffect = D3DSWAPEFFECT_DISCARD; p.hDeviceWindow = w; p.Windowed = TRUE; p.EnableAutoDepthStencil = TRUE; p.AutoDepthStencilFormat = D3DFMT_D24S8; p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    h = d->CreateDevice(0, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &p, &D); Di("dispositivo: %08lX", (unsigned long)h); if (FAILED(h)) return 1;
+    IDirect3DSurface9 *m = nullptr; T(D->GetRenderTarget(0, &g_rt)); T(D->GetDepthStencilSurface(&g_z)); T(D->CreateOffscreenPlainSurface(W, H, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &m, nullptr));
+    snprintf(b, sizeof b, "%s.raw", sal); FILE *o = fopen(b, "wb"), *fr = ref ? fopen(ref, "rb") : nullptr; static DWORD l1[320], l2[320];
+    for (int e = 0; e < 12; e++) { Escena(e); D3DLOCKED_RECT r; T(D->GetRenderTargetData(g_rt, m)); T(m->LockRect(&r, nullptr, D3DLOCK_READONLY)); UINT dist = 0, peor = 0; for (UINT y = 0; r.pBits && y < H; y++) { memcpy(l1, (BYTE *)r.pBits + y * r.Pitch, 4 * W); fwrite(l1, 4, W, o); if (fr && fread(l2, 4, W, fr) == W) for (UINT x = 0; x < W; x++) { UINT q = 0; for (int k = 0; k < 24; k += 8) { const int z = abs((int)(l1[x] >> k & 255) - (int)(l2[x] >> k & 255)); if (z > (int)q) q = z; } if (q > 16) dist++; if (q > peor) peor = q; } } m->UnlockRect(); T(D->Present(nullptr, nullptr, nullptr, nullptr)); if (fr) Di("escena %d: %-20s %5u puntos distintos de los de Microsoft, como mucho %u", e, g_que, dist, peor); else Di("escena %d: %s", e, g_que); }
+    fclose(o);
+    g_que = "preguntas"; IDirect3DQuery9 *q = nullptr; T(D->CreateQuery(D3DQUERYTYPE_OCCLUSION, &q)); if (q) { DWORD v = 0; Normal(); D->BeginScene(); q->Issue(D3DISSUE_BEGIN); Tri(); q->Issue(D3DISSUE_END); D->EndScene(); int i = 0; while ((h = q->GetData(&v, 4, D3DGETDATA_FLUSH)) == S_FALSE && i++ < 200) Sleep(5); Di("puntos dibujados: %lu (%08lX)", v, (unsigned long)h); q->Release(); }
+    { LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&x); int c = 0; g_que = "velocidad"; do { Escena(c % 12); T(D->Present(nullptr, nullptr, nullptr, nullptr)); c++; QueryPerformanceCounter(&y); } while (y.QuadPart - x.QuadPart < 4 * f.QuadPart); Di("velocidad: %.1f imagenes por segundo", c * (double)f.QuadPart / (y.QuadPart - x.QuadPart)); }
+    m->Release(); g_rt->Release(); g_z->Release(); const ULONG z = D->Release(); Di("cerrado: %lu", z); d->Release(); Di("FIN"); return 0;
+}
