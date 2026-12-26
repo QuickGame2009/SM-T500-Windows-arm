@@ -2116,7 +2116,7 @@ index 2ee9b0b..286ddc6 100644
  
     ctx->stats.batch_total++;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..d340853 100644
+index ee7b54e..eef9676 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -2197,7 +2197,32 @@ index ee7b54e..d340853 100644
        if (!rsc)
           return NULL;
  
-@@ -1570,6 +1591,47 @@ fail:
+@@ -1493,11 +1514,24 @@ fail:
+    return NULL;
+ }
+ 
++#ifdef _WIN32
++bool t500_una_muestra;                  /* lo pone la DLL de OpenGL (targets/wgl) */
++#endif
+ static struct pipe_resource *
+ fd_resource_create(struct pipe_screen *pscreen,
+                    const struct pipe_resource *tmpl)
+ {
+    const uint64_t mod = DRM_FORMAT_MOD_INVALID;
++#ifdef _WIN32
++   /* SM-T500: con 132 KB de memoria interna, 4 muestras por punto salen carisimas y algun juego (Half-Life) las pide de serie.
++    * La imagen se hace con una; Mesa sigue creyendo que son 4 y al juntarlas solo se copia */
++   struct pipe_resource una;
++   if (t500_una_muestra && tmpl->nr_samples > 1) {
++      una = *tmpl;
++      una.nr_samples = una.nr_storage_samples = 1;
++      tmpl = &una;
++   }
++#endif
+    return fd_resource_create_with_modifiers(pscreen, tmpl, &mod, 1);
+ }
+ 
+@@ -1570,6 +1604,47 @@ fail:
     return NULL;
  }
  
@@ -7025,7 +7050,7 @@ index 3a194b3..0ebdecb 100644
    link_args : gallium_wgl_link_args,
    name_prefix : '',
 diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
-index ade8397..713c92c 100644
+index ade8397..9dd8dc4 100644
 --- a/src/gallium/targets/wgl/wgl.c
 +++ b/src/gallium/targets/wgl/wgl.c
 @@ -73,6 +73,28 @@ static bool use_d3d12 = false;
@@ -7057,7 +7082,7 @@ index ade8397..713c92c 100644
  static const char *created_driver_name = NULL;
  
  /* this must outlive later option lookups, which reuse the getenv buffer on windows */
-@@ -104,6 +126,19 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
+@@ -104,6 +126,23 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
           use_zink = true;
     }
  #endif
@@ -7070,14 +7095,18 @@ index ade8397..713c92c 100644
 +         driParseOptionInfo(&fd_info, fd_driconf, ARRAY_SIZE(fd_driconf));
 +         screen = fd_screen_create(fd, &config, NULL);
 +      }
-+      if (screen)
++      if (screen) {
++         extern bool t500_una_muestra;
++         const char *m = getenv("T500_MUESTRAS");       /* 0: sin suavizado, 1: el que pida el programa */
++         t500_una_muestra = m ? *m == '0' : GetFileAttributesA("C:\\Windows\\T500Gpu\\suavizado.txt") == INVALID_FILE_ATTRIBUTES;
 +         use_freedreno = true;
++      }
 +   }
 +#endif
  #ifdef GALLIUM_SOFTPIPE
     if (strcmp(driver, "softpipe") == 0) {
        screen = softpipe_create_screen(winsys);
-@@ -131,6 +166,9 @@ wgl_screen_create(HDC hDC)
+@@ -131,6 +170,9 @@ wgl_screen_create(HDC hDC)
  #ifdef GALLIUM_ZINK
        sw_only ? "" : "zink",
  #endif
@@ -7087,7 +7116,7 @@ index ade8397..713c92c 100644
  #if defined(GALLIUM_LLVMPIPE)
        "llvmpipe",
  #endif
-@@ -187,6 +225,13 @@ wgl_present(struct pipe_screen *screen,
+@@ -187,6 +229,13 @@ wgl_present(struct pipe_screen *screen,
     }
  #endif
  
@@ -7101,6 +7130,29 @@ index ade8397..713c92c 100644
  #ifdef GALLIUM_D3D12
     if (use_d3d12) {
        d3d12_wgl_present(screen, ctx, res, hDC);
+diff --git a/src/mesa/state_tracker/st_cb_flush.c b/src/mesa/state_tracker/st_cb_flush.c
+index 8e92ce5..1c87c0f 100644
+--- a/src/mesa/state_tracker/st_cb_flush.c
++++ b/src/mesa/state_tracker/st_cb_flush.c
+@@ -106,6 +106,18 @@ st_glFinish(struct gl_context *ctx)
+ {
+    struct st_context *st = st_context(ctx);
+ 
++#ifdef _WIN32
++   /* SM-T500: Half-Life la llama en cada fotograma, y asi el procesador y la GPU trabajaban por turnos.  Mandar lo que haya basta:
++    * quien lea algo (glReadPixels, un buffer, la imagen para Windows) ya espera a lo suyo.  T500_FINISH=1: esperar de verdad */
++   static int espera = -1;
++   if (espera < 0)
++      espera = getenv("T500_FINISH") != NULL;
++   if (!espera) {
++      st_flush(st, NULL, 0);
++      st_manager_flush_frontbuffer(st);
++      return;
++   }
++#endif
+    st_finish(st);
+ 
+    st_manager_flush_frontbuffer(st);
 diff --git a/src/util/os_mman.h b/src/util/os_mman.h
 index 1567ee7..24cddce 100644
 --- a/src/util/os_mman.h

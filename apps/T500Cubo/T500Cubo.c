@@ -2,6 +2,7 @@
  * T500Cubo - cubos girando con OpenGL, para probar la GPU.  Con el opengl32.dll de nuestro Mesa al lado, los dibuja la Adreno 610.
  * T500Cubo [N]      N: cuantos cubos (1 a 400, por defecto 3)
  * T500Cubo N /prueba archivo.txt      dibuja 300 veces, apunta la velocidad, guarda la ultima imagen en archivo.bmp y sale
+ * T500Cubo N /suave ...      como Half-Life: 4 muestras por punto en una imagen aparte, juntarlas, y glFinish en cada fotograma
  * Teclas: + y -, mas o menos cubos; F11, pantalla completa; Esc, salir.
  */
 #include <windows.h>
@@ -71,6 +72,38 @@ static void Bmp(const char *n)
     fwrite(&a, 14, 1, f); fwrite(&b, 40, 1, f); fwrite(p, 1, t, f); fclose(f); free(p);
 }
 
+/* /suave */
+static GLuint g_Fbo, g_Rb[2]; static GLint g_Mu; static double g_Finish;
+#define FBO(X) X(void, glGenFramebuffers, (GLsizei, GLuint *)) X(void, glGenRenderbuffers, (GLsizei, GLuint *)) X(void, glBindFramebuffer, (GLenum, GLuint)) X(void, glBindRenderbuffer, (GLenum, GLuint)) \
+    X(void, glRenderbufferStorageMultisample, (GLenum, GLsizei, GLenum, GLsizei, GLsizei)) X(void, glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) X(GLenum, glCheckFramebufferStatus, (GLenum)) \
+    X(void, glBlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) X(void, glGetRenderbufferParameteriv, (GLenum, GLenum, GLint *))
+#define X(r, n, a) static r (APIENTRY *n##_) a;
+FBO(X)
+#undef X
+static void Suave(void)
+{
+    static int w, h;
+    if (!g_Fbo) {
+#define X(r, n, a) if ((n##_ = (void *)wglGetProcAddress(#n)) == NULL) Aviso("falta " #n);
+        FBO(X)
+#undef X
+        glGenFramebuffers_(1, &g_Fbo); glGenRenderbuffers_(2, g_Rb);
+    }
+    glBindFramebuffer_(0x8D40, g_Fbo);
+    if (w == g_W && h == g_H) return;
+    w = g_W; h = g_H;
+    for (int i = 0; i < 2; i++) { glBindRenderbuffer_(0x8D41, g_Rb[i]); glRenderbufferStorageMultisample_(0x8D41, 4, i ? 0x88F0 : 0x8058, w, h); glFramebufferRenderbuffer_(0x8D40, i ? 0x821A : 0x8CE0, 0x8D41, g_Rb[i]); }
+    glGetRenderbufferParameteriv_(0x8D41, 0x8CAB, &g_Mu);
+    if (glCheckFramebufferStatus_(0x8D40) != 0x8CD5) Aviso("la imagen de 4 muestras no esta completa");
+    glEnable(0x809D);
+}
+static void Junta(void)
+{
+    glBindFramebuffer_(0x8CA8, g_Fbo); glBindFramebuffer_(0x8CA9, 0);
+    glBlitFramebuffer_(0, 0, g_W, g_H, 0, 0, g_W, g_H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer_(0x8D40, 0);
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE x, LPSTR cmd, int ver)
 {
     WNDCLASSA c = { CS_OWNDC, Ventana, 0, 0, inst, NULL, LoadCursor(NULL, IDC_ARROW), NULL, NULL, "T500Cubo" };
@@ -80,6 +113,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE x, LPSTR cmd, int ver)
     static unsigned char px[64][64][4];
     if (atoi(cmd) > 0) g_N = min(400, atoi(cmd));
     if ((t = strstr(cmd, "/prueba")) != NULL) sscanf(t + 7, " %259s", prueba);
+    const int suave = strstr(cmd, "/suave") != NULL;
     RegisterClassA(&c);
     h = CreateWindowA("T500Cubo", "T500Cubo", WS_OVERLAPPEDWINDOW, 80, 60, 960, 700, NULL, NULL, inst, NULL);
     dc = GetDC(h);
@@ -120,6 +154,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE x, LPSTR cmd, int ver)
         const int lado = (int)ceil(sqrt(g_N));
         const float zn = 1, zf = 60, as = (float)g_H / g_W, dist = lado * 2.6f + 2;
         const float P[16] = { 2 * as, 0, 0, 0, 0, 2, 0, 0, 0, 0, -(zf + zn) / (zf - zn), -1, 0, 0, -2 * zf * zn / (zf - zn), 0 };
+        if (suave) Suave();
         glViewport(0, 0, g_W, g_H);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         for (int i = 0; i < g_N; i++) {
@@ -130,8 +165,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE x, LPSTR cmd, int ver)
             glUniformMatrix4fv_(um, 1, 0, o); glUniformMatrix4fv_(ur, 1, 0, r); glUniform3f_(uc, i % 3 == 1 ? .6f : 1.f, i % 3 == 2 ? .7f : 1.f, i % 2 ? 1.f : .8f);
             glDrawArrays(GL_TRIANGLES, 0, 36);
         }
+        if (suave) Junta();
         if (prueba[0] && total == 299) { char n[MAX_PATH + 8]; snprintf(n, sizeof(n), "%s.bmp", prueba); Bmp(n); }
         SwapBuffers(dc);
+        if (suave) { const double f0 = Hora(); glFinish(); g_Finish += Hora() - f0; }
         tarda += Hora() - a0; fotos++; total++;
         if (a0 - t0 >= 1 && !prueba[0]) {
             snprintf(titulo, sizeof(titulo), "%s - %d cubos - %.0f imagenes por segundo (%.1f ms) - %dx%d", glGetString(GL_RENDERER), g_N, fotos / (a0 - t0), tarda * 1000 / fotos, g_W, g_H);
@@ -139,7 +176,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE x, LPSTR cmd, int ver)
         }
         if (prueba[0] && total == 300) {
             FILE *f = fopen(prueba, "a");
-            if (f) { fprintf(f, "%s | OpenGL %s | %d cubos, %dx%d: %.1f imagenes por segundo, error %x\n", glGetString(GL_RENDERER), glGetString(GL_VERSION), g_N, g_W, g_H, 300 / (Hora() - ini), glGetError()); fclose(f); }
+            if (f) { fprintf(f, "%s | OpenGL %s | %d cubos, %dx%d: %.1f imagenes por segundo, error %x\n", glGetString(GL_RENDERER), glGetString(GL_VERSION), g_N, g_W, g_H, 300 / (Hora() - ini), glGetError()); if (suave) fprintf(f, "  /suave: dice %d muestras; glFinish %.2f ms cada vez\n", g_Mu, g_Finish * 1000 / 300); fclose(f); }
             break;
         }
     }
