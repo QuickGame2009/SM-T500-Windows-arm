@@ -110,13 +110,18 @@ static VOID PinesMirar(VOID)            /* cuantas veces cambia cada uno mientra
 }
 
 /* ---------------- flujo ---------------- */
-static const SHORT g_Seno[48] = { 0, 43, 85, 126, 164, 200, 232, 260, 284, 303, 317, 325, 328, 325, 317, 303, 284, 260, 232, 200, 164, 126, 85, 43, 0, -43, -85, -126, -164, -200, -232, -260, -284, -303, -317, -325, -328, -325, -317, -303, -284, -260, -232, -200, -164, -126, -85, -43 };    /* 1 kHz a -40 dB */
+static const SHORT g_Seno[48] = { 0, 4277, 8481, 12539, 16383, 19947, 23170, 25996, 28377, 30273, 31650, 32487, 32767, 32487, 31650, 30273, 28377, 25996, 23170, 19947, 16383, 12539, 8481, 4277, 0, -4277, -8481, -12539, -16383, -19947, -23170, -25996, -28377, -30273, -31650, -32487, -32767, -32487, -31650, -30273, -28377, -25996, -23170, -19947, -16384, -12539, -8481, -4277 };    /* 1 kHz a tope: siempre se baja con g_Fuerza */
 static PUCHAR g_Son; static ULONG g_SonFis, g_SonMapa; static USHORT g_Copp; static BOOLEAN g_FlujoSi, g_CoppSi;
 volatile LONG g_Gastados; volatile ULONG g_MalGastados;
+static LONG g_Dados, g_Fuerza; static ULONG g_Sig, g_Fase, g_Huecos; static BOOLEAN g_Suena;
+#define FUERZA_TOPE 4125               /* -18 dB: de aqui no se pasa en las pruebas */
 
 static BOOLEAN FlujoMandar(ULONG I)     /* el trozo I; no se espera a nada */
 {
     ULONG p[8] = { g_SonFis + I * TROZO, FLUJO_SID & 15, g_SonMapa, TROZO, I, 0, 0, 0 };
+    SHORT *d = (SHORT *)(g_Son + I * TROZO); const LONG f = max(0, min(g_Fuerza, FUERZA_TOPE));
+    for (ULONG k = 0; k < TROZO / 4; k++) { SHORT v = (SHORT)((g_Seno[g_Fase] * f) / 32768); d[2 * k] = v; d[2 * k + 1] = v; g_Fase = (g_Fase + 1) % 48; }
+    Dsb();
     return AprManda(SVC_ASM, 0x10DAB, SESION, SESION, FICHA_TROZO | I, p, sizeof(p));
 }
 
@@ -127,7 +132,7 @@ static BOOLEAN FlujoAbrir(VOID)
     g_Son = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TROZO * TROZOS, cero, alto, cero, MmWriteCombined);
     if (!g_Son) { Log("ASM: sin memoria"); return FALSE; }
     g_SonFis = (ULONG)MmGetPhysicalAddress(g_Son).QuadPart;
-    for (ULONG i = 0; i < TROZO * TROZOS / 4; i++) { SHORT v = g_Seno[i % 48]; ((SHORT *)g_Son)[2 * i] = v; ((SHORT *)g_Son)[2 * i + 1] = v; }
+    RtlZeroMemory(g_Son, TROZO * TROZOS);
     Dsb();
     p[0] = 3 | (1 << 16); p[1] = 0; p[2] = g_SonFis; p[3] = FLUJO_SID & 15; p[4] = TROZO * TROZOS;
     if (!AprPide(SVC_ASM, 0x10D92, 0, p, 20, "ensenar la memoria")) return FALSE;
@@ -146,33 +151,53 @@ static BOOLEAN FlujoAbrir(VOID)
     return AprHaz(SVC_ADM, 0x10325, 0, p, 16, "unir flujo y ruta");
 }
 
-static BOOLEAN FlujoSonar(ULONG Ms)
+static BOOLEAN FlujoEmpezar(VOID)
 {
-    ULONG p[13] = { 0 }, sig = 0, ms; LONG dados = 0; LARGE_INTEGER f, t0;
+    ULONG p[13] = { 0 };
     p[0] = 48; p[1] = 2 | (16 << 16); p[2] = 48000; p[3] = 1 | (16 << 16); p[4] = 0; p[5] = 1 | (2 << 8);          /* 32 canales posibles: 48 bytes */
     if (!AprHaz(SVC_ASM, 0x10D98, SESION, p, 52, "formato")) return FALSE;
     RtlZeroMemory(p, sizeof(p));
     if (!AprHaz(SVC_ASM, 0x10DAA, SESION, p, 12, "reproducir")) return FALSE;
-    g_Gastados = 0; g_MalGastados = 0;
-    t0 = KeQueryPerformanceCounter(&f);
-    do {
-        while (dados - g_Gastados < (LONG)TROZOS) { if (!FlujoMandar(sig)) return FALSE; sig = (sig + 1) % TROZOS; dados++; }
-        Espera(1);
-        if (!RxTodo()) return FALSE;
-        ms = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart);
-        if (Smp2pEstado() & B_FATAL) return FALSE;
-    } while (ms < Ms);
-    Log("ASM: %u trozos gastados en %u ms (lo justo serian %u), %u con error", g_Gastados, ms, ms * 48 / 1024, g_MalGastados);
-    return g_Gastados > (LONG)(ms * 48 / 1024 / 2) && !g_MalGastados;
+    g_Gastados = 0; g_MalGastados = 0; g_Dados = 0; g_Sig = 0; g_Huecos = 0; g_Suena = TRUE;
+    return TRUE;
+}
+
+/* Reponer los trozos gastados.  Hay que llamarla cada menos de 150 ms */
+static BOOLEAN FlujoAtender(VOID)
+{
+    if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE;
+    if (!g_Suena) return TRUE;
+    if (g_Dados && g_Dados == g_Gastados) g_Huecos++;
+    while (g_Dados - g_Gastados < (LONG)TROZOS) { if (!FlujoMandar(g_Sig)) return FALSE; g_Sig = (g_Sig + 1) % TROZOS; g_Dados++; }
+    return TRUE;
+}
+
+static BOOLEAN FlujoEspera(ULONG Ms)    /* esperar sin que se corte el sonido */
+{
+    LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f);
+    do { if (!FlujoAtender()) return FALSE; Espera(1); } while ((ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart) < Ms);
+    return TRUE;
+}
+
+static BOOLEAN FlujoComprobar(ULONG Ms) /* que se gaste a su ritmo: 48 muestras por milisegundo */
+{
+    LONG antes; ULONG hechos, ms; LARGE_INTEGER f, t0;
+    if (!FlujoEspera(300)) return FALSE;
+    antes = g_Gastados; t0 = KeQueryPerformanceCounter(&f);
+    if (!FlujoEspera(Ms)) return FALSE;
+    ms = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart); hechos = (ULONG)(g_Gastados - antes);
+    Log("ASM: %u trozos gastados en %u ms (lo justo serian %u), %u con error, %u cortes", hechos, ms, ms * 48 / 1024, g_MalGastados, g_Huecos);
+    return hechos * 10 > ms * 48 / 1024 * 8 && hechos * 10 < ms * 48 / 1024 * 12 && !g_MalGastados;
 }
 
 static VOID FlujoCerrar(VOID)
 {
-    if (g_FlujoSi) { AprHaz(SVC_ASM, 0x10BCD, SESION, NULL, 0, "cerrar el flujo"); g_FlujoSi = FALSE; }
+    g_Suena = FALSE;
+    if (g_FlujoSi && AprHaz(SVC_ASM, 0x10BCD, SESION, NULL, 0, "cerrar el flujo")) g_FlujoSi = FALSE;
     if (g_CoppSi) { AprHaz2(SVC_ADM, 0x10327, PRI_MI2S_RX, g_Copp, NULL, 0, "cerrar la ruta"); g_CoppSi = FALSE; }
-    if (g_SonMapa) { AprHaz(SVC_ASM, 0x10D94, 0, &g_SonMapa, 4, "soltar la memoria"); g_SonMapa = 0; }
+    if (g_SonMapa && AprHaz(SVC_ASM, 0x10D94, 0, &g_SonMapa, 4, "soltar la memoria")) g_SonMapa = 0;
 }
-static VOID FlujoMemoriaFuera(VOID)     /* con el ADSP ya parado */
+static VOID FlujoMemoriaFuera(VOID)     /* solo si el ADSP ya la ha soltado */
 {
     if (g_Son) { MmFreeContiguousMemorySpecifyCache(g_Son, TROZO * TROZOS, MmWriteCombined); g_Son = NULL; }
 }

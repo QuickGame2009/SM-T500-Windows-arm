@@ -1,4 +1,4 @@
-# Primer doble clic: prueba el ADSP (le manda sonido, con los altavoces apagados), pone las DLL de Direct3D y OpenGL y reinicia.
+# Primer doble clic: pone las DLL de Direct3D y OpenGL, prueba los altavoces (cuatro pitidos flojos y uno con todos) y reinicia.
 # Segundo doble clic, despues de jugar: recoge los registros.
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Parameters'; $log = "$env:windir\T500Dsp.log"
@@ -27,34 +27,12 @@ if ((Get-Content $marca -ErrorAction SilentlyContinue) -and (Get-Content $marca)
     Di "Mini Metro: $(Read-Host 'Como va?  1 = bien, 2 = a golpes, 3 = se cierra, 4 = se ve mal')"
     Juegos; Remove-Item $marca; Fin 'LISTO.' Green
 }
+if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Sesion') {
+    Write-Host 'El ADSP ya se ha usado desde que encendiste la tablet, y solo se puede arrancar una vez.  Guarda tus cosas; despues de reiniciar abre OTRA VEZ este archivo.' -ForegroundColor Yellow
+    Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit
+}
 Remove-Item "$aqui\resultado.*" -Force -ErrorAction SilentlyContinue
 Di "ADSP, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $($arranque.ToString('HH:mm'))"
-Di "######## INSTALAR: T500Rpm $(Version T500Rpm)"
-foreach ($c in Get-ChildItem "$aqui\T500Rpm\*.cer", "$aqui\T500Dsp\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
-pnputil /add-driver "$aqui\T500Rpm\T500Rpm.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }; $r = $LASTEXITCODE
-Di "  T500Rpm $(Version T500Rpm) (salida $r)"
-if ($r -in 3010, 1641) { Write-Host 'Windows pide reiniciar.  Reinicia y abre OTRA VEZ este archivo.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar'; shutdown /r /t 3; exit }
-if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
-$fw = "$env:windir\T500Dsp"; New-Item -ItemType Directory $fw -Force | Out-Null; Copy-Item "$aqui\firmware\adsp.*" $fw -Force
-Di "  firmware: $((Get-ChildItem "$fw\adsp.*").Count) archivos"
-Remove-Item $log -Force -ErrorAction SilentlyContinue
-& "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | Out-Null
-& "$aqui\T500Instalar.exe" instalar "$aqui\T500Dsp\T500Dsp.inf" ROOT\T500Dsp | ForEach-Object { Di "  $_" }
-$id = (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'T500Dsp' | Select-Object -First 1).InstanceId
-if (-not $id -or -not (Test-Path $par)) { Fin 'T500Dsp no se ha instalado.' Red }
-
-Di '######## PROBAR'
-Write-Host 'Arrancando el ADSP.  Puede tardar un minuto.  Si la tablet se reinicia sola, abre otra vez este archivo.' -ForegroundColor Yellow
-Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue; Set-ItemProperty $par Probar 1 -Type DWord
-Disable-PnpDevice -InstanceId $id -Confirm:$false; Enable-PnpDevice -InstanceId $id -Confirm:$false
-$t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 90) { Start-Sleep 1 }
-Di "resultado $h a los $([int]$t.Elapsed.TotalSeconds) s"
-Start-Sleep 20      # que siga vivo un rato
-Di "a los 20 s: $(Version T500Dsp); Bluetooth y demas: T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Sd $(Version T500Sd)"
-& "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | ForEach-Object { Di "  $_" }
-Di $(if ($h -eq 1) { 'EL ADSP HA REPRODUCIDO EL SONIDO (con los altavoces apagados)' } else { 'No ha llegado al final; el registro dice hasta donde' })
-Copy-Item $log "$aqui\juego-T500Dsp.log" -ErrorAction SilentlyContinue
-
 Di '######## DLL de Direct3D y OpenGL'
 while (Get-Process hl, steam, MiniMetro -ErrorAction SilentlyContinue) { Write-Host 'Cierra los juegos y Steam del todo (icono junto al reloj, Salir) y pulsa Intro.' -ForegroundColor Yellow; Read-Host | Out-Null }
 foreach ($f in Get-ChildItem "$aqui\System32\*.dll", "$aqui\SysWOW64\*.dll") {
@@ -69,6 +47,37 @@ foreach ($f in Get-ChildItem "$aqui\System32\*.dll", "$aqui\SysWOW64\*.dll") {
     Di "$($f.Directory.Name)\$($f.Name): $(if ((Get-FileHash $dll).Hash -eq (Get-FileHash $f.FullName).Hash) { 'puesta' } else { 'SE QUEDA LA DE ANTES' })"
 }
 Set-Content $marca $arranque.ToString('yyyyMMddHHmmss') -Encoding ASCII
+
+Di "######## INSTALAR: T500Rpm $(Version T500Rpm)"
+foreach ($c in Get-ChildItem "$aqui\T500Rpm\*.cer", "$aqui\T500Dsp\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+pnputil /add-driver "$aqui\T500Rpm\T500Rpm.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }; $r = $LASTEXITCODE
+Di "  T500Rpm $(Version T500Rpm) (salida $r)"
+if ($r -in 3010, 1641) { Write-Host 'Windows pide reiniciar.  Reinicia y abre OTRA VEZ este archivo.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar'; shutdown /r /t 3; exit }
+if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
+$fw = "$env:windir\T500Dsp"; New-Item -ItemType Directory $fw -Force | Out-Null; Copy-Item "$aqui\firmware\*" $fw -Force
+Di "  firmware: $((Get-ChildItem "$fw\adsp.*").Count) archivos"
+Remove-Item $log -Force -ErrorAction SilentlyContinue
+& "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | Out-Null
+& "$aqui\T500Instalar.exe" instalar "$aqui\T500Dsp\T500Dsp.inf" ROOT\T500Dsp | ForEach-Object { Di "  $_" }
+$id = (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'T500Dsp' | Select-Object -First 1).InstanceId
+if (-not $id -or -not (Test-Path $par)) { Fin 'T500Dsp no se ha instalado.' Red }
+
+Di '######## PROBAR'
+Write-Host 'AHORA PUEDE SONAR: cuatro pitidos muy flojos, uno en cada altavoz, y luego uno con los cuatro.  Acerca el oido.' -ForegroundColor Green
+Write-Host 'Si oyes un ruido fuerte o raro, manten pulsado el boton de encendido hasta que se apague.' -ForegroundColor Yellow
+Write-Host 'Si la tablet se reinicia sola, abre otra vez este archivo.' -ForegroundColor Yellow
+Read-Host 'Pulsa Intro para empezar' | Out-Null
+Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue; Set-ItemProperty $par Probar 1 -Type DWord
+Disable-PnpDevice -InstanceId $id -Confirm:$false; Enable-PnpDevice -InstanceId $id -Confirm:$false
+$t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 90) { Start-Sleep 1 }
+Di "resultado $h a los $([int]$t.Elapsed.TotalSeconds) s"
+Start-Sleep 5
+Di "despues: $(Version T500Dsp); Bluetooth y demas: T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Sd $(Version T500Sd)"
+& "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | ForEach-Object { Di "  $_" }
+Di $(if ($h -eq 1) { 'LOS CUATRO ALTAVOCES SE HAN ENCENDIDO' } else { 'No ha llegado al final; el registro dice hasta donde' })
+Di "pitidos oidos: $(Read-Host 'Cuantos de los 4 primeros pitidos has oido?  (0 a 4)')"
+Di "el ultimo: $(Read-Host 'Y el ultimo, con todos juntos?  1 = limpio, 2 = con ruido, 3 = no lo he oido')"
+
 Write-Host ''; Write-Host 'PUESTO.  Guarda lo que tengas abierto: ahora hay que reiniciar.' -ForegroundColor Green
 Write-Host 'Despues juega un rato a Mini Metro y abre OTRA VEZ este archivo.' -ForegroundColor Green
 Read-Host 'Pulsa Intro para reiniciar' | Out-Null

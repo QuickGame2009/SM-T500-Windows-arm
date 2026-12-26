@@ -96,20 +96,15 @@ fin:
     return ok;
 }
 
-static VOID FwParar(VOID)
+/* UNA SOLA VEZ POR ARRANQUE DE WINDOWS, y no se para nunca: al arrancarlo por segunda vez la tablet se reinicio (26-dic 14:10).  En Linux,
+ * en esta misma tablet, tampoco se recupera de un reinicio.  Se apunta en una clave que Windows olvida al apagar. */
+static BOOLEAN FwEstreno(VOID)
 {
-    ULONG64 res = 0; LONG e;
-    if (g_EnMarcha && g_Sal) {          /* pedirselo por las buenas */
-        ULONG i;
-        g_Sal->E[0].Valor |= 1; Dsb(); W32(g_Apcs, 8, 1u << 10);
-        for (i = 0; i < 1000 && !(Smp2pEstado() & (B_PARADO | B_FATAL)); i++) Espera(1);
-        Log("ADSP: %s", i < 1000 ? "dice que se para" : "no confirma la parada");
-    }
-    if (g_Pas) {
-        e = Scm1(SCM_FN(SVC_PIL, 6), PAS_ADSP, &res);
-        Log("TZ: ADSP parado (%d, %d)", e, (LONG)res);
-        if (e || res) return;           /* puede seguir usando su memoria: no se suelta nada */
-    }
-    g_Pas = g_EnMarcha = FALSE;
-    if (g_Meta) { MmFreeContiguousMemorySpecifyCache(g_Meta, g_MetaTam, MmWriteCombined); g_Meta = NULL; }
+    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Dsp\\Sesion");
+    OBJECT_ATTRIBUTES oa; HANDLE h; ULONG disp = 0;
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateKey(&h, KEY_READ | KEY_WRITE, &oa, 0, NULL, REG_OPTION_VOLATILE, &disp))) { Log("no se pudo crear la clave de sesion"); return FALSE; }
+    ZwClose(h);
+    if (disp == REG_OPENED_EXISTING_KEY) Log("el ADSP ya se ha arrancado desde que se encendio la tablet: reiniciala");
+    return disp != REG_OPENED_EXISTING_KEY;
 }

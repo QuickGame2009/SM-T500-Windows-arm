@@ -3,12 +3,12 @@
  *
  *   fw.h     arrancarlo (TrustZone)            smem.h   memoria compartida y avisos
  *   glink.h  canales de mensajes               apr.h    ordenes de sonido
- *   flujo.h  mandar sonido                     amp.h    amplificadores (solo leer)
+ *   flujo.h  mandar sonido                     amp.h    amplificadores
  *
  * DE PRUEBA: no hace nada hasta que Parameters\Probar vale 1, y lo pone a 0 antes de empezar, asi que al reiniciar no se repite solo.
  *   1. memoria compartida  2. alimentacion  3. arrancar  4. avisos  5. canales  6. servicios de sonido
- *   7. pines  8. memoria del sonido y ruta  9. mandar un pitido de 1,5 s  10. leer los amplificadores
- * NO suena nada: los amplificadores solo se leen, y sin ordenes por su bus se quedan apagados.
+ *   7. pines  8. memoria del sonido y ruta  9. mandar sonido  10. mirar los amplificadores  11. sus ajustes  12. un pitido en cada altavoz  13. todos juntos
+ * Los altavoces solo se encienden si el sonido va a su ritmo, con los ajustes y protecciones de Samsung, y a -36 y -30 dB del maximo.
  * Parameters\Paso: el paso en el que va; si al empezar no es 0, la vez anterior se corto ahi y no se repite hasta reinstalar.
  * Registro: C:\Windows\T500Dsp.log
  */
@@ -86,7 +86,7 @@ static BOOLEAN EsperaBit(ULONG Bit, ULONG Ms)
 
 static BOOLEAN Pruebas(VOID)
 {
-    NTSTATUS a, b; BOOLEAN ok;
+    NTSTATUS a, b; BOOLEAN ok; ULONG n = 0, suena = 0;
     if (!Paso(1, "memoria compartida")) return FALSE;
     g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
     g_Smem = Mapa(SMEM_FIS, SMEM_TAM, PAGE_WRITECOMBINE);
@@ -96,7 +96,7 @@ static BOOLEAN Pruebas(VOID)
     a = RpmRecurso(LPI_CX, 0, VLVL, 384); b = RpmRecurso(LPI_MX, 0, VLVL, 384);
     Log("RPM: LPI_CX %08X, LPI_MX %08X", a, b);
     if (!NT_SUCCESS(a) || !NT_SUCCESS(b)) return FALSE;
-    if (!Paso(3, "arrancar el ADSP") || !FwArrancar()) return FALSE;
+    if (!Paso(3, "arrancar el ADSP") || !FwEstreno() || !FwArrancar()) return FALSE;
     if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
     if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
     if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
@@ -104,18 +104,46 @@ static BOOLEAN Pruebas(VOID)
     if (!Paso(7, "pines")) return FALSE;
     if (!Voto(0) || !Voto(1) || !PinesAbrir()) return FALSE;
     if (!Paso(8, "memoria del sonido y ruta") || !SmmuAbrir() || !FlujoAbrir()) return FALSE;
-    if (!Paso(9, "pitido de 1,5 s con los amplificadores apagados")) return FALSE;
-    if (!AfeReloj(1536000) || !AfePuerto(TRUE)) return FALSE;
-    ok = FlujoSonar(1500);
+    if (!Paso(9, "mandar sonido con los amplificadores apagados")) return FALSE;
+    if (!AfeReloj(1536000) || !AfePuerto(TRUE) || !FlujoEmpezar()) return FALSE;
+    g_Fuerza = 2067;
+    ok = FlujoComprobar(1000);
     PinesMirar();
-    if (!Paso(10, "leer los amplificadores")) return FALSE;
-    if (AmpAbrir()) AmpMirar("sonando");
-    AmpCerrar();
-    return ok;
+    g_Fuerza = 0;
+    if (!Paso(10, "mirar los amplificadores") || !AmpAbrir()) return FALSE;
+    AmpMirar("apagado");
+    if (!ok) { Log("el sonido no va a su ritmo: los altavoces no se encienden"); return FALSE; }
+    if (!Paso(11, "ajustes de los amplificadores") || !FsmAbrir()) return FALSE;
+    for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;
+    if (!n) return FALSE;
+    if (!Paso(12, "un pitido flojo en cada altavoz")) return FALSE;
+    for (ULONG i = 0; i < 4; i++) {
+        AMP *m = &g_Amp[i];
+        if (!m->Listo) continue;
+        if (!AmpSonar(m, 0xDF)) { Log("AMP %02X: no se enciende", m->Dir); m->Mal = TRUE; continue; }           /* -12 dB */
+        Log("AMP %02X: PITIDO %u", m->Dir, i + 1);
+        g_Fuerza = 2067; FlujoEspera(700);                                                                    /* y -24 dB: -36 en total */
+        AmpMirar1(m->Dir, "sonando");
+        g_Fuerza = 0; if (!FlujoEspera(500)) return FALSE;
+        AmpParar(m); suena++;
+        if (!FlujoEspera(500)) return FALSE;
+    }
+    if (!suena) return FALSE;
+    if (!Paso(13, "los que han ido bien, juntos y un poco mas fuerte")) return FALSE;
+    for (ULONG i = 0; i < 4; i++) if (g_Amp[i].Listo && !g_Amp[i].Mal) AmpSonar(&g_Amp[i], 0xDF);
+    g_Fuerza = 4125; FlujoEspera(1200);                                                                       /* -30 dB en total */
+    for (ULONG i = 0; i < 4; i++) if (g_Amp[i].On) AmpMirar1(g_Amp[i].Dir, "juntos");
+    g_Fuerza = 0; FlujoEspera(400);
+    AmpPararTodos();
+    Log("altavoces encendidos: %u de 4; cortes de sonido: %u", suena, g_Huecos);
+    return suena == 4;
 }
 
 static VOID Recoger(VOID)               /* al reves, y siempre: aunque algo haya ido mal */
 {
+    g_Fuerza = 0;
+    AmpPararTodos();
+    AmpCerrar();
     if (g_Can.Abierto && !(Smp2pEstado() & B_FATAL)) {
         FlujoCerrar();
         if (g_Puerto) AfePuerto(FALSE);
@@ -147,14 +175,12 @@ static VOID Hilo(PVOID C)
         if (e != antes) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } antes = e; }
         if (g_Can.Version && !caido) RxTodo();
     }
-    if (g_Pas) FwParar();
-    if (!g_Pas) {
-        SmmuCerrar(); FlujoMemoriaFuera();
-        if (g_Lpi) { MmUnmapIoSpace(g_Lpi, 0x13000); g_Lpi = NULL; }
-        if (g_Smem) MmUnmapIoSpace(g_Smem, SMEM_TAM);
-        if (g_Mutex) MmUnmapIoSpace(g_Mutex, 0x1000);
-        if (g_Apcs) MmUnmapIoSpace(g_Apcs, 0x1000);
-    }
+    /* el ADSP se queda en marcha.  Su memoria del sonido solo se suelta si ya no la usa */
+    if (!g_FlujoSi && !g_SonMapa && !caido) { SmmuCerrar(); FlujoMemoriaFuera(); }
+    if (g_Smem) MmUnmapIoSpace(g_Smem, SMEM_TAM);
+    if (g_Mutex) MmUnmapIoSpace(g_Mutex, 0x1000);
+    if (g_Apcs) MmUnmapIoSpace(g_Apcs, 0x1000);
+    if (g_Fsm) ExFreePoolWithTag(g_Fsm, ETIQ);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
