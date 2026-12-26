@@ -55,7 +55,7 @@ static PVOID SmemBuscar(ULONG Item, ULONG *Tam)
         o += sizeof(SMEM_ENT) + c + t;
     }
     /* las que van con cache crecen desde el final hacia abajo */
-    paso = (sizeof(SMEM_ENT) + g_PartLinea - 1) & ~(g_PartLinea - 1); fin = p->FinCon; o = g_PartTam - paso;
+    paso = ((ULONG)sizeof(SMEM_ENT) + g_PartLinea - 1) & ~(g_PartLinea - 1); fin = p->FinCon; o = g_PartTam - paso;
     while (o >= fin && o < g_PartTam) {
         const volatile SMEM_ENT *e = (const volatile SMEM_ENT *)(g_Part + o); ULONG t = e->Tam;
         if (e->Marca != 0xA5A5 || t > o) return NULL;
