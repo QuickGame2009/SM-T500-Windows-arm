@@ -24,6 +24,22 @@ void *__cdecl operator new(size_t N, POOL_FLAGS F, ULONG T) { return ExAllocateP
 void __cdecl operator delete(void *P);  /* la trae stdunk.lib */
 void __cdecl operator delete(void *P, size_t) { if (P) ExFreePoolWithTag(P, ETIQ); }
 
+/* ---------------- ajustes: Services\T500Audio\Parameters, se leen al arrancar la tarjeta ---------------- */
+static ULONG g_Modos = 1, g_Exacto = 1, g_Fifo = 0, g_Retraso = 0, g_Avisos = 1; static LONG g_Lineas;
+#define Dice(...) do { if (InterlockedIncrement(&g_Lineas) <= 300) Log(__VA_ARGS__); } while (0)
+static VOID Ajustes(VOID)
+{
+    const ULONG f = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK, t = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    static ULONG uno = 1, cero = 0;
+    RTL_QUERY_REGISTRY_TABLE q[] = {
+        { NULL, f, (PWSTR)L"Modos", &g_Modos, t, &uno, sizeof(ULONG) }, { NULL, f, (PWSTR)L"Exacto", &g_Exacto, t, &uno, sizeof(ULONG) }, { NULL, f, (PWSTR)L"Fifo", &g_Fifo, t, &cero, sizeof(ULONG) },
+        { NULL, f, (PWSTR)L"Retraso", &g_Retraso, t, &cero, sizeof(ULONG) }, { NULL, f, (PWSTR)L"Avisos", &g_Avisos, t, &uno, sizeof(ULONG) }, { NULL, 0, NULL, NULL, 0, NULL, 0 }
+    };
+    const NTSTATUS st = RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, L"T500Audio\\Parameters", q, NULL, NULL);
+    g_Lineas = 0;
+    Log("======== T500Audio: modos %u, exacto %u, fifo %u, retraso %u, avisos %u (%08X)", g_Modos, g_Exacto, g_Fifo, g_Retraso, g_Avisos, st);
+}
+
 /* ---------------- T500Dsp ---------------- */
 static T500DSP_SONIDO g_Dsp; static PFILE_OBJECT g_DspFo; static FAST_MUTEX g_DspCerrojo;
 static BOOLEAN Dsp(VOID)                /* pedirle las funciones, la primera vez que haga falta: puede cargarse despues que nosotros */
@@ -55,7 +71,11 @@ static KSDATARANGE_AUDIO g_RangoPcm = {
     2, 16, 16, 48000, 48000
 };
 static KSDATARANGE g_RangoPuente = { sizeof(KSDATARANGE), 0, 0, 0, STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO), STATICGUIDOF(KSDATAFORMAT_SUBTYPE_ANALOG), STATICGUIDOF(KSDATAFORMAT_SPECIFIER_NONE) };
-static PKSDATARANGE g_RangosPcm[] = { PKSDATARANGE(&g_RangoPcm) }, g_RangosPuente[] = { &g_RangoPuente };
+/* con "modos": solo uno, el normal */
+static KSATTRIBUTE g_AtrModo = { sizeof(KSATTRIBUTE), 0, STATICGUIDOF(KSATTRIBUTEID_AUDIOSIGNALPROCESSING_MODE) };
+static PKSATTRIBUTE g_Atrs[] = { &g_AtrModo };
+static KSATTRIBUTE_LIST g_ListaAtr = { SIZEOF_ARRAY(g_Atrs), g_Atrs };
+static PKSDATARANGE g_RangosPcm[] = { PKSDATARANGE(&g_RangoPcm), PKSDATARANGE(&g_ListaAtr) }, g_RangosPuente[] = { &g_RangoPuente };
 
 static const KSDATAFORMAT_WAVEFORMATEXTENSIBLE g_Formato = {
     { sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE), 0, 4, 0, STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO), STATICGUIDOF(KSDATAFORMAT_SUBTYPE_PCM), STATICGUIDOF(KSDATAFORMAT_SPECIFIER_WAVEFORMATEX) },
@@ -97,7 +117,31 @@ static NTSTATUS PropFormato(PPCPROPERTY_REQUEST R)              /* te vale este 
     if (R->ValueSize < sizeof(KSDATAFORMAT_WAVEFORMATEX)) return STATUS_BUFFER_TOO_SMALL;
     { const KSDATAFORMAT *f = (const KSDATAFORMAT *)R->Value; return f->FormatSize > R->ValueSize ? STATUS_INVALID_PARAMETER : FormatoVale(f); }
 }
-static PCPROPERTY_ITEM g_PropOnda[] = { { &KSPROPSETID_Pin, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, PropFormato } };
+static NTSTATUS PropFormatoModo(PPCPROPERTY_REQUEST R)          /* que formato quieres para este modo? */
+{
+    const ULONG cab = sizeof(KSP_PIN) - RTL_SIZEOF_THROUGH_FIELD(KSP_PIN, Property), n = (sizeof(g_Formato) + 7) & ~7u; PKSP_PIN pin; PKSMULTIPLE_ITEM l; ULONG lista, total; PKSATTRIBUTE_AUDIOSIGNALPROCESSING_MODE m;
+    if (!g_Modos) return STATUS_NOT_SUPPORTED;
+    if (R->InstanceSize < cab) return STATUS_INVALID_PARAMETER;
+    pin = CONTAINING_RECORD(R->Instance, KSP_PIN, PinId);
+    if (pin->PinId) return pin->PinId == 1 ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER;
+    if (R->Verb & KSPROPERTY_TYPE_BASICSUPPORT) return Apoyo(R, R->PropertyItem->Flags);
+    if (!(R->Verb & KSPROPERTY_TYPE_GET)) return STATUS_INVALID_DEVICE_REQUEST;
+    lista = R->InstanceSize - cab; l = (PKSMULTIPLE_ITEM)(pin + 1);
+    if (lista < sizeof(*l) + sizeof(*m) || lista > 256 || l->Size > lista) return STATUS_INVALID_PARAMETER;
+    m = (PKSATTRIBUTE_AUDIOSIGNALPROCESSING_MODE)(l + 1);
+    if (l->Count != 1 || !IsEqualGUIDAligned(m->AttributeHeader.Attribute, KSATTRIBUTEID_AUDIOSIGNALPROCESSING_MODE) || !IsEqualGUIDAligned(m->SignalProcessingMode, AUDIO_SIGNALPROCESSINGMODE_DEFAULT)) return STATUS_NOT_SUPPORTED;
+    total = n + lista;
+    if (!R->ValueSize) { R->ValueSize = total; return STATUS_BUFFER_OVERFLOW; }
+    if (R->ValueSize < total) return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory(R->Value, n);
+    RtlCopyMemory(R->Value, &g_Formato, sizeof(g_Formato));
+    ((PKSDATAFORMAT)R->Value)->Flags = KSDATAFORMAT_ATTRIBUTES;
+    RtlCopyMemory((PUCHAR)R->Value + n, l, lista);
+    R->ValueSize = total;
+    return STATUS_SUCCESS;
+}
+static PCPROPERTY_ITEM g_PropOnda[] = {
+    { &KSPROPSETID_Pin, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, PropFormatoModo }, { &KSPROPSETID_Pin, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, PropFormato } };
 DEFINE_PCAUTOMATION_TABLE_PROP(g_AutoOnda, g_PropOnda);
 
 static NTSTATUS PropConector(PPCPROPERTY_REQUEST R)             /* que clase de salida es: altavoces de dentro */
@@ -154,8 +198,11 @@ class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
     {
         const ULONG n = Avisos ? Avisos : 1; ULONG t; PHYSICAL_ADDRESS alto;
         if (m_Mdl || !Pide || Pide > 0x200000 || n > 16) return STATUS_INVALID_PARAMETER;
-        t = (Pide + n - 1) / n; t = (t + T500DSP_TROZO - 1) / T500DSP_TROZO * T500DSP_TROZO * n;        /* trozos enteros entre aviso y aviso */
-        while (t < 4 * T500DSP_TROZO) t += T500DSP_TROZO * n;                                           /* y al menos 40 ms */
+        t = (Pide + n - 1) / n;
+        t = (g_Exacto ? (t + 3) & ~3u : (t + T500DSP_TROZO - 1) / T500DSP_TROZO * T500DSP_TROZO);       /* lo que se pide, o en trozos enteros y al menos 40 ms */
+        if (t < T500DSP_TROZO) t = T500DSP_TROZO;
+        t *= n;
+        while (t < (g_Exacto ? 2 : 4) * T500DSP_TROZO) t += t;
         alto.QuadPart = 0xFFFFFFFF;
         if (!Dsp()) return STATUS_DEVICE_NOT_READY;
         m_Mdl = m_Puerto->AllocatePagesForMdl(alto, ROUND_TO_PAGES(t));
@@ -176,7 +223,7 @@ class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
 public:
     DECLARE_STD_UNKNOWN();
     CFlujo(PPORTWAVERTSTREAM P) : CUnknown(NULL), m_Puerto(P), m_Mdl(NULL), m_Dir(NULL), m_Tam(0), m_Abierto(FALSE), m_Estado(KSSTATE_STOP) { KeInitializeSpinLock(&m_Cerrojo); RtlZeroMemory(m_Ev, sizeof(m_Ev)); P->AddRef(); }
-    ~CFlujo() { Suelta(); m_Puerto->Release(); }
+    ~CFlujo() { Dice("flujo cerrado"); Suelta(); m_Puerto->Release(); }
     IMP_IMiniportWaveRTStream;
     IMP_IMiniportWaveRTStreamNotification;
 };
@@ -184,21 +231,22 @@ STDMETHODIMP_(NTSTATUS) CFlujo::NonDelegatingQueryInterface(REFIID I, PVOID *O)
 {
     if (IsEqualGUIDAligned(I, IID_IUnknown)) *O = PVOID(PUNKNOWN(PMINIPORTWAVERTSTREAM(this)));
     else if (IsEqualGUIDAligned(I, IID_IMiniportWaveRTStream)) *O = PVOID(PMINIPORTWAVERTSTREAM(this));
-    else if (IsEqualGUIDAligned(I, IID_IMiniportWaveRTStreamNotification)) *O = PVOID(PMINIPORTWAVERTSTREAMNOTIFICATION(this));
+    else if (IsEqualGUIDAligned(I, IID_IMiniportWaveRTStreamNotification) && g_Avisos) *O = PVOID(PMINIPORTWAVERTSTREAMNOTIFICATION(this));
     else { *O = NULL; return STATUS_INVALID_PARAMETER; }
     PUNKNOWN(*O)->AddRef();
     return STATUS_SUCCESS;
 }
-STDMETHODIMP_(NTSTATUS) CFlujo::AllocateAudioBuffer(ULONG Pide, PMDL *M, ULONG *T, ULONG *O, MEMORY_CACHING_TYPE *C) { return Memoria(Pide, 0, M, T, O, C); }
-STDMETHODIMP_(NTSTATUS) CFlujo::AllocateBufferWithNotification(ULONG N, ULONG Pide, PMDL *M, ULONG *T, ULONG *O, MEMORY_CACHING_TYPE *C) { return N ? Memoria(Pide, N, M, T, O, C) : STATUS_INVALID_PARAMETER; }
-STDMETHODIMP_(VOID) CFlujo::FreeAudioBuffer(PMDL, ULONG) { Suelta(); }
-STDMETHODIMP_(VOID) CFlujo::FreeBufferWithNotification(PMDL, ULONG) { Suelta(); }
+STDMETHODIMP_(NTSTATUS) CFlujo::AllocateAudioBuffer(ULONG Pide, PMDL *M, ULONG *T, ULONG *O, MEMORY_CACHING_TYPE *C) { const NTSTATUS st = Memoria(Pide, 0, M, T, O, C); Dice("memoria: pide %u -> %u (%08X)", Pide, m_Tam, st); return st; }
+STDMETHODIMP_(NTSTATUS) CFlujo::AllocateBufferWithNotification(ULONG N, ULONG Pide, PMDL *M, ULONG *T, ULONG *O, MEMORY_CACHING_TYPE *C) { const NTSTATUS st = N ? Memoria(Pide, N, M, T, O, C) : STATUS_INVALID_PARAMETER; Dice("memoria con %u avisos: pide %u -> %u (%08X)", N, Pide, m_Tam, st); return st; }
+STDMETHODIMP_(VOID) CFlujo::FreeAudioBuffer(PMDL, ULONG) { Dice("memoria fuera"); Suelta(); }
+STDMETHODIMP_(VOID) CFlujo::FreeBufferWithNotification(PMDL, ULONG) { Dice("memoria con avisos fuera"); Suelta(); }
 STDMETHODIMP_(NTSTATUS) CFlujo::RegisterNotificationEvent(PKEVENT E)
 {
     KIRQL q; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
     KeAcquireSpinLock(&m_Cerrojo, &q);
     for (ULONG i = 0; i < EVENTOS; i++) if (!m_Ev[i]) { m_Ev[i] = E; st = STATUS_SUCCESS; break; }
     KeReleaseSpinLock(&m_Cerrojo, q);
+    Dice("pide que se le avise (%08X)", st);
     return st;
 }
 STDMETHODIMP_(NTSTATUS) CFlujo::UnregisterNotificationEvent(PKEVENT E)
@@ -209,10 +257,10 @@ STDMETHODIMP_(NTSTATUS) CFlujo::UnregisterNotificationEvent(PKEVENT E)
     KeReleaseSpinLock(&m_Cerrojo, q);
     return st;
 }
-STDMETHODIMP_(VOID) CFlujo::GetHWLatency(KSRTAUDIO_HWLATENCY *L) { L->FifoSize = 2 * T500DSP_TROZO; L->ChipsetDelay = T500DSP_COLA * 100000; L->CodecDelay = 0; }
-STDMETHODIMP_(NTSTATUS) CFlujo::GetPositionRegister(KSRTAUDIO_HWREGISTER *) { return STATUS_NOT_IMPLEMENTED; }
-STDMETHODIMP_(NTSTATUS) CFlujo::GetClockRegister(KSRTAUDIO_HWREGISTER *) { return STATUS_NOT_IMPLEMENTED; }
-STDMETHODIMP_(NTSTATUS) CFlujo::SetFormat(KSDATAFORMAT *) { return STATUS_NOT_SUPPORTED; }
+STDMETHODIMP_(VOID) CFlujo::GetHWLatency(KSRTAUDIO_HWLATENCY *L) { L->FifoSize = g_Fifo; L->ChipsetDelay = g_Retraso; L->CodecDelay = 0; Dice("pregunta el retraso"); }
+STDMETHODIMP_(NTSTATUS) CFlujo::GetPositionRegister(KSRTAUDIO_HWREGISTER *) { Dice("pregunta el registro de posicion"); return STATUS_NOT_IMPLEMENTED; }
+STDMETHODIMP_(NTSTATUS) CFlujo::GetClockRegister(KSRTAUDIO_HWREGISTER *) { Dice("pregunta el registro del reloj"); return STATUS_NOT_IMPLEMENTED; }
+STDMETHODIMP_(NTSTATUS) CFlujo::SetFormat(KSDATAFORMAT *) { Dice("cambiar de formato: no"); return STATUS_NOT_SUPPORTED; }
 #pragma code_seg()
 STDMETHODIMP_(NTSTATUS) CFlujo::GetPosition(KSAUDIO_POSITION *P)
 {
@@ -221,6 +269,7 @@ STDMETHODIMP_(NTSTATUS) CFlujo::GetPosition(KSAUDIO_POSITION *P)
 }
 STDMETHODIMP_(NTSTATUS) CFlujo::SetState(KSSTATE E)
 {
+    Dice("estado %u -> %u, posicion %I64u", m_Estado, E, m_Abierto ? g_Dsp.Posicion(this) : 0);
     if (!m_Abierto) { m_Estado = E; return E == KSSTATE_RUN ? STATUS_INVALID_DEVICE_STATE : STATUS_SUCCESS; }
     if (E == KSSTATE_RUN) { if (m_Estado != KSSTATE_RUN) g_Dsp.Marcha(this, TRUE); }
     else {
@@ -232,21 +281,30 @@ STDMETHODIMP_(NTSTATUS) CFlujo::SetState(KSSTATE E)
 }
 
 /* ---------------- onda ---------------- */
-class COnda : public IMiniportWaveRT, public CUnknown
+class COnda : public IMiniportWaveRT, public IMiniportAudioSignalProcessing, public CUnknown
 {
 public:
     DECLARE_STD_UNKNOWN();
     COnda() : CUnknown(NULL) {}
     ~COnda() {}
     IMP_IMiniportWaveRT;
+    IMP_IMiniportAudioSignalProcessing;
 };
 STDMETHODIMP_(NTSTATUS) COnda::NonDelegatingQueryInterface(REFIID I, PVOID *O)
 {
     if (IsEqualGUIDAligned(I, IID_IUnknown)) *O = PVOID(PUNKNOWN(PMINIPORTWAVERT(this)));
-    else if (IsEqualGUIDAligned(I, IID_IMiniport)) *O = PVOID(PMINIPORT(this));
+    else if (IsEqualGUIDAligned(I, IID_IMiniport)) *O = PVOID(PMINIPORT(PMINIPORTWAVERT(this)));
     else if (IsEqualGUIDAligned(I, IID_IMiniportWaveRT)) *O = PVOID(PMINIPORTWAVERT(this));
+    else if (IsEqualGUIDAligned(I, IID_IMiniportAudioSignalProcessing) && g_Modos) *O = PVOID(PMINIPORTAUDIOSIGNALPROCESSING(this));
     else { *O = NULL; return STATUS_INVALID_PARAMETER; }
     PUNKNOWN(*O)->AddRef();
+    return STATUS_SUCCESS;
+}
+STDMETHODIMP_(NTSTATUS) COnda::GetModes(ULONG Pin, GUID *M, ULONG *N)
+{
+    if (Pin) return Pin == 1 ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER;
+    if (M) { if (*N < 1) { *N = 1; return STATUS_BUFFER_TOO_SMALL; } M[0] = AUDIO_SIGNALPROCESSINGMODE_DEFAULT; }
+    *N = 1;
     return STATUS_SUCCESS;
 }
 STDMETHODIMP_(NTSTATUS) COnda::Init(PUNKNOWN, PRESOURCELIST, PPORTWAVERT) { return STATUS_SUCCESS; }
@@ -274,7 +332,8 @@ STDMETHODIMP_(NTSTATUS) COnda::DataRangeIntersection(ULONG Pin, PKSDATARANGE Suy
 }
 STDMETHODIMP_(NTSTATUS) COnda::NewStream(PMINIPORTWAVERTSTREAM *S, PPORTWAVERTSTREAM P, ULONG Pin, BOOLEAN Graba, PKSDATAFORMAT F)
 {
-    CFlujo *f; NTSTATUS st = FormatoVale(F); static LONG veces;
+    CFlujo *f; NTSTATUS st = FormatoVale(F);
+    Dice("abrir: pin %u, graba %u, marcas %X, %u bytes: %08X", Pin, Graba, F->Flags, F->FormatSize, st);
     *S = NULL;
     if (Pin || Graba) return STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(st)) return st;
@@ -282,7 +341,6 @@ STDMETHODIMP_(NTSTATUS) COnda::NewStream(PMINIPORTWAVERTSTREAM *S, PPORTWAVERTST
     if (!f) return STATUS_INSUFFICIENT_RESOURCES;
     f->AddRef();
     *S = PMINIPORTWAVERTSTREAM(f);
-    if (InterlockedIncrement(&veces) <= 5) Log("flujo abierto (%d)", veces);
     return STATUS_SUCCESS;
 }
 
@@ -324,6 +382,9 @@ static NTSTATUS Pieza(PDEVICE_OBJECT D, PIRP Irp, PCWSTR Nombre, REFCLSID Clase,
 }
 static NTSTATUS StartDevice(PDEVICE_OBJECT D, PIRP Irp, PRESOURCELIST Rec)
 {
+    Ajustes();
+    g_RangoPcm.DataRange.Flags = g_Modos ? KSDATARANGE_ATTRIBUTES : 0;
+    g_PinOnda[0].KsPinDescriptor.DataRangesCount = g_Modos ? 2 : 1;
     PUNKNOWN onda = NULL, topo = NULL; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
     COnda *o = new (POOL_FLAG_NON_PAGED, ETIQ) COnda; CTopo *t = new (POOL_FLAG_NON_PAGED, ETIQ) CTopo;
     if (o) o->AddRef();
@@ -335,7 +396,7 @@ static NTSTATUS StartDevice(PDEVICE_OBJECT D, PIRP Irp, PRESOURCELIST Rec)
     if (topo) topo->Release();
     if (o) o->Release();
     if (t) t->Release();
-    Log("======== T500Audio: %08X", st);
+    Log("tarjeta en marcha: %08X", st);
     return st;
 }
 extern "C" DRIVER_ADD_DEVICE AddDevice;
