@@ -27,7 +27,7 @@ index 36dea4e..8880b72 100644
  /**
   * Helper for allocating sequence #s where zero is a non-valid seqno
 diff --git a/src/freedreno/drm/freedreno_bo.c b/src/freedreno/drm/freedreno_bo.c
-index 6eda810..493cde1 100644
+index 6eda810..e09dd63 100644
 --- a/src/freedreno/drm/freedreno_bo.c
 +++ b/src/freedreno/drm/freedreno_bo.c
 @@ -123,7 +123,11 @@ bo_new(struct fd_device *dev, uint32_t size, uint32_t flags,
@@ -85,6 +85,15 @@ index 6eda810..493cde1 100644
  }
  
  /* For internal use only, does not check FD_BO_NOMAP: */
+@@ -640,6 +662,8 @@ __fd_bo_map(struct fd_bo *bo)
+ void *
+ fd_bo_map(struct fd_bo *bo)
+ {
++   if (!bo)             /* no habia memoria para ella */
++      return NULL;
+    /* don't allow mmap'ing something allocated with FD_BO_NOMAP
+     * for sanity
+     */
 diff --git a/src/freedreno/drm/freedreno_bo_cache.c b/src/freedreno/drm/freedreno_bo_cache.c
 index fc9e35f..c6df3a4 100644
 --- a/src/freedreno/drm/freedreno_bo_cache.c
@@ -2089,9 +2098,20 @@ index 837f03d..fe7fc72 100644
     if (unlikely(ctx->stats_users > 0))
        update_draw_stats(ctx, info, draws, num_draws);
 diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
-index 2ee9b0b..286ddc6 100644
+index 2ee9b0b..333a545 100644
 --- a/src/gallium/drivers/freedreno/freedreno_gmem.c
 +++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
+@@ -506,8 +506,8 @@ gmem_key_init(struct fd_batch *batch, bool assume_zs, bool no_scis_opt)
+    if (no_scis_opt || is_a6xx(screen)) {
+       key->minx = 0;
+       key->miny = 0;
+-      key->width = pfb->width;
+-      key->height = pfb->height;
++      key->width = MAX2(pfb->width, 1);       /* sin ninguna imagen de destino (por ejemplo, si no hubo memoria para ella) son 0 y se dividia por cero */
++      key->height = MAX2(pfb->height, 1);
+    } else {
+       struct pipe_scissor_state *scissor = &batch->max_scissor;
+ 
 @@ -731,6 +731,12 @@ fd_gmem_render_tiles(struct fd_batch *batch)
  
     if (FD_DBG(SYSMEM))
@@ -2120,7 +2140,7 @@ index 2ee9b0b..286ddc6 100644
  
     ctx->stats.batch_total++;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..575846b 100644
+index ee7b54e..a9bbbb1 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -2132,7 +2152,7 @@ index ee7b54e..575846b 100644
              if (cb->cb[i].buffer == prsc) {
                 fd_dirty_shader_resource(ctx, prsc, stage,
                                          FD_DIRTY_SHADER_CONST, false);
-@@ -192,7 +192,11 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
+@@ -192,17 +192,29 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
        ((prsc->target == PIPE_BUFFER) ? FD_BO_HINT_BUFFER : FD_BO_HINT_IMAGE) |
        COND(rsc->layout.tile_mode, FD_BO_NOMAP) |
        COND((prsc->usage == PIPE_USAGE_STAGING) &&
@@ -2145,7 +2165,27 @@ index ee7b54e..575846b 100644
             FD_BO_CACHED_COHERENT) |
        COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
        COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
-@@ -599,8 +603,14 @@ fd_alloc_staging(struct fd_context *ctx, struct fd_resource *rsc,
+ 
+-   if (rsc->bo)
+-      fd_bo_del(rsc->bo);
++   struct fd_bo *viejo = rsc->bo;
++#ifndef _WIN32
++   if (viejo)
++      fd_bo_del(viejo);
++   viejo = NULL;
++#endif
+ 
+    struct fd_bo *bo =
+       fd_bo_new(screen->dev, size, flags, "%ux%ux%u@%u:%x", prsc->width0,
+                 prsc->height0, prsc->depth0, rsc->layout.cpp, prsc->bind);
++   if (!bo && viejo)
++      return;                   /* SM-T500, sin memoria: se queda la que tenia.  Peor una imagen mal que cerrar el programa */
++   if (viejo)
++      fd_bo_del(viejo);
+    fd_resource_set_bo(rsc, bo);
+ 
+    /* Zero out the UBWC area on allocation.  This fixes intermittent failures
+@@ -599,8 +611,14 @@ fd_alloc_staging(struct fd_context *ctx, struct fd_resource *rsc,
     }
     tmpl.last_level = 0;
     tmpl.bind |= PIPE_BIND_LINEAR;
@@ -2160,7 +2200,7 @@ index ee7b54e..575846b 100644
  
     struct pipe_resource *pstaging =
        pctx->screen->resource_create(pctx->screen, &tmpl);
-@@ -709,6 +719,14 @@ fd_resource_transfer_unmap(struct pipe_context *pctx,
+@@ -709,6 +727,14 @@ fd_resource_transfer_unmap(struct pipe_context *pctx,
     struct fd_resource *rsc = fd_resource(ptrans->resource);
     struct fd_transfer *trans = fd_transfer(ptrans);
  
@@ -2175,7 +2215,7 @@ index ee7b54e..575846b 100644
     if (trans->staging_prsc) {
        if (ptrans->usage & PIPE_MAP_WRITE)
           fd_blit_from_staging(ctx, trans);
-@@ -783,6 +801,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
+@@ -783,6 +809,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
        fd_blit_to_staging(ctx, trans);
  
        fd_resource_wait(ctx, staging_rsc, FD_BO_PREP_READ);
@@ -2187,7 +2227,7 @@ index ee7b54e..575846b 100644
     }
  
     ctx->stats.staging_uploads++;
-@@ -848,6 +871,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
+@@ -848,6 +879,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
  
     tc_assert_driver_thread(ctx->tc);
  
@@ -2198,7 +2238,7 @@ index ee7b54e..575846b 100644
     /* Strip the read flag if the buffer has been invalidated (or is freshly
      * created). Avoids extra staging blits of undefined data on glTexSubImage of
      * a fresh DEPTH_COMPONENT or STENCIL_INDEX texture being stored as z24s8.
-@@ -1009,6 +1036,24 @@ fd_resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
+@@ -1009,6 +1044,24 @@ fd_resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
        return NULL;
     }
  
@@ -2223,7 +2263,7 @@ index ee7b54e..575846b 100644
     if (usage & TC_TRANSFER_MAP_THREADED_UNSYNC) {
        ptrans = slab_zalloc(&ctx->transfer_pool_unsync);
     } else {
-@@ -1095,6 +1140,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
+@@ -1095,6 +1148,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
     struct fd_resource *rsc = fd_resource(prsc);
  
     rsc->b.is_shared = true;
@@ -2232,7 +2272,7 @@ index ee7b54e..575846b 100644
  
     if (prsc->target == PIPE_BUFFER)
        tc_buffer_disable_cpu_storage(&rsc->b.b);
-@@ -1470,7 +1517,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+@@ -1470,7 +1525,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
        assert(handle.type == WINSYS_HANDLE_TYPE_FD);
        rsc = fd_resource(pscreen->resource_from_handle(
           pscreen, tmpl, &handle, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE));
@@ -2241,7 +2281,7 @@ index ee7b54e..575846b 100644
        if (!rsc)
           return NULL;
  
-@@ -1493,11 +1540,24 @@ fail:
+@@ -1493,11 +1548,24 @@ fail:
     return NULL;
  }
  
@@ -2266,7 +2306,7 @@ index ee7b54e..575846b 100644
     return fd_resource_create_with_modifiers(pscreen, tmpl, &mod, 1);
  }
  
-@@ -1570,6 +1630,47 @@ fail:
+@@ -1570,6 +1638,47 @@ fail:
     return NULL;
  }
  
@@ -4805,7 +4845,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..0700ca9 100644
+index 65729f1..b1dd286 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -4923,7 +4963,7 @@ index 65729f1..0700ca9 100644
        if (!screen->is_format_supported(screen,
                                         templat.format,
                                         templat.target,
-@@ -307,8 +382,11 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -307,17 +382,41 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -4936,7 +4976,17 @@ index 65729f1..0700ca9 100644
        DebugPrintf("%s: failed to create resource\n", __func__);
        SetError(hDevice, E_OUTOFMEMORY);
        return;
-@@ -318,6 +396,19 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+    }
+ 
++   {  /* las grandes, al registro: para saber en que se va la memoria */
++      static LONG cuantas;
++      const uint64_t kb = templat.target == PIPE_BUFFER ? templat.width0 / 1024 : (uint64_t)templat.width0 * templat.height0 * templat.depth0 * templat.array_size / 1024 * util_format_get_blocksize(templat.format) /
++                          (util_format_get_blockwidth(templat.format) * util_format_get_blockheight(templat.format));
++      if (kb >= 4096 && InterlockedIncrement(&cuantas) <= 80)
++         DebugPrintf("grande: %ux%ux%u, %s, muestras %u (pide %u), niveles %u, para %x, uso %d: %u KB\n", templat.width0, templat.height0, templat.depth0 * templat.array_size, util_format_name(templat.format),
++                     templat.nr_samples, pCreateResource->SampleDesc.Count, pCreateResource->MipLevels, pCreateResource->BindFlags, templat.usage, (unsigned)kb);
++   }
+    pResource->NumSubResources = pCreateResource->MipLevels * pCreateResource->ArraySize;
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -4956,7 +5006,7 @@ index 65729f1..0700ca9 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +509,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +517,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -5030,7 +5080,7 @@ index 65729f1..0700ca9 100644
  }
  
  
-@@ -462,6 +616,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +624,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -5061,7 +5111,7 @@ index 65729f1..0700ca9 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +701,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +709,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
@@ -5069,7 +5119,7 @@ index 65729f1..0700ca9 100644
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +754,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +762,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -5077,7 +5127,7 @@ index 65729f1..0700ca9 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +871,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +879,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -5085,7 +5135,7 @@ index 65729f1..0700ca9 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +947,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +955,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -5094,7 +5144,7 @@ index 65729f1..0700ca9 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +984,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +992,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -5124,7 +5174,7 @@ index 65729f1..0700ca9 100644
  }
  
  
-@@ -900,6 +1104,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1112,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
@@ -7154,7 +7204,7 @@ index c5e9242..13fd612 100644
     if (flags & ST_FLUSH_WAIT)
        pfence = &fence;
 diff --git a/src/gallium/targets/d3d10umd/d3d10_gdi.c b/src/gallium/targets/d3d10umd/d3d10_gdi.c
-index cafc790..2459532 100644
+index cafc790..f27856b 100644
 --- a/src/gallium/targets/d3d10umd/d3d10_gdi.c
 +++ b/src/gallium/targets/d3d10umd/d3d10_gdi.c
 @@ -27,6 +27,8 @@
@@ -7166,7 +7216,7 @@ index cafc790..2459532 100644
  #include "util/u_debug.h"
  #include "target-helpers/inline_debug_helper.h"
  #include "llvmpipe/lp_public.h"
-@@ -55,6 +57,50 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
+@@ -55,6 +57,52 @@ d3d10_gdi_release_hdc(void *winsys_drawable_handle, HDC hDC) {
     ReleaseDC(hWnd, hDC);
  }
  
@@ -7205,6 +7255,8 @@ index cafc790..2459532 100644
 +   glsl_type_singleton_init_or_ref();      /* con OpenGL lo hace el frontend; aqui no lo hacia nadie */
 +   s = fd_screen_create(fd, &config, NULL);
 +   if (s) {
++      extern unsigned t500_muestras;            /* igual que en OpenGL: sin suavizado si no hay suavizado.txt */
++      t500_muestras = GetFileAttributesA("C:\\Windows\\T500Gpu\\suavizado.txt") == INVALID_FILE_ATTRIBUTES ? 1 : 0;
 +      s->flush_frontbuffer = t500_flush_front;
 +      d3d10_face_sysval = s->caps.fs_face_is_integer_sysval;
 +      d3d10_max_views = PIPE_MAX_SAMPLERS;      /* lo que cabe en fd_texture_stateobj */
@@ -7217,7 +7269,7 @@ index cafc790..2459532 100644
  struct pipe_screen *
  d3d10_create_screen(void)
  {
-@@ -63,6 +109,14 @@ d3d10_create_screen(void)
+@@ -63,6 +111,14 @@ d3d10_create_screen(void)
     struct pipe_screen *screen = NULL;
     struct sw_winsys *winsys;
  

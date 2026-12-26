@@ -3,10 +3,12 @@
  *
  *   fw.h     arrancarlo (TrustZone)            smem.h   memoria compartida y avisos
  *   glink.h  canales de mensajes               apr.h    ordenes de sonido
+ *   flujo.h  mandar sonido                     amp.h    amplificadores (solo leer)
  *
  * DE PRUEBA: no hace nada hasta que Parameters\Probar vale 1, y lo pone a 0 antes de empezar, asi que al reiniciar no se repite solo.
- *   1. memoria compartida  2. alimentacion  3. arrancar  4. avisos  5. canales  6. servicios de sonido  7. reloj y puerto de los altavoces
- * NO suena nada: los amplificadores no se tocan, y sin ordenes por su bus se quedan apagados.
+ *   1. memoria compartida  2. alimentacion  3. arrancar  4. avisos  5. canales  6. servicios de sonido
+ *   7. pines  8. memoria del sonido y ruta  9. mandar un pitido de 1,5 s  10. leer los amplificadores
+ * NO suena nada: los amplificadores solo se leen, y sin ordenes por su bus se quedan apagados.
  * Parameters\Paso: el paso en el que va; si al empezar no es 0, la vez anterior se corto ahi y no se repite hasta reinstalar.
  * Registro: C:\Windows\T500Dsp.log
  */
@@ -31,6 +33,13 @@ static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F
 #include "glink.h"
 #include "apr.h"
 #include "fw.h"
+static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
+{
+    PHYSICAL_ADDRESS pa; pa.QuadPart = Fis;
+    return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Cache);
+}
+#include "flujo.h"
+#include "amp.h"
 
 static PKTHREAD g_Hilo; static KEVENT g_Fin;
 
@@ -61,12 +70,6 @@ static BOOLEAN Paso(ULONG N, PCSTR Que)
     return ParamPon(L"Paso", N);
 }
 
-static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
-{
-    PHYSICAL_ADDRESS pa; pa.QuadPart = Fis;
-    return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Cache);
-}
-
 static BOOLEAN EsperaBit(ULONG Bit, ULONG Ms)
 {
     LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f); ULONG ms, e;
@@ -83,7 +86,7 @@ static BOOLEAN EsperaBit(ULONG Bit, ULONG Ms)
 
 static BOOLEAN Pruebas(VOID)
 {
-    NTSTATUS a, b;
+    NTSTATUS a, b; BOOLEAN ok;
     if (!Paso(1, "memoria compartida")) return FALSE;
     g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
     g_Smem = Mapa(SMEM_FIS, SMEM_TAM, PAGE_WRITECOMBINE);
@@ -98,12 +101,28 @@ static BOOLEAN Pruebas(VOID)
     if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
     if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
     if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
-    if (!Paso(7, "reloj y puerto de los altavoces, sin sonido")) return FALSE;
-    if (!AfeReloj(1536000)) return FALSE;
-    a = AfePuerto(TRUE);
-    if (a) { for (ULONG i = 0; i < 200; i++) { RxTodo(); Espera(5); } AfePuerto(FALSE); }
-    AfeReloj(0);
-    return a != 0;
+    if (!Paso(7, "pines")) return FALSE;
+    if (!Voto(0) || !Voto(1) || !PinesAbrir()) return FALSE;
+    if (!Paso(8, "memoria del sonido y ruta") || !SmmuAbrir() || !FlujoAbrir()) return FALSE;
+    if (!Paso(9, "pitido de 1,5 s con los amplificadores apagados")) return FALSE;
+    if (!AfeReloj(1536000) || !AfePuerto(TRUE)) return FALSE;
+    ok = FlujoSonar(1500);
+    PinesMirar();
+    if (!Paso(10, "leer los amplificadores")) return FALSE;
+    if (AmpAbrir()) AmpMirar("sonando");
+    AmpCerrar();
+    return ok;
+}
+
+static VOID Recoger(VOID)               /* al reves, y siempre: aunque algo haya ido mal */
+{
+    if (g_Can.Abierto && !(Smp2pEstado() & B_FATAL)) {
+        FlujoCerrar();
+        if (g_Puerto) AfePuerto(FALSE);
+        if (g_Reloj) AfeReloj(0);
+        PinesCerrar();
+        VotoFuera(1); VotoFuera(0);
+    }
 }
 
 static VOID Hilo(PVOID C)
@@ -113,6 +132,7 @@ static VOID Hilo(PVOID C)
     una.Mask = 1;
     KeSetSystemGroupAffinityThread(&una, NULL);
     ok = Pruebas();
+    Recoger();
     caido = (Smp2pEstado() & B_FATAL) != 0;
     if (caido) PorQueCayo();
     Log("==== %s", ok ? "TODO BIEN" : "hasta aqui");
@@ -129,6 +149,8 @@ static VOID Hilo(PVOID C)
     }
     if (g_Pas) FwParar();
     if (!g_Pas) {
+        SmmuCerrar(); FlujoMemoriaFuera();
+        if (g_Lpi) { MmUnmapIoSpace(g_Lpi, 0x13000); g_Lpi = NULL; }
         if (g_Smem) MmUnmapIoSpace(g_Smem, SMEM_TAM);
         if (g_Mutex) MmUnmapIoSpace(g_Mutex, 0x1000);
         if (g_Apcs) MmUnmapIoSpace(g_Apcs, 0x1000);
