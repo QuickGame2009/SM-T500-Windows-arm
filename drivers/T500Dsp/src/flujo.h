@@ -65,22 +65,22 @@ static VOID SmmuCerrar(VOID)
 
 /* ---------------- pines del sonido (LPI) ---------------- */
 #define LPI_FIS 0x0A7C0000ull
-static PUCHAR g_Lpi; static ULONG g_LpiAntes[4], g_Voto[2]; static BOOLEAN g_VotoSi[2], g_LpiSi;
+static PUCHAR g_Lpi; static ULONG g_LpiAntes[4], g_Voto; static BOOLEAN g_VotoSi, g_LpiSi;
 
-static BOOLEAN Voto(ULONG I)            /* 0: bloque de macros; 1: codec digital.  Mantienen encendidos los registros de los pines */
+static BOOLEAN Voto(VOID)               /* bloque 4, codec digital: mantiene encendidos los registros de los pines.  El 3 (macros) este ADSP no lo da, ni lo pide nadie en esta tableta */
 {
-    ULONG p[3] = { 3 + I, 0x54353030, 0 };
+    ULONG p[3] = { 4, 0x54353030, 0 };
     if (!AprPide(SVC_AFE, 0x100F4, 0, p, sizeof(p), "voto")) return FALSE;
-    Log("AFE: voto %u: %08X (%08X %08X)", 3 + I, g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+    Log("AFE: voto: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     if (g_Res.Orden != 0x100F5) return FALSE;
-    g_Voto[I] = g_Res.D[0];
-    return g_VotoSi[I] = TRUE;
+    g_Voto = g_Res.D[0];
+    return g_VotoSi = TRUE;
 }
-static VOID VotoFuera(ULONG I)
+static VOID VotoFuera(VOID)
 {
-    ULONG p[2] = { 3 + I, g_Voto[I] };
-    if (g_VotoSi[I]) AprHaz(SVC_AFE, 0x100F6, 0, p, sizeof(p), "quitar el voto");
-    g_VotoSi[I] = FALSE;
+    ULONG p[2] = { 4, g_Voto };
+    if (g_VotoSi) AprHaz(SVC_AFE, 0x100F6, 0, p, sizeof(p), "quitar el voto");
+    g_VotoSi = FALSE;
 }
 static BOOLEAN PinesAbrir(VOID)         /* 6 reloj, 7 canal, 8 y 9 datos: funcion 2, 6 mA, como el DT */
 {
@@ -104,6 +104,7 @@ static VOID PinesCerrar(VOID)
 static VOID PinesMirar(VOID)            /* cuantas veces cambia cada uno mientras suena */
 {
     ULONG n[4] = { 0 }, a[4];
+    if (!g_Lpi) return;
     for (ULONG i = 0; i < 4; i++) a[i] = R32(g_Lpi, 0x1000 * (6 + i) + 4) & 1;
     for (ULONG k = 0; k < 4000; k++) for (ULONG i = 0; i < 4; i++) { ULONG v = R32(g_Lpi, 0x1000 * (6 + i) + 4) & 1; n[i] += v != a[i]; a[i] = v; }
     Log("LPI: cambios en 4000 miradas: reloj %u, canal %u, datos %u y %u", n[0], n[1], n[2], n[3]);
@@ -111,7 +112,7 @@ static VOID PinesMirar(VOID)            /* cuantas veces cambia cada uno mientra
 
 /* ---------------- flujo ---------------- */
 static const SHORT g_Seno[48] = { 0, 4277, 8481, 12539, 16383, 19947, 23170, 25996, 28377, 30273, 31650, 32487, 32767, 32487, 31650, 30273, 28377, 25996, 23170, 19947, 16383, 12539, 8481, 4277, 0, -4277, -8481, -12539, -16383, -19947, -23170, -25996, -28377, -30273, -31650, -32487, -32767, -32487, -31650, -30273, -28377, -25996, -23170, -19947, -16384, -12539, -8481, -4277 };    /* 1 kHz a tope: siempre se baja con g_Fuerza */
-static PUCHAR g_Son; static ULONG g_SonFis, g_SonMapa; static USHORT g_Copp; static BOOLEAN g_FlujoSi, g_CoppSi;
+static PUCHAR g_Son; static ULONG g_SonFis, g_SonMapa; static USHORT g_Copp; static BOOLEAN g_FlujoSi, g_CoppSi, g_PcmV2;
 volatile LONG g_Gastados; volatile ULONG g_MalGastados;
 static LONG g_Dados, g_Fuerza; static ULONG g_Sig, g_Fase, g_Huecos; static BOOLEAN g_Suena;
 #define FUERZA_TOPE 4125               /* -18 dB: de aqui no se pasa en las pruebas */
@@ -140,12 +141,22 @@ static BOOLEAN FlujoAbrir(VOID)
     if (g_Res.Orden != 0x10D93) return FALSE;
     g_SonMapa = g_Res.D[0];
     p[0] = 0; p[1] = 16 << 16; p[2] = 0x10C68; p[3] = 0x13222;         /* a la matriz, 16 bits, sin efectos, PCM v5 */
-    if (!AprHaz(SVC_ASM, 0x10DB3, SESION, p, 16, "abrir el flujo")) return FALSE;
+    if (!AprHaz(SVC_ASM, 0x10DB3, SESION, p, 16, "abrir el flujo")) {   /* la forma de Samsung, y si no, la de Linux: PCM v2 */
+        g_PcmV2 = TRUE; p[3] = 0x10DA5;
+        if (!AprHaz(SVC_ASM, 0x10DB3, SESION, p, 16, "abrir el flujo, v2")) return FALSE;
+    }
     g_FlujoSi = TRUE;
     p[0] = 0 | (1 << 16); p[1] = PRI_MI2S_RX | 0xFFFF0000; p[2] = 0x10312; p[3] = 2 | (16 << 16); p[4] = 48000; p[5] = 1 | (2 << 8); p[6] = 0;     /* reproducir, sin efectos, izquierda y derecha */
     if (!AprPide(SVC_ADM, 0x10326, PRI_MI2S_RX, p, 28, "abrir la ruta")) return FALSE;
     Log("ADM: ruta: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
-    if (g_Res.Orden != 0x10329 || g_Res.D[0] || (g_Res.D[1] & 0xFFFF) == 0xFF) return FALSE;
+    if (g_Res.Orden != 0x10329 || g_Res.D[0]) {                         /* la de los ADSP nuevos (v8) */
+        ULONG q[6 + 2 + 8] = { 0 };
+        q[0] = 0 | (1 << 16); q[1] = 0x10312; q[2] = PRI_MI2S_RX | 0xFFFF0000; q[3] = 0xFFFF; q[4] = 2 | (16 << 16); q[5] = 48000; q[6] = 1 | (2 << 8);
+        if (!AprPide(SVC_ADM, 0x1036A, PRI_MI2S_RX, q, 56, "abrir la ruta, v8")) return FALSE;
+        Log("ADM: ruta v8: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+        if (g_Res.Orden != 0x1036B) return FALSE;
+    }
+    if (g_Res.D[0] || (g_Res.D[1] & 0xFFFF) == 0xFF) return FALSE;
     g_Copp = (USHORT)g_Res.D[1]; g_CoppSi = TRUE;
     p[0] = 0; p[1] = 1; p[2] = 1 | (1 << 16); p[3] = g_Copp;            /* sesion 1 -> una ruta */
     return AprHaz(SVC_ADM, 0x10325, 0, p, 16, "unir flujo y ruta");
@@ -155,7 +166,8 @@ static BOOLEAN FlujoEmpezar(VOID)
 {
     ULONG p[13] = { 0 };
     p[0] = 48; p[1] = 2 | (16 << 16); p[2] = 48000; p[3] = 1 | (16 << 16); p[4] = 0; p[5] = 1 | (2 << 8);          /* 32 canales posibles: 48 bytes */
-    if (!AprHaz(SVC_ASM, 0x10D98, SESION, p, 52, "formato")) return FALSE;
+    if (g_PcmV2) { p[0] = 20; p[3] = 1; p[4] = 1 | (2 << 8); p[5] = 0; }          /* 8 canales posibles: 20 bytes, sin las dos palabras de mas */
+    if (!AprHaz(SVC_ASM, 0x10D98, SESION, p, g_PcmV2 ? 24 : 52, "formato")) return FALSE;
     RtlZeroMemory(p, sizeof(p));
     if (!AprHaz(SVC_ASM, 0x10DAA, SESION, p, 12, "reproducir")) return FALSE;
     g_Gastados = 0; g_MalGastados = 0; g_Dados = 0; g_Sig = 0; g_Huecos = 0; g_Suena = TRUE;

@@ -197,10 +197,10 @@ index 6c64e64..c532990 100644
     struct fd_device *dev = fd_device_new(dup_fd);
     if (dev)
 diff --git a/src/freedreno/drm/freedreno_pipe.c b/src/freedreno/drm/freedreno_pipe.c
-index 53b7228..5a2f6c2 100644
+index 53b7228..b35f4fb 100644
 --- a/src/freedreno/drm/freedreno_pipe.c
 +++ b/src/freedreno/drm/freedreno_pipe.c
-@@ -61,7 +61,11 @@ fd_pipe_new2(struct fd_device *dev, enum fd_pipe_id id, uint32_t prio)
+@@ -61,9 +61,17 @@ fd_pipe_new2(struct fd_device *dev, enum fd_pipe_id id, uint32_t prio)
      * pipe creation/destroy is not a high frequency event.
      */
     pipe->control_mem = fd_bo_new(dev, sizeof(*pipe->control),
@@ -211,7 +211,13 @@ index 53b7228..5a2f6c2 100644
 +#endif
                                   "pipe-control");
     pipe->control = fd_bo_map(pipe->control_mem);
++   if (!pipe->control) {
++      ERROR_MSG("sin memoria");
++      return NULL;
++   }
  
+    /* We could be getting a bo from the bo-cache, make sure the fence value
+     * is not garbage:
 diff --git a/src/freedreno/drm/freedreno_priv.h b/src/freedreno/drm/freedreno_priv.h
 index 3a243b6..26a9640 100644
 --- a/src/freedreno/drm/freedreno_priv.h
@@ -248,10 +254,30 @@ index 3a243b6..26a9640 100644
  #ifdef HAVE_VALGRIND
  #include <memcheck.h>
 diff --git a/src/freedreno/drm/freedreno_ringbuffer_sp.c b/src/freedreno/drm/freedreno_ringbuffer_sp.c
-index 7f50fcc..3c66c51 100644
+index 7f50fcc..f83491f 100644
 --- a/src/freedreno/drm/freedreno_ringbuffer_sp.c
 +++ b/src/freedreno/drm/freedreno_ringbuffer_sp.c
-@@ -347,6 +347,13 @@ fd_submit_sp_flush(struct fd_submit *submit, int in_fence_fd, bool use_fence_fd)
+@@ -314,6 +314,19 @@ should_defer(struct fd_submit *submit)
+    if (fd_submit->nr_bos > 30)
+       return false;
+ 
++#ifdef _WIN32
++   /* SM-T500: lo que el programa ya ha soltado (solo lo tiene el trabajo) no vuelve hasta que se manda: no guardar mucho sin mandar */
++   uint64_t total = 0;
++   foreach_submit (otro, &submit->pipe->dev->deferred_submits) {
++      struct fd_submit_sp *o = to_fd_submit_sp(otro);
++      for (unsigned i = 0; i < o->nr_bos; i++)
++         if (p_atomic_read(&o->bos[i]->refcnt) == 1)
++            total += o->bos[i]->size;
++   }
++   if (total > 32u << 20)
++      return false;
++#endif
++
+    /* On the kernel side, with 32K ringbuffer, we have an upper limit of 2k
+     * cmds before we exceed the size of the ringbuffer, which results in
+     * deadlock writing into the RB (ie. kernel doesn't finish writing into
+@@ -347,6 +360,13 @@ fd_submit_sp_flush(struct fd_submit *submit, int in_fence_fd, bool use_fence_fd)
        flush_deferred_submits(dev);
     }
  
@@ -281,10 +307,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..822467e
+index 0000000..88bbac4
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,401 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -312,7 +338,8 @@ index 0000000..822467e
 +void t500_limpia(uint32_t id);
 +
 +#define MAX_BO 65536
-+static struct { void *dir; uint32_t va, tam; bool cache; } bos[MAX_BO];     /* por id del driver */
++static struct { void *dir; uint32_t va, tam; bool cache, mia; } bos[MAX_BO];     /* por id del driver */
++static LONG64 llevo;           /* lo pedido por este programa */
 +static HANDLE gpu = INVALID_HANDLE_VALUE;
 +static T500GPU_INFO info;
 +
@@ -580,7 +607,11 @@ index 0000000..822467e
 +      T500GPU_MEM m = { .Tam = (uint32_t)((n->size + 4095) & ~4095ull) };
 +      /* la A610 no ve la cache del procesador: solo se usa para leer resultados (fd_alloc_staging), y las ordenes van sin ella */
 +      if ((n->flags & MSM_BO_CACHE_MASK) == MSM_BO_CACHED_COHERENT && !(n->flags & MSM_BO_GPU_READONLY)) m.Marcas = T500GPU_CON_CACHE;
-+      if (!pide(IOCTL_T500GPU_NUEVA, &m, sizeof(m), &m, sizeof(m)) || m.Id >= MAX_BO) return -ENOMEM;
++      /* el tope de todos es 1200 MB (T500Gpu): que uno solo no deje sin sitio al escritorio */
++      if (InterlockedAdd64(&llevo, m.Tam) > (900ll << 20) && t500_vueltas() == 12) { InterlockedAdd64(&llevo, -(LONG64)m.Tam); return -ENOMEM; }
++      const uint32_t tam = m.Tam;
++      if (!pide(IOCTL_T500GPU_NUEVA, &m, sizeof(m), &m, sizeof(m)) || m.Id >= MAX_BO) { InterlockedAdd64(&llevo, -(LONG64)tam); return -ENOMEM; }
++      bos[m.Id].mia = true;
 +      bos[m.Id].dir = (void *)(uintptr_t)m.Dir; bos[m.Id].va = m.Va; bos[m.Id].tam = m.Tam;
 +      n->handle = m.Id;
 +      return 0;
@@ -641,7 +672,7 @@ index 0000000..822467e
 +   int r;
 +   if (nr == 0x09) {                             /* DRM_IOCTL_GEM_CLOSE */
 +      DWORD id = ((struct drm_gem_close *)arg)->handle;
-+      if (id < MAX_BO) memset(&bos[id], 0, sizeof(bos[id]));
++      if (id < MAX_BO) { if (bos[id].mia) InterlockedAdd64(&llevo, -(LONG64)bos[id].tam); memset(&bos[id], 0, sizeof(bos[id])); }
 +      return pide(IOCTL_T500GPU_SUELTA, &id, sizeof(id), NULL, 0) ? 0 : -1;
 +   }
 +   if (nr == 0x0a) {                             /* DRM_IOCTL_GEM_FLINK: darle un nombre, para otro programa */
@@ -1917,6 +1948,19 @@ index 27da87b..1785d23 100644
  }
  
  static inline void
+diff --git a/src/gallium/auxiliary/util/u_inlines.h b/src/gallium/auxiliary/util/u_inlines.h
+index ec5631f..5987ddd 100644
+--- a/src/gallium/auxiliary/util/u_inlines.h
++++ b/src/gallium/auxiliary/util/u_inlines.h
+@@ -620,6 +620,8 @@ pipe_buffer_create_with_data(struct pipe_context *pipe,
+ {
+    struct pipe_resource *res = pipe_buffer_create(pipe->screen,
+                                                   bind, usage, size);
++   if (!res)
++      return NULL;
+    pipe_buffer_write_nooverlap(pipe, res, 0, size, ptr);
+    return res;
+ }
 diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_texture.h b/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
 index 6e5af75..8cb80ed 100644
 --- a/src/gallium/drivers/freedreno/a6xx/fd6_texture.h
@@ -1963,7 +2007,7 @@ index aa8bf9a..d336a90 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..72b85fe 100644
+index e642299..bb19864 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -23,6 +23,11 @@
@@ -2060,7 +2104,16 @@ index e642299..72b85fe 100644
  static void
  fd_texture_barrier(struct pipe_context *pctx, unsigned flags) in_dt
  {
-@@ -749,6 +825,21 @@ fail:
+@@ -668,6 +744,8 @@ fd_context_init(struct fd_context *ctx, struct pipe_screen *pscreen,
+    ctx->flags = flags;
+    ctx->screen = screen;
+    ctx->pipe = fd_pipe_new2(screen->dev, FD_PIPE_3D, prio);
++   if (!ctx->pipe)
++      return NULL;
+ 
+    ctx->in_fence_fd = -1;
+ 
+@@ -749,6 +827,21 @@ fail:
     return NULL;
  }
  
@@ -3262,7 +3315,7 @@ index 0000000..2019c20
 +   t->pfnCalcPrivateVideoDecoderOutputViewSize = TamSalida; t->pfnCreateVideoDecoderOutputView = Salida;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..1bceea2 100644
+index 80e8a4e..c757303 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -3301,7 +3354,16 @@ index 80e8a4e..1bceea2 100644
        break;
     default:
        DebugPrintf("%s: unsupported interface version 0x%08x\n",
-@@ -151,12 +155,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -132,6 +136,8 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+ 
+    struct pipe_screen *screen = pAdapter->screen;
+    struct pipe_context *pipe = screen->context_create(screen, NULL, 0);
++   if (!pipe)
++      return E_OUTOFMEMORY;
+    pDevice->pipe = pipe;
+    pDevice->cso = cso_create_context(pipe, CSO_NO_VBUF);
+ 
+@@ -151,12 +157,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pDevice->pDXGIBaseCallbacks = pCreateData->DXGIBaseDDI.pDXGIBaseCallbacks;
  
     pDevice->draw_so_target = NULL;
@@ -3327,7 +3389,7 @@ index 80e8a4e..1bceea2 100644
  
     /*
      * Fill in the D3D10 DDI functions
-@@ -294,7 +311,12 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -294,7 +313,12 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pCreateData->DXGIBaseDDI.pDXGIDDIBaseFunctions->pfnBlt =
        _Blt;
  
@@ -3341,7 +3403,7 @@ index 80e8a4e..1bceea2 100644
        return S_OK;
     } else {
        // Tell DXGI to not use the shared resource presentation path when
-@@ -326,6 +348,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -326,6 +350,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     struct pipe_context *pipe = pDevice->pipe;
  
     pipe->flush(pipe, NULL, 0);
@@ -3349,7 +3411,7 @@ index 80e8a4e..1bceea2 100644
  
     for (i = 0; i < PIPE_MAX_SO_BUFFERS; ++i) {
        pipe_so_target_reference(&pDevice->so_targets[i], NULL);
-@@ -343,6 +366,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -343,6 +368,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -3362,7 +3424,7 @@ index 80e8a4e..1bceea2 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +384,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +386,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -3377,7 +3439,7 @@ index 80e8a4e..1bceea2 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +451,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +453,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3413,7 +3475,7 @@ index 80e8a4e..1bceea2 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +488,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +490,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -3421,7 +3483,7 @@ index 80e8a4e..1bceea2 100644
  }
  
  
-@@ -444,6 +503,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -444,6 +505,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3434,7 +3496,7 @@ index 80e8a4e..1bceea2 100644
  void APIENTRY
  CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
                     DXGI_FORMAT Format,       // IN
-@@ -476,7 +541,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -476,7 +543,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
  
  #if SUPPORT_MSAA
@@ -3443,7 +3505,7 @@ index 80e8a4e..1bceea2 100644
                                        PIPE_BIND_RENDER_TARGET)) {
           *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
        }
-@@ -488,12 +553,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -488,12 +555,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
  
  #if SUPPORT_MSAA
@@ -3467,7 +3529,7 @@ index 80e8a4e..1bceea2 100644
  }
  
  
-@@ -517,8 +592,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +594,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -3526,7 +3588,7 @@ index 5edd76d..1d1d10f 100644
 +
  #endif   /* DEVICE_H */
 diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
-index 3bf231e..64a6fe8 100644
+index 3bf231e..8270f2f 100644
 --- a/src/gallium/frontends/d3d10umd/Draw.cpp
 +++ b/src/gallium/frontends/d3d10umd/Draw.cpp
 @@ -33,6 +33,8 @@
@@ -3598,7 +3660,16 @@ index 3bf231e..64a6fe8 100644
  }
  
  
-@@ -213,6 +242,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -198,6 +227,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+          create_null_index_buffer(pDevice->pipe,
+                                   StartIndexLocation + IndexCount,
+                                   &restart_index, &index_size, &ib_offset);
++      if (!null_ib)             /* sin memoria */
++         return;
+    }
+ 
+    ResolveState(pDevice);
+@@ -213,6 +244,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
     info.restart_index = restart_index;
  
     pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
@@ -3607,7 +3678,7 @@ index 3bf231e..64a6fe8 100644
  
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
-@@ -255,6 +286,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -255,6 +288,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
                                VertexCountPerInstance,
                                StartInstanceLocation,
                                InstanceCount);
@@ -3616,7 +3687,16 @@ index 3bf231e..64a6fe8 100644
  }
  
  
-@@ -316,6 +349,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -299,6 +334,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+          create_null_index_buffer(pDevice->pipe,
+                                   StartIndexLocation + IndexCountPerInstance,
+                                   &restart_index, &index_size, &ib_offset);
++      if (!null_ib)             /* sin memoria */
++         return;
+    }
+ 
+    ResolveState(pDevice);
+@@ -316,6 +353,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
     info.restart_index = restart_index;
  
     pDevice->pipe->draw_vbo(pDevice->pipe, &info, 0, NULL, &draw, 1);
@@ -4753,7 +4833,7 @@ index 2a38864..d693644 100644
     pipe->set_stencil_ref(pipe, psr);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Query.cpp b/src/gallium/frontends/d3d10umd/Query.cpp
-index 8e76023..3945ee9 100644
+index 8e76023..ae22a47 100644
 --- a/src/gallium/frontends/d3d10umd/Query.cpp
 +++ b/src/gallium/frontends/d3d10umd/Query.cpp
 @@ -143,6 +143,8 @@ DestroyQuery(D3D10DDI_HDEVICE hDevice, // IN
@@ -4776,7 +4856,29 @@ index 8e76023..3945ee9 100644
     }
  }
  
-@@ -253,6 +259,13 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
+@@ -233,18 +239,9 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
+    Query *pQuery = CastQuery(hQuery);
+    struct pipe_query *state = pQuery->handle;
+ 
+-   /*
+-    * Never return data for recently emitted queries immediately, to make
+-    * wgfasync happy.
+-    */
+-   if (DataSize == 0 &&
+-       (pQuery->SeqNo - pDevice->LastFinishedQuerySeqNo) > 0 &&
+-       (pQuery->GetDataCount++) == 0) {
+-      SetError(hDevice, DXGI_DDI_ERR_WASSTILLDRAWING);
+-      return;
+-   }
+-
+-   bool wait = !!(Flags & D3D10_DDI_GET_DATA_DO_NOT_FLUSH);
++   /* SM-T500: aqui la primera pregunta se contestaba siempre que no (por un test de Microsoft).  Un juego que pregunta una vez por imagen
++    * (Unity) soltaba entonces la mitad de los buferes que creaba, hasta llenar la memoria */
++   const bool wait = false;             /* preguntar no puede parar el juego: get_query_result ya manda lo que falte */
+    union pipe_query_result result;
+ 
+    memset(&result, 0, sizeof result);
+@@ -253,6 +250,13 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
  
     if (state) {
        ret = pipe->get_query_result(pipe, state, wait, &result);
@@ -5977,7 +6079,7 @@ index 653cb96..2701122 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..636d557 100644
+index 7c7f2c2..b29fbeb 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -35,8 +35,8 @@
@@ -6022,7 +6124,7 @@ index 7c7f2c2..636d557 100644
  };
  
  
-@@ -142,11 +152,14 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,11 +152,15 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -6033,11 +6135,12 @@ index 7c7f2c2..636d557 100644
  {
     if (FAILED(hr)) {
        Device *pDevice = CastDevice(hDevice);
-+      DebugPrintf("error para Direct3D: %08lx\n", hr);
++      if (hr != DXGI_DDI_ERR_WASSTILLDRAWING)       /* eso no es un error, y llenaba el registro */
++         DebugPrintf("error para Direct3D: %08lx\n", hr);
        pDevice->UMCallbacks.pfnSetErrorCb(pDevice->hRTCoreLayer, hr);
     }
  }
-@@ -161,8 +174,22 @@ struct Resource
+@@ -161,8 +175,22 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -6060,7 +6163,7 @@ index 7c7f2c2..636d557 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +300,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +301,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -6068,7 +6171,7 @@ index 7c7f2c2..636d557 100644
  };
  
  
-@@ -388,6 +416,7 @@ struct Query
+@@ -388,6 +417,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;

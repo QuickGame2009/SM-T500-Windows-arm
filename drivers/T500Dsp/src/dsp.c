@@ -102,7 +102,8 @@ static BOOLEAN Pruebas(VOID)
     if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
     if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
     if (!Paso(7, "pines")) return FALSE;
-    if (!Voto(0) || !Voto(1) || !PinesAbrir()) return FALSE;
+    if (Voto()) { if (!PinesAbrir()) return FALSE; }                    /* sin el voto no se tocan: leerlos apagados cuelga la tableta */
+    else Log("sin el voto no hay pines: se prueba lo demas, sin altavoces");
     if (!Paso(8, "memoria del sonido y ruta") || !SmmuAbrir() || !FlujoAbrir()) return FALSE;
     if (!Paso(9, "mandar sonido con los amplificadores apagados")) return FALSE;
     if (!AfeReloj(1536000) || !AfePuerto(TRUE) || !FlujoEmpezar()) return FALSE;
@@ -112,6 +113,7 @@ static BOOLEAN Pruebas(VOID)
     g_Fuerza = 0;
     if (!Paso(10, "mirar los amplificadores") || !AmpAbrir()) return FALSE;
     AmpMirar("apagado");
+    if (!g_LpiSi) return FALSE;
     if (!ok) { Log("el sonido no va a su ritmo: los altavoces no se encienden"); return FALSE; }
     if (!Paso(11, "ajustes de los amplificadores") || !FsmAbrir()) return FALSE;
     for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;
@@ -149,7 +151,7 @@ static VOID Recoger(VOID)               /* al reves, y siempre: aunque algo haya
         if (g_Puerto) AfePuerto(FALSE);
         if (g_Reloj) AfeReloj(0);
         PinesCerrar();
-        VotoFuera(1); VotoFuera(0);
+        VotoFuera();
     }
 }
 

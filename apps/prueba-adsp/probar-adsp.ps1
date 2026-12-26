@@ -1,10 +1,10 @@
-# Primer doble clic: pone las DLL de Direct3D y OpenGL, prueba los altavoces (cuatro pitidos flojos y uno con todos) y reinicia.
+﻿# Primer doble clic: pone las DLL de Direct3D y OpenGL, prueba los altavoces (cuatro pitidos flojos y uno con todos) y reinicia.
 # Segundo doble clic, despues de jugar: recoge los registros.
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Parameters'; $log = "$env:windir\T500Dsp.log"
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
 function Version($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $d | Select-Object -First 1; if ($v) { "$((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data) $($v.Status)" } else { 'no esta' } }
-$marca = "$env:windir\T500Gpu\instalado-adsp2.txt"; $arranque = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$marca = "$env:windir\T500Gpu\instalado-adsp3.txt"; $arranque = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 function Juegos {
     Di '######## juegos (hoy)'
     Remove-Item "$aqui\juego-*" -Force -ErrorAction SilentlyContinue; $n = 0
@@ -75,8 +75,10 @@ Start-Sleep 5
 Di "despues: $(Version T500Dsp); Bluetooth y demas: T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Sd $(Version T500Sd)"
 & "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | ForEach-Object { Di "  $_" }
 Di $(if ($h -eq 1) { 'LOS CUATRO ALTAVOCES SE HAN ENCENDIDO' } else { 'No ha llegado al final; el registro dice hasta donde' })
-Di "pitidos oidos: $(Read-Host 'Cuantos de los 4 primeros pitidos has oido?  (0 a 4)')"
-Di "el ultimo: $(Read-Host 'Y el ultimo, con todos juntos?  1 = limpio, 2 = con ruido, 3 = no lo he oido')"
+if (Select-String -Path $log -Pattern 'PITIDO' -Quiet) {
+    Di "pitidos oidos: $(Read-Host 'Cuantos de los 4 primeros pitidos has oido?  (0 a 4)')"
+    Di "el ultimo: $(Read-Host 'Y el ultimo, con todos juntos?  1 = limpio, 2 = con ruido, 3 = no lo he oido')"
+} else { Write-Host 'Esta vez no ha llegado a los altavoces: es normal que no hayas oido nada.' -ForegroundColor Yellow }
 
 Write-Host ''; Write-Host 'PUESTO.  Guarda lo que tengas abierto: ahora hay que reiniciar.' -ForegroundColor Green
 Write-Host 'Despues juega un rato a Mini Metro y abre OTRA VEZ este archivo.' -ForegroundColor Green

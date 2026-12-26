@@ -103,6 +103,7 @@ static int Mueve(int seg)
 #include "dosd.h"
 #include "cambia.h"
 #include "video.h"
+#include "bufers.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
 
 int main(int n, char **a)
@@ -123,6 +124,11 @@ int main(int n, char **a)
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
         Apunta("dispositivo con video: %08lX", (unsigned long)h); if (FAILED(h)) h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, &sale, &c);
         if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h); return VideoPrueba(d, c);
+    }
+    for (int i = 1; i < n; i++) if (!strcmp(a[i], "/bufers")) {
+        ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
+        h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 2, D3D11_SDK_VERSION, &d, nullptr, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
+        return Bufers(d, c);
     }
     // /tamanos: lo que hace una ventana al cambiar de tamano (dos imagenes nuevas de otro tamano cada vez).  Para ver cuanta memoria se queda
     for (int i = 1; i < n; i++) if (!strcmp(a[i], "/tamanos")) {
