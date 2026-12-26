@@ -21,7 +21,7 @@ extern "C" {
 
 /* ---------------- memoria ---------------- */
 void *__cdecl operator new(size_t N, POOL_FLAGS F, ULONG T) { return ExAllocatePool2(F, N, T); }
-void __cdecl operator delete(void *P) { if (P) ExFreePoolWithTag(P, ETIQ); }
+void __cdecl operator delete(void *P);  /* la trae stdunk.lib */
 void __cdecl operator delete(void *P, size_t) { if (P) ExFreePoolWithTag(P, ETIQ); }
 
 /* ---------------- T500Dsp ---------------- */
