@@ -41,7 +41,7 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Sonido de la tablet | ❌ | Alternativa: altavoces o auriculares Bluetooth |
 | Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
 | Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
-| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro y cambio de resolución desde Windows |
+| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
 | Cámaras | ❌ | |
 | Giro automático | ❌ | Se gira a mano en *Configuración → Pantalla* |
 
