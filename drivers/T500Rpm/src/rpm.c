@@ -307,8 +307,8 @@ static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
     /* ACTIVADO, solo hacia arriba (de normal a turbo): la usan tambien la pantalla y los buses, asi que nadie puede bajarla */
     { RPM4('r','w','c','x'), 0, RPM4('v','l','v','l'), 256, 384 },  /* VDD_CX: GPU, Venus, DSP, modem */
     { RPM4('r','w','m','x'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_MX: memorias internas */
-    { RPM4('r','w','l','c'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_CX: ADSP */
-    { RPM4('r','w','l','m'), 0, RPM4('v','l','v','l'), 64, 0 },    /* VDD_LPI_MX: ADSP */
+    { RPM4('r','w','l','c'), 0, RPM4('v','l','v','l'), 64, 384 },    /* ACTIVADO.  VDD_LPI_CX: ADSP (el DT pide 384 mientras arranca) */
+    { RPM4('r','w','l','m'), 0, RPM4('v','l','v','l'), 64, 384 },    /* ACTIVADO.  VDD_LPI_MX: ADSP */
     /* ACTIVADO: reloj (kHz) del bus multimedia que lleva a la RAM a Venus y a las camaras (mmnrt, clk-smd-rpm.c).  La
      * pantalla va por otro (mmrt).  No es una tension: la que haga falta la pone el RPM. */
     { RPM4('m','m','x','i'), 0, RPM4('K','H','z',0), 19200, 200000 },

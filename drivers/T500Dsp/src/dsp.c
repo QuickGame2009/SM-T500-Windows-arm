@@ -1,0 +1,186 @@
+/*
+ * T500Dsp - el ADSP del SM-T500, el procesador que lleva el sonido y los sensores.
+ *
+ *   fw.h     arrancarlo (TrustZone)            smem.h   memoria compartida y avisos
+ *   glink.h  canales de mensajes               apr.h    ordenes de sonido
+ *
+ * DE PRUEBA: no hace nada hasta que Parameters\Probar vale 1, y lo pone a 0 antes de empezar, asi que al reiniciar no se repite solo.
+ *   1. memoria compartida  2. alimentacion  3. arrancar  4. avisos  5. canales  6. servicios de sonido  7. reloj y puerto de los altavoces
+ * NO suena nada: los amplificadores no se tocan, y sin ordenes por su bus se quedan apagados.
+ * Parameters\Paso: el paso en el que va; si al empezar no es 0, la vez anterior se corto ahi y no se repite hasta reinstalar.
+ * Registro: C:\Windows\T500Dsp.log
+ */
+#include <ntddk.h>
+#include <wdf.h>
+#include <ntstrsafe.h>
+#define T500_LOG L"\\SystemRoot\\T500Dsp.log"
+#define T500_LOG_OPC FILE_WRITE_THROUGH
+#include "../../common/t500log.h"
+#define T500RPM_CON_RECURSOS
+#define T500RPM_SIN_LDO
+#include "../../common/t500rpm.h"
+#include "../../common/t500scm.h"
+
+DRIVER_INITIALIZE DriverEntry;
+#define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
+#define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
+#define Dsb()         __dsb(_ARM64_BARRIER_SY)
+static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F111000 + 8 */
+
+#include "smem.h"
+#include "glink.h"
+#include "apr.h"
+#include "fw.h"
+
+static PKTHREAD g_Hilo; static KEVENT g_Fin;
+
+static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
+{
+    WDFKEY k; ULONG v = Defecto; UNICODE_STRING n;
+    RtlInitUnicodeString(&n, Nombre);
+    if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
+        if (!NT_SUCCESS(WdfRegistryQueryULong(k, &n, &v))) v = Defecto;
+        WdfRegistryClose(k);
+    }
+    return v;
+}
+static BOOLEAN ParamPon(PCWSTR Nombre, ULONG V)
+{
+    WDFKEY k; BOOLEAN ok = FALSE; UNICODE_STRING n;
+    RtlInitUnicodeString(&n, Nombre);
+    if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
+        ok = NT_SUCCESS(WdfRegistryAssignULong(k, &n, V)) && NT_SUCCESS(ZwFlushKey(WdfRegistryWdmGetHandle(k)));
+        WdfRegistryClose(k);
+    }
+    return ok;
+}
+static BOOLEAN Paso(ULONG N, PCSTR Que)
+{
+    if (KeReadStateEvent(&g_Fin)) return FALSE;
+    Log("---- %u. %s", N, Que);
+    return ParamPon(L"Paso", N);
+}
+
+static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
+{
+    PHYSICAL_ADDRESS pa; pa.QuadPart = Fis;
+    return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Cache);
+}
+
+static BOOLEAN EsperaBit(ULONG Bit, ULONG Ms)
+{
+    LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f); ULONG ms, e;
+    do {
+        e = Smp2pEstado();
+        ms = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart);
+        if (e & Bit) { Log("SMP2P: estado %X a los %u ms", e, ms); return TRUE; }
+        if (e & B_FATAL) { Log("SMP2P: el ADSP se ha caido (%X) a los %u ms", e, ms); return FALSE; }
+        Espera(1);
+    } while (ms < Ms);
+    Log("SMP2P: sin noticias en %u ms (estado %X)", Ms, e);
+    return FALSE;
+}
+
+static BOOLEAN Pruebas(VOID)
+{
+    NTSTATUS a, b;
+    if (!Paso(1, "memoria compartida")) return FALSE;
+    g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
+    g_Smem = Mapa(SMEM_FIS, SMEM_TAM, PAGE_WRITECOMBINE);
+    g_Mutex = Mapa(MUTEX_FIS, 0x1000, PAGE_NOCACHE);
+    if (!g_Apcs || !g_Smem || !g_Mutex || !SmemAbrir() || !Smp2pPreparar()) return FALSE;
+    if (!Paso(2, "alimentacion")) return FALSE;
+    a = RpmRecurso(LPI_CX, 0, VLVL, 384); b = RpmRecurso(LPI_MX, 0, VLVL, 384);
+    Log("RPM: LPI_CX %08X, LPI_MX %08X", a, b);
+    if (!NT_SUCCESS(a) || !NT_SUCCESS(b)) return FALSE;
+    if (!Paso(3, "arrancar el ADSP") || !FwArrancar()) return FALSE;
+    if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
+    if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
+    if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
+    if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
+    if (!Paso(7, "reloj y puerto de los altavoces, sin sonido")) return FALSE;
+    if (!AfeReloj(1536000)) return FALSE;
+    a = AfePuerto(TRUE);
+    if (a) { for (ULONG i = 0; i < 200; i++) { RxTodo(); Espera(5); } AfePuerto(FALSE); }
+    AfeReloj(0);
+    return a != 0;
+}
+
+static VOID Hilo(PVOID C)
+{
+    GROUP_AFFINITY una = { 0 }; LARGE_INTEGER d; ULONG antes = 0; BOOLEAN ok, caido;
+    UNREFERENCED_PARAMETER(C);
+    una.Mask = 1;
+    KeSetSystemGroupAffinityThread(&una, NULL);
+    ok = Pruebas();
+    caido = (Smp2pEstado() & B_FATAL) != 0;
+    if (caido) PorQueCayo();
+    Log("==== %s", ok ? "TODO BIEN" : "hasta aqui");
+    ParamPon(L"Paso", 0);
+    ParamPon(L"Hecho", ok ? 1 : 2);
+    /* seguir atendiendolo mientras este en marcha */
+    d.QuadPart = -10 * 10000;
+    while (KeWaitForSingleObject(&g_Fin, Executive, KernelMode, FALSE, &d) == STATUS_TIMEOUT) {
+        ULONG e;
+        if (!g_EnMarcha) { KeWaitForSingleObject(&g_Fin, Executive, KernelMode, FALSE, NULL); break; }
+        e = Smp2pEstado();
+        if (e != antes) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } antes = e; }
+        if (g_Can.Version && !caido) RxTodo();
+    }
+    if (g_Pas) FwParar();
+    if (!g_Pas) {
+        if (g_Smem) MmUnmapIoSpace(g_Smem, SMEM_TAM);
+        if (g_Mutex) MmUnmapIoSpace(g_Mutex, 0x1000);
+        if (g_Apcs) MmUnmapIoSpace(g_Apcs, 0x1000);
+    }
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
+{
+    HANDLE h; OBJECT_ATTRIBUTES oa; ULONG p;
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    if (!ParamLee(L"Probar", 0)) return STATUS_SUCCESS;
+    p = ParamLee(L"Paso", 0);
+    if (p) { Log("la vez anterior se corto en el paso %u: no se repite (reinstalar el driver para volver a probar)", p); return STATUS_SUCCESS; }
+    if (!ParamPon(L"Probar", 0)) return STATUS_SUCCESS;
+    Log("======== T500Dsp, prueba del ADSP");
+    KeClearEvent(&g_Fin);
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {
+        if (!NT_SUCCESS(ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_Hilo, NULL))) g_Hilo = NULL;
+        ZwClose(h);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
+{
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    if (g_Hilo) {
+        KeSetEvent(&g_Fin, 0, FALSE);
+        KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(g_Hilo);
+        g_Hilo = NULL;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
+{
+    WDF_PNPPOWER_EVENT_CALLBACKS pp; WDFDEVICE dev;
+    UNREFERENCED_PARAMETER(Driver);
+    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
+    pp.EvtDeviceD0Entry = EvtD0Entry;
+    pp.EvtDeviceD0Exit = EvtD0Exit;
+    WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
+    return WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+}
+
+NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+    WDF_DRIVER_CONFIG cfg;
+    KeInitializeEvent(&g_Fin, NotificationEvent, FALSE);
+    WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
+    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+}
