@@ -1,0 +1,16 @@
+name: Nueve
+permissions: { contents: write }
+on: { push: { branches: [prueba-medir] } }
+jobs:
+  m:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Expand-Archive prueba.zip C:\p; cd C:\p; $env:T500_DICE = 1; $env:T500_SOLO = 1; $env:T500_HILO9 = 1; $env:T500_RAPIDOS9 = 1; $env:T500_CADA9 = 3; mkdir C:\T500Traza | Out-Null; 
+          mkdir C:\Windows\T500Gpu, C:\Users\Public\T500Captura, C:\p\t5g -Force | Out-Null
+          foreach ($m in 'ms', 'mia_32', 'mia_32_mide') { if ($m -cmatch 'mide') { Set-Content C:\T500Traza\mide.txt 1 }; "==== $m"; if ($m -cmatch 'CAP') { Set-Content C:\Windows\T500Gpu\captura.txt 'T500Nueve.exe' }; $env:GALLIUM_DRIVER = if ($m -cmatch 'fd') { 'freedreno' } else { 'softpipe' }; $env:T500_VER = $null; $env:T500_MEDIA = if ($m -cmatch 'H') { '1' } else { $null }; $env:T500_WARP = $null; $env:T500_WARPC = $null; $env:T500_K = $null; $env:T500_FM = $null; $env:T500_WD = $null; if ($m -cmatch 'W(\d)') { $env:T500_WD = $Matches[1] }; $env:T500_SIN = $null; if ($m -cmatch 'S([a-z]+)') { $env:T500_SIN = $Matches[1] }; if ($m -cmatch 'K(\d+)') { $env:T500_K = $Matches[1] }; if ($m -cmatch 'M(\d+)') { $env:T500_FM = $Matches[1] }; if ($m -cmatch 'v(\w{4})') { $env:T500_VER = $Matches[1] }; if ($m -cmatch 'F') { $env:T500_WARP = 1 }; if ($m -cmatch 'C') { $env:T500_WARPC = 1 }; $o = "/sal $m"; if ($m -cmatch 'ent') { $o += ' /entera' }; if ($m -cmatch 'mue') { $o += ' /muestras' }; $env:T5G_DIR = $null; if ($m -cmatch 'D') { mkdir C:\p\t5g -Force | Out-Null; $env:T5G_DIR = 'C:\p\t5g' }; if ($m -cmatch 'mira') { $o = '/mira C:\p\libgallium_d3d10.dll' } elseif ($m -eq 'mx1') { $o += ' /dll d3d10warp.dll' } elseif ($m -eq 'mx2') { Copy-Item C:\Windows\System32\d3d10warp.dll C:\p\otra.dll; $o += ' /dll C:\p\otra.dll' } elseif ($m -eq 'mx3') { Copy-Item C:\Windows\System32\d3d10warp.dll C:\Windows\System32\otra.dll; $o += ' /dll otra.dll' } elseif ($m -ne 'ms') { $o += ' /dll C:\p\libgallium_d3d10.dll' }; $e = 'T500Nueve.exe'; if ($m -cmatch '32') { $e = 'T500Nueve86.exe'; $o = $o -replace 'libgallium_d3d10', 'x86' }; $env:T500_TRAZA = if ($m -cmatch 'T') { '1' } else { $null }; $p = Start-Process .\$e -ArgumentList $o -PassThru -NoNewWindow -RedirectStandardError "$m.err"; $null = $p.Handle; if (-not $p.WaitForExit(90000)) { $p.Kill(); 'NO ACABA' }; "salida $($p.ExitCode)"; Get-Content "$m.err" -TotalCount 6000 }
+          "==== fin"
+          git -C $env:GITHUB_WORKSPACE config user.name x; git -C $env:GITHUB_WORKSPACE config user.email x@x; cd $env:GITHUB_WORKSPACE; git checkout -q --orphan prueba-rapida-sal; git rm -rfq --cached .; Copy-Item C:\p\*.raw .; Copy-Item C:\Users\Public\T500Captura\* C:\p\t5g; if (Test-Path C:\p\t5g) { Compress-Archive C:\p\t5g\* t5g.zip }; git add -f *.raw *.zip; git commit -qm sal; git push -qf origin HEAD:refs/heads/prueba-rapida-sal
