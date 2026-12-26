@@ -7,6 +7,8 @@
  * El volumen y el silencio los hace Windows.
  */
 #pragma warning(disable : 4505)       /* Espera, de t500log.h, aqui no se usa */
+#include <ntddk.h>
+#include <initguid.h>
 #include <portcls.h>
 #include <stdunk.h>
 #include <ntstrsafe.h>
