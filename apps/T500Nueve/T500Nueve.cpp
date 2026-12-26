@@ -30,7 +30,9 @@ static void Engancha()
     InitializeCriticalSection(&g_cs);
     HMODULE m = LoadLibraryA("win32u.dll"); g_fn = m ? (BYTE *)GetProcAddress(m, "NtGdiDdDDIQueryAdapterInfo") : nullptr;
     if (!g_fn) g_fn = (BYTE *)GetProcAddress(LoadLibraryA("gdi32.dll"), "D3DKMTQueryAdapterInfo");
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_ARM64) || defined(__aarch64__)
+    static const DWORD j[2] = { 0x58000050, 0xD61F0200 }; void *q = (void *)Mia; memcpy(g_nuevo, j, 8); memcpy(g_nuevo + 8, &q, 8); g_n = 16;        /* ldr x16, #8; br x16 */
+#elif defined(_M_X64) || defined(__x86_64__)
     static const BYTE j[6] = { 0xFF, 0x25, 0, 0, 0, 0 }; void *q = (void *)Mia; memcpy(g_nuevo, j, 6); memcpy(g_nuevo + 6, &q, 8); g_n = 14;
 #else
     g_nuevo[0] = 0xE9; INT d = (INT)((BYTE *)Mia - (g_fn + 5)); memcpy(g_nuevo + 1, &d, 4); g_n = 5;
