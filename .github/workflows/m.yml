@@ -1,0 +1,18 @@
+name: NueveArm
+permissions: { contents: read }
+on: { push: { branches: [prueba-medir] } }
+jobs:
+  m:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Expand-Archive mesa.zip C:\s; Copy-Item C:\s\System32\* C:\Windows\System32; Copy-Item C:\s\SysWOW64\* C:\Windows\SysWOW64
+          $env:T500_DICE = 1; $env:T500_SOLO = 1; $env:GALLIUM_DRIVER = 'softpipe'
+          foreach ($a in 'arm64') { foreach ($d in 'T500D3D.dll', '') {
+            "==== $a $d"; $o = "/sal $a /compara microsoft.raw"; if ($d) { $o += " /dll $d" }
+            $p = Start-Process .\T500Nueve-$a.exe -ArgumentList $o -PassThru -NoNewWindow -RedirectStandardError "$a.err"; $null = $p.Handle
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); 'NO ACABA' }; 'salida {0:X8}' -f $p.ExitCode; Get-Content "$a.txt"; Get-Content "$a.err" -TotalCount 15 } }
+          "==== fin"
