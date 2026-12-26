@@ -14,7 +14,7 @@
 extern "C" NTSTATUS CompletaEntrada(DRIVER_OBJECT* Drv, UNICODE_STRING* Clave);
 extern "C" PVOID BddFuncion(ULONG n)
 {
-    static const PVOID f[] = { (PVOID)BddDdiAddDevice, (PVOID)BddDdiRemoveDevice, (PVOID)BddDdiStartDevice, (PVOID)BddDdiStopDevice, (PVOID)BddDdiResetDevice, (PVOID)BddDdiDispatchIoRequest, (PVOID)BddDdiInterruptRoutine, (PVOID)BddDdiDpcRoutine, (PVOID)BddDdiQueryChildRelations, (PVOID)BddDdiQueryChildStatus, (PVOID)BddDdiQueryDeviceDescriptor, (PVOID)BddDdiSetPowerState, (PVOID)BddDdiSetPointerPosition, (PVOID)BddDdiSetPointerShape, (PVOID)BddDdiIsSupportedVidPn, (PVOID)BddDdiRecommendFunctionalVidPn, (PVOID)BddDdiEnumVidPnCofuncModality, (PVOID)BddDdiSetVidPnSourceVisibility, (PVOID)BddDdiCommitVidPn, (PVOID)BddDdiUpdateActiveVidPnPresentPath, (PVOID)BddDdiRecommendMonitorModes, (PVOID)BddDdiQueryVidPnHWCapability, (PVOID)BddDdiStopDeviceAndReleasePostDisplayOwnership, (PVOID)BddDdiSystemDisplayEnable, (PVOID)BddDdiSystemDisplayWrite, (PVOID)BddDdiGetScanLine };
+    static const PVOID f[] = { (PVOID)BddDdiAddDevice, (PVOID)BddDdiRemoveDevice, (PVOID)BddDdiStartDevice, (PVOID)BddDdiStopDevice, (PVOID)BddDdiResetDevice, (PVOID)BddDdiDispatchIoRequest, (PVOID)BddDdiInterruptRoutine, (PVOID)BddDdiDpcRoutine, (PVOID)BddDdiQueryChildRelations, (PVOID)BddDdiQueryChildStatus, (PVOID)BddDdiQueryDeviceDescriptor, (PVOID)BddDdiSetPowerState, (PVOID)BddDdiSetPointerPosition, (PVOID)BddDdiSetPointerShape, (PVOID)BddDdiIsSupportedVidPn, (PVOID)BddDdiRecommendFunctionalVidPn, (PVOID)BddDdiEnumVidPnCofuncModality, (PVOID)BddDdiSetVidPnSourceVisibility, (PVOID)BddDdiCommitVidPn, (PVOID)BddDdiUpdateActiveVidPnPresentPath, (PVOID)BddDdiRecommendMonitorModes, (PVOID)BddDdiQueryVidPnHWCapability, (PVOID)BddDdiStopDeviceAndReleasePostDisplayOwnership, (PVOID)BddDdiSystemDisplayEnable, (PVOID)BddDdiSystemDisplayWrite, (PVOID)BddDdiGetScanLine, (PVOID)BddDdiQueryInterface };
     return n < ARRAYSIZE(f) ? f[n] : NULL;
 }
 
@@ -85,6 +85,7 @@ DriverEntry(
     InitialData.DxgkDdiStopDeviceAndReleasePostDisplayOwnership = BddDdiStopDeviceAndReleasePostDisplayOwnership;
     InitialData.DxgkDdiSystemDisplayEnable          = BddDdiSystemDisplayEnable;
     InitialData.DxgkDdiSystemDisplayWrite           = BddDdiSystemDisplayWrite;
+    InitialData.DxgkDdiQueryInterface               = BddDdiQueryInterface;
 
     g_Modo = T5Prueba(L"Modo", 3);
     if (g_Modo >= 2)

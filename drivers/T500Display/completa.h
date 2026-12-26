@@ -7,7 +7,7 @@
  */
 #pragma once
 #pragma warning(disable: 4055 4152 4054)
-enum { B_ANADE, B_QUITA, B_ARRANCA, B_PARA, B_REINICIA, B_IO, B_INTERRUPCION, B_DPC, B_HIJOS, B_HIJO, B_DESCR, B_ENERGIA, B_PUNTERO, B_PUNTEROF, B_VALE, B_RECOMIENDA, B_ENUMERA, B_VISIBLE, B_PONE, B_GIRO, B_MODOS, B_SABE, B_SUELTA, B_AZUL, B_AZULP, B_LINEA };
+enum { B_ANADE, B_QUITA, B_ARRANCA, B_PARA, B_REINICIA, B_IO, B_INTERRUPCION, B_DPC, B_HIJOS, B_HIJO, B_DESCR, B_ENERGIA, B_PUNTERO, B_PUNTEROF, B_VALE, B_RECOMIENDA, B_ENUMERA, B_VISIBLE, B_PONE, B_GIRO, B_MODOS, B_SABE, B_SUELTA, B_AZUL, B_AZULP, B_LINEA, B_BRILLO };
 PVOID BddFuncion(ULONG n);              /* bdd_ddi.cxx */
 BOOLEAN BddEnsena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al);
 VOID DpuDireccion(ULONG64 Dir);         /* dpu.cxx: la direccion que se le dice a Windows cuando se este viendo lo ultimo que se ha pintado */
@@ -168,6 +168,7 @@ static VOID PonPantalla(DRIVER_INITIALIZATION_DATA *d)
     d->DxgkDdiRecommendMonitorModes = (PDXGKDDI_RECOMMENDMONITORMODES)BddFuncion(B_MODOS);
     d->DxgkDdiRecommendVidPnTopology = PTopologia;
     d->DxgkDdiGetScanLine = (PDXGKDDI_GETSCANLINE)BddFuncion(B_LINEA);
+    d->DxgkDdiQueryInterface = (PDXGKDDI_QUERY_INTERFACE)BddFuncion(B_BRILLO);
     d->DxgkDdiStopCapture = PCaptura;
     d->DxgkDdiControlInterrupt = PControl;
     d->DxgkDdiQueryVidPnHWCapability = (PDXGKDDI_QUERYVIDPNHWCAPABILITY)BddFuncion(B_SABE);

@@ -674,10 +674,10 @@ index 0000000..822467e
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
 diff --git a/src/freedreno/drm/t500/t500_mide.c b/src/freedreno/drm/t500/t500_mide.c
 new file mode 100644
-index 0000000..81eeb49
+index 0000000..de597a0
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.c
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,190 @@
 +/*
 + * t500_mide.c - en que se va el tiempo de un programa.  Solo si existe C:\T500Traza\mide.txt (mirar-juego.cmd).
 + * Cada 10 s apunta en C:\T500Traza\mide-programa-numero.txt los fotogramas, las cuentas de freedreno, lo que se le pide al driver y
@@ -698,6 +698,9 @@ index 0000000..81eeb49
 +static volatile LONG fotos; static volatile LONG64 us_leer, us_gdi, cuentas[8], cuentas_antes[8];
 +static volatile LONG ancho, alto; static DWORD principal;
 +static HANDLE libro;
++static volatile LONG sinc, lotes, enrapido;
++void t500_hilos(unsigned s, unsigned l, bool r);
++void t500_hilos(unsigned s, unsigned l, bool r) { InterlockedExchangeAdd(&sinc, s); InterlockedExchangeAdd(&lotes, l); if (r) InterlockedIncrement(&enrapido); }
 +
 +/* la tanda con mas dibujos */
 +static struct { unsigned w, h, muestras, dibujos, motivo; bool directo; } mayor;
@@ -807,8 +810,9 @@ index 0000000..81eeb49
 +      if (vueltas) {
 +         DWORD w; int l; const LONG f = InterlockedExchange(&fotos, 0); const double d = f ? f : 1;
 +#define PON(...) (l = snprintf(t, sizeof(t), __VA_ARGS__), WriteFile(libro, t, l < (int)sizeof(t) ? l : (int)sizeof(t) - 1, &w, NULL))
-+         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "por turnos" : t500_modo == 2 ? "directo a la RAM" : "automatico", f, f / seg, ancho, alto, principal);
++         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "sin hilo de OpenGL" : t500_modo == 2 ? "sin elegir nucleos" : "normal", f, f / seg, ancho, alto, principal);
 +         PON("por fotograma: esperar y leer la imagen %.2f ms, darsela a Windows %.2f ms\r\n", InterlockedExchange64(&us_leer, 0) / d / 1000, InterlockedExchange64(&us_gdi, 0) / d / 1000);
++         PON("hilo principal en un nucleo rapido: %.0f %% de los fotogramas; hilo de OpenGL: %.1f tandas y %.1f esperas por fotograma\r\n", 100 * InterlockedExchange(&enrapido, 0) / d, InterlockedExchange(&lotes, 0) / d, InterlockedExchange(&sinc, 0) / d);
 +         static const char *que[8] = { "dibujos", "tandas", "en la RAM", "por trozos", "sin dibujo", "recargadas", "subidas aparte", "subidas con copia" };
 +         for (unsigned i = 0; i < 8; i++) { const LONG64 v = cuentas[i]; PON("%s %.1f%s", que[i], (v - cuentas_antes[i]) / d, i == 7 ? "\r\n" : "; "); cuentas_antes[i] = v; }
 +         PON("la tanda mayor: %ux%u, %u muestras, %u dibujos, motivo %X, %s\r\n", mayor.w, mayor.h, mayor.muestras, mayor.dibujos, mayor.motivo, mayor.directo ? "directo a la RAM" : "por trozos"); mayor.dibujos = 0;
@@ -885,7 +889,7 @@ index 0000000..07c4660
 +void t500_cuentas(struct pipe_context *pctx, uint64_t *v);
 diff --git a/src/freedreno/drm/t500/t500_presenta.h b/src/freedreno/drm/t500/t500_presenta.h
 new file mode 100644
-index 0000000..47c1313
+index 0000000..e817bbe
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_presenta.h
 @@ -0,0 +1,161 @@
@@ -952,7 +956,7 @@ index 0000000..47c1313
 +      if (!e && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (const char *)(uintptr_t)t5_ensena, &m)) h = CreateThread(NULL, 0, t5_ensena, NULL, 0, NULL);
 +      listo = h != NULL; if (h) CloseHandle(h);
 +   }
-+   if (listo && w && seguidas > 8 && !(t500_mide > 0 && t500_modo == 1) && res->nr_samples <= 1) {
++   if (listo && w && seguidas > 8 && res->nr_samples <= 1) {
 +      EnterCriticalSection(&t5_cs);
 +      while (t5_i[t5_pon].lleno) SleepConditionVariableCS(&t5_libre, &t5_cs, INFINITE);
 +      LeaveCriticalSection(&t5_cs);
@@ -1950,7 +1954,7 @@ index aa8bf9a..d336a90 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..492612e 100644
+index e642299..72b85fe 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -23,6 +23,11 @@
@@ -2060,7 +2064,7 @@ index e642299..492612e 100644
 +   struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
 +   static int base = -1;
 +   if (base < 0) { base = fd_mesa_debug; ctx->stats_users++; }
-+   fd_mesa_debug = base | (t500_modo == 2 ? FD_DBG_SYSMEM : 0);     /* se va cambiando mientras se mide */
++   fd_mesa_debug = base;     /* se va cambiando mientras se mide */
 +   v[0] = ctx->stats.draw_calls; v[1] = ctx->stats.batch_total; v[2] = ctx->stats.batch_sysmem; v[3] = ctx->stats.batch_gmem;
 +   v[4] = ctx->stats.batch_nondraw; v[5] = ctx->stats.batch_restore; v[6] = ctx->stats.staging_uploads; v[7] = ctx->stats.shadow_uploads;
 +}
@@ -2116,7 +2120,7 @@ index 2ee9b0b..286ddc6 100644
  
     ctx->stats.batch_total++;
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index ee7b54e..eef9676 100644
+index ee7b54e..e38bc6a 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
 @@ -87,7 +87,7 @@ rebind_resource_in_ctx(struct fd_context *ctx,
@@ -2156,7 +2160,22 @@ index ee7b54e..eef9676 100644
  
     struct pipe_resource *pstaging =
        pctx->screen->resource_create(pctx->screen, &tmpl);
-@@ -783,6 +793,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
+@@ -709,6 +719,14 @@ fd_resource_transfer_unmap(struct pipe_context *pctx,
+    struct fd_resource *rsc = fd_resource(ptrans->resource);
+    struct fd_transfer *trans = fd_transfer(ptrans);
+ 
++   if ((ptrans->usage & PIPE_MAP_THREAD_SAFE) && ptrans->resource->target == PIPE_BUFFER) {
++      util_range_add(&rsc->b.b, &rsc->valid_buffer_range, ptrans->box.x,
++                     ptrans->box.x + ptrans->box.width);
++      pipe_resource_reference(&ptrans->resource, NULL);
++      FREE(trans);
++      return;
++   }
++
+    if (trans->staging_prsc) {
+       if (ptrans->usage & PIPE_MAP_WRITE)
+          fd_blit_from_staging(ctx, trans);
+@@ -783,6 +801,11 @@ resource_transfer_map_staging(struct pipe_context *pctx,
        fd_blit_to_staging(ctx, trans);
  
        fd_resource_wait(ctx, staging_rsc, FD_BO_PREP_READ);
@@ -2168,7 +2187,7 @@ index ee7b54e..eef9676 100644
     }
  
     ctx->stats.staging_uploads++;
-@@ -848,6 +863,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
+@@ -848,6 +871,10 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
  
     tc_assert_driver_thread(ctx->tc);
  
@@ -2179,7 +2198,32 @@ index ee7b54e..eef9676 100644
     /* Strip the read flag if the buffer has been invalidated (or is freshly
      * created). Avoids extra staging blits of undefined data on glTexSubImage of
      * a fresh DEPTH_COMPONENT or STENCIL_INDEX texture being stored as z24s8.
-@@ -1095,6 +1114,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
+@@ -1009,6 +1036,24 @@ fd_resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
+       return NULL;
+    }
+ 
++   if ((usage & PIPE_MAP_THREAD_SAFE) && prsc->target == PIPE_BUFFER) {
++      /* SM-T500: glthread, desde el hilo del programa mientras el de OpenGL trabaja.  Es una memoria recien hecha: nada de lo del contexto */
++      trans = CALLOC_STRUCT(fd_transfer);
++      if (!trans)
++         return NULL;
++      ptrans = &trans->b.b;
++      pipe_resource_reference(&ptrans->resource, prsc);
++      ptrans->usage = usage;
++      ptrans->box = *box;
++      char *p = fd_bo_map(rsc->bo);
++      if (!p) {
++         pipe_resource_reference(&ptrans->resource, NULL);
++         FREE(trans);
++         return NULL;
++      }
++      *pptrans = ptrans;
++      return p + box->x;
++   }
+    if (usage & TC_TRANSFER_MAP_THREADED_UNSYNC) {
+       ptrans = slab_zalloc(&ctx->transfer_pool_unsync);
+    } else {
+@@ -1095,6 +1140,8 @@ fd_resource_get_handle(struct pipe_screen *pscreen, struct pipe_context *pctx,
     struct fd_resource *rsc = fd_resource(prsc);
  
     rsc->b.is_shared = true;
@@ -2188,7 +2232,7 @@ index ee7b54e..eef9676 100644
  
     if (prsc->target == PIPE_BUFFER)
        tc_buffer_disable_cpu_storage(&rsc->b.b);
-@@ -1470,7 +1491,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+@@ -1470,7 +1517,7 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
        assert(handle.type == WINSYS_HANDLE_TYPE_FD);
        rsc = fd_resource(pscreen->resource_from_handle(
           pscreen, tmpl, &handle, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE));
@@ -2197,12 +2241,12 @@ index ee7b54e..eef9676 100644
        if (!rsc)
           return NULL;
  
-@@ -1493,11 +1514,24 @@ fail:
+@@ -1493,11 +1540,24 @@ fail:
     return NULL;
  }
  
 +#ifdef _WIN32
-+bool t500_una_muestra;                  /* lo pone la DLL de OpenGL (targets/wgl) */
++unsigned t500_muestras;                 /* cuantas muestras por punto como mucho; 0, las que pidan.  Lo pone la DLL de OpenGL (targets/wgl) */
 +#endif
  static struct pipe_resource *
  fd_resource_create(struct pipe_screen *pscreen,
@@ -2211,18 +2255,18 @@ index ee7b54e..eef9676 100644
     const uint64_t mod = DRM_FORMAT_MOD_INVALID;
 +#ifdef _WIN32
 +   /* SM-T500: con 132 KB de memoria interna, 4 muestras por punto salen carisimas y algun juego (Half-Life) las pide de serie.
-+    * La imagen se hace con una; Mesa sigue creyendo que son 4 y al juntarlas solo se copia */
++    * La imagen se hace con 2 (o las que diga t500_muestras), que suavizan los bordes por la mitad; Mesa sigue creyendo que son 4 */
 +   struct pipe_resource una;
-+   if (t500_una_muestra && tmpl->nr_samples > 1) {
++   if (t500_muestras && tmpl->nr_samples > t500_muestras) {
 +      una = *tmpl;
-+      una.nr_samples = una.nr_storage_samples = 1;
++      una.nr_samples = una.nr_storage_samples = t500_muestras;
 +      tmpl = &una;
 +   }
 +#endif
     return fd_resource_create_with_modifiers(pscreen, tmpl, &mod, 1);
  }
  
-@@ -1570,6 +1604,47 @@ fail:
+@@ -1570,6 +1630,47 @@ fail:
     return NULL;
  }
  
@@ -2271,7 +2315,7 @@ index ee7b54e..eef9676 100644
  fd_render_condition_check(struct pipe_context *pctx)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_screen.c b/src/gallium/drivers/freedreno/freedreno_screen.c
-index 2a61330..abd95a9 100644
+index 2a61330..3bc1463 100644
 --- a/src/gallium/drivers/freedreno/freedreno_screen.c
 +++ b/src/gallium/drivers/freedreno/freedreno_screen.c
 @@ -32,6 +32,9 @@
@@ -2284,7 +2328,17 @@ index 2a61330..abd95a9 100644
  #include "freedreno_util.h"
  
  #include "a2xx/fd2_screen.h"
-@@ -768,7 +771,7 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
+@@ -393,6 +396,9 @@ fd_init_screen_caps(struct fd_screen *screen)
+       caps->prefer_real_buffer_in_constbuf0 = true;
+    }
+    caps->npot_textures = true;
++#ifdef _WIN32
++   caps->map_unsynchronized_thread_safe = true;       /* fd_resource_transfer_map con PIPE_MAP_THREAD_SAFE; sin esto no hay glthread */
++#endif
+    caps->mixed_framebuffer_sizes = true;
+    caps->anisotropic_filter = true;
+    caps->blend_equation_separate = true;
+@@ -768,7 +774,7 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
     whandle->stride = stride;
  
     if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
@@ -2293,7 +2347,7 @@ index 2a61330..abd95a9 100644
     } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
        if (screen->ro) {
           return renderonly_get_handle(scanout, whandle);
-@@ -776,14 +779,14 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
+@@ -776,14 +782,14 @@ fd_screen_bo_get_handle(struct pipe_screen *pscreen, struct fd_bo *bo,
           uint32_t handle = fd_bo_handle(bo);
           if (!handle)
              return false;
@@ -2310,7 +2364,7 @@ index 2a61330..abd95a9 100644
        return true;
     } else {
        return false;
-@@ -856,11 +859,11 @@ fd_screen_bo_from_handle(struct pipe_screen *pscreen,
+@@ -856,11 +862,11 @@ fd_screen_bo_from_handle(struct pipe_screen *pscreen,
     struct fd_bo *bo;
  
     if (whandle->type == WINSYS_HANDLE_TYPE_SHARED) {
@@ -2325,7 +2379,7 @@ index 2a61330..abd95a9 100644
     } else {
        DBG("Attempt to import unsupported handle type %d", whandle->type);
        return NULL;
-@@ -906,6 +909,18 @@ static void
+@@ -906,6 +912,18 @@ static void
  __debug_init(void)
  {
     fd_mesa_debug = debug_get_option_fd_mesa_debug();
@@ -2344,7 +2398,7 @@ index 2a61330..abd95a9 100644
  
     if (FD_DBG(NOBIN))
        fd_binning_enabled = false;
-@@ -1045,8 +1060,9 @@ fd_screen_create(int fd,
+@@ -1045,8 +1063,9 @@ fd_screen_create(int fd,
           !driQueryOptionb(config->options, "disable_conservative_lrz");
     screen->driconf.enable_throttling =
           !driQueryOptionb(config->options, "disable_throttling");
@@ -6908,11 +6962,124 @@ index 0000000..8e9952a
 +#define IOCTL_VENUS_COGE     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91C, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra ULONG (Indice) */
 +#define IOCTL_VENUS_DEVUELVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x91D, METHOD_BUFFERED, FILE_ANY_ACCESS)    /* entra ULONG (Indice) */
 +#define IOCTL_VENUS_NOTA    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x915, METHOD_BUFFERED,   FILE_ANY_ACCESS)   /* texto para el registro; solo con Parameters\\Notas = 1 */
+diff --git a/src/gallium/frontends/wgl/stw_context.c b/src/gallium/frontends/wgl/stw_context.c
+index f0f543c..86f98b2 100644
+--- a/src/gallium/frontends/wgl/stw_context.c
++++ b/src/gallium/frontends/wgl/stw_context.c
+@@ -26,6 +26,8 @@
+  **************************************************************************/
+ 
+ #include "state_tracker/st_context.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
+ 
+ #include <windows.h>
+ 
+@@ -93,6 +95,15 @@ DrvCopyContext(DHGLRC dhrcSource, DHGLRC dhrcDest, UINT fuMask)
+ }
+ 
+ 
++/* SM-T500: con glthread, el hilo de OpenGL puede estar todavia con las ordenes del programa: esperarlo antes de tocar su contexto,
++ * y siempre ANTES de coger ningun candado de aqui (el los coge tambien) */
++void
++stw_espera_hilo(struct stw_context *ctx)
++{
++   if (ctx && ctx->st)
++      _mesa_glthread_finish(ctx->st->ctx);
++}
++
+ BOOL APIENTRY
+ DrvShareLists(DHGLRC dhglrc1, DHGLRC dhglrc2)
+ {
+@@ -109,6 +120,8 @@ DrvShareLists(DHGLRC dhglrc1, DHGLRC dhglrc2)
+    ctx2 = stw_lookup_context_locked( dhglrc2 );
+ 
+    if (ctx1 && ctx2) {
++      stw_espera_hilo(ctx1);
++      stw_espera_hilo(ctx2);
+       ret = _mesa_share_state(ctx2->st->ctx, ctx1->st->ctx);
+       ctx1->shared = true;
+       ctx2->shared = true;
+@@ -257,6 +270,11 @@ stw_create_context_attribs(HDC hdc, INT iLayerPlane, struct stw_context *shareCt
+                             st_context_invalidate_state);
+    }
+ 
++   {
++      const char *h = getenv("T500_HILOS");     /* 0: todo en el hilo del programa */
++      if (!h || *h != '0')
++         _mesa_glthread_init(ctx->st->ctx);     /* solo si el driver sabe (map_unsynchronized_thread_safe) */
++   }
+    return ctx;
+ 
+ no_st_ctx:
+@@ -299,6 +317,7 @@ stw_create_context_handle(struct stw_context *ctx, DHGLRC handle)
+ void
+ stw_destroy_context(struct stw_context *ctx)
+ {
++   stw_espera_hilo(ctx);
+    if (ctx->hud) {
+       hud_destroy(ctx->hud, NULL);
+    }
+@@ -324,6 +343,7 @@ DrvDeleteContext(DHGLRC dhglrc)
+ 
+    if (ctx) {
+       struct stw_context *curctx = stw_current_context();
++      stw_espera_hilo(curctx);
+ 
+       /* Unbind current if deleting current context. */
+       if (curctx == ctx)
+@@ -436,6 +456,9 @@ stw_make_current(struct stw_framebuffer *fb, struct stw_framebuffer *fbRead, str
+       return false;
+ 
+    old_ctx = stw_current_context();
++   stw_espera_hilo(old_ctx);
++   if (ctx != old_ctx)
++      stw_espera_hilo(ctx);
+    if (old_ctx != NULL) {
+       if (old_ctx == ctx) {
+          if (old_ctx->current_framebuffer == fb && old_ctx->current_read_framebuffer == fbRead) {
+diff --git a/src/gallium/frontends/wgl/stw_context.h b/src/gallium/frontends/wgl/stw_context.h
+index ab4bbd0..32a4ea4 100644
+--- a/src/gallium/frontends/wgl/stw_context.h
++++ b/src/gallium/frontends/wgl/stw_context.h
+@@ -81,4 +81,6 @@ BOOL stw_make_current_by_handles( HDC hDrawDC, HDC hReadDC, DHGLRC dhglrc );
+ 
+ void stw_notify_current_locked( struct stw_framebuffer *fb );
+ 
++void stw_espera_hilo(struct stw_context *ctx);
++
+ #endif /* STW_CONTEXT_H */
 diff --git a/src/gallium/frontends/wgl/stw_framebuffer.c b/src/gallium/frontends/wgl/stw_framebuffer.c
-index 79f4705..a9529bd 100644
+index 79f4705..23aa70f 100644
 --- a/src/gallium/frontends/wgl/stw_framebuffer.c
 +++ b/src/gallium/frontends/wgl/stw_framebuffer.c
-@@ -721,9 +721,9 @@ wait_swap_interval(struct stw_framebuffer *fb, int interval)
+@@ -26,6 +26,9 @@
+  **************************************************************************/
+ 
+ #include "state_tracker/st_context.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
++#include "util/t500_nucleos.h"
+ 
+ #include <windows.h>
+ 
+@@ -252,6 +255,7 @@ stw_call_window_proc(int nCode, WPARAM wParam, LPARAM lParam)
+          }
+       }
+       else if (pParams->message == WM_DESTROY) {
++         stw_espera_hilo(stw_current_context());
+          stw_lock_framebuffers(stw_dev);
+          fb = stw_framebuffer_from_hwnd_hdc_locked( pParams->hwnd, NULL );
+          if (fb) {
+@@ -595,6 +599,7 @@ DrvPresentBuffers(HDC hdc, LPPRESENTBUFFERS data)
+    if (!stw_dev)
+       return false;
+ 
++   stw_espera_hilo(stw_current_context());
+    fb = stw_framebuffer_from_hdc( hdc );
+    if (fb == NULL)
+       return false;
+@@ -721,9 +726,9 @@ wait_swap_interval(struct stw_framebuffer *fb, int interval)
         * rollover.  See https://bugs.freedesktop.org/show_bug.cgi?id=102241
         */
        if ((delta >= 0) && (delta < min_swap_period)) {
@@ -6925,6 +7092,47 @@ index 79f4705..a9529bd 100644
        }
     }
  
+@@ -765,6 +770,32 @@ stw_framebuffer_swap_locked(HDC hdc, struct stw_framebuffer *fb)
+    return stw_st_swap_framebuffer_locked(ctx ? ctx->st : NULL, hdc, fb->drawable);
+ }
+ 
++/* SM-T500: al final de cada fotograma.  Esperar al hilo de OpenGL, y el hilo que dibuja sin parar, a los nucleos rapidos */
++extern int t500_mide, t500_modo;
++void t500_hilos(unsigned sincros, unsigned lotes, bool rapido);
++static void
++t500_antes_de_ensenar(struct stw_context *ctx)
++{
++   static __declspec(thread) unsigned seguidas, puesto;
++   static __declspec(thread) DWORD antes;
++   static unsigned mascara, mirada;
++   const DWORD t = GetTickCount();
++   stw_espera_hilo(ctx);
++   seguidas = t - antes < 150 ? seguidas + 1 : 0;
++   antes = t;
++   if (!mirada) { ULONG ids[32]; t500_rapidos_lista(ids, 32, &mascara); mirada = 1; }
++   const unsigned quiere = seguidas > 20 && !(t500_mide > 0 && t500_modo == 2);
++   if (quiere != puesto) { t500_en_rapidos(quiere); puesto = quiere; }
++   if (t500_mide > 0 && ctx && ctx->st) {
++      struct gl_context *gl = ctx->st->ctx;
++      static __declspec(thread) unsigned s0, l0;
++      const unsigned s = gl->GLThread.stats.num_syncs, l = gl->GLThread.stats.num_offloaded_items;
++      t500_hilos(s - s0, l - l0, mascara >> (GetCurrentProcessorNumber() & 31) & 1);
++      s0 = s; l0 = l;
++      if (gl->MarshalExec) { if (t500_modo == 1) _mesa_glthread_disable(gl); else _mesa_glthread_enable(gl); }      /* para comparar mientras se mide */
++   }
++}
++
+ BOOL APIENTRY
+ DrvSwapBuffers(HDC hdc)
+ {
+@@ -773,6 +804,7 @@ DrvSwapBuffers(HDC hdc)
+    if (!stw_dev)
+       return false;
+ 
++   t500_antes_de_ensenar(stw_current_context());
+    fb = stw_framebuffer_from_hdc( hdc );
+    if (fb == NULL)
+       return false;
 diff --git a/src/gallium/frontends/wgl/stw_st.c b/src/gallium/frontends/wgl/stw_st.c
 index c5e9242..13fd612 100644
 --- a/src/gallium/frontends/wgl/stw_st.c
@@ -7050,7 +7258,7 @@ index 3a194b3..0ebdecb 100644
    link_args : gallium_wgl_link_args,
    name_prefix : '',
 diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
-index ade8397..9dd8dc4 100644
+index ade8397..6d4b082 100644
 --- a/src/gallium/targets/wgl/wgl.c
 +++ b/src/gallium/targets/wgl/wgl.c
 @@ -73,6 +73,28 @@ static bool use_d3d12 = false;
@@ -7096,9 +7304,9 @@ index ade8397..9dd8dc4 100644
 +         screen = fd_screen_create(fd, &config, NULL);
 +      }
 +      if (screen) {
-+         extern bool t500_una_muestra;
-+         const char *m = getenv("T500_MUESTRAS");       /* 0: sin suavizado, 1: el que pida el programa */
-+         t500_una_muestra = m ? *m == '0' : GetFileAttributesA("C:\\Windows\\T500Gpu\\suavizado.txt") == INVALID_FILE_ATTRIBUTES;
++         extern unsigned t500_muestras;
++         const char *m = getenv("T500_MUESTRAS");       /* 1: sin suavizado; 2, lo normal; 4: el que pida el programa */
++         t500_muestras = m && atoi(m) > 0 ? atoi(m) : 2;
 +         use_freedreno = true;
 +      }
 +   }
@@ -7130,6 +7338,22 @@ index ade8397..9dd8dc4 100644
  #ifdef GALLIUM_D3D12
     if (use_d3d12) {
        d3d12_wgl_present(screen, ctx, res, hDC);
+diff --git a/src/mesa/main/glthread.c b/src/mesa/main/glthread.c
+index bbde478..6554106 100644
+--- a/src/mesa/main/glthread.c
++++ b/src/mesa/main/glthread.c
+@@ -214,8 +214,9 @@ _mesa_glthread_init(struct gl_context *ctx)
+    struct glthread_state *glthread = &ctx->GLThread;
+    assert(!glthread->enabled);
+ 
+-   if (!screen->caps.map_unsynchronized_thread_safe ||
+-       !screen->caps.allow_mapped_buffers_during_execution)
++   const char *t500_h = getenv("T500_HILOS");     /* 2: tambien con softpipe, para comparar imagenes en GitHub */
++   if ((!screen->caps.map_unsynchronized_thread_safe ||
++        !screen->caps.allow_mapped_buffers_during_execution) && !(t500_h && *t500_h == '2'))
+       return;
+ 
+    if (!util_queue_init(&glthread->queue, "gl", MARSHAL_MAX_BATCHES - 2,
 diff --git a/src/mesa/state_tracker/st_cb_flush.c b/src/mesa/state_tracker/st_cb_flush.c
 index 8e92ce5..1c87c0f 100644
 --- a/src/mesa/state_tracker/st_cb_flush.c
@@ -7153,6 +7377,21 @@ index 8e92ce5..1c87c0f 100644
     st_finish(st);
  
     st_manager_flush_frontbuffer(st);
+diff --git a/src/mesa/state_tracker/st_context.c b/src/mesa/state_tracker/st_context.c
+index cb3775d..854fde3 100644
+--- a/src/mesa/state_tracker/st_context.c
++++ b/src/mesa/state_tracker/st_context.c
+@@ -737,8 +737,8 @@ st_set_background_context(struct gl_context *ctx,
+    struct st_context *st = ctx->st;
+    struct pipe_frontend_screen *fscreen = st->frontend_screen;
+ 
+-   assert(fscreen->set_background_context);
+-   fscreen->set_background_context(st, queue_info);
++   if (fscreen->set_background_context)         /* SM-T500: en Windows (wgl) no la hay ni hace falta */
++      fscreen->set_background_context(st, queue_info);
+ }
+ 
+ static void
 diff --git a/src/util/os_mman.h b/src/util/os_mman.h
 index 1567ee7..24cddce 100644
 --- a/src/util/os_mman.h
@@ -7238,3 +7477,71 @@ index b8ad95e..db1849a 100644
  /**
   * Flush (trigger processing) of traces previously flushed to the
   * trace-context by u_trace_flush().
+diff --git a/src/util/t500_nucleos.h b/src/util/t500_nucleos.h
+new file mode 100644
+index 0000000..a125fd7
+--- /dev/null
++++ b/src/util/t500_nucleos.h
+@@ -0,0 +1,37 @@
++/* SM-T500: 4 nucleos rapidos y 4 lentos.  Pedirle a Windows que un hilo vaya en los rapidos (es una preferencia, no una obligacion).
++ * Cuales son lo dice Windows (EfficiencyClass, de la tabla MADT de la UEFI); si dice que son todos iguales, no se toca nada. */
++#pragma once
++#ifdef _WIN32
++#include <windows.h>
++#include <stdbool.h>
++#include <stdlib.h>
++static inline unsigned
++t500_rapidos_lista(ULONG *ids, unsigned max, unsigned *mascara)
++{
++   typedef BOOL(WINAPI * INFO)(void *, ULONG, ULONG *, HANDLE, ULONG);
++   ULONG l = 0; unsigned n = 0, mejor = 0, peor = 255;
++   INFO info = (INFO)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetSystemCpuSetInformation");
++   unsigned char *c = (unsigned char *)malloc(4096);
++   if (c && info && info(c, 4096, &l, GetCurrentProcess(), 0)) {
++      /* SYSTEM_CPU_SET_INFORMATION: Size, Type, Id, Group (2), LogicalProcessorIndex, CoreIndex, LastLevelCacheIndex, NumaNodeIndex, EfficiencyClass */
++      for (int v = 0; v < 2; v++)
++         for (ULONG i = 0; i + 24 <= l && *(ULONG *)(c + i); i += *(ULONG *)(c + i)) {
++            if (*(ULONG *)(c + i + 4)) continue;
++            const unsigned e = c[i + 18];
++            if (!v) { if (e > mejor) mejor = e; if (e < peor) peor = e; }
++            else if (mejor != peor && e == mejor && n < max) { ids[n++] = *(ULONG *)(c + i + 8); *mascara |= 1u << (c[i + 14] & 31); }
++         }
++   }
++   free(c);
++   return n;
++}
++static inline void
++t500_en_rapidos(bool si)
++{
++   typedef BOOL(WINAPI * PON)(HANDLE, const ULONG *, ULONG);
++   ULONG ids[32]; unsigned m = 0;
++   PON pon = (PON)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetThreadSelectedCpuSets");
++   const unsigned n = si ? t500_rapidos_lista(ids, 32, &m) : 0;
++   if (pon && (n || !si)) pon(GetCurrentThread(), n ? ids : NULL, n);
++}
++#endif
+diff --git a/src/util/u_queue.c b/src/util/u_queue.c
+index 1ebdfdb..3042c45 100644
+--- a/src/util/u_queue.c
++++ b/src/util/u_queue.c
+@@ -235,6 +235,9 @@ struct thread_input {
+    int thread_index;
+ };
+ 
++#ifdef _WIN32
++#include "util/t500_nucleos.h"
++#endif
+ static int
+ util_queue_thread_func(void *input)
+ {
+@@ -267,6 +270,10 @@ util_queue_thread_func(void *input)
+       snprintf(name, sizeof(name), "%s%i", queue->name, thread_index);
+       u_thread_setname(name);
+    }
++#ifdef _WIN32
++   if (!strcmp(queue->name, "gl"))      /* SM-T500: el hilo de OpenGL lleva la mitad del trabajo de cada fotograma */
++      t500_en_rapidos(true);
++#endif
+ 
+    while (1) {
+       struct util_queue_job job;
