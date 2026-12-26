@@ -493,7 +493,7 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     DATOS *de = l && !p->Flags.ColorFill ? l[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation : NULL, *ad = l ? l[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation : NULL;
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
-    const BOOLEAN dwm = EsDwm(), redirigida = (p->Flags.Value >> 13) & 1;
+    const BOOLEAN dwm = EsDwm(), redirigida = (BOOLEAN)((p->Flags.Value >> 13) & 1);
     static volatile LONG hayRedir;
     if (p->Flags.Flip && de && de->Nombre && (!dwm || de->DeDwm)) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo).  La de un juego que ensena dwm ya lo tiene de cuando la presento */
     if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG n; if (InterlockedIncrement(&n) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
