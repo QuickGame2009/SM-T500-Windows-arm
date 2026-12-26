@@ -36,6 +36,21 @@ static int Bufers(ID3D11Device *d, ID3D11DeviceContext *c)
         }
         if (fijo) fijo->Release(); if (paso) paso->Release(); if (fallos) mal++; Apunta("  %-24s %d fallos", N[f], fallos);
     }
+    // presentando en una ventana, sin Flush: los juegos no lo llaman
+    for (int modo = 0; modo < 4; modo++) {
+        static const char *M[] = { "presentar copiando", "presentar cambiando", "presentar, y ademas Flush", "presentar y cambiar la salida" }; fprintf(stderr, "== %s\n", M[modo]); fflush(stderr);
+        IDXGIDevice *dx; IDXGIAdapter *aa; IDXGIFactory2 *fa; IDXGISwapChain1 *sc = nullptr; d->QueryInterface(__uuidof(IDXGIDevice), (void **)&dx); dx->GetAdapter(&aa); aa->GetParent(__uuidof(IDXGIFactory2), (void **)&fa); MSG g;
+        WNDCLASSA wc = {}; wc.lpfnWndProc = DefWindowProcA; wc.lpszClassName = "T500Bufers"; wc.hInstance = GetModuleHandleA(nullptr); RegisterClassA(&wc); HWND w = CreateWindowA("T500Bufers", "bufers", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 700, 500, nullptr, nullptr, wc.hInstance, nullptr);
+        DXGI_SWAP_CHAIN_DESC1 sd = {}; sd.Width = 640; sd.Height = 400; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = modo == 1 ? 2 : 1; sd.SwapEffect = modo == 1 ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD;
+        h = fa->CreateSwapChainForHwnd(d, w, &sd, nullptr, nullptr, &sc); if (FAILED(h)) { Apunta("  %s: sin ventana %08lX", M[modo], (unsigned long)h); DestroyWindow(w); continue; }
+        for (int n = 0; n < 300; n++) {
+            while (PeekMessageA(&g, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&g);
+            ID3D11Texture2D *bb; ID3D11RenderTargetView *bv2; sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb); d->CreateRenderTargetView(bb, nullptr, &bv2); const float neg[4] = {}; c->OMSetRenderTargets(1, &bv2, nullptr); c->ClearRenderTargetView(bv2, neg);
+            ID3D11Buffer *v; D3D11_BUFFER_DESC bv = { V, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 }; D3D11_SUBRESOURCE_DATA sv = { dv.data(), 0, 0 }; if (FAILED(d->CreateBuffer(&bv, &sv, &v))) { mal++; break; }
+            const UINT s = 20, o = 0; c->IASetVertexBuffers(0, 1, &v, &s, &o); c->Draw(300, 0); v->Release(); bv2->Release(); bb->Release(); if (modo == 3) c->OMSetRenderTargets(0, nullptr, nullptr); h = sc->Present(0, 0); if (modo == 2) c->Flush(); if (n == 299) Apunta("  %s: presentar %08lX", M[modo], (unsigned long)h);
+        }
+        c->OMSetRenderTargets(0, nullptr, nullptr); sc->Release(); c->Flush(); DestroyWindow(w);
+    }
     // como Unity: cada imagen lleva un aviso; lo que se tira se suelta cuando ese aviso dice que la GPU ha terminado, y se pregunta una vez por imagen
     for (int modo = 0; modo < 2; modo++) {
         fprintf(stderr, "== como un juego, %s\n", modo ? "pidiendo el dato" : "sin pedir el dato"); fflush(stderr);

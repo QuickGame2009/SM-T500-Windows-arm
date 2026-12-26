@@ -307,10 +307,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..88bbac4
+index 0000000..3abf7ae
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,403 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -340,6 +340,8 @@ index 0000000..88bbac4
 +#define MAX_BO 65536
 +static struct { void *dir; uint32_t va, tam; bool cache, mia; } bos[MAX_BO];     /* por id del driver */
 +static LONG64 llevo;           /* lo pedido por este programa */
++uint64_t t500_llevo(void);
++uint64_t t500_llevo(void) { return llevo; }
 +static HANDLE gpu = INVALID_HANDLE_VALUE;
 +static T500GPU_INFO info;
 +
@@ -3315,7 +3317,7 @@ index 0000000..2019c20
 +   t->pfnCalcPrivateVideoDecoderOutputViewSize = TamSalida; t->pfnCreateVideoDecoderOutputView = Salida;
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
-index 80e8a4e..c757303 100644
+index 80e8a4e..eb60791 100644
 --- a/src/gallium/frontends/d3d10umd/Device.cpp
 +++ b/src/gallium/frontends/d3d10umd/Device.cpp
 @@ -40,6 +40,8 @@
@@ -3363,7 +3365,14 @@ index 80e8a4e..c757303 100644
     pDevice->pipe = pipe;
     pDevice->cso = cso_create_context(pipe, CSO_NO_VBUF);
  
-@@ -151,12 +157,25 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -148,15 +154,32 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+    pDevice->hDevice = (HANDLE)pCreateData->hRTDevice.handle;
+    pDevice->KTCallbacks = *pCreateData->pKTCallbacks;
+    pDevice->UMCallbacks = *pCreateData->pUMCallbacks;
++   /* SM-T500: Windows guarda lo que el programa suelta hasta que sabe que se ha mandado trabajo a la GPU.  Lo ve en pfnRenderCb, y nosotros mandamos por
++    * otro lado: un juego que solo presenta (sin Flush) llenaba la memoria.  Con esto se le dice (D3D11_x) */
++   if (pCreateData->Interface == D3D11_1_DDI_INTERFACE_VERSION)
++      pDevice->pfnAtrasado = pCreateData->p11UMCallbacks->pfnPerformAmortizedProcessingCb;
     pDevice->pDXGIBaseCallbacks = pCreateData->DXGIBaseDDI.pDXGIBaseCallbacks;
  
     pDevice->draw_so_target = NULL;
@@ -3389,7 +3398,7 @@ index 80e8a4e..c757303 100644
  
     /*
      * Fill in the D3D10 DDI functions
-@@ -294,7 +313,12 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+@@ -294,7 +317,12 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
     pCreateData->DXGIBaseDDI.pDXGIDDIBaseFunctions->pfnBlt =
        _Blt;
  
@@ -3403,7 +3412,7 @@ index 80e8a4e..c757303 100644
        return S_OK;
     } else {
        // Tell DXGI to not use the shared resource presentation path when
-@@ -326,6 +350,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -326,6 +354,7 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     struct pipe_context *pipe = pDevice->pipe;
  
     pipe->flush(pipe, NULL, 0);
@@ -3411,7 +3420,7 @@ index 80e8a4e..c757303 100644
  
     for (i = 0; i < PIPE_MAX_SO_BUFFERS; ++i) {
        pipe_so_target_reference(&pDevice->so_targets[i], NULL);
-@@ -343,6 +368,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -343,6 +372,12 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     DeleteEmptyShader(pDevice, MESA_SHADER_VERTEX, pDevice->empty_vs);
  
     util_unreference_framebuffer_state(&pDevice->fb);
@@ -3424,7 +3433,7 @@ index 80e8a4e..c757303 100644
  
     for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
        if (!pDevice->vertex_buffers[i].is_user_buffer) {
-@@ -355,11 +386,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
+@@ -355,11 +390,11 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
     static struct pipe_sampler_view * sampler_views[PIPE_MAX_SHADER_SAMPLER_VIEWS];
     memset(sampler_views, 0, sizeof sampler_views);
     pipe->set_sampler_views(pipe, MESA_SHADER_FRAGMENT, 0,
@@ -3439,7 +3448,7 @@ index 80e8a4e..c757303 100644
  
     pipe->destroy(pipe);
  }
-@@ -422,6 +453,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
+@@ -422,6 +457,35 @@ RelocateDeviceFuncs1(D3D10DDI_HDEVICE hDevice,                           // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3475,7 +3484,7 @@ index 80e8a4e..c757303 100644
  void APIENTRY
  Flush(D3D10DDI_HDEVICE hDevice)  // IN
  {
-@@ -430,6 +490,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -430,6 +494,7 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
  
     pipe->flush(pipe, NULL, 0);
@@ -3483,7 +3492,7 @@ index 80e8a4e..c757303 100644
  }
  
  
-@@ -444,6 +505,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
+@@ -444,6 +509,12 @@ Flush(D3D10DDI_HDEVICE hDevice)  // IN
   * ----------------------------------------------------------------------
   */
  
@@ -3496,7 +3505,7 @@ index 80e8a4e..c757303 100644
  void APIENTRY
  CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
                     DXGI_FORMAT Format,       // IN
-@@ -476,7 +543,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -476,7 +547,7 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
  
  #if SUPPORT_MSAA
@@ -3505,7 +3514,7 @@ index 80e8a4e..c757303 100644
                                        PIPE_BIND_RENDER_TARGET)) {
           *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
        }
-@@ -488,12 +555,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+@@ -488,12 +559,22 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
        *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
  
  #if SUPPORT_MSAA
@@ -3529,7 +3538,7 @@ index 80e8a4e..c757303 100644
  }
  
  
-@@ -517,8 +594,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -517,8 +598,44 @@ CheckMultisampleQualityLevels(D3D10DDI_HDEVICE hDevice,        // IN
  {
     //LOG_ENTRYPOINT();
  
@@ -3718,7 +3727,7 @@ index 3da92ee..bfd638f 100644
  /* Unfortunately WinDDK's d3d10umddi.h defines D3D10.x constants as global
   * const variables instead of preprocessor defines, causing LINK to fail due
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..31b8b66 100644
+index ea61523..297bab7 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 @@ -35,9 +35,13 @@
@@ -3735,7 +3744,7 @@ index ea61523..31b8b66 100644
  #include "util/format/u_format.h"
  
  
-@@ -61,7 +65,31 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+@@ -61,7 +65,33 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     struct Device *device = CastDevice(pPresentData->hDevice);
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
@@ -3750,6 +3759,8 @@ index ea61523..31b8b66 100644
 +      pantalla->fence_reference(pantalla, &aviso, NULL);
 +   }
 +   device->tanda++;
++   if (device->pfnAtrasado)
++      device->pfnAtrasado(device->hRTCoreLayer);
 +   if (d3d10_tarjeta) {
 +      DXGIDDICB_PRESENT p;
 +      if (!pSrcResource->en_windows || !device->hContext)
@@ -3768,7 +3779,7 @@ index ea61523..31b8b66 100644
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
  
-@@ -114,8 +142,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+@@ -114,8 +144,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -3790,7 +3801,7 @@ index ea61523..31b8b66 100644
     return S_OK;
  }
  
-@@ -185,6 +225,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +227,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -3810,7 +3821,7 @@ index ea61523..31b8b66 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +309,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +311,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {
@@ -4833,7 +4844,7 @@ index 2a38864..d693644 100644
     pipe->set_stencil_ref(pipe, psr);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Query.cpp b/src/gallium/frontends/d3d10umd/Query.cpp
-index 8e76023..ae22a47 100644
+index 8e76023..9bdbd81 100644
 --- a/src/gallium/frontends/d3d10umd/Query.cpp
 +++ b/src/gallium/frontends/d3d10umd/Query.cpp
 @@ -143,6 +143,8 @@ DestroyQuery(D3D10DDI_HDEVICE hDevice, // IN
@@ -4845,7 +4856,13 @@ index 8e76023..ae22a47 100644
  }
  
  
-@@ -205,6 +207,10 @@ QueryEnd(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -200,11 +202,16 @@ QueryEnd(D3D10DDI_HDEVICE hDevice,  // IN
+    Query *pQuery = CastQuery(hQuery);
+    struct pipe_query *state = pQuery->handle;
+ 
++   g_q_fin++;
+    pQuery->SeqNo = ++pDevice->LastEmittedQuerySeqNo;
+    pQuery->GetDataCount = 0;
  
     if (state) {
        pipe->end_query(pipe, state);
@@ -4856,7 +4873,7 @@ index 8e76023..ae22a47 100644
     }
  }
  
-@@ -233,18 +239,9 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
+@@ -233,18 +240,9 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
     Query *pQuery = CastQuery(hQuery);
     struct pipe_query *state = pQuery->handle;
  
@@ -4878,7 +4895,7 @@ index 8e76023..ae22a47 100644
     union pipe_query_result result;
  
     memset(&result, 0, sizeof result);
-@@ -253,6 +250,13 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
+@@ -253,11 +251,22 @@ QueryGetData(D3D10DDI_HDEVICE hDevice,                      // IN
  
     if (state) {
        ret = pipe->get_query_result(pipe, state, wait, &result);
@@ -4892,6 +4909,15 @@ index 8e76023..ae22a47 100644
     } else {
        LOG_UNSUPPORTED(true);
        ret = true;
+    }
+ 
++   if (ret)
++      g_q_si++;
++   else
++      g_q_no++;
+    if (!ret) {
+       SetError(hDevice, DXGI_DDI_ERR_WASSTILLDRAWING);
+       return;
 diff --git a/src/gallium/frontends/d3d10umd/Rasterizer.cpp b/src/gallium/frontends/d3d10umd/Rasterizer.cpp
 index a0262da..73ff3f3 100644
 --- a/src/gallium/frontends/d3d10umd/Rasterizer.cpp
@@ -4947,7 +4973,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..b1dd286 100644
+index 65729f1..03536c7 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -4972,7 +4998,7 @@ index 65729f1..b1dd286 100644
  subResourceBox(struct pipe_resource *resource, // IN
                   UINT SubResource,  // IN
                   unsigned *pLevel, // OUT
-@@ -179,6 +182,72 @@ subResourceBox(struct pipe_resource *resource, // IN
+@@ -179,6 +182,173 @@ subResourceBox(struct pipe_resource *resource, // IN
  }
  
  
@@ -5042,10 +5068,111 @@ index 65729f1..b1dd286 100644
 +}
 +
 +
++/* SM-T500: inventario de lo que el programa tiene creado.  Sale en el registro al pasar de cada 128 MB nuevos y cuando falta memoria */
++extern "C" uint64_t t500_llevo(void);
++struct Vivo { struct Vivo *ant, *sig; uint32_t kb, w, h; uint16_t f; uint8_t uso, para; DWORD hora; };
++LONG g_q_fin, g_q_si, g_q_no, g_abre[6];
++static struct Vivo g_vivos = { &g_vivos, &g_vivos };
++static SRWLOCK g_vivos_candado = SRWLOCK_INIT;
++static uint32_t g_creados, g_soltados, g_vivos_kb, g_aviso_kb = 256 * 1024;
++
++static void
++Inventario(const char *cuando)
++{
++   struct Grupo { uint32_t kb, w, h, n; uint16_t f; uint8_t uso, para; DWORD viejo, nuevo; } g[200];
++   const DWORD ahora = GetTickCount();
++   unsigned n = 0, total = 0;
++   uint64_t kb = 0;
++   static LONG veces;
++   if (InterlockedIncrement(&veces) > 9)
++      return;
++   AcquireSRWLockShared(&g_vivos_candado);
++   for (struct Vivo *v = g_vivos.sig; v != &g_vivos; v = v->sig) {
++      unsigned i;
++      kb += v->kb;
++      total++;
++      for (i = 0; i < n; i++)
++         if (g[i].w == v->w && g[i].h == v->h && g[i].f == v->f && g[i].uso == v->uso && g[i].para == v->para)
++            break;
++      if (i == n) {
++         if (n == ARRAYSIZE(g))
++            continue;
++         g[n].kb = v->kb; g[n].w = v->w; g[n].h = v->h; g[n].f = v->f; g[n].uso = v->uso; g[n].para = v->para; g[n].n = 0; g[n].viejo = g[n].nuevo = v->hora;
++         n++;
++      }
++      g[i].n++;
++      if ((LONG)(v->hora - g[i].viejo) < 0) g[i].viejo = v->hora;
++      if ((LONG)(v->hora - g[i].nuevo) > 0) g[i].nuevo = v->hora;
++   }
++   ReleaseSRWLockShared(&g_vivos_candado);
++   DebugPrintf("INVENTARIO (%s): %u cosas vivas, %u MB; creadas %u, soltadas %u; el programa tiene %u MB de la GPU\n", cuando, total, (unsigned)(kb >> 10), g_creados, g_soltados, (unsigned)(t500_llevo() >> 20));
++   DebugPrintf("- avisos %ld, si %ld, no %ld; abre: leer %ld, escribir %ld, las dos %ld, de nuevo %ld, sin esperar %ld\n", g_q_fin, g_q_si, g_q_no, g_abre[1], g_abre[2], g_abre[3], g_abre[4], g_abre[5]);
++   for (unsigned k = 0; k < 14; k++) {
++      unsigned m = 0;
++      for (unsigned i = 1; i < n; i++)
++         if ((uint64_t)g[i].kb * g[i].n > (uint64_t)g[m].kb * g[m].n) m = i;
++      if (!n || !g[m].n)
++         break;
++      DebugPrintf("- %u de %u KB = %u MB: %ux%u, formato %u, uso %u, para %x; entre hace %u y %u s\n", g[m].n, g[m].kb, (unsigned)((uint64_t)g[m].kb * g[m].n >> 10), g[m].w, g[m].h, g[m].f, g[m].uso, g[m].para,
++                  (unsigned)(ahora - g[m].viejo) / 1000, (unsigned)(ahora - g[m].nuevo) / 1000);
++      g[m].n = 0;
++   }
++}
++static void
++Nace(Resource *r, const struct pipe_resource *t, UINT para)
++{
++   struct Vivo *v = (struct Vivo *)calloc(1, sizeof *v);
++   bool dice = false;
++   if (!v)
++      return;
++   v->w = t->width0; v->h = t->height0; v->f = t->format; v->uso = t->usage; v->para = para; v->hora = GetTickCount();
++   uint64_t b = 0;
++   if (t->target == PIPE_BUFFER)
++      b = t->width0;
++   else
++      for (unsigned l = 0; l <= t->last_level; l++)
++         b += (uint64_t)util_format_get_2d_size(t->format, util_format_get_stride(t->format, u_minify(t->width0, l)), u_minify(t->height0, l)) * u_minify(t->depth0, l) * t->array_size * MAX2(t->nr_samples, 1);
++   v->kb = (uint32_t)((b + 1023) >> 10);
++   AcquireSRWLockExclusive(&g_vivos_candado);
++   v->sig = &g_vivos; v->ant = g_vivos.ant; v->ant->sig = v; g_vivos.ant = v;
++   g_creados++;
++   g_vivos_kb += v->kb;
++   if (g_vivos_kb > g_aviso_kb) { g_aviso_kb = g_vivos_kb + 128 * 1024; dice = true; }
++   ReleaseSRWLockExclusive(&g_vivos_candado);
++   r->vivo = v;
++   if (dice)
++      Inventario("cada 128 MB");
++}
++static void
++Muere(Resource *r)
++{
++   struct Vivo *v = r->vivo;
++   if (!v)
++      return;
++   AcquireSRWLockExclusive(&g_vivos_candado);
++   v->ant->sig = v->sig; v->sig->ant = v->ant;
++   g_soltados++;
++   g_vivos_kb -= v->kb;
++   ReleaseSRWLockExclusive(&g_vivos_candado);
++   free(v);
++   r->vivo = NULL;
++}
++/* lo que el programa tiene de la GPU puede ser mucho mas que lo que ha creado: se mira de vez en cuando */
++static void
++MiraMemoria(void)
++{
++   static uint64_t aviso = 384ull << 20;
++   static LONG veces;
++   if (InterlockedIncrement(&veces) & 63)
++      return;
++   const uint64_t v = t500_llevo();
++   if (v > aviso) { aviso = v + (128ull << 20); Inventario("memoria de la GPU"); }
++}
++
  /*
   * ----------------------------------------------------------------------
   *
-@@ -201,6 +270,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -201,6 +371,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
         (pCreateResource->pPrimaryDesc &&
          pCreateResource->pPrimaryDesc->DriverFlags & DXGI_DDI_PRIMARY_OPTIONAL)) {
  
@@ -5055,7 +5182,7 @@ index 65729f1..b1dd286 100644
        DebugPrintf("%s(%dx%dx%d hResource=%p)\n",
  	       __func__,
  	       pCreateResource->pMipInfoList[0].TexelWidth,
-@@ -294,6 +366,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -294,6 +467,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     templat.usage      = translate_resource_usage(pCreateResource->Usage);
  
     if (templat.target != PIPE_BUFFER) {
@@ -5065,7 +5192,7 @@ index 65729f1..b1dd286 100644
        if (!screen->is_format_supported(screen,
                                         templat.format,
                                         templat.target,
-@@ -307,17 +382,41 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -307,17 +483,45 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -5076,6 +5203,7 @@ index 65729f1..b1dd286 100644
 -   if (!pResource) {
 +   if (!pResource->resource) {
        DebugPrintf("%s: failed to create resource\n", __func__);
++      Inventario("no hay memoria");
        SetError(hDevice, E_OUTOFMEMORY);
        return;
     }
@@ -5089,6 +5217,8 @@ index 65729f1..b1dd286 100644
 +                     templat.nr_samples, pCreateResource->SampleDesc.Count, pCreateResource->MipLevels, pCreateResource->BindFlags, templat.usage, (unsigned)kb);
 +   }
     pResource->NumSubResources = pCreateResource->MipLevels * pCreateResource->ArraySize;
++   Nace(pResource, &templat, pCreateResource->BindFlags);
++   MiraMemoria();
     pResource->transfers = (struct pipe_transfer **)calloc(pResource->NumSubResources,
                                                            sizeof *pResource->transfers);
  
@@ -5098,6 +5228,7 @@ index 65729f1..b1dd286 100644
 +         DebugPrintf("%s: no se puede compartir (%08lx)\n", __func__, hr);
 +         free(pResource->transfers);
 +         pipe_resource_reference(&pResource->resource, NULL);
++         Muere(pResource);
 +         memset(pResource, 0, sizeof *pResource);
 +         SetError(hDevice, hr);
 +         return;
@@ -5108,7 +5239,7 @@ index 65729f1..b1dd286 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +517,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +622,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -5182,7 +5313,15 @@ index 65729f1..b1dd286 100644
  }
  
  
-@@ -462,6 +624,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -445,6 +712,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+ 
+    struct pipe_context *pipe = CastPipeContext(hDevice);
+    Resource *pResource = CastResource(hResource);
++   Muere(pResource);
+ 
+    if (pResource->so_target) {
+       pipe_so_target_reference(&pResource->so_target, NULL);
+@@ -462,6 +730,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -5213,15 +5352,18 @@ index 65729f1..b1dd286 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +709,7 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +815,10 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
 +   T5T("abre %p.%u: %d", resource, SubResource, (int)DDIMap);
++   if ((unsigned)DDIMap < 6)
++      g_abre[DDIMap]++;
++   MiraMemoria();
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +762,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +871,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -5229,7 +5371,7 @@ index 65729f1..b1dd286 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +879,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +988,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -5237,7 +5379,7 @@ index 65729f1..b1dd286 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +955,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +1064,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -5246,7 +5388,7 @@ index 65729f1..b1dd286 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +992,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +1101,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -5276,7 +5418,7 @@ index 65729f1..b1dd286 100644
  }
  
  
-@@ -900,6 +1112,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1221,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  
@@ -6079,7 +6221,7 @@ index 653cb96..2701122 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..b29fbeb 100644
+index 7c7f2c2..9a8f7ee 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -35,8 +35,8 @@
@@ -6101,7 +6243,7 @@ index 7c7f2c2..b29fbeb 100644
  struct Device
  {
     struct pipe_context *pipe;
-@@ -95,6 +96,10 @@ struct Device
+@@ -95,9 +96,14 @@ struct Device
  
     HANDLE hDevice;
     HANDLE hContext;
@@ -6112,7 +6254,11 @@ index 7c7f2c2..b29fbeb 100644
  
     D3DDDI_DEVICECALLBACKS KTCallbacks;
     D3D10DDI_CORELAYER_DEVICECALLBACKS UMCallbacks;
-@@ -109,6 +114,11 @@ struct Device
++   PFND3D11DDI_PERFORM_AMORTIZED_PROCESSING_CB pfnAtrasado;      /* que Windows suelte lo que el programa ya ha tirado */
+    DXGI_DDI_BASE_CALLBACKS *pDXGIBaseCallbacks;
+ 
+    INT LastEmittedQuerySeqNo;
+@@ -109,6 +115,11 @@ struct Device
     ElementLayout *element_layout;
     BOOL velems_changed;
     BOOL vbuffers_changed;
@@ -6124,7 +6270,7 @@ index 7c7f2c2..b29fbeb 100644
  };
  
  
-@@ -142,11 +152,15 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,18 +153,25 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -6140,7 +6286,17 @@ index 7c7f2c2..b29fbeb 100644
        pDevice->UMCallbacks.pfnSetErrorCb(pDevice->hRTCoreLayer, hr);
     }
  }
-@@ -161,8 +175,22 @@ struct Resource
+ 
+ 
++extern LONG g_q_fin, g_q_si, g_q_no, g_abre[6];        /* avisos puestos y contestados, y memorias abiertas de cada forma */
++struct Vivo;     /* inventario: Resource.cpp */
+ struct Resource
+ {
++   struct Vivo *vivo;
+    DXGI_FORMAT Format;
+    UINT MipLevels;
+    UINT NumSubResources;
+@@ -161,8 +179,22 @@ struct Resource
     struct pipe_resource *resource;
     struct pipe_transfer **transfers;
     struct pipe_stream_output_target *so_target;
@@ -6163,7 +6319,7 @@ index 7c7f2c2..b29fbeb 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +301,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +305,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -6171,7 +6327,7 @@ index 7c7f2c2..b29fbeb 100644
  };
  
  
-@@ -388,6 +417,7 @@ struct Query
+@@ -388,6 +421,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;
