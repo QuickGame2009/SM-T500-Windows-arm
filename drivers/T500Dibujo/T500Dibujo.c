@@ -496,11 +496,11 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     const BOOLEAN dwm = EsDwm(), redirigida = (BOOLEAN)((p->Flags.Value >> 13) & 1);
     static volatile LONG hayRedir;
     if (p->Flags.Flip && de && de->Nombre && (!dwm || de->DeDwm)) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo).  La de un juego que ensena dwm ya lo tiene de cuando la presento */
-    if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG n; if (InterlockedIncrement(&n) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
+    if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG veces; if (InterlockedIncrement(&veces) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
     if (redirigida && !dwm) hayRedir = TRUE;
     if (p->Flags.Flip && !dwm && !redirigida && hayRedir) {         /* Windows cambia la imagen el solo, sin dwm (independent flip): como las de dwm, sin paquete */
-        static LONG n;
-        if (InterlockedIncrement(&n) <= 5) DI("programa %u: cambia la pantalla el solo, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
+        static LONG veces;
+        if (InterlockedIncrement(&veces) <= 5) DI("programa %u: cambia la pantalla el solo, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
         return STATUS_SUCCESS;
     }
     if ((p->Flags.Value & (1u << 13)) || (p->Flags.Flip && !dwm)) {       /* una ventana cambia de imagen (Edge, juegos; el 13 es RedirectedFlip): la compone dwm, que se entera cuando acaba este paquete */

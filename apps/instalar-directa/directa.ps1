@@ -13,7 +13,7 @@ function Tarea($si) {
     if ($si) { Register-ScheduledTask -TaskName T500Directa -Force -User SYSTEM -RunLevel Highest -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$aqui\directa.ps1`" -Vigila") -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null }
 }
 if ($Vigila) {      # como SYSTEM: si nadie dice que se ve bien, atras.  Tambien si la tablet se apago a mitad
-    if (Test-Path $probando) { for ($i = 0; $i -lt 40 -and -not (Test-Path $vale); $i++) { Start-Sleep 1 }; if (-not (Test-Path $vale)) { Lista $false; Escritorio } ; Remove-Item $probando -Force }
+    if (Test-Path $probando) { for ($i = 0; $i -lt 60 -and -not (Test-Path $vale); $i++) { Start-Sleep 1 }; if (-not (Test-Path $vale)) { Lista $false; Escritorio } ; Remove-Item $probando -Force }
     exit
 }
 if ($Quitar) { Lista $false; Escritorio; Tarea $false; Remove-Item $probando, $vale -Force -ErrorAction SilentlyContinue; Write-Host 'QUITADO: el escritorio vuelve a copiar la imagen de los juegos, como antes.' -ForegroundColor Green; exit }
@@ -67,7 +67,7 @@ if ($m.Count -lt 2 -or $m[0] -ne $este) {
 }
 if (-not (Test-Path $vale)) {
     Di "######## ESCRITORIO, $(Get-Date -Format 'HH:mm'), encendida desde $($arranque.ToString('HH:mm'))"; foreach ($d in $todos) { Di "$d $(Puesto $d)" }
-    Write-Host 'La pantalla parpadeara un momento.  Si se queda negra o se ve mal, NO toques nada: en 40 segundos vuelve sola a como estaba.' -ForegroundColor Yellow
+    Write-Host 'La pantalla parpadeara un momento.  Si se queda negra o se ve mal, NO toques nada: en 1 minuto vuelve sola a como estaba.' -ForegroundColor Yellow
     Read-Host 'Pulsa Intro para empezar' | Out-Null
     Set-Content $probando 'si'; Tarea $true; Lista $true; Start-ScheduledTask -TaskName T500Directa; Escritorio; Start-Sleep 6
     $r = Read-Host 'Se ve bien y puedes mover las ventanas?  1 = si, 2 = no'
