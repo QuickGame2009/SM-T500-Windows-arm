@@ -14,7 +14,7 @@
 #define VEL_ALTA (g_Cuelgues ? 3u : 4u)     /* g_Vel: 900 MHz; si se ha parado alguna vez, 745 */
 #define APAGA_MS 10000u
 
-typedef struct MEM { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; struct MEM *Sig; ULONG Vista; } MEM;                 /* la memoria */
+typedef struct MEM { PMDL Mdl; ULONG Va, Tam, Nombre, Refs; BOOLEAN Cache, Ajena; struct MEM *Sig; ULONG Vista; ULONG64 Muere; } MEM;                 /* la memoria */
 typedef struct { MEM *M; PVOID User; PEPROCESS Proc; WDFFILEOBJECT Dueno; ULONG Hasta; BOOLEAN Suelta; } BO;     /* cada programa que la tiene */
 VOID T500Limpiar(PVOID P, SIZE_T N);     /* T500Venus/src/smc.asm: escribe la cache en la RAM y se olvida de ella */
 static VOID T500Olvidar(PVOID P, SIZE_T N) { T500Limpiar(P, N); __dsb(_ARM64_BARRIER_SY); }
@@ -110,9 +110,10 @@ static BOOLEAN PonerEnGpu(MEM *B)
     B->Va = VA_INI + (p << 12);
     return TRUE;
 }
-static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
+#define AGUANTA_MS 500                  /* una imagen compartida, tras soltarla el ultimo: al cambiar de tamano, el programa la tira justo cuando dwm la va a abrir */
+static ULONG g_Muriendo;
+static VOID Libera(MEM *m)
 {
-    if (--m->Refs) return;
     if (m->Nombre) for (MEM **q = &g_ConNombre; *q; q = &(*q)->Sig) if (*q == m) { *q = m->Sig; break; }
     if (m->Va) {
         const ULONG p = (m->Va - VA_INI) >> 12, n = m->Tam >> 12;
@@ -124,7 +125,21 @@ static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera */
     if (m->Ajena) { MmUnlockPages(m->Mdl); IoFreeMdl(m->Mdl); } else { MmFreePagesFromMdl(m->Mdl); ExFreePool(m->Mdl); }
     ExFreePoolWithTag(m, ETIQ);
 }
+static VOID SueltaMem(MEM *m)           /* la ultima vez, la libera; las que tienen nombre, un poco despues.  Con el candado */
+{
+    if (--m->Refs) return;
+    if (!m->Nombre || m->Ajena || g_Fin) { Libera(m); return; }
+    m->Muere = Ahora() + AGUANTA_MS; g_Muriendo++;
+    KeSetEvent(&g_HayTrabajo, 0, FALSE);
+}
+static VOID Entierra(BOOLEAN Ya)        /* con el candado */
+{
+    MEM *m = g_ConNombre;
+    if (!g_Muriendo) return;
+    while (m) { MEM *sig = m->Sig; if (!m->Refs && (Ya || Ahora() >= m->Muere)) { g_Muriendo--; Libera(m); } m = sig; }
+}
 static MEM *PorNombre(ULONG N) { if (N) for (MEM *m = g_ConNombre; m; m = m->Sig) if (m->Nombre == N) return m; return NULL; }     /* con el candado */
+static VOID Otra(MEM *m) { if (!m->Refs++) g_Muriendo--; }      /* uno mas la tiene, aunque estuviera a punto de irse */
 /* Con el candado y la GPU acabada con ella */
 static VOID Destruir(ULONG Id)
 {
@@ -148,7 +163,7 @@ static VOID Soltar(ULONG Id)            /* con el candado */
     b->Suelta = TRUE; b->Dueno = NULL; b->Hasta = g_Mandado;
     if (Acabado(b->Hasta)) Destruir(Id);
 }
-static VOID Limpiar(VOID) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->Suelta && Acabado(g_Bo[i]->Hasta)) Destruir(i); }      /* con el candado */
+static VOID Limpiar(VOID) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i] && g_Bo[i]->Suelta && Acabado(g_Bo[i]->Hasta)) Destruir(i); Entierra(FALSE); }      /* con el candado */
 
 /* Con el candado: pone la memoria en el proceso que llama y le da un numero */
 static NTSTATUS Entregar(MEM *M, WDFFILEOBJECT F, T500GPU_MEM *S)
@@ -161,7 +176,7 @@ static NTSTATUS Entregar(MEM *M, WDFFILEOBJECT F, T500GPU_MEM *S)
     __try { b->User = MmMapLockedPagesSpecifyCache(M->Mdl, UserMode, M->Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute); }
     __except (EXCEPTION_EXECUTE_HANDLER) { b->User = NULL; }
     if (!b->User) { ExFreePoolWithTag(b, ETIQ); return STATUS_INSUFFICIENT_RESOURCES; }
-    b->M = M; M->Refs++;
+    b->M = M; Otra(M);
     b->Dueno = F;
     b->Proc = PsGetCurrentProcess(); ObReferenceObject(b->Proc);
     g_Bo[id] = b; g_BoPista = id + 1;
@@ -215,6 +230,7 @@ static NTSTATUS Nueva(WDFFILEOBJECT F, T500GPU_MEM *S)      /* en el proceso del
     }
     if (!m->Mdl) m->Mdl = MmAllocatePagesForMdlEx(cero, alto, cero, m->Tam, m->Cache ? MmCached : MmWriteCombined, MM_ALLOCATE_FULLY_REQUIRED);        /* llega a ceros */
     WdfWaitLockAcquire(g_Candado, NULL);
+    if (!m->Mdl || g_Mem + m->Tam > MAX_MEM) Entierra(TRUE);
     if (!m->Mdl) { ExFreePoolWithTag(m, ETIQ); m = NULL; }
     else if (g_Mem + m->Tam > MAX_MEM && !EsDwm()) falla = "se llega al tope";
     else if (!PonerEnGpu(m)) falla = "no hay direcciones de la GPU";
@@ -277,7 +293,7 @@ static NTSTATUS KAbre(ULONG Nombre, T500GPU_K *K)
     NTSTATUS st = STATUS_OBJECT_NAME_NOT_FOUND;
     WdfWaitLockAcquire(g_Candado, NULL);
     MEM *m = PorNombre(Nombre);
-    if (m) { m->Refs++; K->Mem = m; K->Mdl = m->Mdl; K->Tam = m->Tam; K->Cache = m->Cache; st = STATUS_SUCCESS; }
+    if (m) { Otra(m); K->Mem = m; K->Mdl = m->Mdl; K->Tam = m->Tam; K->Cache = m->Cache; st = STATUS_SUCCESS; }
     WdfWaitLockRelease(g_Candado);
     return st;
 }
@@ -465,7 +481,7 @@ static VOID Vigila(PVOID C)
                     Log("otro intento de subir la velocidad: %s", g_Alta ? "bien" : "no");
                 }
             }
-            sigue = g_Encendida;
+            sigue = g_Encendida || g_Muriendo;
             if (!sigue) KeClearEvent(&g_HayTrabajo);
             WdfWaitLockRelease(g_Candado);
             if (!sigue) break;
@@ -617,7 +633,7 @@ static VOID ServicioFin(WDFOBJECT O)
     if (g_Hilo) { KeSetEvent(&g_HayTrabajo, 0, FALSE); KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL); ObDereferenceObject(g_Hilo); g_Hilo = NULL; }
     ApagarGpu();
     OrdenesSoltar();
-    if (g_Bo) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i]) Destruir(i); ExFreePoolWithTag(g_Bo, ETIQ); g_Bo = NULL; }
+    if (g_Bo) { for (ULONG i = 1; i < MAX_BO; i++) if (g_Bo[i]) Destruir(i); Entierra(TRUE); ExFreePoolWithTag(g_Bo, ETIQ); g_Bo = NULL; }
     for (ULONG i = 0; i < ARRAYSIZE(g_L3); i++) if (g_L3[i]) { MmFreeContiguousMemorySpecifyCache(g_L3[i], PAGE_SIZE, MmWriteCombined); g_L3[i] = NULL; }
     if (g_Mapa.Buffer) { ExFreePoolWithTag(g_Mapa.Buffer, ETIQ); g_Mapa.Buffer = NULL; }
 }

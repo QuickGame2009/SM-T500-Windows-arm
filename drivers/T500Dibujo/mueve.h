@@ -69,13 +69,21 @@ static VOID KFuera(VOID)
 static VOID GpuAcaba(ULONG N) { T500GPU_ESPERA e = { N, 1000 }; KPide(IOCTL_T500GPU_ESPERA, &e, sizeof(e), NULL, 0); }       /* hasta ese trabajo; 0: todo lo mandado hasta ahora */
 static ULONG GpuUltimo(VOID) { T500GPU_CUENTA c = { 0 }; KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &c, sizeof(c)); return c.Mandado; }
 
-/* Sujeta las paginas de una imagen de T500Gpu mientras Windows la tenga.  Sin esto, si el programa la soltaba (al cambiar de tamano) antes de que el escritorio la abriera, ya no estaba: dwm se cerraba con C00001AD */
-static NTSTATUS Sujeta(DATOS *d) { return d->K.Mem ? STATUS_SUCCESS : KPide(IOCTL_T500GPU_K_ABRE, &d->Nombre, sizeof(ULONG), &d->K, sizeof(d->K)); }
+/* cuantas imagenes tiene Windows vivas: si no para de subir, alguien no las suelta */
+static LONG g_ConN, g_SinN, g_ConNTotal, g_ConNMira;
+static VOID CuentaVivas(DATOS *d, LONG n)
+{
+    static LONG dicho;
+    const LONG v = InterlockedAdd(d->Nombre ? &g_ConN : &g_SinN, n);
+    if (n > 0 && d->Nombre) InterlockedIncrement(&g_ConNTotal);
+    if (d->Nombre && (v - dicho >= 50 || dicho - v >= 50)) { dicho = v; DI("VIVAS: %d imagenes de la GPU (%d miradas; creadas %d en total) y %d de Windows; la ultima, programa %u, %ux%u, clase %u", v, g_ConNMira, g_ConNTotal, g_SinN, HandleToULong(PsGetCurrentProcessId()), d->Ancho, d->Alto, d->Clase); }
+}
 /* sus paginas, puestas en el nucleo la primera vez que hacen falta */
 static PUCHAR Mira(DATOS *d)
 {
     if (d->Nombre && !d->Mirado) {
-        NTSTATUS s = Sujeta(d);
+        NTSTATUS s = KPide(IOCTL_T500GPU_K_ABRE, &d->Nombre, sizeof(ULONG), &d->K, sizeof(d->K));      /* si el programa ya la ha soltado, no esta */
+        if (NT_SUCCESS(s)) InterlockedIncrement(&g_ConNMira);
         d->Mirado = TRUE;
         if (NT_SUCCESS(s) && d->K.Tam >= d->Tam) d->Va = MmMapLockedPagesSpecifyCache(d->K.Mdl, KernelMode, d->K.Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
         if (!d->Va) DI("no puedo mirar la imagen %08X (%08X)", d->Nombre, s);
@@ -94,7 +102,8 @@ static VOID MemFuera(PVOID h)
 #endif
     if (!d->Nombre) DI("fuera la memoria estandar %u de %ux%u", d->Clase, d->Ancho, d->Alto);
     if (d->Va) MmUnmapLockedPages(d->Va, d->K.Mdl);
-    if (d->K.Mem) KPide(IOCTL_T500GPU_K_SUELTA, &d->K, sizeof(d->K), NULL, 0);
+    if (d->K.Mem) { const NTSTATUS s = KPide(IOCTL_T500GPU_K_SUELTA, &d->K, sizeof(d->K), NULL, 0); InterlockedDecrement(&g_ConNMira); if (!NT_SUCCESS(s)) DI("no se ha soltado la imagen %08X: %08X", d->Nombre, s); }
+    CuentaVivas(d, -1);
     ExFreePoolWithTag(d, TAG);
 }
 
