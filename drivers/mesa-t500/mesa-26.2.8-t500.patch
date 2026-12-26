@@ -8681,10 +8681,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..0d8479d
+index 0000000..4da16e4
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,884 @@
+@@ -0,0 +1,886 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8771,8 +8771,10 @@ index 0000000..0d8479d
 +         if (t9_formato(t->T, f, D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_SRGBWRITE, D3DRTYPE_TEXTURE)) o |= FORMATOP_SRGBWRITE;
 +         if (!t9_formato(t->T, f, D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE)) o |= FORMATOP_NOALPHABLEND;
 +         if (tex) o |= FORMATOP_AUTOGENMIPMAP;
-+         if (f == D3DDDIFMT_A8R8G8B8 || f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_A8B8G8R8) o |= FORMATOP_MEMBEROFGROUP_ARGB;
-+         if (f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_R5G6B5) o |= FORMATOP_CONVERT_TO_ARGB;
++         /* de cual a cual deja Windows copiar cambiando de formato (StretchRect), como WARP.  Sin esto LIMBO, que pinta en A2R10G10B10, no llegaba a la pantalla */
++         const bool conv = f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_R5G6B5 || f == D3DDDIFMT_A1R5G5B5 || f == D3DDDIFMT_X1R5G5B5 || f == D3DDDIFMT_A2R10G10B10 || f == D3DDDIFMT_A2B10G10R10 || f == D3DDDIFMT_A16B16G16R16 || f == D3DDDIFMT_A16B16G16R16F || f == D3DDDIFMT_A32B32G32R32F;
++         if (conv) o |= FORMATOP_CONVERT_TO_ARGB;
++         if (conv || f == D3DDDIFMT_A8R8G8B8 || f == D3DDDIFMT_A8B8G8R8) o |= FORMATOP_MEMBEROFGROUP_ARGB;
 +      }
 +      if (z && (UINT)f < 0x100) o = 0;       /* la profundidad de siempre no es una textura; DF16, DF24 e INTZ, si */
 +      if (z) o |= FORMATOP_ZSTENCIL | FORMATOP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
@@ -9285,7 +9287,7 @@ index 0000000..0d8479d
 +static HRESULT APIENTRY Indices(HANDLE h, CONST D3DDDIARG_SETINDICES *i) { DEV; Rec *r = REC(i->hIndexBuffer); d->Ind = r; d->IUm = NULL; d->IPaso = i->Stride; if (r && r->Cpu) Sombra(d, r); if (r && r->Ib && i->Stride) t9_indices(r->Ib, i->Stride); d->D->SetIndices(r ? r->Ib : NULL); return S_OK; }
 +static HRESULT APIENTRY IndicesUm(HANDLE h, UINT t, CONST VOID *p) { DEV; d->IUm = p; d->IPaso = t; return S_OK; }
 +static void
-+Cuenta(Disp *d, HRESULT hr, const char *q) { CapDespues(d); if (K9.Ya && FAILED(hr)) CAP("  FALLA %08lx\n", hr); if (FAILED(hr)) AVISA("%s: %08lx\n", q, hr); }
++Cuenta(Disp *d, HRESULT hr, const char *q) { K9.Dibujos++; CapDespues(d); if (K9.Ya && FAILED(hr)) CAP("  FALLA %08lx\n", hr); if (FAILED(hr)) AVISA("%s: %08lx\n", q, hr); }
 +static HRESULT APIENTRY
 +Dibuja(HANDLE h, CONST D3DDDIARG_DRAWPRIMITIVE *p, CONST UINT *)
 +{
@@ -12569,13 +12571,13 @@ index 0000000..9f275f1
 +}
 diff --git a/src/gallium/frontends/d3d10umd/captura9.h b/src/gallium/frontends/d3d10umd/captura9.h
 new file mode 100644
-index 0000000..69585c6
+index 0000000..2bf5d62
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/captura9.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,117 @@
 +/* SM-T500: que hace un juego de Direct3D 9 en unas pocas imagenes, dibujo a dibujo (solo si C:\Windows\T500Gpu\captura.txt lleva su nombre).
 + * En C:\Users\Public\T500Captura: shaders.bin, imagen-N.txt y miniaturas-N.raw (160x90, RGBA, una detras de otra). SPDX-License-Identifier: MIT */
-+static struct { int Modo; bool Ya; UINT Imagen, Dibujo, Mini; FILE *T, *R, *S; LARGE_INTEGER Ini, Frec; Rec *Dst; UINT DstI; DWORD Est[210], Sam[16][14]; float Vs[96][4], Ps[32][4]; int Vi[16][4], Pi[16][4]; BOOL Vb[16], Pb[16]; const void *Tex[16], *VsH, *PsH; } K9;
++static struct { int Modo; bool Ya; UINT Imagen, Dibujo, Mini, Dibujos, Hechas, Hecho; LONGLONG Primera, Cuenta; FILE *T, *R, *S; LARGE_INTEGER Ini, Frec; Rec *Dst; UINT DstI; DWORD Est[210], Sam[16][14]; float Vs[96][4], Ps[32][4]; int Vi[16][4], Pi[16][4]; BOOL Vb[16], Pb[16]; const void *Tex[16], *VsH, *PsH; } K9;
 +#define CARPETA9 "C:\\Users\\Public\\T500Captura\\"
 +#define CAP(...) do { if (K9.Ya) fprintf(K9.T, __VA_ARGS__); } while (0)
 +static void CapIni(void)
@@ -12623,13 +12625,22 @@ index 0000000..69585c6
 +static void CapDestino(Disp *d) { UINT n = 0, c = 0; if (K9.Dst) CapMini(d, "destino", Gpu(K9.Dst, K9.DstI, &n, &c), n, c); }
 +static void CapPresenta(Disp *d, Rec *a, UINT is)      /* al acabar cada imagen */
 +{
++   {     /* cada 10 s, como va */
++      LARGE_INTEGER t; QueryPerformanceCounter(&t); if (!K9.Frec.QuadPart) QueryPerformanceFrequency(&K9.Frec);
++      if (!K9.Cuenta) K9.Primera = K9.Cuenta = t.QuadPart;
++      const LONGLONG u = (t.QuadPart - K9.Cuenta) * 1000 / K9.Frec.QuadPart; K9.Hechas++;
++      if (u >= 10000) { DebugPrintf("d3d9: ritmo: %.1f imagenes por segundo, %u dibujos cada una\n", K9.Hechas * 1000.0 / u, K9.Dibujos / K9.Hechas); K9.Cuenta = t.QuadPart; K9.Hechas = K9.Dibujos = 0; }
++   }
 +   if (K9.Modo != 2) return;
 +   if (K9.Ya) { UINT n = 0, c = 0; CAP("PRESENTAR %p\n", (void *)a); if (a) CapMini(d, "presentada", Gpu(a, is, &n, &c), n, c); fclose(K9.T); fclose(K9.R); K9.Ya = false; }
-+   const UINT n = ++K9.Imagen;
-+   if (n != 6 && n != 40 && n != 120 && n != 260) return;
++   K9.Imagen++;
++   const UINT cuando[4] = { 3, 30, 60, 90 }, n = K9.Hecho < 4 ? cuando[K9.Hecho] : 0;        /* segundos desde la primera */
++   if (!n) return;
++   { LARGE_INTEGER t; QueryPerformanceCounter(&t); if ((t.QuadPart - K9.Primera) / K9.Frec.QuadPart < (LONGLONG)n) return; }
++   K9.Hecho++;
 +   char l[100]; snprintf(l, sizeof l, CARPETA9 "imagen-%u.txt", n); K9.T = fopen(l, "w"); snprintf(l, sizeof l, CARPETA9 "miniaturas-%u.raw", n); K9.R = fopen(l, "wb");
 +   K9.Ya = K9.T && K9.R; K9.Dibujo = K9.Mini = 0; memset(K9.Est, 0xA5, sizeof K9.Est); memset(K9.Sam, 0xA5, sizeof K9.Sam); memset(K9.Vs, 0xA5, sizeof K9.Vs); memset(K9.Ps, 0xA5, sizeof K9.Ps); memset(K9.Vi, 0xA5, sizeof K9.Vi); memset(K9.Pi, 0xA5, sizeof K9.Pi); memset(K9.Tex, 0, sizeof K9.Tex);
-+   if (K9.Ya) DebugPrintf("d3d9: captura de la imagen %u\n", n);
++   if (K9.Ya) DebugPrintf("d3d9: captura a los %u s, imagen %u\n", n, K9.Imagen);
 +}
 +static void CapFlujo(Disp *d, UINT f, UINT desde)
 +{
