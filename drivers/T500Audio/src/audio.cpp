@@ -6,6 +6,7 @@
  * Dos piezas, como quiere Windows: "Onda" (por donde entra el sonido) y "Topologia" (a que sale: unos altavoces integrados).
  * El volumen y el silencio los hace Windows.
  */
+#pragma warning(disable : 4505)       /* Espera, de t500log.h, aqui no se usa */
 #include <portcls.h>
 #include <stdunk.h>
 #include <ntstrsafe.h>
