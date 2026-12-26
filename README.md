@@ -7,7 +7,7 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 
 > ⚠️ Se borra Android y todos los datos de la tablet. Desbloquear el bootloader activa Knox para siempre. Proyecto experimental: lo haces bajo tu responsabilidad.
 
-**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos y fuentes](#créditos-y-fuentes)
+**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Gráfica y vídeo](#gráfica-y-vídeo-en-pruebas) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos y fuentes](#créditos-y-fuentes)
 
 ## La tablet
 
@@ -16,12 +16,14 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 | Modelo | Samsung Galaxy Tab A7 Wi-Fi, SM-T500 (nombre en clave `gta4lwifi`) |
 | Procesador | Snapdragon 662 (SM6115, "bengal"), 8 núcleos |
 | Pantalla | 1200×2000, panel con táctil Himax HX83102E |
-| Gráfica | Adreno 610 (sin aceleración en Windows) |
+| Gráfica | Adreno 610 (con aceleración en Windows, [en pruebas](#gráfica-y-vídeo-en-pruebas)) |
 | Disco | eMMC; Windows ocupa la partición de datos de Android, unos 52 GB |
 
 Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm-t500.md).
 
 ## Qué funciona
+
+✅ funciona y está en la guía · 🧪 funciona, pero en pruebas y aún fuera de la guía · ❌ no funciona
 
 | | Estado | Notas |
 |---|:---:|---|
@@ -37,11 +39,33 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha. Se instala con el Bluetooth |
 | Wi-Fi | ❌ | Alternativa: adaptador de red USB o Internet desde el móvil por USB o Bluetooth |
 | Sonido de la tablet | ❌ | Alternativa: altavoces o auriculares Bluetooth |
-| Aceleración gráfica (GPU) | ❌ | El escritorio lo dibuja la CPU: los juegos 3D no son viables |
+| Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
+| Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
+| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro y cambio de resolución desde Windows |
 | Cámaras | ❌ | |
 | Giro automático | ❌ | Se gira a mano en *Configuración → Pantalla* |
 
-**Actualizaciones:** la versión 23H2 ya solo recibe las de Microsoft Defender, que se instalan con normalidad. Las versiones 24H2 y posteriores no funcionan en este procesador.
+## Gráfica y vídeo (en pruebas)
+
+La GPU y el descodificador de vídeo ya funcionan en la tablet donde se desarrolla, con drivers propios y [Mesa](https://mesa3d.org/) adaptado a Windows ARM64. **Todavía no hay un instalador ni forman parte de la guía:** el código está en la rama [`venus`](../../tree/venus).
+
+| | Estado | Resultado en la SM-T500 |
+|---|:---:|---|
+| Escritorio de Windows dibujado por la GPU | Funciona | 60 imágenes por segundo al mover ventanas |
+| Direct3D 10 y 10.1 | Funciona | En programas ARM64, x64 y x86 |
+| Direct3D 11 | A medias | Lo que usan Edge y los programas de vídeo. Faltan, entre otras cosas, los sombreadores de cálculo y el teselado |
+| OpenGL | Funciona | Half-Life a 1280×768: de 40 a 60 imágenes por segundo, sin suavizado de bordes |
+| Vídeo H.264, HEVC y VP9 | Funciona | Hasta 1080p y 8 bits. En Edge, H.264 a 1080p gasta un 17 % de un núcleo; sin Venus, unos dos tercios |
+| DirectX 9, DirectX 12 y Vulkan | No | DirectX 9 es de lo siguiente en la lista. DirectX 12 no está previsto |
+| Vídeo AV1 y de 10 bits | No | El chip no descodifica AV1 |
+
+Los juegos y programas de PC (x86 y x64) los traduce Windows a ARM mientras se usan, así que en los juegos antiguos el límite suele ser el procesador, no la gráfica.
+
+Las piezas son `T500Gpu` (enciende la Adreno y le manda el trabajo), `T500Display` (la pantalla y la tarjeta gráfica que ve Windows), `T500Venus` (vídeo), `T500Rpm` (alimentación) y `drivers/mesa-t500` (Direct3D y OpenGL).
+
+## Actualizaciones de Windows
+
+La versión 23H2 ya solo recibe las de Microsoft Defender, que se instalan con normalidad. Las versiones 24H2 y posteriores no funcionan en este procesador.
 
 ## Qué necesitas
 
@@ -119,7 +143,7 @@ Si lo pruebas, cuéntalo en [Issues](../../issues), aunque funcione todo. Es út
 
 **No subas** la carpeta `backup\`, `efs`, `persist` ni los ficheros de firmware: contienen datos únicos de tu tablet o material de los fabricantes.
 
-Lo que más falta hace es Wi-Fi, sonido y GPU. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
+Lo que más falta hace es Wi-Fi y sonido, y probar la GPU en otras tablets cuando haya instalador. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
 
 ## Créditos y fuentes
 
@@ -137,6 +161,11 @@ Este proyecto se apoya en el trabajo de mucha gente. Lo más importante:
 - [Linux](https://github.com/torvalds/linux): la referencia principal del chip SM6115. De ahí salen los relojes, los pines, el SPI y la UART (GENI), el RPM y GLINK, la microSD, el Bluetooth (`btqca`, `hci_qca`), las llamadas a TrustZone y Venus.
 - [Soporte de la Lenovo Tab P11 en Linux](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/sm6115p-lenovo-j606f.dts): la tablet más parecida a esta.
 - [postmarketOS: Snapdragon 460/662](https://wiki.postmarketos.org/wiki/Qualcomm_Snapdragon_460/662_(SM4250/SM6115)): qué funciona en Linux con este chip.
+
+**Gráfica y vídeo**
+
+- [Mesa](https://mesa3d.org/) y su driver [freedreno](https://docs.mesa3d.org/drivers/freedreno.html): Direct3D 10 y OpenGL para la Adreno.
+- [FFmpeg](https://ffmpeg.org/): para comprobar, imagen a imagen, que el vídeo de Venus sale igual.
 
 **Windows**
 
