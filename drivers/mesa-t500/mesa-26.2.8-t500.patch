@@ -8681,10 +8681,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..50642de
+index 0000000..0d8479d
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,873 @@
+@@ -0,0 +1,884 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8998,6 +8998,7 @@ index 0000000..50642de
 +}
 +
 +/* ---------------- leer y escribir con el procesador ---------------- */
++#include "captura9.h"
 +static HRESULT APIENTRY
 +Cierra(HANDLE h, D3DDDIARG_LOCK *l)     /* pfnLock */
 +{
@@ -9145,6 +9146,7 @@ index 0000000..50642de
 +   DEV;
 +   Rec *a = REC(b->hDstResource), *o = REC(b->hSrcResource);
 +   const RECT s = b->SrcRect, t = b->DstRect;
++   CAP("COPIAR %p.%u (%ld %ld %ld %ld) a %p.%u (%ld %ld %ld %ld), marcas %x\n", (void *)o, b->SrcSubResourceIndex, s.left, s.top, s.right, s.bottom, (void *)a, b->DstSubResourceIndex, t.left, t.top, t.right, t.bottom, b->Flags.Value);
 +   const bool igual = s.right - s.left == t.right - t.left && s.bottom - s.top == t.bottom - t.top;
 +   if (b->SrcSubResourceIndex >= o->N || b->DstSubResourceIndex >= a->N) return E_INVALIDARG;
 +   if ((a->Cpu || o->Cpu) && (!igual || a->F != o->F)) { AVISA("copia con el procesador cambiando de tamano o de formato (%u a %u)\n", o->F, a->F); if (a->Bloque != o->Bloque) return S_OK; }
@@ -9162,6 +9164,7 @@ index 0000000..50642de
 +   i.mask = util_format_is_depth_or_stencil(i.dst.format) ? PIPE_MASK_ZS : PIPE_MASK_RGBA;
 +   i.filter = b->Flags.Linear && !igual && i.mask == PIPE_MASK_RGBA ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST;
 +   d->P->blit(d->P, &i);
++   if (K9.Ya) CapMini(d, "copiado", i.dst.resource, na, ca);
 +   return S_OK;
 +}
 +static HRESULT APIENTRY
@@ -9202,8 +9205,8 @@ index 0000000..50642de
 +   char l[200]; int n = 0; DebugPrintf("d3d9: tokens %s\n", q);
 +   for (int i = 0; i < 2000; i++) { n += snprintf(l + n, sizeof l - n, "%08X ", k[i]); if (i % 16 == 15 || k[i] == 0xFFFF) { DebugPrintf("%s\n", l); n = 0; } if (k[i] == 0xFFFF) break; }
 +}
-+static HRESULT APIENTRY CreaVs(HANDLE h, D3DDDIARG_CREATEVERTEXSHADERFUNC *c, CONST UINT *k) { DEV; Tokens("vs", k); IDirect3DVertexShader9 *s = NULL; const HRESULT hr = d->D->CreateVertexShader((const DWORD *)k, &s); if (FAILED(hr)) DebugPrintf("d3d9: shader de vertices: %08lx\n", hr); c->ShaderHandle = s; return hr; }
-+static HRESULT APIENTRY CreaPs(HANDLE h, D3DDDIARG_CREATEPIXELSHADER *c, CONST UINT *k) { DEV; Tokens("ps", k); IDirect3DPixelShader9 *s = NULL; const HRESULT hr = d->D->CreatePixelShader((const DWORD *)k, &s); if (FAILED(hr)) DebugPrintf("d3d9: shader de puntos: %08lx\n", hr); c->ShaderHandle = s; return hr; }
++static HRESULT APIENTRY CreaVs(HANDLE h, D3DDDIARG_CREATEVERTEXSHADERFUNC *c, CONST UINT *k) { DEV; Tokens("vs", k); IDirect3DVertexShader9 *s = NULL; const HRESULT hr = d->D->CreateVertexShader((const DWORD *)k, &s); CapShader('v', s, k, c->Size); if (FAILED(hr)) DebugPrintf("d3d9: shader de vertices: %08lx\n", hr); c->ShaderHandle = s; return hr; }
++static HRESULT APIENTRY CreaPs(HANDLE h, D3DDDIARG_CREATEPIXELSHADER *c, CONST UINT *k) { DEV; Tokens("ps", k); IDirect3DPixelShader9 *s = NULL; const HRESULT hr = d->D->CreatePixelShader((const DWORD *)k, &s); CapShader('p', s, k, c->CodeSize); if (FAILED(hr)) DebugPrintf("d3d9: shader de puntos: %08lx\n", hr); c->ShaderHandle = s; return hr; }
 +static HRESULT APIENTRY
 +CreaDecl(HANDLE h, D3DDDIARG_CREATEVERTEXSHADERDECL *c, CONST D3DDDIVERTEXELEMENT *e)
 +{
@@ -9247,12 +9250,14 @@ index 0000000..50642de
 +   IDirect3DSurface9 *s = t->hRenderTarget ? Imagen(REC(t->hRenderTarget), t->SubResourceIndex) : NULL;
 +   if (!s && !t->RenderTargetIndex) return S_OK;
 +   const HRESULT hr = d->D->SetRenderTarget(t->RenderTargetIndex, s);
++   if (!t->RenderTargetIndex) { K9.Dst = REC(t->hRenderTarget); K9.DstI = t->SubResourceIndex; }
++   CAP("DESTINO %u: %p.%u\n", t->RenderTargetIndex, (void *)t->hRenderTarget, t->SubResourceIndex);
 +   if (FAILED(hr)) AVISA("destino %u: %08lx\n", t->RenderTargetIndex, hr);
 +   if (!t->RenderTargetIndex) { if (d->Vp.Width) d->D->SetViewport(&d->Vp); if (d->Tijera.right) d->D->SetScissorRect(&d->Tijera); }    /* Nine los cambia; Windows no lo espera */
 +   return S_OK;
 +}
-+static HRESULT APIENTRY PonZ(HANDLE h, CONST D3DDDIARG_SETDEPTHSTENCIL *z) { DEV; const HRESULT hr = d->D->SetDepthStencilSurface(z->hZBuffer ? Imagen(REC(z->hZBuffer), 0) : NULL); if (FAILED(hr)) AVISA("profundidad: %08lx\n", hr); return S_OK; }
-+static HRESULT APIENTRY Limpia(HANDLE h, CONST D3DDDIARG_CLEAR *c, UINT n, CONST RECT *r) { DEV; const HRESULT hr = d->D->Clear(n, n ? (const D3DRECT *)r : NULL, c->Flags & 7, c->FillColor, c->FillDepth, c->FillStencil); if (FAILED(hr)) AVISA("limpiar (%x): %08lx\n", c->Flags, hr); return S_OK; }
++static HRESULT APIENTRY PonZ(HANDLE h, CONST D3DDDIARG_SETDEPTHSTENCIL *z) { DEV; CAP("PROFUNDIDAD %p\n", (void *)z->hZBuffer); const HRESULT hr = d->D->SetDepthStencilSurface(z->hZBuffer ? Imagen(REC(z->hZBuffer), 0) : NULL); if (FAILED(hr)) AVISA("profundidad: %08lx\n", hr); return S_OK; }
++static HRESULT APIENTRY Limpia(HANDLE h, CONST D3DDDIARG_CLEAR *c, UINT n, CONST RECT *r) { DEV; const HRESULT hr = d->D->Clear(n, n ? (const D3DRECT *)r : NULL, c->Flags & 7, c->FillColor, c->FillDepth, c->FillStencil); CAP("LIMPIAR marcas %x, %u trozos, color %08X, z %g, s %u\n", c->Flags, n, c->FillColor, c->FillDepth, c->FillStencil); if (FAILED(hr)) AVISA("limpiar (%x): %08lx\n", c->Flags, hr); return S_OK; }
 +static HRESULT APIENTRY Valida(HANDLE h, D3DDDIARG_VALIDATETEXTURESTAGESTATE *v) { (void)h; v->NumPasses = 1; return S_OK; }
 +
 +/* ---------------- dibujar ---------------- */
@@ -9280,12 +9285,13 @@ index 0000000..50642de
 +static HRESULT APIENTRY Indices(HANDLE h, CONST D3DDDIARG_SETINDICES *i) { DEV; Rec *r = REC(i->hIndexBuffer); d->Ind = r; d->IUm = NULL; d->IPaso = i->Stride; if (r && r->Cpu) Sombra(d, r); if (r && r->Ib && i->Stride) t9_indices(r->Ib, i->Stride); d->D->SetIndices(r ? r->Ib : NULL); return S_OK; }
 +static HRESULT APIENTRY IndicesUm(HANDLE h, UINT t, CONST VOID *p) { DEV; d->IUm = p; d->IPaso = t; return S_OK; }
 +static void
-+Cuenta(Disp *d, HRESULT hr, const char *q) { (void)d; if (FAILED(hr)) AVISA("%s: %08lx\n", q, hr); }
++Cuenta(Disp *d, HRESULT hr, const char *q) { CapDespues(d); if (K9.Ya && FAILED(hr)) CAP("  FALLA %08lx\n", hr); if (FAILED(hr)) AVISA("%s: %08lx\n", q, hr); }
 +static HRESULT APIENTRY
 +Dibuja(HANDLE h, CONST D3DDDIARG_DRAWPRIMITIVE *p, CONST UINT *)
 +{
 +   DEV;
 +   if (!p->PrimitiveCount) return S_OK;
++   CapAntes(d, "dibujar", p->PrimitiveType, p->PrimitiveCount, p->VStart, 0);
 +   if (d->Um[0]) Cuenta(d, d->D->DrawPrimitiveUP(p->PrimitiveType, p->PrimitiveCount, (const char *)d->Um[0] + p->VStart * d->UmPaso[0], d->UmPaso[0]), "dibujar de memoria");
 +   else Cuenta(d, d->D->DrawPrimitive(p->PrimitiveType, p->VStart, p->PrimitiveCount), "dibujar");
 +   return S_OK;
@@ -9314,6 +9320,7 @@ index 0000000..50642de
 +{
 +   DEV;
 +   if (!p->PrimitiveCount) return S_OK;
++   CapAntes(d, "con indices", p->PrimitiveType, p->PrimitiveCount, p->BaseVertexIndex, p->StartIndex);
 +   if (d->Um[0] || d->IUm) ConIndices(d, p->PrimitiveType, p->BaseVertexIndex, p->MinIndex, p->NumVertices, d->IUm, d->IPaso ? d->IPaso : 2, p->StartIndex, p->PrimitiveCount);
 +   else Cuenta(d, d->D->DrawIndexedPrimitive(p->PrimitiveType, p->BaseVertexIndex, p->MinIndex, p->NumVertices, p->StartIndex, p->PrimitiveCount), "dibujar con indices");
 +   return S_OK;
@@ -9324,6 +9331,7 @@ index 0000000..50642de
 +   DEV;
 +   IDirect3DVertexBuffer9 *v = NULL; UINT o = 0, s = 0;
 +   if (!p->PrimitiveCount) return S_OK;
++   CapAntes(d, "dibujar 2", p->PrimitiveType, p->PrimitiveCount, 0, p->FirstVertexOffset);
 +   if (d->Um[0]) { Cuenta(d, d->D->DrawPrimitiveUP(p->PrimitiveType, p->PrimitiveCount, (const char *)d->Um[0] + p->FirstVertexOffset, d->UmPaso[0]), "dibujar 2 de memoria"); return S_OK; }
 +   if (FAILED(d->D->GetStreamSource(0, &v, &o, &s)) || !v) return S_OK;
 +   d->D->SetStreamSource(0, v, o + p->FirstVertexOffset, s); Cuenta(d, d->D->DrawPrimitive(p->PrimitiveType, 0, p->PrimitiveCount), "dibujar 2"); d->D->SetStreamSource(0, v, o, s);
@@ -9336,6 +9344,7 @@ index 0000000..50642de
 +   DEV;
 +   IDirect3DVertexBuffer9 *v = NULL; UINT o = 0, s = 0;
 +   if (!p->PrimitiveCount || !t) return S_OK;
++   CapAntes(d, "con indices 2", p->PrimitiveType, p->PrimitiveCount, 0, p->BaseVertexOffset);
 +   if (d->Um[0]) { const void *a = d->Um[0]; d->Um[0] = (const char *)a + p->BaseVertexOffset; ConIndices(d, p->PrimitiveType, 0, p->MinIndex, p->NumVertices, ind, t, p->StartIndexOffset / t, p->PrimitiveCount); d->Um[0] = a; return S_OK; }
 +   if (FAILED(d->D->GetStreamSource(0, &v, &o, &s)) || !v) return S_OK;
 +   d->D->SetStreamSource(0, v, o + p->BaseVertexOffset, s); ConIndices(d, p->PrimitiveType, 0, p->MinIndex, p->NumVertices, ind, t, p->StartIndexOffset / t, p->PrimitiveCount); d->D->SetStreamSource(0, v, o, s);
@@ -9386,6 +9395,7 @@ index 0000000..50642de
 +Presentar(Disp *d, HANDLE src, UINT is, HANDLE dst, UINT id)
 +{
 +   Rec *a = REC(src), *b = REC(dst);
++   CapPresenta(d, a, is);
 +   struct pipe_screen *s = d->P->screen; struct pipe_fence_handle *f = NULL;
 +   if (!a || is >= a->N) { d->P->flush(d->P, NULL, 0); return S_OK; }
 +   HRESULT hr = AWindows(d, a, is);
@@ -9476,6 +9486,7 @@ index 0000000..50642de
 +   if (FAILED(hr)) { free(d); return hr; }
 +   d->P = t9_pipe(d->D);
 +   d->Vp.MaxZ = 1;
++   CapIni();
 +   D3DDDI_DEVICEFUNCS *f = c->pDeviceFuncs;
 +#define N(x) Pon0(f->x)
 +#define X(x) PonNo(f->x)
@@ -12555,6 +12566,120 @@ index 0000000..9f275f1
 +   t->pfnVideoProcessorSetStreamAlpha = PonAlfa; t->pfnVideoProcessorSetStreamRotation = PonGiro; t->pfnVideoProcessorBlt = Pasa;
 +   t->pfnCalcPrivateVideoProcessorInputViewSize = TamEntra; t->pfnCreateVideoProcessorInputView = Entra;
 +   t->pfnCalcPrivateVideoProcessorOutputViewSize = TamSale; t->pfnCreateVideoProcessorOutputView = Sale;
++}
+diff --git a/src/gallium/frontends/d3d10umd/captura9.h b/src/gallium/frontends/d3d10umd/captura9.h
+new file mode 100644
+index 0000000..69585c6
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/captura9.h
+@@ -0,0 +1,108 @@
++/* SM-T500: que hace un juego de Direct3D 9 en unas pocas imagenes, dibujo a dibujo (solo si C:\Windows\T500Gpu\captura.txt lleva su nombre).
++ * En C:\Users\Public\T500Captura: shaders.bin, imagen-N.txt y miniaturas-N.raw (160x90, RGBA, una detras de otra). SPDX-License-Identifier: MIT */
++static struct { int Modo; bool Ya; UINT Imagen, Dibujo, Mini; FILE *T, *R, *S; LARGE_INTEGER Ini, Frec; Rec *Dst; UINT DstI; DWORD Est[210], Sam[16][14]; float Vs[96][4], Ps[32][4]; int Vi[16][4], Pi[16][4]; BOOL Vb[16], Pb[16]; const void *Tex[16], *VsH, *PsH; } K9;
++#define CARPETA9 "C:\\Users\\Public\\T500Captura\\"
++#define CAP(...) do { if (K9.Ya) fprintf(K9.T, __VA_ARGS__); } while (0)
++static void CapIni(void)
++{
++   if (K9.Modo) return;
++   K9.Modo = 1;
++   char l[300] = "", y[MAX_PATH] = "", *e;
++   FILE *f = fopen("C:\\Windows\\T500Gpu\\captura.txt", "r");
++   if (!f) return;
++   if (!fgets(l, sizeof l, f)) l[0] = 0;
++   fclose(f); l[strcspn(l, " \r\n")] = 0;
++   GetModuleFileNameA(NULL, y, MAX_PATH); e = strrchr(y, '\\'); e = e ? e + 1 : y;
++   if (!l[0] || _stricmp(l, e)) return;
++   K9.S = fopen(CARPETA9 "shaders.bin", "wb");
++   K9.Modo = K9.S ? 2 : 1; QueryPerformanceFrequency(&K9.Frec);
++   DebugPrintf("d3d9: captura de %s: %s\n", e, K9.S ? "si" : "no se puede escribir");
++}
++static void CapShader(char q, const void *s, const UINT *k, UINT tam)     /* tam en bytes */
++{
++   if (K9.Modo != 2) return;
++   UINT c[4] = { (UINT)q, (UINT)(UINT_PTR)s, tam, 0 };
++   fwrite(c, 4, 4, K9.S); fwrite(k, 1, tam, K9.S); fflush(K9.S);
++}
++static void CapEspera(Disp *d) { struct pipe_fence_handle *f = NULL; struct pipe_screen *s = d->P->screen; d->P->flush(d->P, &f, 0); if (f) { s->fence_finish(s, d->P, f, 4000000000ull); s->fence_reference(s, &f, NULL); } }
++static void CapMini(Disp *d, const char *q, struct pipe_resource *p, UINT nivel, UINT capa)
++{
++   if (!p) return;
++   const UINT an = MAX2(p->width0 >> nivel, 1), al = MAX2(p->height0 >> nivel, 1);
++   struct pipe_transfer *t = NULL; struct pipe_box b; static uint8_t m[90][160][4]; UINT64 su[4] = {}; UINT max[4] = {};
++   if (util_format_is_depth_or_stencil(p->format)) return;
++   u_box_3d(0, 0, capa, an, al, 1, &b);
++   const uint8_t *c = (const uint8_t *)d->P->texture_map(d->P, p, nivel, PIPE_MAP_READ, &b, &t);
++   if (!c) { CAP("  %s: no se puede leer\n", q); return; }
++   const UINT bw = util_format_get_blockwidth(p->format), bh = util_format_get_blockheight(p->format), bl = util_format_get_blocksize(p->format);
++   for (UINT y = 0; y < 90; y++) for (UINT x = 0; x < 160; x++) {
++      const UINT px = x * an / 160, py = y * al / 90; uint8_t z[4 * 4 * 4] = {}; const uint8_t *o = c + py / bh * t->stride + px / bw * bl;
++      if (bw > 1) { util_format_read_4ub(p->format, z, 16, o, t->stride, 0, 0, bw, bh); memcpy(m[y][x], z + (py % bh) * 16 + (px % bw) * 4, 4); }
++      else util_format_read_4ub(p->format, m[y][x], 4, o, t->stride, 0, 0, 1, 1);
++      for (int i = 0; i < 4; i++) { su[i] += m[y][x][i]; max[i] = MAX2(max[i], m[y][x][i]); }
++   }
++   d->P->texture_unmap(d->P, t);
++   fwrite(m, 1, sizeof m, K9.R);
++   CAP("  %s: %ux%u %s, miniatura %u, media %u %u %u %u, max %u %u %u %u\n", q, an, al, util_format_short_name(p->format), K9.Mini++, (UINT)(su[0] / 14400), (UINT)(su[1] / 14400), (UINT)(su[2] / 14400), (UINT)(su[3] / 14400), max[0], max[1], max[2], max[3]);
++}
++static void CapDestino(Disp *d) { UINT n = 0, c = 0; if (K9.Dst) CapMini(d, "destino", Gpu(K9.Dst, K9.DstI, &n, &c), n, c); }
++static void CapPresenta(Disp *d, Rec *a, UINT is)      /* al acabar cada imagen */
++{
++   if (K9.Modo != 2) return;
++   if (K9.Ya) { UINT n = 0, c = 0; CAP("PRESENTAR %p\n", (void *)a); if (a) CapMini(d, "presentada", Gpu(a, is, &n, &c), n, c); fclose(K9.T); fclose(K9.R); K9.Ya = false; }
++   const UINT n = ++K9.Imagen;
++   if (n != 6 && n != 40 && n != 120 && n != 260) return;
++   char l[100]; snprintf(l, sizeof l, CARPETA9 "imagen-%u.txt", n); K9.T = fopen(l, "w"); snprintf(l, sizeof l, CARPETA9 "miniaturas-%u.raw", n); K9.R = fopen(l, "wb");
++   K9.Ya = K9.T && K9.R; K9.Dibujo = K9.Mini = 0; memset(K9.Est, 0xA5, sizeof K9.Est); memset(K9.Sam, 0xA5, sizeof K9.Sam); memset(K9.Vs, 0xA5, sizeof K9.Vs); memset(K9.Ps, 0xA5, sizeof K9.Ps); memset(K9.Vi, 0xA5, sizeof K9.Vi); memset(K9.Pi, 0xA5, sizeof K9.Pi); memset(K9.Tex, 0, sizeof K9.Tex);
++   if (K9.Ya) DebugPrintf("d3d9: captura de la imagen %u\n", n);
++}
++static void CapFlujo(Disp *d, UINT f, UINT desde)
++{
++   IDirect3DVertexBuffer9 *v = NULL; UINT o = 0, s = 0; void *p = NULL;
++   if (d->Um[f]) { p = (char *)d->Um[f] + desde * d->UmPaso[f]; s = d->UmPaso[f]; CAP("  flujo %u de memoria, paso %u:", f, s); for (UINT i = 0; i < MIN2(4 * s / 4, 48); i++) CAP(" %08X", ((UINT *)p)[i]); CAP("\n"); return; }
++   if (FAILED(d->D->GetStreamSource(f, &v, &o, &s)) || !v) return;
++   D3DVERTEXBUFFER_DESC q; v->GetDesc(&q); o += desde * s;
++   CAP("  flujo %u: %p, %u bytes, en %u, paso %u:", f, (void *)v, q.Size, o, s);
++   const UINT n = o < q.Size ? MIN2(MIN2(4 * s, 192), q.Size - o) : 0;
++   if (n >= 4 && SUCCEEDED(v->Lock(o, n, &p, D3DLOCK_READONLY)) && p) { for (UINT i = 0; i < n / 4; i++) CAP(" %08X", ((UINT *)p)[i]); v->Unlock(); }
++   CAP("\n"); v->Release();
++}
++static void CapAntes(Disp *d, const char *q, UINT t, UINT n, INT base, UINT desde)
++{
++   if (!K9.Ya) return;
++   IDirect3DVertexShader9 *vs = NULL; IDirect3DPixelShader9 *ps = NULL; IDirect3DVertexDeclaration9 *de = NULL; D3DVIEWPORT9 v; RECT r;
++   d->D->GetVertexShader(&vs); d->D->GetPixelShader(&ps); d->D->GetVertexDeclaration(&de); d->D->GetViewport(&v); d->D->GetScissorRect(&r);
++   CAP("DIBUJO %u: %s, tipo %u, %u figuras, base %d, desde %u, vs %p, ps %p, vista %lu %lu %lu %lu (%g %g), tijera %ld %ld %ld %ld\n", ++K9.Dibujo, q, t, n, base, desde, (void *)vs, (void *)ps, v.X, v.Y, v.Width, v.Height, v.MinZ, v.MaxZ, r.left, r.top, r.right, r.bottom);
++   for (UINT i = 7; i < 210; i++) { DWORD x = 0; d->D->GetRenderState((D3DRENDERSTATETYPE)i, &x); if (x != K9.Est[i]) { CAP(" e%u=%lX", i, x); K9.Est[i] = x; } }
++   CAP("\n");
++   for (UINT i = 0; i < 16; i++) {
++      IDirect3DBaseTexture9 *x = NULL; d->D->GetTexture(i, &x);
++      if (!x) { K9.Tex[i] = NULL; continue; }
++      bool c = false; for (UINT j = 1; j < 14; j++) { DWORD z = 0; d->D->GetSamplerState(i, (D3DSAMPLERSTATETYPE)j, &z); if (z != K9.Sam[i][j]) { if (!c) CAP("  muestreo %u:", i); c = true; CAP(" %u=%lX", j, z); K9.Sam[i][j] = z; } }
++      if (c) CAP("\n");
++      if (K9.Tex[i] != x) { K9.Tex[i] = x; char l[60]; snprintf(l, sizeof l, "textura %u %p (%lu niveles, LOD %lu)", i, (void *)x, x->GetLevelCount(), x->GetLOD()); CapMini(d, l, t9_recurso(x), 0, 0); }
++      x->Release();
++   }
++   float f[96][4]; int e[16][4]; BOOL b[16];
++#define DIF(nom, fun, a, k, m, form) if (SUCCEEDED(fun)) for (UINT i = 0; i < m; i++) if (memcmp(a[i], k[i], 16)) { memcpy(k[i], a[i], 16); CAP(" " nom "%u=" form "," form "," form "," form, i, a[i][0], a[i][1], a[i][2], a[i][3]); }
++   DIF("vc", d->D->GetVertexShaderConstantF(0, f[0], 96), f, K9.Vs, 96, "%g") CAP("\n");
++   DIF("pc", d->D->GetPixelShaderConstantF(0, f[0], 32), f, K9.Ps, 32, "%g") CAP("\n");
++   DIF("vi", d->D->GetVertexShaderConstantI(0, e[0], 16), e, K9.Vi, 16, "%d") DIF("pi", d->D->GetPixelShaderConstantI(0, e[0], 16), e, K9.Pi, 16, "%d")
++   if (SUCCEEDED(d->D->GetVertexShaderConstantB(0, b, 16))) { CAP(" vb="); for (int i = 0; i < 16; i++) CAP("%d", !!b[i]); }
++   if (SUCCEEDED(d->D->GetPixelShaderConstantB(0, b, 16))) { CAP(" pb="); for (int i = 0; i < 16; i++) CAP("%d", !!b[i]); }
++   CAP("\n");
++   if (de) { D3DVERTEXELEMENT9 l[65]; UINT m = 65; UINT fl = 0; if (SUCCEEDED(de->GetDeclaration(l, &m))) for (UINT i = 0; i < m && l[i].Stream != 0xFF; i++) { CAP(" [%u+%u t%u u%u.%u]", l[i].Stream, l[i].Offset, l[i].Type, l[i].Usage, l[i].UsageIndex); fl |= 1u << (l[i].Stream & 31); } CAP("\n"); for (UINT i = 0; i < 16; i++) if (fl >> i & 1) CapFlujo(d, i, base); }
++   if (strstr(q, "indices") && !d->IUm && d->Ind && d->Ind->Ib && !d->Ind->Cpu) { void *p = NULL; const UINT o = desde * (d->IPaso ? d->IPaso : 2); if (o + 24 <= d->Ind->S[0].An && SUCCEEDED(d->Ind->Ib->Lock(o, 24, &p, D3DLOCK_READONLY)) && p) { CAP("  indices (paso %u):", d->IPaso); for (int i = 0; i < 12; i++) CAP(" %u", ((WORD *)p)[i]); CAP("\n"); d->Ind->Ib->Unlock(); } }
++   if (vs) vs->Release();
++   if (ps) ps->Release();
++   if (de) de->Release();
++   CapEspera(d); QueryPerformanceCounter(&K9.Ini);
++}
++static void CapDespues(Disp *d)
++{
++   if (!K9.Ya) return;
++   LARGE_INTEGER z; CapEspera(d); QueryPerformanceCounter(&z);
++   CAP("  tarda %lld us\n", (long long)((z.QuadPart - K9.Ini.QuadPart) * 1000000 / K9.Frec.QuadPart));
++   if (K9.Dibujo < 300) CapDestino(d);
++   fflush(K9.T); fflush(K9.R);
 +}
 diff --git a/src/gallium/frontends/d3d10umd/meson.build b/src/gallium/frontends/d3d10umd/meson.build
 index 614db91..1bf033b 100644
