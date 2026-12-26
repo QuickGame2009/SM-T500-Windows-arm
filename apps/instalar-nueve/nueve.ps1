@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $marca = "$env:windir\T500Gpu\instalado-nueve.txt"
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
 function Clase { 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\SMTA0007\0').Driver }
-function Nueve($si) { foreach ($n in 'UserModeDriverName', 'UserModeDriverNameWow') { New-ItemProperty (Clase) $n -PropertyType MultiString -Value $(if ($si) { 'T500D3D.dll' } else { '<>' }), 'T500D3D.dll', 'T500D3D.dll' -Force | Out-Null } }     # el primero es el de Direct3D 9
+function Nueve($si) { New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters' SinNueve -PropertyType DWord -Value $(if ($si) { 0 } else { 1 }) -Force | Out-Null; foreach ($n in 'UserModeDriverName', 'UserModeDriverNameWow') { New-ItemProperty (Clase) $n -PropertyType MultiString -Value $(if ($si) { 'T500D3D.dll' } else { '<>' }), 'T500D3D.dll', 'T500D3D.dll' -Force | Out-Null } }     # el primero es el de Direct3D 9
 if ($Quitar) { Nueve $false; Write-Host 'QUITADO: Direct3D 9 vuelve a ser el de Windows, por software.  Reinicia la tablet.' -ForegroundColor Green; exit }
 $arranque = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $este = (Get-FileHash "$aqui\SysWOW64\T500D3D.dll").Hash.Substring(0, 16)
 $todos = 'T500Rpm', 'T500Gpu', 'T500Display'
@@ -20,7 +20,7 @@ function Fin($t, $color) {
 $m = @(Get-Content $marca -ErrorAction SilentlyContinue)
 if ($m.Count -ge 2 -and $m[0] -eq $este -and $m[1] -eq $arranque.ToString('yyyyMMddHHmmss')) { Write-Host 'Falta reiniciar.  Guarda tus cosas.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
 if ($m.Count -lt 2 -or $m[0] -ne $este) {
-    Remove-Item "$aqui\resultado.*", "$aqui\prueba-*" -Force -ErrorAction SilentlyContinue
+    Remove-Item "$aqui\resultado.*", "$aqui\prueba-*", "$aqui\entera.*" -Force -ErrorAction SilentlyContinue
     Di "DIRECT3D 9, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $($arranque.ToString('HH:mm'))"; Di '######## INSTALAR'
     while (Get-Process hl, steam, MiniMetro, limbo -ErrorAction SilentlyContinue) { Write-Host 'Cierra los juegos y Steam del todo (icono junto al reloj, Salir) y pulsa Intro.' -ForegroundColor Yellow; Read-Host | Out-Null }
     $c = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Enum\ACPI\SMTA0007\0').Driver; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'
@@ -56,13 +56,18 @@ if ($m.Count -lt 2 -or $m[0] -ne $este) {
 }
 if (-not (Test-Path "$aqui\prueba-x86.txt")) {
     Di "######## PRUEBA, $(Get-Date -Format 'HH:mm'), encendida desde $($arranque.ToString('HH:mm'))"; foreach ($d in $todos) { Di "$d $(Puesto $d)" }
-    Write-Host 'Prueba de medio minuto: se abriran tres ventanas pequenas, una detras de otra.  No toques nada.' -ForegroundColor Yellow
+    Write-Host 'Prueba de medio minuto: se abriran tres ventanas pequenas, una detras de otra, y al final un triangulo a pantalla completa 4 segundos.  No toques nada.' -ForegroundColor Yellow
     foreach ($a in 'arm64', 'x64', 'x86') {
         Di "---- $a"; Remove-Item "$aqui\prueba-$a.txt" -ErrorAction SilentlyContinue
         $p = Start-Process "$aqui\T500Nueve-$a.exe" -ArgumentList "/sal prueba-$a /compara microsoft.raw" -WorkingDirectory $aqui -PassThru; $null = $p.Handle
         if (-not $p.WaitForExit(60000)) { $p.Kill(); Di 'NO ACABA' }
         Get-Content "$aqui\prueba-$a.txt" -ErrorAction SilentlyContinue | ForEach-Object { Di "  $_" }
     }
+    Di '---- pantalla completa'; Remove-Item "$aqui\entera.txt" -ErrorAction SilentlyContinue
+    $p = Start-Process "$aqui\T500Nueve-x86.exe" -ArgumentList '/sal entera /entera' -WorkingDirectory $aqui -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(20000)) { $p.Kill(); Di 'NO ACABA' }
+    Get-Content "$aqui\entera.txt" -ErrorAction SilentlyContinue | ForEach-Object { Di "  $_" }
+    Di "se ha visto: $(Read-Host 'Has visto el triangulo y el cubo a pantalla completa?  1 = si, 2 = negro, 3 = otra cosa')"
     if (-not (Test-Path "$aqui\prueba-x86.txt")) { Set-Content "$aqui\prueba-x86.txt" 'nada' }
     Remove-Item "$aqui\prueba-arm64.raw", "$aqui\prueba-x64.raw" -ErrorAction SilentlyContinue
     Write-Host ''; Write-Host 'PROBADO.  Si tienes LIMBO, juega 5 minutos y abre OTRA VEZ este archivo.' -ForegroundColor Green

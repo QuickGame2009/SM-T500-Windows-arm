@@ -8681,10 +8681,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..a455971
+index 0000000..ab50b08
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,806 @@
+@@ -0,0 +1,842 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8708,6 +8708,7 @@ index 0000000..a455971
 +#include "freedreno/drm/t500/t500dibujo.h"
 +
 +extern "C" struct pipe_screen *d3d10_create_screen(void);
++extern bool d3d10_tarjeta;
 +extern "C" void DebugPrintf(const char *format, ...);
 +extern "C" uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
 +extern "C" void t500_suelta_imagen(uint32_t id);
@@ -8775,7 +8776,7 @@ index 0000000..a455971
 +      }
 +      if (z && (UINT)f < 0x100) o = 0;       /* la profundidad de siempre no es una textura; DF16, DF24 e INTZ, si */
 +      if (z) o |= FORMATOP_ZSTENCIL | FORMATOP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
-+      if (f == D3DDDIFMT_X8R8G8B8) o |= FORMATOP_DISPLAYMODE | FORMATOP_3DACCELERATION;
++      if (f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_R5G6B5) o |= FORMATOP_DISPLAYMODE | FORMATOP_3DACCELERATION;       /* sin el de 16 bits, la d3d9.dll de Windows se cae a pantalla completa (DdFlipLH) */
 +      if (!o) continue;
 +      FORMATOP *q = &t->F[t->Nf++];
 +      memset(q, 0, sizeof *q);
@@ -9428,6 +9429,9 @@ index 0000000..a455971
 +   free(d);
 +   return S_OK;
 +}
++#ifdef T500_FALSA
++static void Tabla9(const char *q, const void *f, UINT m);
++#endif
 +static HRESULT APIENTRY
 +CreaDisp(HANDLE h, D3DDDIARG_CREATEDEVICE *c)
 +{
@@ -9470,15 +9474,44 @@ index 0000000..a455971
 +   V(pfnCreateOverlay); V(pfnUpdateOverlay); V(pfnFlipOverlay); V(pfnGetOverlayColorControls); V(pfnSetOverlayColorControls); V(pfnDestroyOverlay); V(pfnGetCaptureAllocationHandle); V(pfnCaptureToSysMem); V(pfnLockAsync); V(pfnUnlockAsync); V(pfnRename);
 +   V(pfnCreateAuthenticatedChannel); V(pfnAuthenticatedChannelKeyExchange); V(pfnQueryAuthenticatedChannel); V(pfnConfigureAuthenticatedChannel); V(pfnDestroyAuthenticatedChannel); V(pfnCreateCryptoSession); V(pfnCryptoSessionKeyExchange); V(pfnDestroyCryptoSession);
 +   V(pfnEncryptionBlt); V(pfnGetPitch); V(pfnStartSessionKeyRefresh); V(pfnFinishSessionKeyRefresh); V(pfnGetEncryptionBltKey); V(pfnDecryptionBlt); V(pfnCheckMultiPlaneOverlaySupport); V(pfnPresentMultiPlaneOverlay); V(pfnFlush1); V(pfnCheckCounterInfo); V(pfnCheckCounter);
++   { V(pfnUpdateSubresourceUP); V(pfnPresent1); V(pfnCheckPresentDurationSupport); V(pfnSetMarker); V(pfnSetMarkerMode); }
++#ifdef T500_FALSA
++   Tabla9("nuestra", f, c->Flags.Value);
++#endif
 +   c->hDevice = d;
 +   return S_OK;
 +}
 +static HRESULT APIENTRY CierraTarjeta(HANDLE h) { free(h); return S_OK; }
 +
++#ifdef T500_FALSA
++/* T500_WARP: el driver de Microsoft por dentro, para ver que le pide Windows (solo pruebas) */
++static D3DDDI_ADAPTERFUNCS w_a; static D3DDDI_DEVICEFUNCS w_d;
++static void Tabla9(const char *q, const void *f, UINT m) { char l[sizeof(D3DDDI_DEVICEFUNCS) / sizeof(void *) + 1]; UINT i = 0; for (; i < sizeof l - 1; i++) l[i] = ((void *const *)f)[i] ? '1' : '0'; l[i] = 0; DebugPrintf("%s: marcas %x, interfaz nuestra %x, tabla %s\n", q, m, D3D_UMD_INTERFACE_VERSION, l); }
++static HRESULT APIENTRY wCaps(HANDLE h, CONST D3DDDIARG_GETCAPS *c) { const HRESULT r = w_a.pfnGetCaps(h, c); char l[400]; int n = 0; for (UINT i = 0; i < MIN2(c->DataSize / 4, 30); i++) n += snprintf(l + n, sizeof l - n, "%X ", ((UINT *)c->pData)[i]); l[n] = 0; DebugPrintf("warp: pregunta %d, %u: %08lx: %s\n", c->Type, c->DataSize, r, c->DataSize < 200 ? l : ""); return r; }
++static HANDLE w_h;
++static HRESULT APIENTRY mCaps(HANDLE h, CONST D3DDDIARG_GETCAPS *c) { static const char *e = getenv("T500_FM"); return !e || atoi(e) == (int)c->Type ? w_a.pfnGetCaps(w_h, c) : Capacidades(h, c); }
++static HRESULT APIENTRY wCrea(HANDLE h, D3DDDIARG_CREATERESOURCE2 *c) { const HRESULT r = w_d.pfnCreateResource2(h, c); DebugPrintf("warp: crear %ux%u, formato %x, sitio %u, marcas %08x, trozos %u, rot %d, Hz %u/%u, fuente %u: %08lx\n", c->pSurfList[0].Width, c->pSurfList[0].Height, c->Format, c->Pool, c->Flags.Value, c->SurfCount, c->Rotation, c->RefreshRate.Numerator, c->RefreshRate.Denominator, c->VidPnSourceId, r); return r; }
++static HRESULT APIENTRY wAbre(HANDLE h, D3DDDIARG_OPENRESOURCE *c) { const HRESULT r = w_d.pfnOpenResource(h, c); DebugPrintf("warp: abrir, %u imagenes, marcas %x: %08lx\n", c->NumAllocations, c->Flags.Value, r); return r; }
++static HRESULT APIENTRY wModo(HANDLE h, CONST D3DDDIARG_SETDISPLAYMODE *c) { const HRESULT r = w_d.pfnSetDisplayMode(h, c); DebugPrintf("warp: poner modo %u: %08lx\n", c->SubResourceIndex, r); return r; }
++static HRESULT APIENTRY wPres1(HANDLE h, CONST D3DDDIARG_PRESENT1 *c) { const HRESULT r = w_d.pfnPresent1(h, c); static LONG n; if (InterlockedIncrement(&n) < 20) DebugPrintf("warp: Present1, de %u, a %p, marcas %x, intervalo %d: %08lx\n", c->SrcResources, c->hDstResource, c->Flags.Value, c->FlipInterval, r); return r; }
++static HRESULT APIENTRY wPres(HANDLE h, CONST D3DDDIARG_PRESENT *c) { const HRESULT r = w_d.pfnPresent(h, c); static LONG n; if (InterlockedIncrement(&n) < 20) DebugPrintf("warp: Present, a %p, marcas %x: %08lx\n", c->hDstResource, c->Flags.Value, r); return r; }
++static HRESULT APIENTRY wBlt(HANDLE h, CONST D3DDDIARG_BLT *c) { const HRESULT r = w_d.pfnBlt(h, c); static LONG n; if (InterlockedIncrement(&n) < 20) DebugPrintf("warp: Blt %p.%u a %p.%u marcas %x: %08lx\n", c->hSrcResource, c->SrcSubResourceIndex, c->hDstResource, c->DstSubResourceIndex, c->Flags.Value, r); return r; }
++static HRESULT APIENTRY wDisp(HANDLE h, D3DDDIARG_CREATEDEVICE *c)
++{
++   const HRESULT r = w_a.pfnCreateDevice(h, c); DebugPrintf("warp: dispositivo, marcas %x: %08lx\n", c->Flags.Value, r);
++   Tabla9("warp", c->pDeviceFuncs, c->Flags.Value);
++   if (SUCCEEDED(r)) { D3DDDI_DEVICEFUNCS *f = c->pDeviceFuncs; w_d = *f; f->pfnCreateResource2 = wCrea; f->pfnOpenResource = wAbre; f->pfnSetDisplayMode = wModo; if (f->pfnPresent1) f->pfnPresent1 = wPres1; if (f->pfnPresent) f->pfnPresent = wPres; f->pfnBlt = wBlt; DebugPrintf("warp: hay SetDisplayMode %d, Present %d, Present1 %d, CreateResource %d\n", !!w_d.pfnSetDisplayMode, !!w_d.pfnPresent, !!w_d.pfnPresent1, !!w_d.pfnCreateResource); }
++   return r;
++}
++#endif
 +EXTERN_C HRESULT APIENTRY
 +OpenAdapter(D3DDDIARG_OPENADAPTER *o)
 +{
 +   static struct pipe_screen *s;        /* una por programa: Nine se queda con ella */
++   if (!getenv("T500_SOLO")) d3d10_tarjeta = true;      /* que lo que diga vaya al registro */
++#ifdef T500_FALSA
++   if (getenv("T500_WARP")) { HRESULT (APIENTRY *w)(D3DDDIARG_OPENADAPTER *) = (HRESULT (APIENTRY *)(D3DDDIARG_OPENADAPTER *))GetProcAddress(LoadLibraryA("d3d10warp.dll"), "OpenAdapter"); const HRESULT r = w ? w(o) : E_FAIL; DebugPrintf("warp: abrir tarjeta (interfaz %x, version %x, dice %x): %08lx\n", o->Interface, o->Version, o->DriverVersion, r); if (SUCCEEDED(r)) { w_a = *o->pAdapterFuncs; o->pAdapterFuncs->pfnGetCaps = wCaps; o->pAdapterFuncs->pfnCreateDevice = wDisp;  } return r; }
++#endif
 +   Tarj *t = (Tarj *)calloc(1, sizeof *t);
 +   if (!t) return E_OUTOFMEMORY;
 +   if (!s) s = d3d10_create_screen();
@@ -9487,6 +9520,9 @@ index 0000000..a455971
 +   Formatos(t);
 +   DebugPrintf("d3d9: abierta (interfaz %x, version %x), %u formatos\n", o->Interface, o->Version, t->Nf);
 +   o->pAdapterFuncs->pfnGetCaps = Capacidades; o->pAdapterFuncs->pfnCreateDevice = CreaDisp; o->pAdapterFuncs->pfnCloseAdapter = CierraTarjeta;
++#ifdef T500_FALSA
++   if (getenv("T500_WARPC")) { static D3DDDI_ADAPTERFUNCS fa; D3DDDIARG_OPENADAPTER q = *o; q.hAdapter = t->Rt; q.pAdapterFuncs = &fa; if (SUCCEEDED(((HRESULT (APIENTRY *)(D3DDDIARG_OPENADAPTER *))GetProcAddress(LoadLibraryA("d3d10warp.dll"), "OpenAdapter"))(&q))) { w_a = fa; w_h = q.hAdapter; o->pAdapterFuncs->pfnGetCaps = mCaps; } }
++#endif
 +   o->DriverVersion = D3D_UMD_INTERFACE_VERSION;
 +   o->hAdapter = t;
 +   return S_OK;
@@ -16173,7 +16209,7 @@ index 0000000..d15ca42
 +#endif /* _NINE_CUBETEXTURE9_H_ */
 diff --git a/src/gallium/frontends/nine/device9.c b/src/gallium/frontends/nine/device9.c
 new file mode 100644
-index 0000000..682eea6
+index 0000000..58e146a
 --- /dev/null
 +++ b/src/gallium/frontends/nine/device9.c
 @@ -0,0 +1,4336 @@
@@ -16417,7 +16453,7 @@ index 0000000..682eea6
 +
 +    This->pure = !!(This->params.BehaviorFlags & D3DCREATE_PUREDEVICE);
 +
-+    This->context.pipe = This->screen->context_create(This->screen, NULL, PIPE_CONTEXT_PREFER_THREADED);
++    This->context.pipe = This->screen->context_create(This->screen, NULL, 0);        /* SM-T500: sin el hilo de Mesa.  Con el, las constantes que Nine da por puntero no llegaban (no se veia nada con vertices ya transformados) y las memorias se soltaban antes de usarlas */
 +    This->pipe_secondary = This->screen->context_create(This->screen, NULL, 0);
 +    if (!This->context.pipe || !This->pipe_secondary) { return E_OUTOFMEMORY; } /* guess */
 +    This->pipe_sw = This->screen_sw->context_create(This->screen_sw, NULL, PIPE_CONTEXT_PREFER_THREADED);
@@ -39011,10 +39047,10 @@ index 0000000..62d4527
 +#endif /* _NINE_SHADER_H_ */
 diff --git a/src/gallium/frontends/nine/nine_state.c b/src/gallium/frontends/nine/nine_state.c
 new file mode 100644
-index 0000000..19d2741
+index 0000000..debb911
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nine_state.c
-@@ -0,0 +1,3877 @@
+@@ -0,0 +1,3885 @@
 +/*
 + * Copyright 2011 Joakim Sindholt <opensource@zhasha.com>
 + * Copyright 2013 Christoph Bumiller
@@ -39374,6 +39410,11 @@ index 0000000..19d2741
 +prepare_dsa(struct NineDevice9 *device)
 +{
 +    nine_convert_dsa_state(&device->context.pipe_data.dsa, device->context.rs);
++    if (!device->context.ds) {         /* SM-T500: probar la profundidad sin tener donde: Direct3D 9 no hace nada, freedreno se cae */
++        struct pipe_depth_stencil_alpha_state *z = &device->context.pipe_data.dsa;
++        z->depth_enabled = z->depth_writemask = 0;
++        z->stencil[0].enabled = z->stencil[1].enabled = 0;
++    }
 +    device->context.commit |= NINE_STATE_COMMIT_DSA;
 +}
 +
@@ -40269,6 +40310,8 @@ index 0000000..19d2741
 +    /* ff_update may change VS/PS dirty bits */
 +    if (unlikely(!context->programmable_vs || !context->ps))
 +        nine_ff_update(device);
++    if (context->changed.group & NINE_STATE_FB)
++        context->changed.group |= NINE_STATE_DSA;       /* SM-T500: depende de si hay profundidad puesta */
 +    group = context->changed.group;
 +
 +    if (group & (NINE_STATE_SHADER_CHANGE_VS | NINE_STATE_SHADER_CHANGE_PS)) {
@@ -42080,8 +42123,9 @@ index 0000000..19d2741
 +    nine_bind(&context->vs, NULL);
 +    nine_bind(&context->ps, NULL);
 +    nine_bind(&context->vdecl, NULL);
-+    for (i = 0; i < PIPE_MAX_ATTRIBS; ++i)
++    for (i = 0; i < PIPE_MAX_ATTRIBS; ++i) {
 +        pipe_vertex_buffer_unreference(&context->vtxbuf[i]);
++    }
 +    pipe_resource_reference(&context->idxbuf, NULL);
 +    pipe_resource_reference(&context->pipe_data.cb_vs.buffer, NULL);
 +    pipe_resource_reference(&context->pipe_data.cb_ps.buffer, NULL);

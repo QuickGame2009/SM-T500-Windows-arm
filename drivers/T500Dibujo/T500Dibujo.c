@@ -499,10 +499,11 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     const BOOLEAN dwm = EsDwm(), redirigida = (BOOLEAN)((p->Flags.Value >> 13) & 1);
     static volatile LONG hayRedir;
     if (p->Flags.Flip && de && de->Nombre && (!dwm || de->DeDwm)) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo).  La de un juego que ensena dwm ya lo tiene de cuando la presento */
+    if (p->Flags.Flip && de && !de->Nombre && de->Clase == 1 && !dwm) de->Trabajo = GpuUltimo();
     if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG veces; if (InterlockedIncrement(&veces) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
     if (redirigida && !dwm) hayRedir = TRUE;
 #ifdef T500_COMPLETA
-    const BOOLEAN suya = de && de->Libre[0] == 1 && !redirigida && SuPantalla();        /* un juego de Direct3D 9 que se ha quedado con la pantalla */
+    const BOOLEAN suya = de && (de->Libre[0] == 1 || de->Clase == 1) && !redirigida && SuPantalla();        /* un juego de Direct3D 9 que se ha quedado con la pantalla: se turna entre la suya y la que da Windows (clase 1) */
 #else
     const BOOLEAN suya = FALSE;
 #endif

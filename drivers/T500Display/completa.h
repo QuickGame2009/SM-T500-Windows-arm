@@ -22,7 +22,7 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     LARGE_INTEGER f, a = KeQueryPerformanceCounter(&f), b;
     BOOLEAN ok;
     DpuDireccion(d->Dir);
-    if (d->Nombre) GpuAcaba(d->Trabajo);
+    if (d->Nombre || d->Clase == 1) GpuAcaba(d->Trabajo);
     b = KeQueryPerformanceCounter(NULL);
     ok = Ve(&v, d, d->Dir);
     DpuRgba(d->Dxgi == 27 || d->Dxgi == 28 || d->Dxgi == 29);
@@ -79,14 +79,8 @@ static VOID PantallaOlvida(DATOS *d)
     KeReleaseMutex(&g_Pan.Llave, FALSE);
 }
 
-static BOOLEAN SuPantalla(VOID)
-{
-    BOOLEAN si;
-    KeWaitForSingleObject(&g_Pan.Llave, Executive, KernelMode, FALSE, NULL);
-    si = (g_Pan.Nueva && g_Pan.Nueva->Libre[0] == 1) || (!g_Pan.Nueva && g_Pan.Ahora && g_Pan.Ahora->Libre[0] == 1);
-    KeReleaseMutex(&g_Pan.Llave, FALSE);
-    return si;
-}
+static volatile BOOLEAN g_DeJuego;
+static BOOLEAN SuPantalla(VOID) { return g_DeJuego; }       /* sin la llave: el hilo la tiene cogida mientras espera a la GPU */
 /* a cualquier nivel, tambien desde una interrupcion */
 static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDPNSOURCEADDRESS p)
 {
@@ -94,6 +88,7 @@ static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDP
     UNREFERENCED_PARAMETER(a);
     if (!d) return STATUS_SUCCESS;
     d->Dir = (ULONG64)p->PrimaryAddress.QuadPart;
+    g_DeJuego = (BOOLEAN)(d->Libre[0] == 1 || d->Clase == 1);
     if (KeGetCurrentIrql() == PASSIVE_LEVEL) DI("ensenar %ux%u, avisos %X, en %u:%llX", d->Ancho, d->Alto, p->Flags.Value, p->PrimarySegment, d->Dir);
     InterlockedExchangePointer((PVOID volatile *)&g_Pan.Nueva, d);
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL) KeSetEvent(&g_Pan.Hay, IO_VIDEO_INCREMENT, FALSE);

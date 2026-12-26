@@ -149,12 +149,13 @@ VOID T5Estable(VOID)
 // La DLL de Direct3D, en la clave de la tarjeta: puesta con la tarjeta entera y quitada con la de siempre
 VOID T5Dll(_In_ DEVICE_OBJECT* Pdo)
 {
-    static const WCHAR D[] = L"<>\0T500D3D.dll\0T500D3D.dll\0", I[] = L"T500D3D\0";
+    static const WCHAR D[] = L"T500D3D.dll\0T500D3D.dll\0T500D3D.dll\0", S[] = L"<>\0T500D3D.dll\0T500D3D.dll\0", I[] = L"T500D3D\0";
     UNICODE_STRING a = RTL_CONSTANT_STRING(L"UserModeDriverName"), b = RTL_CONSTANT_STRING(L"InstalledDisplayDrivers");
     HANDLE h;
     NTSTATUS st = IoOpenDeviceRegistryKey(Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_READ | KEY_WRITE, &h);
     if (!NT_SUCCESS(st)) { T5Log("clave de la tarjeta: %08X", st); return; }
-    if (g_Completa) { st = ZwSetValueKey(h, &a, 0, REG_MULTI_SZ, (PVOID)D, sizeof(D)); ZwSetValueKey(h, &b, 0, REG_MULTI_SZ, (PVOID)I, sizeof(I)); }
+    if (g_Completa) { const BOOLEAN sin = T5Param(L"SinNueve", 0) != 0;      /* la primera es la de Direct3D 9 */
+        st = ZwSetValueKey(h, &a, 0, REG_MULTI_SZ, (PVOID)(sin ? S : D), sin ? sizeof(S) : sizeof(D)); ZwSetValueKey(h, &b, 0, REG_MULTI_SZ, (PVOID)I, sizeof(I)); }
     else if (g_SinCompleta || T5Param(L"Completa", 0) == 2) { ZwDeleteValueKey(h, &a); ZwDeleteValueKey(h, &b); }
     ZwClose(h);
 }
