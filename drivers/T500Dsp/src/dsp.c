@@ -10,6 +10,7 @@
  * algo suena, y se apagan a los 8 segundos de silencio.
  * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
  * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB (de serie, como Samsung), 0,375 dB por paso.
+ * Parameters\Giro: 0 apaisada (de serie), 1, 2 y 3 cada cuarto de vuelta mas: que altavoces hacen de izquierda.
  * Registro: C:\Windows\T500Dsp.log
  */
 #include <ntddk.h>
@@ -226,6 +227,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
     p = ParamLee(L"Paso", 0);
     if (p) { Log("la vez anterior se corto en el paso %u: no se arranca el ADSP (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
     g_Volumen = min(ParamLee(L"Volumen", 0xFF), 0xFF);
+    g_Giro = ParamLee(L"Giro", 0);
     KeClearEvent(&g_Fin);
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {

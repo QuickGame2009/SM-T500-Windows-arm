@@ -94,13 +94,11 @@ Salida; [void][Son]::Volumen(0.1); Di "  $([Son]::Volumen(0.1))"
 Di "  compartido: $([Son]::Prueba(0))"; if (-not [Son]::Bien) { Fin 'Windows no consigue reproducir.' Red }
 $w = "$env:TEMP\t500sonido.wav"; Wav $w @(@(523, 0, 2.5), @(0, 0, 0.7), @(0, 523, 2.5), @(0, 0, 0.7), @(523, 659, 0.4), @(659, 784, 0.4), @(784, 1047, 0.9))
 Write-Host 'Pon la tablet apaisada, con la pantalla derecha.  Va a sonar, con el volumen al 10 %: una nota larga SOLO a la izquierda, otra SOLO a la derecha, y tres con todos.' -ForegroundColor Green
-Write-Host 'Para notarlo, tapa con la mano los altavoces de un lado y luego los del otro.' -ForegroundColor Green
+Write-Host 'Los altavoces estan en los dos lados cortos: dos a la izquierda y dos a la derecha.' -ForegroundColor Green
 do {
     Read-Host 'Pulsa Intro para empezar' | Out-Null
     try { (New-Object Media.SoundPlayer $w).PlaySync() } catch { Di "NO SE REPRODUCE: $_" }
-    $r = Read-Host 'Los lados?  1 = primero izquierda y luego derecha, 2 = al reves, 3 = sonaba por los dos a la vez, 4 = no se oye, 5 = repetir'
+    $r = Read-Host 'Los lados?  1 = primero izquierda y luego derecha, 2 = al reves, 3 = abajo y arriba, o por los dos a la vez, 4 = no se oye, 5 = repetir'
 } while ($r -eq '5')
 Di "lados: $r"
-Write-Host 'Ahora un video en Edge, subiendo el volumen poco a poco: ahora puede sonar bastante mas fuerte.  Deja esta ventana abierta.' -ForegroundColor Green
-Di "maximo: $(Read-Host 'Al maximo?  1 = bien de fuerza y limpio, 2 = fuerte pero distorsiona, 3 = sigue flojo, 4 = demasiado, 5 = no lo he probado')"
 Fin 'LISTO.' Green

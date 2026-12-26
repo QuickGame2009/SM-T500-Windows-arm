@@ -274,9 +274,17 @@ static BOOLEAN AmpParar(AMP *A)
     return ok;
 }
 
+/* Donde esta cada uno, con la tablet apaisada (DT de Samsung): 34 arriba derecha, 35 arriba izquierda, 36 abajo izquierda, 37 abajo derecha.
+ * Los que hacen de izquierda segun como este girada la pantalla: 0, 90, 180 y 270 grados (fsm_swap_channel). */
+static ULONG g_Giro;
+static USHORT AmpCanal(UCHAR D)
+{
+    static const UCHAR izq[4] = { 0x06, 0x03, 0x09, 0x0C };             /* un bit por altavoz: 1 = 34, 2 = 35, 4 = 36, 8 = 37 */
+    return (izq[g_Giro & 3] >> (D - 0x34)) & 1 ? 1 : 2;
+}
 static BOOLEAN AmpSonar(AMP *A, UCHAR Vol)      /* necesita el reloj del sonido en marcha.  Vol: 255 = 0 dB, 0,375 dB por paso */
 {
-    UCHAR d = A->Dir; USHORT v; const USHORT canal = d < 0x36 ? 2 : 1; BOOLEAN ok;
+    UCHAR d = A->Dir; USHORT v; const USHORT canal = AmpCanal(d); BOOLEAN ok;
     if (!A->Listo || !AmpLee(d, 0x04, &v)) return FALSE;
     A->On = TRUE;
     ok = AmpCambia(d, 0xAE, 0x0100, 0x0100) && AmpPon(d, 0x04, (USHORT)((v & ~0xF01F) | (8 << 12) | (canal << 3) | 3)) && FlujoEspera(10) && AmpCambia(d, 0xAE, 0x0100, 0) &&
