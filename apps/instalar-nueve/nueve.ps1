@@ -67,7 +67,7 @@ if (-not (Test-Path "$aqui\prueba-x86.txt")) {
     $p = Start-Process "$aqui\T500Nueve-x86.exe" -ArgumentList '/sal entera /entera' -WorkingDirectory $aqui -PassThru; $null = $p.Handle
     if (-not $p.WaitForExit(20000)) { $p.Kill(); Di 'NO ACABA' }
     Get-Content "$aqui\entera.txt" -ErrorAction SilentlyContinue | ForEach-Object { Di "  $_" }
-    Di "se ha visto: $(Read-Host 'Has visto el triangulo y el cubo a pantalla completa?  1 = si, 2 = negro, 3 = otra cosa')"
+    Di "se ha visto: $(Read-Host 'Has visto el triangulo y el cubo ocupando toda la pantalla?  1 = si, 2 = negro, 3 = otra cosa')"
     if (-not (Test-Path "$aqui\prueba-x86.txt")) { Set-Content "$aqui\prueba-x86.txt" 'nada' }
     Remove-Item "$aqui\prueba-arm64.raw", "$aqui\prueba-x64.raw" -ErrorAction SilentlyContinue
     Write-Host ''; Write-Host 'PROBADO.  Si tienes LIMBO, juega 5 minutos y abre OTRA VEZ este archivo.' -ForegroundColor Green

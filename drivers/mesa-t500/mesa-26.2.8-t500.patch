@@ -8681,10 +8681,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..ab50b08
+index 0000000..50642de
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,842 @@
+@@ -0,0 +1,873 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8726,7 +8726,7 @@ index 0000000..ab50b08
 +   IDirect3DVertexBuffer9 *Vb; IDirect3DIndexBuffer9 *Ib; IDirect3DBaseTexture9 *Tex;
 +   Sub *S;
 +};
-+struct Pide { IDirect3DQuery9 *Q; };
++struct Pide { IDirect3DQuery9 *Q; UINT Tipo; struct pipe_fence_handle *Aviso; };
 +struct Disp {
 +   HANDLE Rt, Ctx; D3DDDICB_CREATECONTEXT Cx; D3DDDI_DEVICECALLBACKS Cb; IDirect3DDevice9Ex *D; struct pipe_context *P; void *Tarjeta;
 +   Rec *Vert[MAX_FLUJOS], *Ind; const void *Um[MAX_FLUJOS]; UINT UmPaso[MAX_FLUJOS]; const void *IUm; UINT IPaso;
@@ -8790,7 +8790,7 @@ index 0000000..ab50b08
 +Capacidades(HANDLE h, CONST D3DDDIARG_GETCAPS *c)
 +{
 +   Tarj *t = (Tarj *)h;
-+   if (c->pData && c->DataSize) memset(c->pData, 0, c->DataSize);
++   if (c->pData && c->DataSize && c->Type != D3DDDICAPS_GETMULTISAMPLEQUALITYLEVELS) memset(c->pData, 0, c->DataSize);      /* esa trae dentro lo que se pregunta */
 +   switch (c->Type) {
 +   case D3DDDICAPS_GETFORMATCOUNT: *(UINT *)c->pData = t->Nf; break;
 +   case D3DDDICAPS_GETFORMATDATA: memcpy(c->pData, t->F, MIN2(c->DataSize, t->Nf * sizeof(FORMATOP))); break;
@@ -9344,10 +9344,41 @@ index 0000000..ab50b08
 +}
 +
 +/* ---------------- preguntas ---------------- */
-+static HRESULT APIENTRY CreaPregunta(HANDLE h, D3DDDIARG_CREATEQUERY *c) { DEV; Pide *p = (Pide *)calloc(1, sizeof *p); if (!p) return E_OUTOFMEMORY; const HRESULT hr = d->D->CreateQuery((D3DQUERYTYPE)c->QueryType, &p->Q); if (FAILED(hr)) { AVISA("pregunta %u: %08lx\n", c->QueryType, hr); free(p); return hr; } c->hQuery = p; return S_OK; }
-+static HRESULT APIENTRY FueraPregunta(HANDLE h, HANDLE q) { (void)h; Pide *p = (Pide *)q; p->Q->Release(); free(p); return S_OK; }
-+static HRESULT APIENTRY Pregunta(HANDLE h, CONST D3DDDIARG_ISSUEQUERY *q) { (void)h; Pide *p = (Pide *)q->hQuery; if (q->Flags.Begin) p->Q->Issue(D3DISSUE_BEGIN); if (q->Flags.End) p->Q->Issue(D3DISSUE_END); return S_OK; }
-+static HRESULT APIENTRY Contesta(HANDLE h, CONST D3DDDIARG_GETQUERYDATA *q) { (void)h; Pide *p = (Pide *)q->hQuery; return p->Q->GetData(q->pData, q->pData ? p->Q->GetDataSize() : 0, 0); }
++/* EVENT (ya has acabado?) y las del reloj no las tiene freedreno: aqui, con los avisos de la GPU y su reloj en nanosegundos */
++static HRESULT APIENTRY
++CreaPregunta(HANDLE h, D3DDDIARG_CREATEQUERY *c)
++{
++   DEV;
++   Pide *p = (Pide *)calloc(1, sizeof *p);
++   if (!p) return E_OUTOFMEMORY;
++   p->Tipo = c->QueryType;
++   if (p->Tipo != D3DDDIQUERYTYPE_EVENT && p->Tipo != D3DDDIQUERYTYPE_TIMESTAMPDISJOINT && p->Tipo != D3DDDIQUERYTYPE_TIMESTAMPFREQ) {
++      const HRESULT hr = d->D->CreateQuery((D3DQUERYTYPE)c->QueryType, &p->Q);
++      if (FAILED(hr)) { AVISA("pregunta %d: %08lx\n", c->QueryType, hr); free(p); return hr; }
++   }
++   c->hQuery = p;
++   return S_OK;
++}
++static HRESULT APIENTRY FueraPregunta(HANDLE h, HANDLE q) { DEV; Pide *p = (Pide *)q; if (p->Q) p->Q->Release(); if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); free(p); return S_OK; }
++static HRESULT APIENTRY
++Pregunta(HANDLE h, CONST D3DDDIARG_ISSUEQUERY *q)
++{
++   DEV;
++   Pide *p = (Pide *)q->hQuery;
++   if (p->Q) { if (q->Flags.Begin) p->Q->Issue(D3DISSUE_BEGIN); if (q->Flags.End) p->Q->Issue(D3DISSUE_END); }
++   else if (p->Tipo == D3DDDIQUERYTYPE_EVENT && q->Flags.End) { if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); d->P->flush(d->P, &p->Aviso, PIPE_FLUSH_DEFERRED); }
++   return S_OK;
++}
++static HRESULT APIENTRY
++Contesta(HANDLE h, CONST D3DDDIARG_GETQUERYDATA *q)
++{
++   DEV;
++   Pide *p = (Pide *)q->hQuery;
++   if (p->Q) return p->Q->GetData(q->pData, q->pData ? p->Q->GetDataSize() : 0, 0);
++   if (p->Aviso && !d->P->screen->fence_finish(d->P->screen, d->P, p->Aviso, 0)) return S_FALSE;
++   if (q->pData) { if (p->Tipo == D3DDDIQUERYTYPE_EVENT) *(BOOL *)q->pData = TRUE; else if (p->Tipo == D3DDDIQUERYTYPE_TIMESTAMPFREQ) *(UINT64 *)q->pData = 1000000000; else *(BOOL *)q->pData = FALSE; }
++   return S_OK;
++}
 +
 +/* ---------------- presentar ---------------- */
 +static HRESULT APIENTRY Vacia(HANDLE h) { DEV; d->P->flush(d->P, NULL, 0); return S_OK; }
