@@ -9,7 +9,7 @@
  * La tarjeta de sonido de Windows es otro driver, T500Audio, que le da el sonido (common/t500dsp.h).  Altavoces, reloj y pines se encienden cuando
  * algo suena, y se apagan a los 8 segundos de silencio.
  * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
- * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB, 0,375 dB por paso.  De serie 223: -12 dB.
+ * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB (de serie, como Samsung), 0,375 dB por paso.
  * Registro: C:\Windows\T500Dsp.log
  */
 #include <ntddk.h>
@@ -54,15 +54,24 @@ static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
     }
     return v;
 }
+static NTSTATUS ParamPon1(PCWSTR Nombre, ULONG V)
+{
+    WDFKEY k; UNICODE_STRING n; NTSTATUS st;
+    RtlInitUnicodeString(&n, Nombre);
+    st = WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &k);
+    if (!NT_SUCCESS(st)) return st;
+    st = WdfRegistryAssignULong(k, &n, V);
+    if (NT_SUCCESS(st)) st = ZwFlushKey(WdfRegistryWdmGetHandle(k));
+    WdfRegistryClose(k);
+    return st;
+}
+/* Al encender, Windows tarda unos segundos en dejar guardar el registro: se espera */
 static BOOLEAN ParamPon(PCWSTR Nombre, ULONG V)
 {
-    WDFKEY k; BOOLEAN ok = FALSE; UNICODE_STRING n;
-    RtlInitUnicodeString(&n, Nombre);
-    if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &k))) {
-        ok = NT_SUCCESS(WdfRegistryAssignULong(k, &n, V)) && NT_SUCCESS(ZwFlushKey(WdfRegistryWdmGetHandle(k)));
-        WdfRegistryClose(k);
-    }
-    return ok;
+    NTSTATUS st = ParamPon1(Nombre, V), antes = st; ULONG i = 0;
+    for (; !NT_SUCCESS(st) && i < 180 && !KeReadStateEvent(&g_Fin); i++) { ClienteFinge(); Espera(500); st = ParamPon1(Nombre, V); }
+    if (i) Log("registro: %ws no se pudo guardar al principio (%08X); a los %u ms, %08X", Nombre, antes, i * 500, st);
+    return NT_SUCCESS(st);
 }
 static BOOLEAN Paso(ULONG N, PCSTR Que)
 {
@@ -151,6 +160,7 @@ static VOID Hilo(PVOID C)
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
+    ParamPon(L"Hecho", 0);
     listo = Preparar();
     KeRevertToUserGroupAffinityThread(&antes);
     ParamPon(L"Paso", 0);
@@ -215,7 +225,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
     Log("======== T500Dsp");
     p = ParamLee(L"Paso", 0);
     if (p) { Log("la vez anterior se corto en el paso %u: no se arranca el ADSP (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
-    g_Volumen = min(ParamLee(L"Volumen", 0xDF), 0xFF);
+    g_Volumen = min(ParamLee(L"Volumen", 0xFF), 0xFF);
     KeClearEvent(&g_Fin);
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {

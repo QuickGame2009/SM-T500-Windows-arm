@@ -56,30 +56,30 @@ function Wav($ruta, $notas) {   # notas: frecuencia izquierda, frecuencia derech
 }
 Set-Content $sal "SONIDO, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('HH:mm'))" -Encoding UTF8
 
-$nueva = (Get-FileHash "$aqui\T500Audio\T500Audio.sys").Hash; $puesta = (Get-ItemProperty 'HKLM:\SOFTWARE\T500' -ErrorAction SilentlyContinue).Sonido
+$nueva = (Get-FileHash "$aqui\T500Dsp\T500Dsp.sys").Hash; $puesta = (Get-ItemProperty 'HKLM:\SOFTWARE\T500' -ErrorAction SilentlyContinue).Sonido
 if ($puesta -ne $nueva) {
     Di '######## INSTALAR'
+    Write-Host 'Cierra lo que use sonido.  Al acabar hay que reiniciar una vez.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para instalar' | Out-Null
     foreach ($c in Get-ChildItem "$aqui\T500Dsp\*.cer", "$aqui\T500Audio\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
     $fw = "$env:windir\T500Dsp"; New-Item -ItemType Directory $fw -Force | Out-Null; Copy-Item "$aqui\firmware\*" $fw -Force
-    Remove-Item "$env:windir\T500Audio.log" -Force -ErrorAction SilentlyContinue
-    # el inicio rapido guarda los drivers dormidos, y el ADSP no despierta
     Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' HiberbootEnabled 0 -Type DWord -ErrorAction SilentlyContinue
-    $poner = @('T500Audio'); Stop-Service Audiosrv -Force -ErrorAction SilentlyContinue
-    & "$aqui\T500Instalar.exe" quitar ROOT\T500Audio | Out-Null
-    if ((Version T500Dsp) -like '14.44.52.190 OK*' -and (Get-ItemProperty $par).Hecho -eq 1) { Di '  T500Dsp ya esta y va bien: no se toca' }
-    else {
-        & "$aqui\T500Instalar.exe" quitar ROOT\T500Dsp | Out-Null; $poner = 'T500Dsp', 'T500Audio'
-        if (Test-Path $par) { Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho, Probar -ErrorAction SilentlyContinue }
-    }
-    foreach ($d in $poner) { & "$aqui\T500Instalar.exe" instalar "$aqui\$d\$d.inf" "ROOT\$d" | ForEach-Object { Di "  $_" }; Di "  $d $(Version $d)" }
+    Di "  $([Son]::Volumen(0.1))"      # antes de reiniciar: el tope de los amplificadores sube 12 dB
+    Stop-Service Audiosrv -Force -ErrorAction SilentlyContinue
+    foreach ($d in 'T500Audio', 'T500Dsp') { & "$aqui\T500Instalar.exe" quitar "ROOT\$d" | Out-Null }
+    if (Test-Path $par) { Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho, Probar, Volumen -ErrorAction SilentlyContinue }
+    $pa = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Audio\Parameters'; if (Test-Path $pa) { Remove-Item $pa -Recurse -Force }
+    foreach ($d in 'T500Dsp', 'T500Audio') { & "$aqui\T500Instalar.exe" instalar "$aqui\$d\$d.inf" "ROOT\$d" | ForEach-Object { Di "  $_" }; Di "  $d $(Version $d)" }
     Start-Service Audiosrv -ErrorAction SilentlyContinue
     if (-not (Aparato T500Dsp) -or -not (Aparato T500Audio)) { Fin 'No se ha instalado bien.' Red }
-    New-Item 'HKLM:\SOFTWARE\T500' -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty 'HKLM:\SOFTWARE\T500' Sonido $nueva
+    if (-not (Test-Path 'HKLM:\SOFTWARE\T500')) { New-Item 'HKLM:\SOFTWARE\T500' | Out-Null }; Set-ItemProperty 'HKLM:\SOFTWARE\T500' Sonido $nueva
+    Remove-Item "$env:windir\T500Dsp.log", "$env:windir\T500Audio.log" -Force -ErrorAction SilentlyContinue
+    Reinicia 'INSTALADO.  Ahora hay que reiniciar, para ver que el sonido arranca solo.'
 }
+$recien = $false
 Di "T500Dsp $(Version T500Dsp); T500Audio $(Version T500Audio)"
 $paso = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Paso
 Write-Host 'Esperando a que arranque el ADSP...'; $t = [Diagnostics.Stopwatch]::StartNew()
-while (-not ($h = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Hecho) -and $t.Elapsed.TotalSeconds -lt 60) { Start-Sleep 1 }
+while (-not ($h = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Hecho) -and $t.Elapsed.TotalSeconds -lt 120) { Start-Sleep 1 }
 Di "ADSP: $h a los $([int]$t.Elapsed.TotalSeconds) s"
 $ultimo = (Get-Content "$env:windir\T500Dsp.log" -ErrorAction SilentlyContinue | Select-Object -Last 12) -join ' '
 if ($h -ne 1) {
@@ -87,31 +87,20 @@ if ($h -ne 1) {
     if ($ultimo -match 'se corto en el paso') { Set-ItemProperty $par Paso 0 -Type DWord }
     Fin 'El ADSP no ha quedado listo.' Red
 }
-function Salida { for ($i = 0; $i -lt 15 -and -not [Son]::Cual(); $i++) { Start-Sleep 1 }; Start-Sleep 1; Di "  $([Son]::Volumen(0.16))" }
-Di '######## PROBAR LAS FORMAS'
-$pa = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Audio\Parameters'; if (-not (Test-Path $pa)) { New-Item $pa | Out-Null }
-$id = (Aparato T500Audio).InstanceId; $va = $null
-# modos, exacto, fifo, retraso, avisos
-foreach ($f in @(1, 1, 0, 0, 1), @(0, 1, 0, 0, 1), @(1, 1, 0, 0, 0), @(0, 1, 0, 0, 0), @(1, 0, 3840, 600000, 1), @(0, 0, 0, 0, 0)) {
-    $k = 0; foreach ($n in 'Modos', 'Exacto', 'Fifo', 'Retraso', 'Avisos') { Set-ItemProperty $pa $n $f[$k++] -Type DWord }
-    Write-Host "Probando la forma $($f -join ' ')..."
-    Stop-Service Audiosrv -Force -ErrorAction SilentlyContinue; Disable-PnpDevice -InstanceId $id -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $id -Confirm:$false -ErrorAction SilentlyContinue; Start-Service Audiosrv -ErrorAction SilentlyContinue
-    Di "---- forma $($f -join ' '): $(Version T500Audio)"; Salida; Di "  salida: $([Son]::Cual())"
-    Di "  compartido: $([Son]::Prueba(0))"; if ([Son]::Bien) { $va = $f; break }
-    Di "  exclusivo: $([Son]::Prueba(1))"
-}
-if (-not $va) { Fin 'Ninguna forma funciona todavia, pero ahora si queda apuntado por que.' Yellow }
+function Salida { for ($i = 0; $i -lt 15 -and -not [Son]::Cual(); $i++) { Start-Sleep 1 }; Start-Sleep 1; Di "  $([Son]::Volumen(0.1))" }
 Di '######## PROBAR'
-$w = "$env:TEMP\t500sonido.wav"; Wav $w @(@(523, 0, 0.8), @(0, 0, 0.3), @(0, 659, 0.8), @(0, 0, 0.3), @(523, 659, 0.4), @(659, 784, 0.4), @(784, 1047, 0.9))
-Write-Host 'Va a sonar algo FLOJO, con el volumen de Windows al 16 %: izquierda, derecha y tres notas.  No acerques el oido.' -ForegroundColor Green
-Read-Host 'Pulsa Intro para empezar' | Out-Null
-$t.Restart(); try { (New-Object Media.SoundPlayer $w).PlaySync(); Di "reproducido en $($t.ElapsedMilliseconds) ms (lo justo serian unos 3900)" } catch { Di "NO SE REPRODUCE: $_" }
-$r = Read-Host 'Lo has oido?  1 = limpio, 2 = con ruidos o cortes, 3 = no'
-Di "se oye: $r"
-if ($r -ne '3') {
-    Di "lados: $(Read-Host 'La primera nota a la izquierda y la segunda a la derecha (tablet apaisada)?  1 = si, 2 = al reves, 3 = no lo distingo')"
-    Write-Host 'Ahora prueba lo normal: un video en Edge, subiendo el volumen poco a poco.  Deja esta ventana abierta.' -ForegroundColor Green
-    Di "video: $(Read-Host 'Como suena?  1 = bien, 2 = con cortes, 3 = distorsiona, 4 = no suena')"
-    Di "al maximo: $(Read-Host 'Y al volumen maximo?  1 = suficiente, 2 = se queda corto, 3 = demasiado fuerte, 4 = no lo he probado')"
-}
+Di "arranque solo: $(if ($recien) { 'no, recien instalado' } else { 'si' })"
+Salida; [void][Son]::Volumen(0.1); Di "  $([Son]::Volumen(0.1))"
+Di "  compartido: $([Son]::Prueba(0))"; if (-not [Son]::Bien) { Fin 'Windows no consigue reproducir.' Red }
+$w = "$env:TEMP\t500sonido.wav"; Wav $w @(@(523, 0, 2.5), @(0, 0, 0.7), @(0, 523, 2.5), @(0, 0, 0.7), @(523, 659, 0.4), @(659, 784, 0.4), @(784, 1047, 0.9))
+Write-Host 'Pon la tablet apaisada, con la pantalla derecha.  Va a sonar, con el volumen al 10 %: una nota larga SOLO a la izquierda, otra SOLO a la derecha, y tres con todos.' -ForegroundColor Green
+Write-Host 'Para notarlo, tapa con la mano los altavoces de un lado y luego los del otro.' -ForegroundColor Green
+do {
+    Read-Host 'Pulsa Intro para empezar' | Out-Null
+    try { (New-Object Media.SoundPlayer $w).PlaySync() } catch { Di "NO SE REPRODUCE: $_" }
+    $r = Read-Host 'Los lados?  1 = primero izquierda y luego derecha, 2 = al reves, 3 = sonaba por los dos a la vez, 4 = no se oye, 5 = repetir'
+} while ($r -eq '5')
+Di "lados: $r"
+Write-Host 'Ahora un video en Edge, subiendo el volumen poco a poco: ahora puede sonar bastante mas fuerte.  Deja esta ventana abierta.' -ForegroundColor Green
+Di "maximo: $(Read-Host 'Al maximo?  1 = bien de fuerza y limpio, 2 = fuerte pero distorsiona, 3 = sigue flojo, 4 = demasiado, 5 = no lo he probado')"
 Fin 'LISTO.' Green
