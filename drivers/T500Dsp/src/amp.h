@@ -92,7 +92,7 @@ static BOOLEAN AmpPon32(UCHAR Dir, UCHAR Reg, ULONG V)
 }
 static BOOLEAN AmpCambia(UCHAR Dir, UCHAR Reg, USHORT Masc, USHORT V)
 {
-    USHORT a;
+    USHORT a = 0;
     return AmpLee(Dir, Reg, &a) && AmpPon(Dir, Reg, (USHORT)((a & ~Masc) | (V & Masc)));
 }
 
@@ -194,7 +194,7 @@ static USHORT AmpUmbral(const AMP *A, ULONG Rs, ULONG Cual, ULONG Zm)
 static BOOLEAN AmpProteger(AMP *A)
 {
     static const UCHAR reg[4] = { 0xCC, 0xCB, 0xCA, 0xC9 }, cual[4] = { 5, 6, 7, 8 };
-    USHORT pll, otp, rs; ULONG mag = (ULONG)A->Info[3] << 10, tol = A->Info[3] <= 10 ? 30 : 20, b, des, re, zm, n; BOOLEAN ok;
+    USHORT pll = 0, otp = 0, rs = 0; ULONG mag = (ULONG)A->Info[3] << 10, tol = A->Info[3] <= 10 ? 30 : 20, b, des, re, zm, n; BOOLEAN ok;
     if (!AmpLee(A->Dir, 0xC4, &pll)) return FALSE;
     ok = AmpPon(A->Dir, 0xC4, 0x000F) && AmpLlave(A, TRUE) && AmpLee(A->Dir, 0xE8, &otp);
     if (ok) {
@@ -219,7 +219,7 @@ static BOOLEAN AmpProteger(AMP *A)
 
 static BOOLEAN AmpPreparar(AMP *A)      /* cargar los ajustes; acaba apagado */
 {
-    USHORT v = 0, w = 0, sys, pll; ULONG i, n; const UCHAR *p; BOOLEAN ok; UCHAR d = A->Dir;
+    USHORT v = 0, w = 0, sys = 0, pll = 0; ULONG i, n = 0; const UCHAR *p; BOOLEAN ok; UCHAR d = A->Dir;
     if (!AmpLee(d, 0x03, &A->Id)) { Log("AMP %02X: no contesta", d); return FALSE; }
     for (i = 0; i < 10; i++) {          /* reinicio */
         AmpPon(d, 0x09, 0x0002); AmpLee(d, 0x09, &v);
