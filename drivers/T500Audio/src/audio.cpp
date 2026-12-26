@@ -196,13 +196,14 @@ class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
     }
     NTSTATUS Memoria(ULONG Pide, ULONG Avisos, PMDL *Mdl, PULONG Tam, PULONG Off, MEMORY_CACHING_TYPE *Cache)
     {
-        const ULONG n = Avisos ? Avisos : 1; ULONG t; PHYSICAL_ADDRESS alto;
+        const ULONG n = Avisos ? Avisos : 1; ULONG t, menos; PHYSICAL_ADDRESS alto;
         if (m_Mdl || !Pide || Pide > 0x200000 || n > 16) return STATUS_INVALID_PARAMETER;
         t = (Pide + n - 1) / n;
-        t = (g_Exacto ? (t + 3) & ~3u : (t + T500DSP_TROZO - 1) / T500DSP_TROZO * T500DSP_TROZO);       /* lo que se pide, o en trozos enteros y al menos 40 ms */
+        t = (g_Exacto ? (t + 3u) & ~3u : (t + T500DSP_TROZO - 1) / T500DSP_TROZO * T500DSP_TROZO);       /* lo que se pide, o en trozos enteros y al menos 40 ms */
         if (t < T500DSP_TROZO) t = T500DSP_TROZO;
         t *= n;
-        while (t < (g_Exacto ? 2 : 4) * T500DSP_TROZO) t += t;
+        menos = (g_Exacto ? 2u : 4u) * T500DSP_TROZO;
+        while (t < menos) t += t;
         alto.QuadPart = 0xFFFFFFFF;
         if (!Dsp()) return STATUS_DEVICE_NOT_READY;
         m_Mdl = m_Puerto->AllocatePagesForMdl(alto, ROUND_TO_PAGES(t));
@@ -295,7 +296,7 @@ STDMETHODIMP_(NTSTATUS) COnda::NonDelegatingQueryInterface(REFIID I, PVOID *O)
     if (IsEqualGUIDAligned(I, IID_IUnknown)) *O = PVOID(PUNKNOWN(PMINIPORTWAVERT(this)));
     else if (IsEqualGUIDAligned(I, IID_IMiniport)) *O = PVOID(PMINIPORT(PMINIPORTWAVERT(this)));
     else if (IsEqualGUIDAligned(I, IID_IMiniportWaveRT)) *O = PVOID(PMINIPORTWAVERT(this));
-    else if (IsEqualGUIDAligned(I, IID_IMiniportAudioSignalProcessing) && g_Modos) *O = PVOID(PMINIPORTAUDIOSIGNALPROCESSING(this));
+    else if (IsEqualGUIDAligned(I, IID_IMiniportAudioSignalProcessing) && g_Modos) *O = PVOID((IMiniportAudioSignalProcessing *)this);
     else { *O = NULL; return STATUS_INVALID_PARAMETER; }
     PUNKNOWN(*O)->AddRef();
     return STATUS_SUCCESS;
