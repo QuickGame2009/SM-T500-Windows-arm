@@ -12,6 +12,7 @@ PVOID BddFuncion(ULONG n);              /* bdd_ddi.cxx */
 BOOLEAN BddEnsena(PMDL Mdl, PVOID Va, LONG Paso, ULONG An, ULONG Al);
 VOID DpuDireccion(ULONG64 Dir);         /* dpu.cxx: la direccion que se le dice a Windows cuando se este viendo lo ultimo que se ha pintado */
 VOID DpuAvisarC(BOOLEAN Si);
+VOID DpuRgba(BOOLEAN Si);
 
 static struct { DATOS *volatile Nueva; DATOS *Ahora; ULONG64 Dir; KMUTEX Llave; KEVENT Hay; PETHREAD Hilo; volatile BOOLEAN Fin; volatile LONG Altas; LONG Vistas, Mal; ULONG64 Us; } g_Pan;
 
@@ -24,20 +25,22 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     if (d->Nombre) GpuAcaba(d->Trabajo);
     b = KeQueryPerformanceCounter(NULL);
     ok = Ve(&v, d, d->Dir);
+    DpuRgba(d->Dxgi == 27 || d->Dxgi == 28 || d->Dxgi == 29);
     if (ok) ok = BddEnsena(d->Nombre ? d->K.Mdl : v.Mdl, v.Va, (LONG)d->Paso, d->Ancho, d->Alto);
     NoVe(&v);
     if (ok) g_Pan.Vistas++; else g_Pan.Mal++;
+    DpuRgba(FALSE);
     static LONG gpu;
     if (d->Nombre) {            /* cada 200 imagenes seguidas de la GPU: a cuantas por segundo y donde se va el tiempo */
-        static LONG n; static LONG64 t0, esp, gir; static ULONG64 us0; static LONG64 antes;
+        static LONG n; static LONG64 t0, esp, gir; static ULONG64 us0; static LONG64 antes; static ULONG directas;
         const LONG64 c = KeQueryPerformanceCounter(NULL).QuadPart;
         gpu++;
-        if (!n || a.QuadPart - antes > f.QuadPart / 5) { T500GPU_CUENTA k = { 0 }; KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &k, sizeof(k)); us0 = k.Us; n = 0; t0 = a.QuadPart; esp = gir = 0; }
-        n++; antes = c; esp += b.QuadPart - a.QuadPart; gir += c - b.QuadPart;
+        if (!n || a.QuadPart - antes > f.QuadPart / 5) { T500GPU_CUENTA k = { 0 }; KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &k, sizeof(k)); us0 = k.Us; n = 0; t0 = a.QuadPart; esp = gir = 0; directas = 0; }
+        n++; if (!d->DeDwm) directas++; antes = c; esp += b.QuadPart - a.QuadPart; gir += c - b.QuadPart;
         if (n == 200) {
             T500GPU_CUENTA k = { 0 }; const LONG64 us = max((c - t0) * 1000000 / f.QuadPart, 1);
             KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &k, sizeof(k));
-            DI("fluidez: %u imagenes por segundo; cada una: esperar a la GPU %u us, girar %u us; la GPU trabaja %u us por imagen (%u%%), a %u MHz", (ULONG)(199000000ll / us), (ULONG)(esp * 1000000 / f.QuadPart / 200), (ULONG)(gir * 1000000 / f.QuadPart / 200), (ULONG)((k.Us - us0) / 200), (ULONG)((k.Us - us0) * 100 / us), k.MHz);
+            DI("fluidez: %u imagenes por segundo; cada una: esperar a la GPU %u us, girar %u us; la GPU trabaja %u us por imagen (%u%%), a %u MHz; directas %u de 200", (ULONG)(199000000ll / us), (ULONG)(esp * 1000000 / f.QuadPart / 200), (ULONG)(gir * 1000000 / f.QuadPart / 200), (ULONG)((k.Us - us0) / 200), (ULONG)((k.Us - us0) * 100 / us), k.MHz, directas);
             n = 0;
         }
     }

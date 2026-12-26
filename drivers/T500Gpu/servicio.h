@@ -336,6 +336,14 @@ static VOID Ram(BOOLEAN Alta)
     if (g_RamAlta == Alta) return;
     st = RpmRecurso(0x326B6C63 /* clk2 */, 0, 0x007A484B /* KHz */, Alta ? 0x7FFFFFFF : 1017600);
     if (NT_SUCCESS(st)) g_RamAlta = Alta;
+    if (Alta && NT_SUCCESS(st)) {       /* una vez por encendido: el bus de la pantalla y el rotador, y el general.  No se bajan */
+        static BOOLEAN hecho;
+        if (!hecho) {
+            const NTSTATUS a = RpmRecurso(0x69786D6D /* mmxi */, 1, 0x007A484B, 0x7FFFFFFF), b = RpmRecurso(0x316B6C63 /* clk1 */, 2, 0x007A484B, 0x7FFFFFFF);
+            hecho = TRUE;
+            Log("buses al maximo: pantalla %08X, general %08X", a, b);
+        }
+    }
     if (InterlockedIncrement(&dicho) <= 3) Log("RAM %s: %08X", Alta ? "al maximo" : "a 1017 MHz", st);
 }
 static VOID ApagarGpu(VOID)             /* con el candado */

@@ -17,7 +17,7 @@ Signature="$Windows NT$"
 Class=Display
 ClassGUID={4d36e968-e325-11ce-bfc1-08002be10318}
 Provider=%ProviderString%
-DriverVer=12/23/2026, 1.2.0.0
+DriverVer= 12/26/2026,1.6.0.0
 CatalogFile=T500Display.cat
 PnpLockdown=1
 

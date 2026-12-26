@@ -4246,10 +4246,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..0709f16
+index 0000000..b6319fc
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,418 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
@@ -4439,7 +4439,27 @@ index 0000000..0709f16
 +ConIfaces11(D3D10DDI_HDEVICE h, D3D10DDI_HSHADER s, UINT, const UINT *, const D3D11DDIARG_POINTERDATA *) { F(h, s); }
 +
 +static void APIENTRY
-+SinCambio11(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE, D3D10DDI_HRESOURCE, UINT, BOOL *p) { *p = FALSE; }
++CambioDirecto11(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE hp, D3D10DDI_HRESOURCE hd, UINT marcas, BOOL *si)
++{
++   /* dwm pregunta si puede ensenar tal cual la imagen de un programa a pantalla completa, en vez de copiarla.  Nuestro rotador lee las dos, y entiende BGRA y RGBA */
++   const Resource *p = CastResource(hp), *d = CastResource(hd);
++   const struct pipe_resource *a = p ? p->resource : NULL, *b = d ? d->resource : NULL;
++   static LONG n;
++   *si = FALSE;
++   if (d3d10_tarjeta && a && b && p->en_windows && !(marcas & 1 /* al momento, sin esperar al refresco */) &&
++       a->width0 == b->width0 && a->height0 == b->height0 && a->nr_samples <= 1 && a->array_size == 1) {
++      switch (p->Format) {
++      case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
++      case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
++      case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
++         *si = TRUE;
++         break;
++      default: break;
++      }
++   }
++   if (InterlockedIncrement(&n) <= 20)
++      DebugPrintf("directa? %ux%u, formato %d, con %ux%u, marcas %x: %s\n", a ? a->width0 : 0, a ? a->height0 : 0, p ? p->Format : 0, b ? b->width0 : 0, b ? b->height0 : 0, marcas, *si ? "SI" : "no");
++}
 +static void APIENTRY
 +Borra11(D3D10DDI_HDEVICE h, D3D11DDI_HANDLETYPE t, void *v, const FLOAT color[4], const D3D10_DDI_RECT *r, UINT n)
 +{
@@ -4609,7 +4629,7 @@ index 0000000..0709f16
 +   t->pfnCheckFormatSupport = Formato11; t->pfnCheckMultisampleQualityLevels = Muestras11;
 +   t->pfnPsSetShaderWithIfaces = ConIfaces11<PsSetShader>; t->pfnVsSetShaderWithIfaces = ConIfaces11<VsSetShader>; t->pfnGsSetShaderWithIfaces = ConIfaces11<GsSetShader>;
 +   t->pfnDynamicConstantBufferMapNoOverwrite = ResourceMap;
-+   t->pfnCheckDirectFlipSupport = SinCambio11;
++   t->pfnCheckDirectFlipSupport = CambioDirecto11;
 +   t->pfnClearView = Borra11;
 +
 +#define S(f) SinNada(t->f)
@@ -4989,7 +5009,7 @@ index a0262da..73ff3f3 100644
     pipe->bind_rasterizer_state(pipe, state);
  }
 diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
-index 65729f1..03536c7 100644
+index 65729f1..2d493ea 100644
 --- a/src/gallium/frontends/d3d10umd/Resource.cpp
 +++ b/src/gallium/frontends/d3d10umd/Resource.cpp
 @@ -34,9 +34,12 @@
@@ -5014,7 +5034,7 @@ index 65729f1..03536c7 100644
  subResourceBox(struct pipe_resource *resource, // IN
                   UINT SubResource,  // IN
                   unsigned *pLevel, // OUT
-@@ -179,6 +182,173 @@ subResourceBox(struct pipe_resource *resource, // IN
+@@ -179,6 +182,188 @@ subResourceBox(struct pipe_resource *resource, // IN
  }
  
  
@@ -5042,7 +5062,7 @@ index 65729f1..03536c7 100644
 +}
 +
 +static HRESULT
-+DarAWindows(Device *pDevice, Resource *pResource, HANDLE hRT, const DXGI_DDI_PRIMARY_DESC *primaria)
++DarAWindows(Device *pDevice, Resource *pResource, HANDLE hRT, const DXGI_DDI_PRIMARY_DESC *primaria, UINT marcas)
 +{
 +   struct pipe_screen *screen = pDevice->pipe->screen;
 +   struct pipe_resource *res = pResource->resource;
@@ -5071,10 +5091,25 @@ index 65729f1..03536c7 100644
 +      ai.Flags.Primary = 1;
 +      ai.VidPnSourceId = primaria->VidPnSourceId;
 +   }
++   bool nuestra = false;
++   if (!primaria && (marcas & 0x20000 /* D3DWDDM2_0DDI_RESOURCE_MISC_DISPLAYABLE_SURFACE */)) {
++      /* la de un programa que ocupa toda la pantalla: marcada como las de dwm, para que Windows pueda ensenarla sin copia (CambioDirecto11) */
++      DEVMODEW m2;
++      memset(&m2, 0, sizeof m2);
++      m2.dmSize = sizeof m2;
++      nuestra = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &m2) && m2.dmPelsWidth == res->width0 && m2.dmPelsHeight == res->height0;
++      ai.Flags.Primary = nuestra;
++   }
 +   a.hResource = hRT;
 +   a.NumAllocations = 1;
 +   a.pAllocationInfo = &ai;
 +   HRESULT hr = pDevice->KTCallbacks.pfnAllocateCb(pDevice->hDevice, &a);
++   if (marcas & 0x20000)
++      DebugPrintf("imagen para la pantalla: primaria %d (de Windows %d): %08lx\n", nuestra, primaria != NULL, hr);
++   if (FAILED(hr) && nuestra) {
++      ai.Flags.Primary = 0;
++      hr = pDevice->KTCallbacks.pfnAllocateCb(pDevice->hDevice, &a);
++   }
 +   if (FAILED(hr))
 +      return hr;
 +   pResource->en_windows = true;
@@ -5188,7 +5223,7 @@ index 65729f1..03536c7 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -201,6 +371,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -201,6 +386,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
         (pCreateResource->pPrimaryDesc &&
          pCreateResource->pPrimaryDesc->DriverFlags & DXGI_DDI_PRIMARY_OPTIONAL)) {
  
@@ -5198,7 +5233,7 @@ index 65729f1..03536c7 100644
        DebugPrintf("%s(%dx%dx%d hResource=%p)\n",
  	       __func__,
  	       pCreateResource->pMipInfoList[0].TexelWidth,
-@@ -294,6 +467,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -294,6 +482,9 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
     templat.usage      = translate_resource_usage(pCreateResource->Usage);
  
     if (templat.target != PIPE_BUFFER) {
@@ -5208,7 +5243,7 @@ index 65729f1..03536c7 100644
        if (!screen->is_format_supported(screen,
                                         templat.format,
                                         templat.target,
-@@ -307,17 +483,45 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -307,17 +498,45 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
        }
     }
  
@@ -5239,7 +5274,7 @@ index 65729f1..03536c7 100644
                                                            sizeof *pResource->transfers);
  
 +   if (windows) {
-+      HRESULT hr = DarAWindows(CastDevice(hDevice), pResource, hRTResource.handle, pCreateResource->pPrimaryDesc);
++      HRESULT hr = DarAWindows(CastDevice(hDevice), pResource, hRTResource.handle, pCreateResource->pPrimaryDesc, pCreateResource->MiscFlags);
 +      if (FAILED(hr)) {
 +         DebugPrintf("%s: no se puede compartir (%08lx)\n", __func__, hr);
 +         free(pResource->transfers);
@@ -5255,7 +5290,7 @@ index 65729f1..03536c7 100644
     if (pCreateResource->pInitialDataUP) {
        if (pResource->buffer) {
           assert(pResource->NumSubResources == 1);
-@@ -418,8 +622,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
+@@ -418,8 +637,71 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
               D3D10DDI_HRESOURCE hResource,                        // IN
               D3D10DDI_HRTRESOURCE hRTResource)                    // IN
  {
@@ -5329,7 +5364,7 @@ index 65729f1..03536c7 100644
  }
  
  
-@@ -445,6 +712,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -445,6 +727,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
  
     struct pipe_context *pipe = CastPipeContext(hDevice);
     Resource *pResource = CastResource(hResource);
@@ -5337,7 +5372,7 @@ index 65729f1..03536c7 100644
  
     if (pResource->so_target) {
        pipe_so_target_reference(&pResource->so_target, NULL);
-@@ -462,6 +730,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
+@@ -462,6 +745,30 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
     }
     free(pResource->transfers);
  
@@ -5368,7 +5403,7 @@ index 65729f1..03536c7 100644
     pipe_resource_reference(&pResource->resource, NULL);
  }
  
-@@ -523,6 +815,10 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -523,6 +830,10 @@ ResourceMap(D3D10DDI_HDEVICE hDevice,                                // IN
     struct pipe_box box;
     subResourceBox(resource, SubResource, &level, &box);
  
@@ -5379,7 +5414,7 @@ index 65729f1..03536c7 100644
     assert(!pResource->transfers[SubResource]);
  
     void *map;
-@@ -575,6 +871,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -575,6 +886,7 @@ ResourceUnmap(D3D10DDI_HDEVICE hDevice,      // IN
  
     assert(SubResource < pResource->NumSubResources);
  
@@ -5387,7 +5422,7 @@ index 65729f1..03536c7 100644
     if (pResource->transfers[SubResource]) {
        if (pResource->buffer) {
           pipe_buffer_unmap(pipe, pResource->transfers[SubResource]);
-@@ -691,6 +988,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+@@ -691,6 +1003,7 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
           box.height = u_minify(dst_resource->height0, level);
           box.depth  = u_minify(dst_resource->depth0,  level);
  
@@ -5395,7 +5430,7 @@ index 65729f1..03536c7 100644
  	 if (compatible) {
              pipe->resource_copy_region(pipe,
                                         dst_resource, level,
-@@ -766,6 +1064,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -766,6 +1079,8 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
        src_box.depth  = u_minify(src_resource->depth0,  src_level);
     }
  
@@ -5404,7 +5439,7 @@ index 65729f1..03536c7 100644
     if (areResourcesCompatible(src_resource, dst_resource)) {
        pipe->resource_copy_region(pipe,
                                   dst_resource, dst_level,
-@@ -801,7 +1101,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
+@@ -801,7 +1116,28 @@ ResourceResolveSubResource(D3D10DDI_HDEVICE hDevice,        // IN
                             UINT SrcSubResource,             // IN
                             DXGI_FORMAT ResolveFormat)       // IN
  {
@@ -5434,7 +5469,7 @@ index 65729f1..03536c7 100644
  }
  
  
-@@ -900,6 +1221,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
+@@ -900,6 +1236,7 @@ ResourceUpdateSubResourceUP(D3D10DDI_HDEVICE hDevice,                // IN
        subResourceBox(dst_resource, DstSubResource, &level, &box);
     }
  

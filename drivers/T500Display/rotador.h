@@ -24,6 +24,7 @@
 
 #define F_ARGB  0x000237FF              // mismos numeros que en las capas de la DPU
 #define U_ARGB  0x03020001              // B, G, R, A en memoria
+#define U_ABGR  0x03010002              // R, G, B, A en memoria: la de un juego a pantalla completa
 #define F_NV12  0x0192923F
 #define U_NV12  0x00000201
 
@@ -199,7 +200,7 @@ typedef struct {
     ULONG Dst, DstUv, PasoD, DstAn, DstAl;      // destino entero
     ZONA  Z;                                    // que trozo del origen; cae en Girada(Z, Giro, DstAn, DstAl)
     ULONG Giro;
-    BOOLEAN Nv12;
+    BOOLEAN Nv12, Rgba;
 } ROT;
 
 // Con g_Rot.Cerrojo cogido.  Op: invertir (bits 13 y 14).  Espera a que acabe; Mirando = sin contar con la interrupcion.
@@ -216,7 +217,7 @@ static BOOLEAN RotOrden(const ROT* T, ULONG Op, BOOLEAN Mirando)
     RP(RS(0x00), tz); RP(RS(0x04), (T->SrcAl << 16) | T->SrcAn); RP(RS(0x08), ((ULONG)T->Z.Y << 16) | T->Z.X); RP(RS(0x0C), tz); RP(RS(0x10), 0);
     RP(RS(0x14), T->Src); RP(RS(0x18), T->Nv12 ? T->SrcUv : 0); RP(RS(0x1C), 0); RP(RS(0x20), 0);
     RP(RS(0x24), T->PasoS | (T->Nv12 ? T->PasoS << 16 : 0)); RP(RS(0x28), 0);
-    RP(RS(0x30), f | (lado ? 1u << 11 : 0)); RP(RS(0x34), u); RP(RS(0x38), 0x80000000 | Op);
+    RP(RS(0x30), f | (lado ? 1u << 11 : 0)); RP(RS(0x34), T->Rgba && !T->Nv12 ? U_ABGR : u); RP(RS(0x38), 0x80000000 | Op);
     RP(RS(0x44), 0); RP(RS(0x48), 0x87); RP(RS(0x70), 0); RP(RS(0x74), 0); RP(RS(0x78), 0); RP(RS(0x60), 0); RP(RS(0x64), 0xFFFF); RP(RS(0x134), 9);
     RP(RW(0x00), T->Nv12 ? f : 0x000037FF); RP(RW(0x04), 0); RP(RW(0x08), u);
     RP(RW(0x0C), T->Dst); RP(RW(0x10), T->Nv12 ? T->DstUv : 0); RP(RW(0x14), 0); RP(RW(0x18), 0);
@@ -342,6 +343,14 @@ static VOID RotProbar(VOID)
     }
     g_Rot.Escritorio = bien == 0x1E;
     if (g_Rot.Escritorio) {
+        for (ULONG i = 0; i < 0x4000; i += 4) *(ULONG*)(m + i) = 0xFF3377BB;
+        t.Giro = 1; t.DstAn = 32; t.DstAl = 64; t.PasoD = 128; t.Rgba = TRUE;
+        __dsb(_ARM64_BARRIER_SY);
+        const BOOLEAN va = RotOrden(&t, g_Rot.Op[1], TRUE);
+        T5Log("ROT: RGBA FF3377BB -> %08X (FFBB7733 es lo bueno), %u", *(ULONG*)(m + PRB_SAL), va);
+        t.Rgba = FALSE;
+        x = 0x12345678;
+        for (ULONG i = 0; i < 0x4000; i += 4) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; *(ULONG*)(m + i) = x; }
         t.Nv12 = TRUE; t.PasoS = 64; t.SrcUv = PRB + 64 * 32;
         for (t.Giro = 1, bien = 0; t.Giro <= 4; t.Giro++) {
             t.DstAn = DeLado(t.Giro) ? 32 : 64; t.DstAl = DeLado(t.Giro) ? 64 : 32; t.PasoD = 64; t.DstUv = t.Dst + 64 * t.DstAl;

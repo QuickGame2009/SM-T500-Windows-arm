@@ -314,6 +314,9 @@ static const struct { ULONG Tipo, Id, Clave, Min, Max; } g_Recursos[] = {
     { RPM4('m','m','x','i'), 0, RPM4('K','H','z',0), 19200, 200000 },
     /* ACTIVADO: reloj (kHz) de la RAM (bimc, clk-smd-rpm.c).  Linux pide el maximo (INT_MAX) al arrancar, y el RPM da lo que haya.  Nunca por debajo de 1017 MHz */
     { RPM4('c','l','k','2'), 0, RPM4('K','H','z',0), 1017600, 0x7FFFFFFF },
+    /* ACTIVADOS, solo hacia arriba: el bus de la pantalla y el rotador (mmrt, numero 1) y el general (snoc, numero 2).  Linux tambien les pide INT_MAX al arrancar (clk_smd_rpm_handoff) */
+    { RPM4('m','m','x','i'), 1, RPM4('K','H','z',0), 0x7FFFFFFF, 0x7FFFFFFF },
+    { RPM4('c','l','k','1'), 2, RPM4('K','H','z',0), 0x7FFFFFFF, 0x7FFFFFFF },
 };
 
 /* 0 = primera vez en este arranque; >0 = rcid del canal ya abierto; -1 = no se puede usar hasta reiniciar */

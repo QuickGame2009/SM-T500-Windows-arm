@@ -39,7 +39,7 @@ C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 
 #define PRIVADO  32768                  /* lo que acompana a un paquete de memoria: las paginas que se ponen */
 #define PRIVADO_P 4096                  /* y a uno de presentar */
-typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; volatile ULONG Trabajo; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
+typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; volatile ULONG Trabajo; BOOLEAN DeDwm; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
 /* lo que se hace de verdad, en orden, cuando le toca al paquete */
 enum { O_COPIA = 1, O_COLOR, O_PAGINAS, O_FUERA };
 typedef struct {
@@ -249,6 +249,7 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         c.SupportPerEngineTDR = 1;
 #ifdef T500_COMPLETA
         c.MaxQueuedFlipOnVSync = 1;
+        c.SupportDirectFlip = TRUE;             /* un programa a pantalla completa: dwm ensena su imagen sin copiarla (la DLL dice cuales, Once.cpp) */
         c.SchedulingCaps.VSyncPowerSaveAware = 1;
 #endif
         RtlZeroMemory(q->pOutputData, q->OutputDataSize);
@@ -270,6 +271,9 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         d[0].Flags.Aperture = TRUE;
         d[0].Flags.CacheCoherent = TRUE;
         d[0].Flags.CpuVisible = FALSE;      /* seria a traves de CpuTranslatedAddress, que aqui no hay: la CPU va a las paginas */
+#ifdef T500_COMPLETA
+        d[0].Flags.DirectFlip = TRUE;
+#endif
         d[0].BaseAddress.QuadPart = 0;
         d[0].Size = APERTURA;
         d[0].CommitLimit = APERTURA;
@@ -329,6 +333,8 @@ static NTSTATUS APIENTRY CreaCtx(IN_CONST_HANDLE Ap, INOUT_PDXGKARG_CREATECONTEX
 }
 
 /* ---- memoria ---- */
+NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
+static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess()); return n && !_stricmp(n, "dwm.exe"); }     /* la unica que cambia la imagen de la pantalla */
 static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCATION c)
 {
     UNREFERENCED_PARAMETER(Ad);
@@ -340,6 +346,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         if (!d) goto mal;
         RtlCopyMemory(d, n->pPrivateDriverData, sizeof(T500D_MEM));
         if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2 || (ULONG64)d->Paso * d->Alto > d->Tam) { ExFreePoolWithTag(d, TAG); goto mal; }
+        d->DeDwm = EsDwm();
         n->Alignment = 0;
         n->Size = d->Nombre ? PAGE_SIZE : (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);     /* las de T500Gpu ya tienen las suyas */
         n->PitchAlignedSize = 0;
@@ -476,8 +483,6 @@ static NTSTATUS APIENTRY Dibuja(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r)
     return Vacio(&r->pDmaBuffer, r->DmaSize);
 }
 static NTSTATUS APIENTRY DibujaK(IN_CONST_HANDLE a, INOUT_PDXGKARG_RENDER r) { UNREFERENCED_PARAMETER(a); return Vacio(&r->pDmaBuffer, r->DmaSize); }
-NTKERNELAPI PCSTR PsGetProcessImageFileName(PEPROCESS P);
-static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurrentProcess()); return n && !_stricmp(n, "dwm.exe"); }     /* la unica que cambia la imagen de la pantalla */
 static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
 {
     static LONG visto;
@@ -488,8 +493,17 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     DATOS *de = l && !p->Flags.ColorFill ? l[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation : NULL, *ad = l ? l[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation : NULL;
     UNREFERENCED_PARAMETER(a);
     if (InterlockedIncrement(&visto) < 60) DI("programa %u: presentar, avisos %X, %u trozos, de %ux%u (%08X) a %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, p->SubRectCnt, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0, ad ? ad->Ancho : 0, ad ? ad->Alto : 0, ad ? ad->Nombre : 0);
-    if (p->Flags.Flip && de && de->Nombre) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo) */
-    if ((p->Flags.Value & (1u << 13)) || (p->Flags.Flip && !EsDwm())) {       /* una ventana cambia de imagen (Edge, juegos; el 13 es RedirectedFlip): la compone dwm, que se entera cuando acaba este paquete */
+    const BOOLEAN dwm = EsDwm(), redirigida = (p->Flags.Value >> 13) & 1;
+    static volatile LONG hayRedir;
+    if (p->Flags.Flip && de && de->Nombre && (!dwm || de->DeDwm)) de->Trabajo = GpuUltimo();       /* esperar solo a lo de esta imagen (la DLL ya lo ha mandado todo).  La de un juego que ensena dwm ya lo tiene de cuando la presento */
+    if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG n; if (InterlockedIncrement(&n) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
+    if (redirigida && !dwm) hayRedir = TRUE;
+    if (p->Flags.Flip && !dwm && !redirigida && hayRedir) {         /* Windows cambia la imagen el solo, sin dwm (independent flip): como las de dwm, sin paquete */
+        static LONG n;
+        if (InterlockedIncrement(&n) <= 5) DI("programa %u: cambia la pantalla el solo, avisos %X", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value);
+        return STATUS_SUCCESS;
+    }
+    if ((p->Flags.Value & (1u << 13)) || (p->Flags.Flip && !dwm)) {       /* una ventana cambia de imagen (Edge, juegos; el 13 es RedirectedFlip): la compone dwm, que se entera cuando acaba este paquete */
         static LONG redir;
         if (de && de->Nombre) de->Trabajo = GpuUltimo();
         if (InterlockedIncrement(&redir) < 20) DI("programa %u: ventana que cambia de imagen, avisos %X, %ux%u (%08X)", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, de ? de->Ancho : 0, de ? de->Alto : 0, de ? de->Nombre : 0);

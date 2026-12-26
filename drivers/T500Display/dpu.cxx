@@ -558,6 +558,8 @@ static VOID Calibrar(VOID)
     for (ULONG i = 0; i < 2; i++) RtlZeroMemory(g_Img[i], g_Tam);
 }
 
+BOOLEAN g_RgbaDirecto;                  // la imagen que se ensena tiene el rojo primero
+extern "C" VOID DpuRgba(BOOLEAN Si) { g_RgbaDirecto = Si; }
 // Deja las paginas de la imagen de Windows quietas en RAM mientras las lee el rotador.
 static PMDL Fijar(const UCHAR* Src, SIZE_T Tam)
 {
@@ -613,7 +615,7 @@ static NTSTATUS PorPartes(PUCHAR Dst, ULONG o, ULONG N, BOOLEAN Alfa, const UCHA
     if (NT_SUCCESS(st) && rot) {
         ROT r = {};
         r.Src = directo ? ROT_VENTANA(2) + desde : ROT_VENTANA(1); r.PasoS = directo ? Paso : pasoM; r.SrcAn = lw; r.SrcAl = lh;
-        r.Dst = g_Fis[o]; r.PasoD = g_Paso; r.DstAn = dw; r.DstAl = dh; r.Giro = Giro;
+        r.Dst = g_Fis[o]; r.PasoD = g_Paso; r.DstAn = dw; r.DstAl = dh; r.Giro = Giro; r.Rgba = g_RgbaDirecto && !Alfa;
         for (ULONG i = 0; i < N && rot; i++) {
             const RECT* j = &g_Junta[i];
             r.Z.X = j->left; r.Z.Y = j->top; r.Z.An = j->right - j->left; r.Z.Al = j->bottom - j->top;
