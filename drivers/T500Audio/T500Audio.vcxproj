@@ -31,7 +31,7 @@
   </ImportGroup>
   <PropertyGroup />
   <ItemDefinitionGroup>
-    <ClCompile><WppEnabled>false</WppEnabled><PreprocessorDefinitions>UNICODE;_UNICODE;PC_IMPLEMENTATION;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(KIT_SHARED_INC_PATH_WDK);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile><WppEnabled>false</WppEnabled><PreprocessorDefinitions>UNICODE;_UNICODE;PC_IMPLEMENTATION;_NEW_DELETE_OPERATORS_;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(KIT_SHARED_INC_PATH_WDK);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <Inf><SpecifyArchitecture>true</SpecifyArchitecture><Architecture>arm64</Architecture></Inf>
     <Link><AdditionalDependencies>$(DDK_LIB_PATH)portcls.lib;$(DDK_LIB_PATH)stdunk.lib;$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
