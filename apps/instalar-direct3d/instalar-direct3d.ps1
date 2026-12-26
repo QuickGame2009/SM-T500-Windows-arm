@@ -14,7 +14,7 @@ if (-not $faltan) {
     if ($j -eq '3') { exit }
     Di "######## DESPUES DE JUGAR, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $($arranque.ToString('HH:mm')), $j"
     Di "minutos: $(Read-Host 'Cuantos minutos has jugado mas o menos?')"
-    Di "va: $(Read-Host 'Como va?  1 = bien todo el rato, 2 = a golpes desde el principio, 3 = se ralentiza con el tiempo, 4 = se cierra, 5 = se ve mal')"
+    Di "va: $(Read-Host 'Como va?  1 = bien todo el rato, 2 = a golpes desde el principio, 3 = se ralentiza con el tiempo, 4 = se cierra, 5 = se ve mal, 6 = se bloquea')"
     Remove-Item "$aqui\juego-*" -Force -ErrorAction SilentlyContinue; $n = 0
     Get-ChildItem 'C:\Users\*\AppData\LocalLow\*\*\Player*.log' -ErrorAction SilentlyContinue | Where-Object LastWriteTime -gt $arranque | ForEach-Object { $n++; Copy-Item $_.FullName "$aqui\juego-$n-$($_.Name)" }
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = $arranque } -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { $m = $_.Message -replace '\s+', ' '; Di "  $($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($m.Substring(0, [Math]::Min(500, $m.Length)))" }
