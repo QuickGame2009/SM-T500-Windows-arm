@@ -12,7 +12,7 @@ typedef struct { USHORT Campo, Tam; UCHAR DeSvc, DeDom; USHORT DePuerto; UCHAR A
 C_ASSERT(sizeof(APR) == 20);
 
 static struct { volatile BOOLEAN Hay; ULONG Orden, N; ULONG D[124]; } g_Res;
-static ULONG g_Ficha;
+static ULONG g_Ficha; static BOOLEAN g_Callado;      /* al tercer sonido ya solo se apunta lo que va mal */
 #define FICHA_TROZO 0x80000000u          /* fichas de los trozos de sonido (flujo.h) */
 extern volatile LONG g_Gastados; extern volatile ULONG g_MalGastados;
 
@@ -72,7 +72,7 @@ static BOOLEAN AprHaz2(ULONG Svc, ULONG Orden, USHORT De, USHORT A, const VOID *
     BOOLEAN ok;
     if (!AprPide2(Svc, Orden, De, A, D, N, Que)) return FALSE;
     ok = g_Res.Orden == 0x110E8 && g_Res.D[0] == Orden && g_Res.D[1] == 0;
-    Log("APR: %s: %s (%08X: %08X, %X)", Que, ok ? "bien" : "MAL", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+    if (!ok || !g_Callado) Log("APR: %s: %s (%08X: %08X, %X)", Que, ok ? "bien" : "MAL", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     return ok;
 }
 static BOOLEAN AprHaz(ULONG Svc, ULONG Orden, USHORT Puerto, const VOID *D, ULONG N, PCSTR Que) { return AprHaz2(Svc, Orden, Puerto, Puerto, D, N, Que); }

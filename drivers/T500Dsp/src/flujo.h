@@ -10,8 +10,9 @@
 #define SVC_ASM  7
 #define SVC_ADM  8
 #define SESION   0x0101                 /* sesion 1, flujo 1 */
-#define TROZO    4096u                  /* 1024 muestras: 21 ms */
+#define TROZO    ((ULONG)T500DSP_TROZO)
 #define TROZOS   8u
+#define SON_TAM  16384u                 /* TROZO * TROZOS, en paginas enteras */
 #define FLUJO_SID 0x1C1u
 
 /* ---------------- SMMU ---------------- */
@@ -22,11 +23,12 @@
 #define CBAR(n)  (0x1000 + 4 * (n))
 #define CBA2R(n) (0x1800 + 4 * (n))
 #define CB(n)    (0x40000 + 0x1000 * (n))
-static PUCHAR g_Smmu; static ULONG g_Cb, g_SmEnt, g_S2Antes, g_CbarAntes, g_SctlrAntes; static BOOLEAN g_SmSi;
+static PUCHAR g_Smmu; static ULONG g_Cb, g_SmEnt; static BOOLEAN g_SmSi;
 
 static BOOLEAN SmmuAbrir(VOID)
 {
     ULONG n, ncb, id1, libre = 0xFFFFFFFF; ULONG64 usados = 0;
+    if (g_SmSi) return TRUE;
     g_Smmu = Mapa(SMMU_FIS, SMMU_TAM, PAGE_NOCACHE);
     if (!g_Smmu) return FALSE;
     n = R32(g_Smmu, 0x20) & 0xFF; id1 = R32(g_Smmu, 0x24); ncb = id1 & 0xFF;
@@ -41,7 +43,6 @@ static BOOLEAN SmmuAbrir(VOID)
     for (g_Cb = ncb; g_Cb-- > 0; ) if (!(R32(g_Smmu, CB(g_Cb)) & 1) && !((usados >> g_Cb) & 1)) break;
     if (g_Cb >= ncb || libre == 0xFFFFFFFF) { Log("SMMU: no queda sitio"); return FALSE; }
     g_SmEnt = libre;
-    g_S2Antes = R32(g_Smmu, S2CR(g_SmEnt)); g_CbarAntes = R32(g_Smmu, CBAR(g_Cb)); g_SctlrAntes = R32(g_Smmu, CB(g_Cb));
     W32(g_Smmu, CB(g_Cb), 0);                           /* traduccion apagada: pasa la direccion tal cual */
     W32(g_Smmu, CBAR(g_Cb), (1u << 16) | 0xF300);
     W32(g_Smmu, CB(g_Cb) + 0x58, 0xFFFFFFFF);           /* fallos viejos */
@@ -50,17 +51,6 @@ static BOOLEAN SmmuAbrir(VOID)
     g_SmSi = TRUE;
     Log("SMMU: entrada %u = %08X -> contexto %u (%08X)", g_SmEnt, R32(g_Smmu, SMR(g_SmEnt)), g_Cb, R32(g_Smmu, CB(g_Cb)));
     return R32(g_Smmu, SMR(g_SmEnt)) == (0x80000000 | FLUJO_SID);
-}
-static VOID SmmuCerrar(VOID)
-{
-    if (g_SmSi) {
-        ULONG c = R32(g_Smmu, CB(g_Cb) + 0x58) & 0xC00001FE, g = R32(g_Smmu, 0x48);
-        if (c || g) Log("SMMU: fallos: contexto %08X en %08X, globales %08X (flujo %08X)", c, R32(g_Smmu, CB(g_Cb) + 0x60), g, R32(g_Smmu, 0x54));
-        W32(g_Smmu, SMR(g_SmEnt), 0); W32(g_Smmu, S2CR(g_SmEnt), g_S2Antes);
-        W32(g_Smmu, CBAR(g_Cb), g_CbarAntes); W32(g_Smmu, CB(g_Cb), g_SctlrAntes & ~1u); Dsb();
-        g_SmSi = FALSE;
-    }
-    if (g_Smmu) { MmUnmapIoSpace(g_Smmu, SMMU_TAM); g_Smmu = NULL; }
 }
 
 /* ---------------- pines del sonido (LPI) ---------------- */
@@ -71,7 +61,7 @@ static BOOLEAN Voto(VOID)               /* bloque 4, codec digital: mantiene enc
 {
     ULONG p[3] = { 4, 0x54353030, 0 };
     if (!AprPide(SVC_AFE, 0x100F4, 0, p, sizeof(p), "voto")) return FALSE;
-    Log("AFE: voto: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+    if (!g_Callado || g_Res.Orden != 0x100F5) Log("AFE: voto: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     if (g_Res.Orden != 0x100F5) return FALSE;
     g_Voto = g_Res.D[0];
     return g_VotoSi = TRUE;
@@ -86,12 +76,12 @@ static BOOLEAN PinesAbrir(VOID)         /* 6 reloj, 7 canal, 8 y 9 datos: funcio
 {
     g_Lpi = Mapa(LPI_FIS, 0x13000, PAGE_NOCACHE);
     if (!g_Lpi) return FALSE;
-    for (ULONG i = 0; i < 4; i++) { g_LpiAntes[i] = R32(g_Lpi, 0x1000 * (6 + i)); Log("LPI: pin %u antes %08X, valor %X", 6 + i, g_LpiAntes[i], R32(g_Lpi, 0x1000 * (6 + i) + 4)); }
+    for (ULONG i = 0; i < 4; i++) { g_LpiAntes[i] = R32(g_Lpi, 0x1000 * (6 + i)); if (!g_Callado) Log("LPI: pin %u antes %08X, valor %X", 6 + i, g_LpiAntes[i], R32(g_Lpi, 0x1000 * (6 + i) + 4)); }
     g_LpiSi = TRUE;
     for (ULONG i = 0; i < 4; i++) {
         W32(g_Lpi, 0x1000 * (6 + i) + 4, 2);
         W32(g_Lpi, 0x1000 * (6 + i), (g_LpiAntes[i] & ~0x3FFu) | (1u << 9) | (2u << 6) | (2u << 2));
-        Log("LPI: pin %u ahora %08X", 6 + i, R32(g_Lpi, 0x1000 * (6 + i)));
+        if (!g_Callado) Log("LPI: pin %u ahora %08X", 6 + i, R32(g_Lpi, 0x1000 * (6 + i)));
     }
     return TRUE;
 }
@@ -101,27 +91,96 @@ static VOID PinesCerrar(VOID)
     g_LpiSi = FALSE;
     if (g_Lpi) { MmUnmapIoSpace(g_Lpi, 0x13000); g_Lpi = NULL; }
 }
-static VOID PinesMirar(VOID)            /* cuantas veces cambia cada uno mientras suena */
-{
-    ULONG n[4] = { 0 }, a[4];
-    if (!g_Lpi) return;
-    for (ULONG i = 0; i < 4; i++) a[i] = R32(g_Lpi, 0x1000 * (6 + i) + 4) & 1;
-    for (ULONG k = 0; k < 4000; k++) for (ULONG i = 0; i < 4; i++) { ULONG v = R32(g_Lpi, 0x1000 * (6 + i) + 4) & 1; n[i] += v != a[i]; a[i] = v; }
-    Log("LPI: cambios en 4000 miradas: reloj %u, canal %u, datos %u y %u", n[0], n[1], n[2], n[3]);
-}
 
 /* ---------------- flujo ---------------- */
-static const SHORT g_Seno[48] = { 0, 4277, 8481, 12539, 16383, 19947, 23170, 25996, 28377, 30273, 31650, 32487, 32767, 32487, 31650, 30273, 28377, 25996, 23170, 19947, 16383, 12539, 8481, 4277, 0, -4277, -8481, -12539, -16383, -19947, -23170, -25996, -28377, -30273, -31650, -32487, -32767, -32487, -31650, -30273, -28377, -25996, -23170, -19947, -16384, -12539, -8481, -4277 };    /* 1 kHz a tope: siempre se baja con g_Fuerza */
 static PUCHAR g_Son; static ULONG g_SonFis, g_SonMapa; static USHORT g_Copp; static BOOLEAN g_FlujoSi, g_CoppSi, g_PcmV2;
 volatile LONG g_Gastados; volatile ULONG g_MalGastados;
-static LONG g_Dados, g_Fuerza; static ULONG g_Sig, g_Fase, g_Huecos; static BOOLEAN g_Suena;
-#define FUERZA_TOPE 4125               /* -18 dB: de aqui no se pasa en las pruebas */
+static LONG g_Dados; static ULONG g_Sig, g_Huecos; static BOOLEAN g_Suena;
+
+/* ---------------- quien pone el sonido (T500Audio) ---------------- */
+static struct { PUCHAR Base; ULONG Tam, Off, Cada, Falta; BOOLEAN Corre; ULONG64 Leido; LONGLONG T; T500DSP_AVISO *Aviso; PVOID Ctx; } g_Cli;
+static KSPIN_LOCK g_CliCerrojo; static KEVENT g_Algo; static LONGLONG g_Frec; static volatile BOOLEAN g_Va;      /* g_Va: altavoces encendidos */
+static LONGLONG Ahora(VOID) { return KeQueryPerformanceCounter(NULL).QuadPart; }
+
+static VOID CliAvanza(LONGLONG T)       /* con el cerrojo */
+{
+    g_Cli.Off = (g_Cli.Off + TROZO) % g_Cli.Tam; g_Cli.Leido += TROZO; g_Cli.T = T;
+    if (!g_Cli.Cada) return;
+    if (g_Cli.Falta <= TROZO) { g_Cli.Falta += g_Cli.Cada - TROZO; g_Cli.Aviso(g_Cli.Ctx); } else g_Cli.Falta -= TROZO;
+}
+static VOID ClienteLee(PUCHAR D)        /* un trozo de lo que haya puesto Windows, o silencio */
+{
+    KIRQL q;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Base && g_Cli.Corre && g_Va) {
+        ULONG n = min(TROZO, g_Cli.Tam - g_Cli.Off);
+        RtlCopyMemory(D, g_Cli.Base + g_Cli.Off, n);
+        if (n < TROZO) RtlCopyMemory(D + n, g_Cli.Base, TROZO - n);
+        CliAvanza(Ahora());
+    } else RtlZeroMemory(D, TROZO);
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+}
+static VOID ClienteFinge(VOID)          /* sin altavoces (arrancando, o algo va mal): que los programas no se queden esperando */
+{
+    KIRQL q; const LONGLONG diez = g_Frec / 100, t = Ahora();
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Base && g_Cli.Corre && !g_Va) {
+        if (t - g_Cli.T > g_Frec) g_Cli.T = t - diez;
+        while (t - g_Cli.T >= diez) CliAvanza(g_Cli.T + diez);
+    }
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+}
+static BOOLEAN CliAbrir(PUCHAR Base, ULONG Tam, ULONG Cada, T500DSP_AVISO *Aviso, PVOID Ctx)
+{
+    KIRQL q; BOOLEAN ok = FALSE;
+    if (!Base || !Ctx || Tam < 2 * TROZO || Tam % 4 || (Cada && (!Aviso || Cada < TROZO))) return FALSE;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (!g_Cli.Base) {
+        RtlZeroMemory(&g_Cli, sizeof(g_Cli));
+        g_Cli.Base = Base; g_Cli.Tam = Tam; g_Cli.Cada = g_Cli.Falta = Cada; g_Cli.Aviso = Aviso; g_Cli.Ctx = Ctx; g_Cli.T = Ahora();
+        ok = TRUE;
+    }
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+    return ok;
+}
+static VOID CliCerrar(PVOID Ctx)
+{
+    KIRQL q;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Ctx == Ctx) RtlZeroMemory(&g_Cli, sizeof(g_Cli));
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+}
+static VOID CliMarcha(PVOID Ctx, BOOLEAN Si)
+{
+    KIRQL q;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Ctx == Ctx) { g_Cli.Corre = Si; g_Cli.T = Ahora() - (g_Cli.Leido ? g_Frec / 100 : 0); }       /* al seguir, desde donde se quedo */
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+    KeSetEvent(&g_Algo, 0, FALSE);
+}
+static VOID CliAlPrincipio(PVOID Ctx)
+{
+    KIRQL q;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Ctx == Ctx) { g_Cli.Off = 0; g_Cli.Leido = 0; g_Cli.Falta = g_Cli.Cada; }
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+}
+static ULONG64 CliPosicion(PVOID Ctx)   /* entre trozo y trozo, por el reloj: nunca va hacia atras */
+{
+    KIRQL q; ULONG64 p = 0;
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (g_Cli.Ctx == Ctx) {
+        p = g_Cli.Leido;
+        if (g_Cli.Corre && p) { const LONGLONG n = (Ahora() - g_Cli.T) * 48000 / g_Frec * 4; p -= TROZO; p += n < 0 ? 0 : min((ULONG64)n, TROZO); }
+    }
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+    return p;
+}
 
 static BOOLEAN FlujoMandar(ULONG I)     /* el trozo I; no se espera a nada */
 {
     ULONG p[8] = { g_SonFis + I * TROZO, FLUJO_SID & 15, g_SonMapa, TROZO, I, 0, 0, 0 };
-    SHORT *d = (SHORT *)(g_Son + I * TROZO); const LONG f = max(0, min(g_Fuerza, FUERZA_TOPE));
-    for (ULONG k = 0; k < TROZO / 4; k++) { SHORT v = (SHORT)((g_Seno[g_Fase] * f) / 32768); d[2 * k] = v; d[2 * k + 1] = v; g_Fase = (g_Fase + 1) % 48; }
+    ClienteLee(g_Son + I * TROZO);
     Dsb();
     return AprManda(SVC_ASM, 0x10DAB, SESION, SESION, FICHA_TROZO | I, p, sizeof(p));
 }
@@ -129,17 +188,21 @@ static BOOLEAN FlujoMandar(ULONG I)     /* el trozo I; no se espera a nada */
 static BOOLEAN FlujoAbrir(VOID)
 {
     PHYSICAL_ADDRESS alto, cero; ULONG p[16];
-    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
-    g_Son = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(TROZO * TROZOS, cero, alto, cero, MmWriteCombined);
-    if (!g_Son) { Log("ASM: sin memoria"); return FALSE; }
-    g_SonFis = (ULONG)MmGetPhysicalAddress(g_Son).QuadPart;
-    RtlZeroMemory(g_Son, TROZO * TROZOS);
-    Dsb();
-    p[0] = 3 | (1 << 16); p[1] = 0; p[2] = g_SonFis; p[3] = FLUJO_SID & 15; p[4] = TROZO * TROZOS;
-    if (!AprPide(SVC_ASM, 0x10D92, 0, p, 20, "ensenar la memoria")) return FALSE;
-    Log("ASM: memoria %08X: %08X (%08X %08X)", g_SonFis, g_Res.Orden, g_Res.D[0], g_Res.D[1]);
-    if (g_Res.Orden != 0x10D93) return FALSE;
-    g_SonMapa = g_Res.D[0];
+    if (!g_Son) {                       /* una vez, y se queda */
+        cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
+        g_Son = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(SON_TAM, cero, alto, cero, MmWriteCombined);
+        if (!g_Son) { Log("ASM: sin memoria"); return FALSE; }
+        g_SonFis = (ULONG)MmGetPhysicalAddress(g_Son).QuadPart;
+        RtlZeroMemory(g_Son, SON_TAM);
+        Dsb();
+    }
+    if (!g_SonMapa) {
+        p[0] = 3 | (1 << 16); p[1] = 0; p[2] = g_SonFis; p[3] = FLUJO_SID & 15; p[4] = SON_TAM;
+        if (!AprPide(SVC_ASM, 0x10D92, 0, p, 20, "ensenar la memoria")) return FALSE;
+        Log("ASM: memoria %08X: %08X (%08X %08X)", g_SonFis, g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+        if (g_Res.Orden != 0x10D93) return FALSE;
+        g_SonMapa = g_Res.D[0];
+    }
     p[0] = 0; p[1] = 16 << 16; p[2] = 0x10C68; p[3] = 0x13222;         /* a la matriz, 16 bits, sin efectos, PCM v5 */
     if (!AprHaz(SVC_ASM, 0x10DB3, SESION, p, 16, "abrir el flujo")) {   /* la forma de Samsung, y si no, la de Linux: PCM v2 */
         g_PcmV2 = TRUE; p[3] = 0x10DA5;
@@ -148,7 +211,7 @@ static BOOLEAN FlujoAbrir(VOID)
     g_FlujoSi = TRUE;
     p[0] = 0 | (1 << 16); p[1] = PRI_MI2S_RX | 0xFFFF0000; p[2] = 0x10312; p[3] = 2 | (16 << 16); p[4] = 48000; p[5] = 1 | (2 << 8); p[6] = 0;     /* reproducir, sin efectos, izquierda y derecha */
     if (!AprPide(SVC_ADM, 0x10326, PRI_MI2S_RX, p, 28, "abrir la ruta")) return FALSE;
-    Log("ADM: ruta: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+    if (!g_Callado) Log("ADM: ruta: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     if (g_Res.Orden != 0x10329 || g_Res.D[0]) {                         /* la de los ADSP nuevos (v8) */
         ULONG q[6 + 2 + 8] = { 0 };
         q[0] = 0 | (1 << 16); q[1] = 0x10312; q[2] = PRI_MI2S_RX | 0xFFFF0000; q[3] = 0xFFFF; q[4] = 2 | (16 << 16); q[5] = 48000; q[6] = 1 | (2 << 8);
@@ -180,7 +243,7 @@ static BOOLEAN FlujoAtender(VOID)
     if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE;
     if (!g_Suena) return TRUE;
     if (g_Dados && g_Dados == g_Gastados) g_Huecos++;
-    while (g_Dados - g_Gastados < (LONG)TROZOS) { if (!FlujoMandar(g_Sig)) return FALSE; g_Sig = (g_Sig + 1) % TROZOS; g_Dados++; }
+    while (g_Dados - g_Gastados < T500DSP_COLA) { if (!FlujoMandar(g_Sig)) return FALSE; g_Sig = (g_Sig + 1) % TROZOS; g_Dados++; }
     return TRUE;
 }
 
@@ -198,8 +261,8 @@ static BOOLEAN FlujoComprobar(ULONG Ms) /* que se gaste a su ritmo: 48 muestras 
     antes = g_Gastados; t0 = KeQueryPerformanceCounter(&f);
     if (!FlujoEspera(Ms)) return FALSE;
     ms = (ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart); hechos = (ULONG)(g_Gastados - antes);
-    Log("ASM: %u trozos gastados en %u ms (lo justo serian %u), %u con error, %u cortes", hechos, ms, ms * 48 / 1024, g_MalGastados, g_Huecos);
-    return hechos * 10 > ms * 48 / 1024 * 8 && hechos * 10 < ms * 48 / 1024 * 12 && !g_MalGastados;
+    Log("ASM: %u trozos gastados en %u ms (lo justo serian %u), %u con error, %u cortes", hechos, ms, ms * 48 / (TROZO / 4), g_MalGastados, g_Huecos);
+    return hechos * 10 > ms * 48 / (TROZO / 4) * 8 && hechos * 10 < ms * 48 / (TROZO / 4) * 12 && !g_MalGastados;
 }
 
 static VOID FlujoCerrar(VOID)
@@ -207,9 +270,4 @@ static VOID FlujoCerrar(VOID)
     g_Suena = FALSE;
     if (g_FlujoSi && AprHaz(SVC_ASM, 0x10BCD, SESION, NULL, 0, "cerrar el flujo")) g_FlujoSi = FALSE;
     if (g_CoppSi) { AprHaz2(SVC_ADM, 0x10327, PRI_MI2S_RX, g_Copp, NULL, 0, "cerrar la ruta"); g_CoppSi = FALSE; }
-    if (g_SonMapa && AprHaz(SVC_ASM, 0x10D94, 0, &g_SonMapa, 4, "soltar la memoria")) g_SonMapa = 0;
-}
-static VOID FlujoMemoriaFuera(VOID)     /* solo si el ADSP ya la ha soltado */
-{
-    if (g_Son) { MmFreeContiguousMemorySpecifyCache(g_Son, TROZO * TROZOS, MmWriteCombined); g_Son = NULL; }
 }

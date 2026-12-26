@@ -5,11 +5,11 @@
  *   glink.h  canales de mensajes               apr.h    ordenes de sonido
  *   flujo.h  mandar sonido                     amp.h    amplificadores
  *
- * DE PRUEBA: no hace nada hasta que Parameters\Probar vale 1, y lo pone a 0 antes de empezar, asi que al reiniciar no se repite solo.
- *   1. memoria compartida  2. alimentacion  3. arrancar  4. avisos  5. canales  6. servicios de sonido
- *   7. pines  8. memoria del sonido y ruta  9. mandar sonido  10. mirar los amplificadores  11. sus ajustes  12. un pitido en cada altavoz  13. todos juntos
- * Los altavoces solo se encienden si el sonido va a su ritmo, con los ajustes y protecciones de Samsung, y a -36 y -30 dB del maximo.
- * Parameters\Paso: el paso en el que va; si al empezar no es 0, la vez anterior se corto ahi y no se repite hasta reinstalar.
+ * Al encender la tablet arranca el ADSP (una sola vez) y deja puestos los ajustes y las protecciones de los cuatro amplificadores, apagados.
+ * La tarjeta de sonido de Windows es otro driver, T500Audio, que le da el sonido (common/t500dsp.h).  Altavoces, reloj y pines se encienden cuando
+ * algo suena, y se apagan a los 8 segundos de silencio.
+ * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
+ * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB, 0,375 dB por paso.  De serie 223: -12 dB.
  * Registro: C:\Windows\T500Dsp.log
  */
 #include <ntddk.h>
@@ -22,6 +22,7 @@
 #define T500RPM_SIN_LDO
 #include "../../common/t500rpm.h"
 #include "../../common/t500scm.h"
+#include "../../common/t500dsp.h"
 
 DRIVER_INITIALIZE DriverEntry;
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
@@ -41,7 +42,7 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 #include "flujo.h"
 #include "amp.h"
 
-static PKTHREAD g_Hilo; static KEVENT g_Fin;
+static PKTHREAD g_Hilo; static KEVENT g_Fin; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
 
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
 {
@@ -84,68 +85,19 @@ static BOOLEAN EsperaBit(ULONG Bit, ULONG Ms)
     return FALSE;
 }
 
-static BOOLEAN Pruebas(VOID)
+static BOOLEAN Rpm(ULONG Tipo)          /* T500Rpm puede tardar un poco mas que nosotros en estar listo */
 {
-    NTSTATUS a, b; BOOLEAN ok; ULONG n = 0, suena = 0;
-    if (!Paso(1, "memoria compartida")) return FALSE;
-    g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
-    g_Smem = Mapa(SMEM_FIS, SMEM_TAM, PAGE_WRITECOMBINE);
-    g_Mutex = Mapa(MUTEX_FIS, 0x1000, PAGE_NOCACHE);
-    if (!g_Apcs || !g_Smem || !g_Mutex || !SmemAbrir() || !Smp2pPreparar()) return FALSE;
-    if (!Paso(2, "alimentacion")) return FALSE;
-    a = RpmRecurso(LPI_CX, 0, VLVL, 384); b = RpmRecurso(LPI_MX, 0, VLVL, 384);
-    Log("RPM: LPI_CX %08X, LPI_MX %08X", a, b);
-    if (!NT_SUCCESS(a) || !NT_SUCCESS(b)) return FALSE;
-    if (!Paso(3, "arrancar el ADSP") || !FwEstreno() || !FwArrancar()) return FALSE;
-    if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
-    if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
-    if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
-    if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
-    if (!Paso(7, "pines")) return FALSE;
-    if (Voto()) { if (!PinesAbrir()) return FALSE; }                    /* sin el voto no se tocan: leerlos apagados cuelga la tableta */
-    else Log("sin el voto no hay pines: se prueba lo demas, sin altavoces");
-    if (!Paso(8, "memoria del sonido y ruta") || !SmmuAbrir() || !FlujoAbrir()) return FALSE;
-    if (!Paso(9, "mandar sonido con los amplificadores apagados")) return FALSE;
-    if (!AfeReloj(1536000) || !AfePuerto(TRUE) || !FlujoEmpezar()) return FALSE;
-    g_Fuerza = 2067;
-    ok = FlujoComprobar(1000);
-    PinesMirar();
-    g_Fuerza = 0;
-    if (!Paso(10, "mirar los amplificadores") || !AmpAbrir()) return FALSE;
-    AmpMirar("apagado");
-    if (!g_LpiSi) return FALSE;
-    if (!ok) { Log("el sonido no va a su ritmo: los altavoces no se encienden"); return FALSE; }
-    if (!Paso(11, "ajustes de los amplificadores") || !FsmAbrir()) return FALSE;
-    for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;
-    if (!n) return FALSE;
-    if (!Paso(12, "un pitido flojo en cada altavoz")) return FALSE;
-    for (ULONG i = 0; i < 4; i++) {
-        AMP *m = &g_Amp[i];
-        if (!m->Listo) continue;
-        if (!AmpSonar(m, 0xDF)) { Log("AMP %02X: no se enciende", m->Dir); m->Mal = TRUE; continue; }           /* -12 dB */
-        Log("AMP %02X: PITIDO %u", m->Dir, i + 1);
-        g_Fuerza = 2067; FlujoEspera(700);                                                                    /* y -24 dB: -36 en total */
-        AmpMirar1(m->Dir, "sonando");
-        g_Fuerza = 0; if (!FlujoEspera(500)) return FALSE;
-        AmpParar(m); suena++;
-        if (!FlujoEspera(500)) return FALSE;
-    }
-    if (!suena) return FALSE;
-    if (!Paso(13, "los que han ido bien, juntos y un poco mas fuerte")) return FALSE;
-    for (ULONG i = 0; i < 4; i++) if (g_Amp[i].Listo && !g_Amp[i].Mal) AmpSonar(&g_Amp[i], 0xDF);
-    g_Fuerza = 4125; FlujoEspera(1200);                                                                       /* -30 dB en total */
-    for (ULONG i = 0; i < 4; i++) if (g_Amp[i].On) AmpMirar1(g_Amp[i].Dir, "juntos");
-    g_Fuerza = 0; FlujoEspera(400);
-    AmpPararTodos();
-    Log("altavoces encendidos: %u de 4; cortes de sonido: %u", suena, g_Huecos);
-    return suena == 4;
+    NTSTATUS st = STATUS_DEVICE_NOT_READY;
+    for (ULONG i = 0; i < 150 && !KeReadStateEvent(&g_Fin); i++) { st = RpmRecurso(Tipo, 0, VLVL, 384); if (st != STATUS_DEVICE_NOT_READY) break; ClienteFinge(); Espera(200); }
+    if (!NT_SUCCESS(st)) Log("RPM: %08X: %08X", Tipo, st);
+    return NT_SUCCESS(st);
 }
 
-static VOID Recoger(VOID)               /* al reves, y siempre: aunque algo haya ido mal */
+/* ---- encender y apagar el sonido ---- */
+static VOID SonidoCerrar(VOID)
 {
-    g_Fuerza = 0;
+    g_Va = FALSE;
     AmpPararTodos();
-    AmpCerrar();
     if (g_Can.Abierto && !(Smp2pEstado() & B_FATAL)) {
         FlujoCerrar();
         if (g_Puerto) AfePuerto(FALSE);
@@ -153,48 +105,117 @@ static VOID Recoger(VOID)               /* al reves, y siempre: aunque algo haya
         PinesCerrar();
         VotoFuera();
     }
+    g_Suena = FALSE; g_Sonando = FALSE;
+}
+static BOOLEAN SonidoAbrir(VOID)        /* todo menos los amplificadores: de momento va silencio */
+{
+    g_Sonando = TRUE;
+    return Voto() && PinesAbrir() && FlujoAbrir() && AfeReloj(1536000) && AfePuerto(TRUE) && FlujoEmpezar() && FlujoEspera(40);
+}
+static ULONG AltavocesSi(VOID)
+{
+    ULONG n = 0;
+    for (ULONG i = 0; i < 4; i++) if (g_Amp[i].Listo && !g_Amp[i].Mal) {
+        if (AmpSonar(&g_Amp[i], (UCHAR)g_Volumen)) n++;
+        else { Log("AMP %02X: no se enciende", g_Amp[i].Dir); if (++g_Amp[i].Fallos >= 3) g_Amp[i].Mal = TRUE; }
+    }
+    return n;
+}
+
+static BOOLEAN Preparar(VOID)
+{
+    ULONG n = 0; BOOLEAN ok;
+    if (!Paso(1, "memoria compartida")) return FALSE;
+    g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
+    g_Smem = Mapa(SMEM_FIS, SMEM_TAM, PAGE_WRITECOMBINE);
+    g_Mutex = Mapa(MUTEX_FIS, 0x1000, PAGE_NOCACHE);
+    if (!g_Apcs || !g_Smem || !g_Mutex || !SmemAbrir() || !Smp2pPreparar()) return FALSE;
+    if (!Paso(2, "alimentacion") || !Rpm(LPI_CX) || !Rpm(LPI_MX)) return FALSE;
+    if (!Paso(3, "arrancar el ADSP") || !FwEstreno() || !FwArrancar()) return FALSE;
+    if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
+    if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
+    if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
+    if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
+    if (!Paso(7, "sonido en silencio") || !SmmuAbrir()) return FALSE;
+    ok = SonidoAbrir() && FlujoComprobar(300);
+    if (!ok) Log("el sonido no va a su ritmo: los altavoces no se encienden");
+    if (ok && Paso(8, "ajustes de los amplificadores") && AmpAbrir() && FsmAbrir()) for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;
+    SonidoCerrar();
+    Log("altavoces listos: %u de 4", n);
+    return n != 0;
 }
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }; LARGE_INTEGER d; ULONG antes = 0; BOOLEAN ok, caido;
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0; BOOLEAN listo, caido, fino = FALSE; LONGLONG ultimo = 0; PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
-    una.Mask = 1;
-    KeSetSystemGroupAffinityThread(&una, NULL);
-    ok = Pruebas();
-    Recoger();
-    caido = (Smp2pEstado() & B_FATAL) != 0;
-    if (caido) PorQueCayo();
-    Log("==== %s", ok ? "TODO BIEN" : "hasta aqui");
+    una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
+    KeSetSystemGroupAffinityThread(&una, &antes);
+    listo = Preparar();
+    KeRevertToUserGroupAffinityThread(&antes);
     ParamPon(L"Paso", 0);
-    ParamPon(L"Hecho", ok ? 1 : 2);
-    /* seguir atendiendolo mientras este en marcha */
-    d.QuadPart = -10 * 10000;
-    while (KeWaitForSingleObject(&g_Fin, Executive, KernelMode, FALSE, &d) == STATUS_TIMEOUT) {
-        ULONG e;
-        if (!g_EnMarcha) { KeWaitForSingleObject(&g_Fin, Executive, KernelMode, FALSE, NULL); break; }
-        e = Smp2pEstado();
-        if (e != antes) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } antes = e; }
-        if (g_Can.Version && !caido) RxTodo();
+    ParamPon(L"Hecho", listo ? 1 : 2);
+    Log("==== %s", listo ? "LISTO" : "sin sonido");
+    caido = g_Smem && (Smp2pEstado() & B_FATAL) != 0;
+    if (caido) PorQueCayo();
+    KeSetPriorityThread(KeGetCurrentThread(), 26);
+    for (;;) {
+        NTSTATUS st; BOOLEAN corre;
+        d.QuadPart = -10000ll * (g_Sonando ? 2 : g_Cli.Corre ? 10 : 50);
+        st = KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL);
+        if (st == STATUS_WAIT_0) break;
+        if (g_EnMarcha && g_Smem) {
+            ULONG e = Smp2pEstado();
+            if (e != estado) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; g_Va = FALSE; PorQueCayo(); } estado = e; }
+        }
+        corre = g_Cli.Corre;
+        if (!listo || caido || g_Can.Roto) { if (g_Va || g_Sonando) SonidoCerrar(); ClienteFinge(); if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; } continue; }
+        if (g_Sonando) {
+            if (!FlujoAtender()) { Log("el sonido se ha cortado"); SonidoCerrar(); fallos++; continue; }
+            if (corre) ultimo = Ahora();
+            if (g_Dormir || Ahora() - ultimo > 8 * g_Frec) {
+                if (g_Huecos) Log("cortes de sonido: %u", g_Huecos);
+                SonidoCerrar();
+                if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; }
+            }
+        } else {
+            if (g_Can.Version) RxTodo();
+            if (corre && !g_Dormir && fallos < 3) {
+                const LONGLONG t0 = Ahora();
+                if (!fino) { ExSetTimerResolution(10000, TRUE); fino = TRUE; }
+                g_Callado = g_Veces >= 2;
+                if (!g_Callado) Log("---- suena algo (%u)", g_Veces + 1);
+                if (SonidoAbrir() && AltavocesSi()) {
+                    if (!g_Callado) { Log("altavoces encendidos en %u ms", (ULONG)((Ahora() - t0) * 1000 / g_Frec)); for (ULONG i = 0; i < 4; i++) if (g_Amp[i].On) AmpMirar1(g_Amp[i].Dir, "sonando"); }
+                    ultimo = Ahora(); g_Va = TRUE; g_Veces++; fallos = 0;
+                } else { SonidoCerrar(); if (++fallos >= 3) Log("tres veces sin poder sonar: no se intenta mas hasta reiniciar"); }
+            } else ClienteFinge();
+        }
     }
-    /* el ADSP se queda en marcha.  Su memoria del sonido solo se suelta si ya no la usa */
-    if (!g_FlujoSi && !g_SonMapa && !caido) { SmmuCerrar(); FlujoMemoriaFuera(); }
-    if (g_Smem) MmUnmapIoSpace(g_Smem, SMEM_TAM);
-    if (g_Mutex) MmUnmapIoSpace(g_Mutex, 0x1000);
-    if (g_Apcs) MmUnmapIoSpace(g_Apcs, 0x1000);
-    if (g_Fsm) ExFreePoolWithTag(g_Fsm, ETIQ);
+    if (g_Sonando) SonidoCerrar();
+    if (fino) ExSetTimerResolution(0, FALSE);
+    /* el ADSP se queda en marcha, y la memoria del sonido con el */
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
+static const T500DSP_SONIDO g_Sonido = { T500DSP_VERSION, CliAbrir, CliCerrar, CliMarcha, CliAlPrincipio, CliPosicion };
+static VOID EvtInterna(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG Orden)
+{
+    T500DSP_SONIDO *s; NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
+    UNREFERENCED_PARAMETER(Q); UNREFERENCED_PARAMETER(Sale); UNREFERENCED_PARAMETER(Entra);
+    if (Orden == IOCTL_T500DSP_SONIDO) { st = WdfRequestRetrieveOutputBuffer(R, sizeof(*s), (PVOID *)&s, NULL); if (NT_SUCCESS(st)) *s = g_Sonido; }
+    WdfRequestCompleteWithInformation(R, st, NT_SUCCESS(st) ? sizeof(*s) : 0);
+}
+
+static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
 {
     HANDLE h; OBJECT_ATTRIBUTES oa; ULONG p;
-    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
-    if (!ParamLee(L"Probar", 0)) return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(A); UNREFERENCED_PARAMETER(B);
+    if (g_Hilo) return STATUS_SUCCESS;
+    Log("======== T500Dsp");
     p = ParamLee(L"Paso", 0);
-    if (p) { Log("la vez anterior se corto en el paso %u: no se repite (reinstalar el driver para volver a probar)", p); return STATUS_SUCCESS; }
-    if (!ParamPon(L"Probar", 0)) return STATUS_SUCCESS;
-    Log("======== T500Dsp, prueba del ADSP");
+    if (p) { Log("la vez anterior se corto en el paso %u: no se arranca el ADSP (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
+    g_Volumen = min(ParamLee(L"Volumen", 0xDF), 0xFF);
     KeClearEvent(&g_Fin);
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {
@@ -203,10 +224,9 @@ static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     }
     return STATUS_SUCCESS;
 }
-
-static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
+static NTSTATUS EvtRelease(WDFDEVICE D, WDFCMRESLIST A)
 {
-    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(A);
     if (g_Hilo) {
         KeSetEvent(&g_Fin, 0, FALSE);
         KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL);
@@ -215,22 +235,46 @@ static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)
     }
     return STATUS_SUCCESS;
 }
+static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S); g_Dormir = FALSE; return STATUS_SUCCESS; }
+static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)        /* al apagar o dormir: altavoces fuera antes de que se vaya la corriente */
+{
+    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
+    g_Dormir = TRUE;
+    KeSetEvent(&g_Algo, 0, FALSE);
+    for (ULONG i = 0; i < 300 && g_Hilo && g_Sonando; i++) Espera(10);
+    return STATUS_SUCCESS;
+}
 
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 {
-    WDF_PNPPOWER_EVENT_CALLBACKS pp; WDFDEVICE dev;
+    DECLARE_CONST_UNICODE_STRING(nombre, T500DSP_NOMBRE);
+    DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)");
+    WDF_PNPPOWER_EVENT_CALLBACKS pp; WDF_IO_QUEUE_CONFIG qc; WDFDEVICE dev; NTSTATUS st;
     UNREFERENCED_PARAMETER(Driver);
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp);
+    pp.EvtDevicePrepareHardware = EvtPrepare;
+    pp.EvtDeviceReleaseHardware = EvtRelease;
     pp.EvtDeviceD0Entry = EvtD0Entry;
     pp.EvtDeviceD0Exit = EvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
-    return WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    st = WdfDeviceInitAssignName(Init, &nombre);
+    if (NT_SUCCESS(st)) st = WdfDeviceInitAssignSDDLString(Init, &sddl);
+    if (!NT_SUCCESS(st)) return st;
+    st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    if (!NT_SUCCESS(st)) return st;
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
+    qc.PowerManaged = WdfFalse;
+    qc.EvtIoInternalDeviceControl = EvtInterna;
+    return WdfIoQueueCreate(dev, &qc, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
-    WDF_DRIVER_CONFIG cfg;
+    WDF_DRIVER_CONFIG cfg; LARGE_INTEGER f;
     KeInitializeEvent(&g_Fin, NotificationEvent, FALSE);
+    KeInitializeEvent(&g_Algo, SynchronizationEvent, FALSE);
+    KeInitializeSpinLock(&g_CliCerrojo);
+    KeQueryPerformanceCounter(&f); g_Frec = f.QuadPart;
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
 }

@@ -25,7 +25,6 @@ static BOOLEAN AmpAbrir(VOID)
     Log("AMP: pines %08X %08X, %s", g_CtlAntes[0], g_CtlAntes[1], ok ? "libres" : "ocupados");
     return ok;
 }
-static VOID AmpCerrar(VOID) { if (g_Tlmm) { for (ULONG i = 0; i < 2; i++) W32(g_Tlmm, 0x1000 * i, g_CtlAntes[i]); MmUnmapIoSpace(g_Tlmm, 0x2000); g_Tlmm = NULL; } }
 
 static BOOLEAN I2cByte(UCHAR V)
 {
@@ -68,7 +67,6 @@ static VOID AmpMirar1(UCHAR D, PCSTR Cuando)
     Log("AMP %02X (%s): id %04X, estado %04X, bateria %04X, temp %04X, i2s %04X, analog %04X, volumen %04X, encendido %04X, listo %04X, C0 %04X, pll %04X, digital %04X", D, Cuando,
         v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
 }
-static VOID AmpMirar(PCSTR Cuando) { for (UCHAR d = 0x34; d <= 0x37; d++) { AmpMirar1(d, Cuando); FlujoAtender(); } }
 
 static BOOLEAN AmpPon(UCHAR Dir, UCHAR Reg, USHORT V)
 {
@@ -96,7 +94,7 @@ static BOOLEAN AmpCambia(UCHAR Dir, UCHAR Reg, USHORT Masc, USHORT V)
     return AmpLee(Dir, Reg, &a) && AmpPon(Dir, Reg, (USHORT)((a & ~Masc) | (V & Masc)));
 }
 
-typedef struct { UCHAR Dir; const UCHAR *F; ULONG Ini, Fin; USHORT Ver, Id, Info[17]; BOOLEAN Listo, On, Calib, Mal; } AMP;
+typedef struct { UCHAR Dir; const UCHAR *F; ULONG Ini, Fin; USHORT Ver, Id, Info[17]; BOOLEAN Listo, On, Calib, Mal; UCHAR Fallos; } AMP;
 static AMP g_Amp[4]; static PUCHAR g_Fsm; static ULONG g_FsmTam;
 static USHORT U16(const UCHAR *P) { return (USHORT)(P[0] | (P[1] << 8)); }
 static ULONG U32(const UCHAR *P) { return U16(P) | ((ULONG)U16(P + 2) << 16); }

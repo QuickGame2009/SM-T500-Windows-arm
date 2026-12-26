@@ -1,0 +1,88 @@
+; T500Audio.inf - la tarjeta de sonido del SM-T500: altavoces.  El sonido lo lleva T500Dsp.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = MEDIA
+ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = T500Audio.cat
+DriverVer   = 12/26/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+T500Audio.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTarm64.10.0...22000
+
+[Std.NTarm64.10.0...22000]
+%DevDesc% = Audio_Inst, ROOT\T500Audio
+
+[Audio_Inst.NT]
+Include   = ks.inf, wdmaudio.inf
+Needs     = KS.Registration, WDMAUDIO.Registration
+CopyFiles = Audio_Files
+AddReg    = Audio_Reg
+
+[Audio_Files]
+T500Audio.sys
+
+[Audio_Reg]
+HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
+HKR,,Driver,,T500Audio.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%DevDesc%
+HKR,Drivers\mixer\wdmaud.drv,Description,,%DevDesc%
+; que no se duerma sola: de apagar los altavoces se encarga T500Dsp
+HKR,PowerSettings,ConservationIdleTime,3,0,0,0,0
+HKR,PowerSettings,PerformanceIdleTime,3,0,0,0,0
+HKR,PowerSettings,IdlePowerState,3,3,0,0,0
+
+[Audio_Inst.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,    "Onda",      Audio.I.Onda
+AddInterface = %KSCATEGORY_RENDER%,   "Onda",      Audio.I.Onda
+AddInterface = %KSCATEGORY_REALTIME%, "Onda",      Audio.I.Onda
+AddInterface = %KSCATEGORY_AUDIO%,    "Topologia", Audio.I.Topo
+AddInterface = %KSCATEGORY_TOPOLOGY%, "Topologia", Audio.I.Topo
+
+[Audio.I.Onda]
+AddReg = Audio.I.Onda.AddReg
+[Audio.I.Onda.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%DevDesc%
+
+[Audio.I.Topo]
+AddReg = Audio.I.Topo.AddReg
+[Audio.I.Topo.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%DevDesc%
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+
+[Audio_Inst.NT.Services]
+AddService = T500Audio, 0x00000002, Audio_Service
+
+[Audio_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\T500Audio.sys
+
+[Strings]
+Prov    = "SM-T500 WoA"
+Disk    = "T500Audio"
+DevDesc = "Sonido del SM-T500"
+Proxy.CLSID         = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO    = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER   = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSCATEGORY_TOPOLOGY = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
+KSNODETYPE_ANY      = "{00000000-0000-0000-0000-000000000000}"
+PKEY_AudioEndpoint_Association = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
