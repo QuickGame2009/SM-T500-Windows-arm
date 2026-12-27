@@ -8711,10 +8711,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..f7a9ac4
+index 0000000..2f6c9c7
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,908 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8748,7 +8748,7 @@ index 0000000..f7a9ac4
 +#define MAXD3DDECLLENGTH 64
 +#endif
 +
-+struct Sub { UINT An, Al, Pr; void *Cpu; UINT Paso, Capa; IDirect3DSurface9 *Sup; struct pipe_transfer *Tr; D3DKMT_HANDLE Alloc; };
++struct Sub { UINT An, Al, Pr; void *Cpu; UINT Paso, Capa; IDirect3DSurface9 *Sup; struct pipe_transfer *Tr; D3DKMT_HANDLE Alloc; struct pipe_resource *Lisa; /* de las de varias muestras que ve Windows: la imagen ya juntada, que es la que se ensena */ };
 +struct Rec {
 +   HANDLE Rt; D3DDDIFORMAT F; UINT Marcas, Niveles, Caras, N, Bw, Bh, Bloque; bool Cpu, Sucio;
 +   D3DKMT_HANDLE Km; UINT Fuente; uint32_t Envuelta;
@@ -8879,6 +8879,7 @@ index 0000000..f7a9ac4
 +   for (UINT i = 0; i < r->N; i++) {
 +      if (r->S[i].Tr) d->P->texture_unmap(d->P, r->S[i].Tr);
 +      if (!r->Tex && r->S[i].Sup) r->S[i].Sup->Release();
++      pipe_resource_reference(&r->S[i].Lisa, NULL);
 +   }
 +   if (r->O) r->O->Release();
 +   if (r->Km || (r->N && r->S[0].Alloc)) {
@@ -8899,6 +8900,15 @@ index 0000000..f7a9ac4
 +   struct winsys_handle wh;
 +   T500D_MEM m;
 +   if (r->S[i].Alloc) return S_OK;
++   if (res && res->nr_samples > 1) {            /* Portal: la pantalla con 4 muestras.  La pantalla no sabe leerlas: se juntan en otra al presentar */
++      if (!r->S[i].Lisa) {
++         struct pipe_resource q = *res;
++         memset(&q.reference, 0, sizeof q.reference); q.next = NULL; q.nr_samples = q.nr_storage_samples = 0; q.flags = 0;
++         q.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET | PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
++         r->S[i].Lisa = d->P->screen->resource_create(d->P->screen, &q);
++      }
++      res = r->S[i].Lisa;
++   }
 +   if (getenv("T500_SOLO")) return S_OK;
 +   memset(&wh, 0, sizeof wh);
 +   wh.type = WINSYS_HANDLE_TYPE_SHARED;
@@ -8946,6 +8956,11 @@ index 0000000..f7a9ac4
 +      q.bind = m.ZBuffer ? PIPE_BIND_DEPTH_STENCIL : PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET;
 +      if (f == (D3DDDIFORMAT)MAKEFOURCC('N','U','L','L')) { hr = d->D->CreateRenderTarget(l[i].Width, l[i].Height, ff, D3DMULTISAMPLE_NONE, 0, FALSE, &r->S[i].Sup, NULL); continue; }
 +      if (!m.ZBuffer && !q.nr_samples && (f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_A8R8G8B8 || f == D3DDDIFMT_X8B8G8R8 || f == D3DDDIFMT_A8B8G8R8)) q.bind |= PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
++      if (i && m.Primary && q.nr_samples && r->S[0].Sup) {       /* con varias muestras siempre es DISCARD: todas las pantallas comparten la de pintar (38 MB a 2000x1200) */
++         (r->S[i].Sup = r->S[0].Sup)->AddRef();
++         if (FAILED(hr = AWindows(d, r, i))) break;
++         continue;
++      }
 +      p = d->P->screen->resource_create(d->P->screen, &q);
 +      if (!p) { hr = E_OUTOFMEMORY; break; }
 +      hr = t9_superficie(d->D, p, f, m.ZBuffer ? D3DUSAGE_DEPTHSTENCIL : D3DUSAGE_RENDERTARGET, (void **)&r->S[i].Sup);
@@ -9432,6 +9447,13 @@ index 0000000..f7a9ac4
 +   if (!a || is >= a->N) { d->P->flush(d->P, NULL, 0); return S_OK; }
 +   HRESULT hr = AWindows(d, a, is);
 +   if (SUCCEEDED(hr) && b && id < b->N) hr = AWindows(d, b, id);
++   if (SUCCEEDED(hr) && a->S[is].Lisa) {
++      UINT nivel, capa; struct pipe_blit_info k; memset(&k, 0, sizeof k);
++      k.src.resource = Gpu(a, is, &nivel, &capa); k.dst.resource = a->S[is].Lisa; k.src.format = k.src.resource->format; k.dst.format = k.dst.resource->format;
++      k.src.box.width = k.dst.box.width = a->S[is].An; k.src.box.height = k.dst.box.height = a->S[is].Al; k.src.box.depth = k.dst.box.depth = 1;
++      k.mask = PIPE_MASK_RGBA; k.filter = PIPE_TEX_FILTER_NEAREST;
++      d->P->blit(d->P, &k);
++   }
 +   d->P->flush(d->P, &f, 0);
 +   if (f) {     /* que este mandado de verdad, y no ir mas de una imagen por delante de la GPU (como en DxgiFns.cpp) */
 +      s->fence_finish(s, d->P, f, 0);
