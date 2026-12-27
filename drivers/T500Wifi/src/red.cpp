@@ -30,6 +30,9 @@ C_ASSERT(WDI_ASSOC_STATUS_DISASSOCIATED_BY_HOST == 7 && WDI_ASSOC_STATUS_PEER_DE
 struct TARJETA { PVOID Triage; WDFDEVICE Dev; };        /* NetAdapterCx quiere esto lo primero */
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TARJETA, LaTarjeta);
 
+struct ADAPTADOR { ULONG Nada; };                         /* sin un tipo de contexto, NetAdapterCreate no admite atributos: C0000033 */
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ADAPTADOR, ElAdaptador);
+
 static WDFDEVICE g_Dev;
 static NETADAPTER g_Ada;
 static UCHAR g_Dir[6], g_Suyo[6];                       /* nuestra direccion; la del punto de acceso */
@@ -347,49 +350,17 @@ static NTSTATUS Capacidades(WDFDEVICE D)
 static VOID EvtFiltro(NETADAPTER, NETRECEIVEFILTER) { }     /* a la radio solo llega lo nuestro y lo de todos: filtra Windows */
 static VOID EvtTarjetaFuera(WDFOBJECT A) { if (g_Ada == static_cast<NETADAPTER>(A)) g_Ada = NULL; }
 
-/* Ensayo: crear la tarjeta SIN arrancar el modem (que solo se puede una vez por encendido).  Parameters\\Ensayo = 1; Tarjeta = lo que ha dicho Windows */
-static ULONG Param(PCWSTR Nombre, BOOLEAN Pone, ULONG V)
-{
-    WDFKEY k; UNICODE_STRING n; ULONG v = 0;
-    RtlInitUnicodeString(&n, Nombre);
-    if (!NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), Pone ? KEY_READ | KEY_WRITE : KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) return 0;
-    if (Pone) WdfRegistryAssignULong(k, &n, V); else if (!NT_SUCCESS(WdfRegistryQueryULong(k, &n, &v))) v = 0;
-    WdfRegistryClose(k);
-    return v;
-}
-static VOID Clave(WDFKEY K, PCWSTR Nombre, PCSTR Que)          /* cuantos bytes tiene, en este momento, algo que NDIS lee al crear la tarjeta */
-{
-    UNICODE_STRING n; ULONG l = 0, t = 0; UCHAR *b = static_cast<UCHAR *>(ExAllocatePool2(POOL_FLAG_NON_PAGED, 1024, 'w05T')); NTSTATUS st;
-    if (!b) return;
-    RtlInitUnicodeString(&n, Nombre); st = WdfRegistryQueryValue(K, &n, 1024, b, &l, &t);
-    NucleoLog(Que, (ULONG)st, l); ExFreePool(b);
-}
-static VOID Claves(WDFDEVICE D)
-{
-    WDFKEY k, e; UNICODE_STRING n;
-    if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { NucleoLog("red: no se abre la clave del driver", 0, 0); return; }
-    Clave(k, L"NetCfgInstanceId", "red: NetCfgInstanceId %08X, %u bytes"); Clave(k, L"NetworkInterfaceGuids", "red: NetworkInterfaceGuids %08X, %u bytes"); Clave(k, L"NetLuidIndex", "red: NetLuidIndex %08X, %u bytes");
-    Clave(k, L"DriverDesc", "red: DriverDesc %08X, %u bytes");
-    RtlInitUnicodeString(&n, L"Linkage");
-    if (NT_SUCCESS(WdfRegistryOpenKey(k, &n, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &e))) { Clave(e, L"Export", "red: Export %08X, %u bytes"); Clave(e, L"RootDevice", "red: RootDevice %08X, %u bytes"); WdfRegistryClose(e); }
-    else NucleoLog("red: sin Linkage", 0, 0);
-    WdfRegistryClose(k);
-}
-static BOOLEAN g_Ensayo;
-static NTSTATUS EvtCrearTarjeta(WDFDEVICE D, NETADAPTER_INIT *Init)
+static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
 {
     NET_ADAPTER_DATAPATH_CALLBACKS cb; WDF_OBJECT_ATTRIBUTES a; NETADAPTER t; NTSTATUS st;
     if (WifiAdapterInitGetType(Init) != WIFI_ADAPTER_EXTENSIBLE_STATION) return STATUS_NOT_SUPPORTED;
     NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx);
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
-    WDF_OBJECT_ATTRIBUTES_INIT(&a); a.EvtCleanupCallback = EvtTarjetaFuera;
-    Claves(D);
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = EvtTarjetaFuera;
     st = NetAdapterCreate(Init, &a, &t);
-    Param(L"Tarjeta", TRUE, NT_SUCCESS(st) ? 1 : (ULONG)st);
     if (!NT_SUCCESS(st)) { NucleoLog("red: crear la tarjeta: %08X", (ULONG)st, 0); return st; }
     st = WifiAdapterInitialize(t);
     if (!NT_SUCCESS(st)) { NucleoLog("red: WifiAdapterInitialize: %08X", (ULONG)st, 0); return st; }
-    if (g_Ensayo) { NucleoLog("red: ENSAYO: Windows crea la tarjeta", 0, 0); return STATUS_CANCELLED; }      /* sin radio no se pone en marcha */
 
     NET_ADAPTER_LINK_LAYER_ADDRESS dir; NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&dir, 6, g_Dir);
     NetAdapterSetPermanentLinkLayerAddress(t, &dir); NetAdapterSetCurrentLinkLayerAddress(t, &dir);
@@ -418,8 +389,6 @@ static NTSTATUS EvtPreparar(WDFDEVICE D, WDFCMRESLIST, WDFCMRESLIST)
 {
     NTSTATUS st;
     KIRQL i;
-    g_Ensayo = Param(L"Ensayo", FALSE, 0) == 1;
-    if (g_Ensayo) { NucleoLog("red: ---- ensayo sin radio, nombre %u", Param(L"Nombre", FALSE, 0), 0); Param(L"Tarjeta", TRUE, 0); g_Cerrada = TRUE; return Capacidades(D); }
     KeAcquireSpinLock(&g_Llave, &i); g_Cerrada = FALSE; KeReleaseSpinLock(&g_Llave, i);
     st = NucleoEmpezar(g_Dir);
     if (NT_SUCCESS(st)) st = Capacidades(D);
@@ -434,14 +403,13 @@ static NTSTATUS EvtSoltar(WDFDEVICE, WDFCMRESLIST)
     while ((e = RedEncargo(FALSE)) != NULL || (e = RedEncargo(TRUE)) != NULL) RedSuelta(e, STATUS_DEVICE_NOT_READY);
     return STATUS_SUCCESS;
 }
-static NTSTATUS EvtApagar(WDFDEVICE, WDF_POWER_DEVICE_STATE) { if (!g_Ensayo) NucleoApagar(); return STATUS_SUCCESS; }
+static NTSTATUS EvtApagar(WDFDEVICE, WDF_POWER_DEVICE_STATE) { NucleoApagar(); return STATUS_SUCCESS; }
 
 static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pp; WDF_OBJECT_ATTRIBUTES a; WDFDEVICE d; NTSTATUS st; WIFI_DEVICE_CONFIG c;
     st = NetDeviceInitConfig(Init); if (!NT_SUCCESS(st)) return st;
     st = WifiDeviceInitConfig(Init); if (!NT_SUCCESS(st)) return st;
-    if (Param(L"Nombre", FALSE, 0) == 1) { DECLARE_CONST_UNICODE_STRING(nom, L"\\Device\\T500Wifi"); st = WdfDeviceInitAssignName(Init, &nom); if (!NT_SUCCESS(st)) return st; }
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDevicePrepareHardware = EvtPreparar; pp.EvtDeviceReleaseHardware = EvtSoltar; pp.EvtDeviceD0Exit = EvtApagar;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA);

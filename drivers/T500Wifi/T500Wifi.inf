@@ -60,8 +60,6 @@ AddReg        = Wifi_Params
 [Wifi_Params]
 HKR,Parameters,"Paso",0x00010001,0
 HKR,Parameters,"Fallos",0x00010001,0
-HKR,Parameters,"Ensayo",0x00010001,1     ; wifi.ps1 lo pone a 0 cuando Windows acepta la tarjeta
-HKR,Parameters,"Nombre",0x00010001,0
 
 [Wifi_Inst.NT.Wdf]
 KmdfService = T500Wifi, Wifi_wdfsect
