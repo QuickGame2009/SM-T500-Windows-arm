@@ -452,7 +452,7 @@ static VOID VigiaCalma(PDEVICE_CONTEXT c, VIGIA *v)
         KeReleaseMutex(&c->SpiLock, FALSE);
         x = d[0] | (d[1] << 8) | (d[2] << 16) | ((ULONG)d[3] << 24);
         { static ULONG antes = 0xFFFFFFFE, dichos; if (x != antes && dichos++ < 30) HxLog("estado del chip: %08X (%08X)", x, s); antes = x; }
-        if (!NT_SUCCESS(s) || x == 0 || x == 0xFFFFFFFF) v->Mudo++; else v->Mudo = 0;
+        if (!NT_SUCCESS(s) || x == 0 || x == 0xFFFFFFFF || (x & 0xFF) == 0x0C /* modo seguro: parado */) v->Mudo++; else v->Mudo = 0;
         if (v->Mudo >= 3 && Recuperar(c, "el chip no contesta", x)) v->Mudo = 0;
     }
 }
