@@ -44,3 +44,10 @@ jobs:
           cl /nologo /c /std:c++17 /kernel /Od /W3 /D_AMD64_ /D_WIN64 /DNTDDI_VERSION=0x0A00000C /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNDIS_MINIPORT_DRIVER=1 /DNDIS_WDM=1 /DNDIS686_MINIPORT=1 /I"%K%\Include\10.0.22621.0\km" /I"%K%\Include\10.0.22621.0\km\wlan\2.0" /I"%K%\Include\10.0.22621.0\shared" /I"%K%\Include\10.0.22621.0\km\crt" prueba.cpp || exit /b 1
           link /nologo /OUT:prueba.exe prueba.obj cosas.obj "%K%\Lib\10.0.22621.0\km\x64\wlan\2.0\wificxtlvgenparse.lib" ntdll.lib || exit /b 1
           prueba.exe mensajes.bin
+      - name: Nombres
+        if: failure()
+        shell: pwsh
+        run: |
+          $h = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.22621.0\km\wlan\2.0\TlvGenerated_.hpp"
+          $t = [IO.File]::ReadAllText($h)
+          foreach ($n in 'WDI_SET_ADD_CIPHER_KEYS_PARAMETERS') { $m = [regex]::Match($t, "struct _$n\s*\{.*?\}", 'Singleline'); ([regex]::Matches($m.Value, '(\w+)(?=;)') | ForEach-Object Value) -join ' '; ([regex]::Matches($m.Value, 'WDI_\w+') | ForEach-Object Value) -join ' ' }

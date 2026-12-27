@@ -55,7 +55,7 @@ extern "C" int Probar()
         {
             WDI_SCAN_PARAMETERS p{}; WDI_SSID s1; s1.SimpleAssign(ssid, 7);
             for (int i = 0; i < 6; i++) p.BSSID.Address[i] = 0xFF;
-            p.SSIDList.SimpleAssign(&s1, 1); p.ScanModeParameters.ScanRepeatCount = 1; p.ScanModeParameters.ScanType = WDI_SCAN_TYPE_AUTO;
+            p.SSIDList.SimpleAssign(&s1, 1); p.ScanModeParameters.ScanRepeatCount = 1;
             nd = GenerateWdiTaskScanToIhv(&p, 0, &c, &n, &o); if (nd) { Di("buscar: %x\n", nd); mal++; } else { Saca("buscar", n, o); FreeGenerated(o); }
         }
         {
