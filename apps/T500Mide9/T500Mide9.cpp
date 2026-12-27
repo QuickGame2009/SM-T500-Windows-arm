@@ -69,12 +69,17 @@ int main()
     IDirect3DTexture9 *t4 = Tex(4096, D3DFMT_A8L8, 6), *t5 = Tex(512, D3DFMT_A8L8, 6), *t8 = Tex(2048, D3DFMT_A8R8G8B8, 6);
     if (!a || !b || !z || !g || !bb || !a2 || !t4 || !t5 || !t8 || !spr || !una || !nada || !vs) { printf("falta algo\n"); return 1; }
     const float B = -.585f;
+    /* que cuesta: las entradas, las cuentas o la textura */
+    auto Cuentas = [](int n, bool suelta) { static char b[9000]; char *q = b + sprintf(b, "float4 k:register(c0); float4 main(float4 t:TEXCOORD0, float4 c:TEXCOORD1):COLOR { float4 a = c; "); for (int i = 0; i < n; i++) q += suelta ? sprintf(q, "a = a * k.x + c.yzwx * %d.37; ", i + 1) : sprintf(q, "a.x = a.x * a.x + %d.37; ", i + 1); sprintf(q, "return a; }"); return Ps(b); };
     const Caso c[] = {
-        { "como el juego", spr, t4, a, z, true, true, true, B, 1.5f }, { "sin afinar el nivel", spr, t4, a, z, true, true, true, 0, 1.5f }, { "sin mezclar niveles", spr, t4, a, z, true, true, false, B, 1.5f },
-        { "textura a su tamano", spr, t4, a, z, true, true, true, 0, 1 }, { "textura ampliada (x4)", spr, t4, a, z, true, true, true, B, .25f }, { "textura pequena (512, repetida)", spr, t5, a, z, true, true, true, B, 1.5f }, { "textura de color (2048)", spr, t8, a, z, true, true, true, B, 1.5f },
-        { "sin prueba de alfa", spr, t4, a, z, true, false, true, B, 1.5f }, { "sin profundidad", spr, t4, a, nullptr, true, true, true, B, 1.5f }, { "sin transparencia", spr, t4, a, z, false, true, true, B, 1.5f }, { "destino de 8 bits", spr, t4, b, z, true, true, true, B, 1.5f },
-        { "sombreador sencillo", una, t4, a, z, true, true, true, B, 1.5f }, { "sin textura", nada, nullptr, a, z, true, true, true, 0, 1 }, { "sin textura ni nada mas", nada, nullptr, a, nullptr, false, false, true, 0, 1 },
-        { "2000x1200 propio, sencillo", una, t5, g, nullptr, false, false, false, 0, .6f }, { "2000x1200 de la ventana, sencillo", una, t5, bb, nullptr, false, false, false, 0, .6f }, { "2000x1200 de la ventana, sin textura", nada, nullptr, bb, nullptr, false, false, false, 0, 1 },
+        { "como el juego", spr, t4, a, z, true, true, true, B, 1.5f },
+        { "solo 4 entradas", nada, nullptr, a, nullptr, false, false, true, 0, 1 },
+        { "8 entradas y una suma", Ps("float4 main(float4 t:TEXCOORD0, float4 c:TEXCOORD1):COLOR { return t + c; }"), nullptr, a, nullptr, false, false, true, 0, 1 },
+        { "4 entradas y 10 cuentas seguidas", Cuentas(10, false), nullptr, a, nullptr, false, false, true, 0, 1 }, { "4 entradas y 20 cuentas seguidas", Cuentas(20, false), nullptr, a, nullptr, false, false, true, 0, 1 }, { "4 entradas y 40 cuentas seguidas", Cuentas(40, false), nullptr, a, nullptr, false, false, true, 0, 1 },
+        { "4 entradas y 40 cuentas sueltas", Cuentas(10, true), nullptr, a, nullptr, false, false, true, 0, 1 }, { "4 entradas y 80 cuentas sueltas", Cuentas(20, true), nullptr, a, nullptr, false, false, true, 0, 1 },
+        { "textura al doble de tamano, sin mezclar niveles", una, t4, a, nullptr, false, false, false, 0, .5f }, { "textura x1,5, mezclando niveles", una, t4, a, nullptr, false, false, true, 0, 1.5f }, { "textura x1,5, sin mezclar niveles", una, t4, a, nullptr, false, false, false, 0, 1.5f },
+        { "textura x1,5, afinando el nivel", Ps("sampler2D s:register(s0); float4 k:register(c0); float4 main(float4 t:TEXCOORD0):COLOR { return tex2Dbias(s, float4(t.xy, 0, k.w)); }"), t4, a, nullptr, false, false, true, B, 1.5f },
+        { "4 texturas sueltas", Ps("sampler2D s:register(s0); float4 main(float4 t:TEXCOORD0):COLOR { return tex2D(s, t.xy) + tex2D(s, t.xy + .1) + tex2D(s, t.xy + .2) + tex2D(s, t.xy + .3); }"), t5, a, nullptr, false, false, false, 0, .5f },
         { "como el juego, otra vez", spr, t4, a, z, true, true, true, B, 1.5f } };
     for (const Caso &x : c) Mide(x);
     double m = 1e9; for (int i = 0; i < 4; i++) { const double y = Espera(); for (int j = 0; j < 10; j++) D->StretchRect(j & 1 ? a : a2, nullptr, j & 1 ? a2 : a, nullptr, D3DTEXF_NONE); const double w = Espera() - y; if (w < m) m = w; }
