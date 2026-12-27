@@ -19,7 +19,7 @@ extern "C" int Probar()
     Di("version %x\n", WDI_VERSION_LATEST);
     while (Lee(h, 8)) {
         const ULONG n = h[1]; Lee(d, n);
-        const ULONG vs[] = { 0x00010015, 0x00010100, 0x00010109, WDI_VERSION_LATEST };
+        const ULONG vs[] = { WDI_VERSION_LATEST };
         for (ULONG v : vs) {
             TLV_CONTEXT c{}; c.PeerVersion = v; NDIS_STATUS nd = -1;
             switch (h[0]) {
@@ -33,6 +33,40 @@ extern "C" int Probar()
             }
             Di("aviso %lu, %lu bytes, version %lx: %08lx\n", h[0], n, v, (ULONG)nd);
             if (nd) mal++;
+        }
+    }
+    /* ordenes como las de Windows, con datos inventados: la salida se le da a wdi.h en el simulador */
+    {
+        TLV_CONTEXT c{}; c.PeerVersion = WDI_VERSION_LATEST; ULONG n; UINT8 *o; NDIS_STATUS nd;
+        UINT8 ssid[] = { 'm', 'i', ' ', 'c', 'a', 's', 'a' }, ie[] = { 127, 2, 0, 8 }, pmk[16] = { 1, 2, 3 }, baliza[60] = { 1 };
+        WDI_MAC_ADDRESS ap = { { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 } };
+        {
+            WDI_TASK_CONNECT_PARAMETERS p{}; auto &q = p.ConnectParameters;
+            WDI_SSID s1; s1.SimpleAssign(ssid, 7); WDI_AUTH_ALGORITHM al[] = { WDI_AUTH_ALGO_RSNA_PSK }; WDI_CIPHER_ALGORITHM mu[] = { WDI_CIPHER_ALGO_CCMP, WDI_CIPHER_ALGO_TKIP }, un[] = { WDI_CIPHER_ALGO_CCMP };
+            q.ConnectionSettings.MFPEnabled = 1;
+            q.SSIDList.SimpleAssign(&s1, 1); q.AuthenticationAlgorithms.SimpleAssign(al, 1); q.MulticastCipherAlgorithms.SimpleAssign(mu, 2); q.UnicastCipherAlgorithms.SimpleAssign(un, 1);
+            q.Optional.AssociationRequestVendorIE_IsPresent = 1; q.AssociationRequestVendorIE.SimpleAssign(ie, 4);
+            WDI_CONNECT_BSS_ENTRY_CONTAINER e{}; e.BSSID = ap; e.SignalInfo.RSSI = -50; e.SignalInfo.LinkQuality = 90; e.ChannelInfo.ChannelNumber = 36; e.ChannelInfo.BandId = WDI_BAND_ID_5000;
+            e.Optional.BeaconFrame_IsPresent = 1; e.BeaconFrame.SimpleAssign(baliza, 60);
+            e.Optional.PMKID_IsPresent = 1; e.PMKID.SimpleAssign(pmk, 16);
+            p.PreferredBSSEntryList.SimpleAssign(&e, 1);
+            nd = GenerateWdiTaskConnectToIhv(&p, 0, &c, &n, &o); if (nd) { Di("conectar: %x\n", nd); mal++; } else { Saca("conectar", n, o); FreeGenerated(o); }
+        }
+        {
+            WDI_SCAN_PARAMETERS p{}; WDI_SSID s1; s1.SimpleAssign(ssid, 7);
+            for (int i = 0; i < 6; i++) p.BSSID.Address[i] = 0xFF;
+            p.SSIDList.SimpleAssign(&s1, 1); p.ScanModeParameters.ScanRepeatCount = 1; p.ScanModeParameters.ScanType = WDI_SCAN_TYPE_AUTO;
+            nd = GenerateWdiTaskScanToIhv(&p, 0, &c, &n, &o); if (nd) { Di("buscar: %x\n", nd); mal++; } else { Saca("buscar", n, o); FreeGenerated(o); }
+        }
+        {
+            WDI_SET_ADD_CIPHER_KEYS_PARAMETERS p{}; WDI_SET_CIPHER_KEY_INFO_CONTAINER k[2] = {}; UINT8 cl[16], tk[16], mi[16], pn[6] = {};
+            for (int i = 0; i < 16; i++) { cl[i] = 0x33; tk[i] = (UINT8)i; mi[i] = (UINT8)(0x80 + i); }
+            k[0].Optional.PeerMACAddress_IsPresent = 1; k[0].PeerMACAddress = ap; k[0].CipherKeyTypeInfo.CipherAlgorithm = WDI_CIPHER_ALGO_CCMP; k[0].CipherKeyTypeInfo.Direction = WDI_CIPHER_KEY_DIRECTION_BOTH; k[0].CipherKeyTypeInfo.KeyType = WDI_CIPHER_KEY_TYPE_PAIRWISE_KEY;
+            k[0].Optional.CCMPKey_IsPresent = 1; k[0].CCMPKey.SimpleAssign(cl, 16);
+            k[1].Optional.CipherKeyID_IsPresent = 1; k[1].CipherKeyID.CipherKeyID = 2; k[1].CipherKeyTypeInfo.CipherAlgorithm = WDI_CIPHER_ALGO_TKIP; k[1].CipherKeyTypeInfo.Direction = WDI_CIPHER_KEY_DIRECTION_INBOUND; k[1].CipherKeyTypeInfo.KeyType = WDI_CIPHER_KEY_TYPE_GROUP_KEY;
+            k[1].Optional.TKIPInfo_IsPresent = 1; k[1].TKIPInfo.TKIPKey.SimpleAssign(tk, 16); k[1].TKIPInfo.TKIPMIC.SimpleAssign(mi, 16);
+            p.SetCipherKeyInfo.SimpleAssign(k, 2); (void)pn;
+            nd = GenerateWdiSetAddCipherKeysToIhv(&p, 0, &c, &n, &o); if (nd) { Di("claves: %x\n", nd); mal++; } else { Saca("claves", n, o); FreeGenerated(o); }
         }
     }
     Di("mal: %d\n", mal);

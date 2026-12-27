@@ -183,9 +183,10 @@ static BOOLEAN Sae(ENLACE *E, ULONG Tx)
                 q = WTlv(p, n, 0x152, 0, &k); if (q && k >= 2) { RtlCopyMemory(b, q, 2); o = 2; }
                 q = WTlv(p, n, 0x155, 0, &k); if (tipo == 0 && q && k && k < 300) { RtlCopyMemory(b + o, q, k); o += k; }
                 for (ULONG c = 0x153; c <= 0x154; c++) { q = WTlv(p, n, c, 0, &k); if (q && k < 300) { RtlCopyMemory(b + o, q, k); o += k; } }
+                q = WTlv(p, n, 0x16F, 0, &k); if (tipo == 4 && q && k && k < 100) { b[o] = 255; b[o + 1] = (UCHAR)(k + 1); b[o + 2] = 92; RtlCopyMemory(b + o + 3, q, k); o += 3 + k; }     /* grupos que no quisieron */
                 q = WTlv(p, n, 0x155, 0, &k); if (tipo == 4 && q && k && k < 250) { b[o] = 255; b[o + 1] = (UCHAR)(k + 1); b[o + 2] = 93; RtlCopyMemory(b + o + 3, q, k); o += 3 + k; }
             }
-            estado = tipo == 4 ? 126 : 0;
+            q = p ? WTlv(p, n, 0x208, 0, &k) : NULL; estado = q && k >= 2 ? L16(q) : tipo == 4 ? 126 : 0;
             RedSuelta(e, 0);
             if (o < 10) { E->Estado = 0xFFFF; return FALSE; }
             for (ULONG i = 0; i < 3 && !hay && !g_Corte; i++) { g_Resp.Hay = FALSE; if (!AutMandar(3, 1, estado, b, o)) return FALSE; hay = SaeRespuesta(1, 1000); }
@@ -219,6 +220,11 @@ static VOID EnlaceContar(VOID)
 {
     TIRA t = WNueva(); const ULONG a = WAbre(&t, 0x56), c = Calidad(g_Dbm), v = Velocidad(&g_En);
     WMas(&t, g_En.Dir, 6); W32b(&t, v); W32b(&t, v); W8b(&t, (UCHAR)c); WCierra(&t, a);
+    if (g_En.R) {                               /* los detalles, que desde WiFiCx son obligatorios */
+        const ULONG b = WAbre(&t, 0x204), mcs = g_En.Modo >= 8 ? 9 : 7;
+        W32b(&t, 0); WMas(&t, g_Mac, 6); WMas(&t, g_En.Dir, 6); W32b(&t, g_En.R->Canal); W32b(&t, g_En.R->Mhz < 5000 ? 1 : 2); W32b(&t, (ULONG)g_Dbm); W32b(&t, g_En.Ancho); W32b(&t, mcs); W32b(&t, mcs);
+        WCierra(&t, b);
+    }
     g_CalidadDicha = c; g_CalidadCuando = Ms();
     Avisar(A_ENLACE, &t);
 }
