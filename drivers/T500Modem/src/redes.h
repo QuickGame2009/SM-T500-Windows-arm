@@ -88,6 +88,7 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
     if (!WmiMandar(&o, 0x5001)) return FALSE;
     return VdevPon(0x30, 1) /* salen tramas nativas */ && VdevPon(0x22, 1) /* una antena */ && VdevPon(0x1, 2347);
 }
+static UCHAR g_LlamarIe[256]; static ULONG g_LlamarIeN;       /* lo que Windows quiere anadir a la llamada (por ejemplo, el WPS) */
 static struct { ULONG N; UCHAR S[32]; } g_Llamar[4]; static ULONG g_LlamarN;         /* ademas de a todas, llamar a estas (para las ocultas) */
 /* Las redes se van apuntando en g_Red */
 static BOOLEAN BuscarEmpezar(BOOLEAN SoloEscuchar)
@@ -97,12 +98,12 @@ static BOOLEAN BuscarEmpezar(BOOLEAN SoloEscuchar)
     if (SoloEscuchar) s = 0;
     p = Tlv(&o, 0x4D, 100);
     p[0] = 0xA000 | (++num & 0xFFF); p[1] = 0xA001; p[2] = 0; p[3] = g_Conectado ? 1 : 3; p[4] = 0x11F; p[5] = 50; p[6] = 150; p[7] = 50; p[8] = 500; p[12] = 20000; p[13] = 5;
-    p[14] = 0x10 | 0x20 | (s ? 0 : 1); p[16] = n; p[17] = 1; p[18] = s; p[20] = 3;
+    p[14] = 0x10 | 0x20 | (s ? 0 : 1); p[16] = n; p[17] = 1; p[18] = s; p[19] = s ? g_LlamarIeN : 0; p[20] = 3;
     p = Tlv(&o, 0x10, 4 * n); RtlCopyMemory(p, tubo, 4 * n);
     p = Tlv(&o, 0x13, 36 * s);
     for (ULONG i = 1; i < s; i++, p += 9) { p[0] = g_Llamar[i - 1].N; RtlCopyMemory(p + 1, g_Llamar[i - 1].S, 32); }        /* la ultima, vacia: a todas */
     p = Tlv(&o, 0x13, 8); PonMac(p, g_Todos);
-    Tlv(&o, 0x11, 0);
+    p = Tlv(&o, 0x11, s ? (g_LlamarIeN + 3) & ~3u : 0); if (s && g_LlamarIeN) RtlCopyMemory(p, g_LlamarIe, g_LlamarIeN);
     g_BuscaFin = FALSE; g_Buscando = 0xA000 | (num & 0xFFF);
     if (WmiMandar(&o, 0x3001)) return TRUE;
     g_Buscando = 0; return FALSE;
@@ -123,7 +124,7 @@ typedef struct {
     ULONG Grupo, Pareja;                        /* cifrados: 2 TKIP, 4 CCMP */
     BOOLEAN Mfp; UCHAR Pmkid[16]; BOOLEAN ConPmkid;
     UCHAR Mas[512]; ULONG MasN;                 /* lo que Windows quiera anadir a la peticion */
-    UCHAR Pide[1300], Contesta[1500]; ULONG PideN, ContestaN; ULONG Aid, Estado; ULONG Ancho, Centro, Modo; BOOLEAN Wmm;
+    UCHAR Pide[1300], Contesta[1500]; ULONG PideN, ContestaN; ULONG Aid, Estado; ULONG Ancho, Centro, Modo; BOOLEAN Wmm, Wps;      /* Wps: sin clave todavia, solo para que el router nos la de */
 } ENLACE;
 static ENLACE g_En;
 static BOOLEAN g_VdevVa, g_ApAlta;
@@ -181,12 +182,13 @@ static VOID ElegirCanal(ENLACE *E)
     h = Ie(ies, n, 45, &k); if (!h || k < 26 || !(g_HtCap & 1)) return;
     E->Modo = dos ? 5 : 4;
     x = Ie(ies, n, 61, &kx);
-    if (x && kx >= 2 && !dos && (h[0] & 2) && (x[1] & 4) && ((x[1] & 3) == 1 || (x[1] & 3) == 3)) { E->Ancho = 40; E->Centro = E->R->Mhz + ((x[1] & 3) == 1 ? 10 : -10); E->Modo = 6; }
+    if (!dos) { ULONG kz; const UCHAR *z = Ie(ies, n, 192, &kz); Log("802.11: el router anuncia HT %02X%02X, canal %u/%02X, ancho %u/%u/%u", h[1], h[0], x && kx >= 2 ? x[0] : 0, x && kx >= 2 ? x[1] : 0, z && kz >= 3 ? z[0] : 99, z && kz >= 3 ? z[1] : 0, z && kz >= 3 ? z[2] : 0); }
+    if (x && kx >= 2 && !dos && ((x[1] & 3) == 1 || (x[1] & 3) == 3)) {           /* como Linux: vale con que diga a que lado esta el segundo canal */ E->Ancho = 40; E->Centro = E->R->Mhz + ((x[1] & 3) == 1 ? 10 : -10); E->Modo = 6; }
     if (dos || !g_VhtCap) return;
     v = Ie(ies, n, 191, &kv); if (!v || kv < 12) return;
     E->Modo = E->Ancho == 40 ? 9 : 8;
     x = Ie(ies, n, 192, &kx);
-    if (x && kx >= 3 && x[0] >= 1 && x[1] && E->Ancho == 40) { E->Ancho = 80; E->Centro = 5000 + 5 * x[1]; E->Modo = 10; }
+    if (x && kx >= 3 && x[0] >= 1 && x[1] && (E->Ancho == 40 || (x[1] > E->R->Canal ? x[1] - E->R->Canal : E->R->Canal - x[1]) <= 6)) { E->Ancho = 80; E->Centro = 5000 + 5 * x[1]; E->Modo = 10; }
 }
 static ULONG RsnMeter(UCHAR *B, const ENLACE *E)
 {
@@ -223,7 +225,7 @@ static BOOLEAN AsocMandar(ENLACE *E)
     static UCHAR b[1300]; const UCHAR *ies = E->R->T + 36, *r; const ULONG n = E->R->N - 36; ULONG o, k, cap, t = 0; UCHAR vel[32];
     static const UCHAR todas[] = { 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6C }; const BOOLEAN dos = E->R->Mhz < 5000;
     o = Cabecera(b, 0x00, E->Dir);
-    cap = 0x0001 | (E->Akm ? 0x0010 : 0) | (dos ? 0x0420 & (L16(E->R->T + 34) | 0x0020) : 0) | (E->R->Canal >= 52 && !dos ? 0x0100 : 0);
+    cap = 0x0001 | (E->Akm || E->Wps ? 0x0010 : 0) | (dos ? 0x0420 & (L16(E->R->T + 34) | 0x0020) : 0) | (E->R->Canal >= 52 && !dos ? 0x0100 : 0);
     b[o++] = (UCHAR)cap; b[o++] = (UCHAR)(cap >> 8); b[o++] = 10; b[o++] = 0;
     b[o++] = 0; b[o++] = (UCHAR)E->SsidN; RtlCopyMemory(b + o, E->Ssid, E->SsidN); o += E->SsidN;
     for (ULONG v = 0; v < 2; v++) {             /* las velocidades que tenemos los dos */

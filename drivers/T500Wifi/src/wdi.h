@@ -64,7 +64,7 @@ static VOID BusquedaFin(LONG Estado)
 static VOID BusquedaNuestra(VOID)
 {
     if (g_Esc.Va || !g_Encendida) return;
-    RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = g_Esc.Nuestra = TRUE; g_Esc.Puerto = g_Puerto; g_Esc.Desde = Ms(); g_LlamarN = 0;
+    RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = g_Esc.Nuestra = TRUE; g_Esc.Puerto = g_Puerto; g_Esc.Desde = Ms(); g_LlamarN = g_LlamarIeN = 0;
 }
 static VOID BusquedaMirar(VOID)
 {
@@ -106,6 +106,12 @@ static BOOLEAN RsnLeer(const RED *R)
     if (o + 2 <= n) g_Rsn.Caps = L16(p + o);
     return TRUE;
 }
+static BOOLEAN EsWps(const UCHAR *P, ULONG N)
+{
+    const UCHAR *r; ULONG k;
+    for (; (r = Ie(P, N, 221, &k)) != NULL; N -= (ULONG)(r + k - P), P = r + k) if (k >= 4 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 4) return TRUE;
+    return FALSE;
+}
 /* Prepara E con la red K de la orden.  Devuelve 0, o por que no se puede (WDI_ASSOC_STATUS) */
 static ULONG Elegir(ENLACE *E, const UCHAR *C, ULONG Cn, const UCHAR *P, ULONG Pn, ULONG *Algo)
 {
@@ -134,7 +140,13 @@ static ULONG Elegir(ENLACE *E, const UCHAR *C, ULONG Cn, const UCHAR *P, ULONG P
     q = WTlv(C, Cn, 0x3F, 0, &n); if (q && n >= 4) mfp = q[3] != 0;
     algos = WTlv(C, Cn, 0x3C, 0, &na); grupos = WTlv(C, Cn, 0x3D, 0, &ng); parejas = WTlv(C, Cn, 0x3E, 0, &np);
     *Algo = Primero(algos, na);
-    if (RsnLeer(E->R)) {
+    for (ULONG v = 0; v < 2; v++) {
+        q = v == 0 ? WTlv(C, Cn, 0x40, 0, &n) : WTlv(P, Pn, 0x40, 0, &n);
+        if (q && n <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, q, n); E->MasN += n; }
+    }
+    if (EnLista(algos, na, 1) && EsWps(E->Mas, E->MasN)) {      /* boton WPS: se entra sin clave, aunque la red la tenga, y el router se la da a Windows */
+        E->Wps = TRUE; *Algo = 1; Log("WDI: entrar por WPS");
+    } else if (RsnLeer(E->R)) {
         static const struct { UCHAR Algo, Akm; } a[] = { { 9, 8 }, { 7, 2 }, { 7, 6 }, { 11, 5 }, { 6, 1 }, { 6, 5 }, { 10, 18 } };
         ULONG i;
         for (i = 0; i < ARRAYSIZE(a); i++) if (EnLista(algos, na, a[i].Algo) && (g_Rsn.Akms & (1u << a[i].Akm))) break;
@@ -150,10 +162,7 @@ static ULONG Elegir(ENLACE *E, const UCHAR *C, ULONG Cn, const UCHAR *P, ULONG P
         *Algo = 1;
     }
     q = WTlv(P, Pn, 0x9F, 0, &n); if (q && n == 16 && E->Akm) { E->ConPmkid = TRUE; RtlCopyMemory(E->Pmkid, q, 16); }
-    for (ULONG v = 0; v < 3; v++) {
-        q = v == 0 ? WTlv(C, Cn, 0x40, 0, &n) : v == 1 ? WTlv(P, Pn, 0x40, 0, &n) : E->Akm == 18 ? WTlv(C, Cn, 0x16A, 0, &n) : NULL;
-        if (q && n <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, q, n); E->MasN += n; }
-    }
+    q = E->Akm == 18 ? WTlv(C, Cn, 0x16A, 0, &n) : NULL; if (q && n <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, q, n); E->MasN += n; }
     return 0;
 }
 
@@ -384,7 +393,8 @@ static VOID Atender(ENCARGO *O)
         BusquedaFin(0);
         RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = TRUE; g_Esc.Tx = O->Tx; g_Esc.Puerto = O->Puerto; g_Esc.Desde = Ms();
         p = WTlv(O->D, O->N, 0x6, 0, &n); g_Esc.Siempre = p && n && p[0] == 0;
-        g_LlamarN = 0;
+        g_LlamarN = g_LlamarIeN = 0;
+        p = WTlv(O->D, O->N, 0x5, 0, &n); if (p && n <= sizeof(g_LlamarIe)) { RtlCopyMemory(g_LlamarIe, p, n); g_LlamarIeN = n; }
         for (ULONG i = 0; g_LlamarN < ARRAYSIZE(g_Llamar) && (p = WTlv(O->D, O->N, 0x3B, i, &n)) != NULL; i++) if (n && n <= 32) { RtlZeroMemory(g_Llamar[g_LlamarN].S, 32); RtlCopyMemory(g_Llamar[g_LlamarN].S, p, n); g_Llamar[g_LlamarN++].N = n; }
         RedSuelta(O, 0);
         return;                                 /* el fin, cuando acabe */

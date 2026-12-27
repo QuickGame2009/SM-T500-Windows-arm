@@ -208,6 +208,11 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
  {ULONG*q;int d=avn;usleep(20000);E0(0xB001);q=T(0x30,8);q[1]=2;E1();for(int i=0;i<20;i++){volt(1);usleep(20000);}assert(g_Conectado&&!g_SinBalizas&&llamadas>=1&&busca(A_DESASOCIADO,d)<0);
   llamadas=0;mudo=1;E0(0xB001);q=T(0x30,8);q[1]=2;E1();for(int i=0;i<250&&g_Conectado;i++){volt(1);usleep(20000);}mudo=0;printf("   llamadas %d\n",llamadas);assert(!g_Conectado&&llamadas>=7&&busca(A_DESASOCIADO,d)>0);
   ciclo(100,7,0,0);}
+ // WPS: red con clave, entrar sin ella
+ {int d=avn;static const UCHAR w[]={221,14,0,0x50,0xf2,4,0x10,0x4a,0,1,0x10,0x10,0x3a,0,1,1};tn();WPon(&tt,0x5,w,16);WPon(&tt,0x3b,"mi casa",7);Orden_(Q_BUSCAR,90,0,tr,tt.N);volt(3);assert(g_LlamarIeN==16&&av[busca(A_FIN,d)].tx==90);
+  d=avn;tn();ULONG c=WAbre(&tt,0x33),al=1,ci=0;UCHAR s[16]={0};WPon(&tt,0x3f,s,16);WPon(&tt,0x3b,"mi casa",7);WPon(&tt,0x3c,&al,4);WPon(&tt,0x3d,&ci,4);WPon(&tt,0x3e,&ci,4);WPon(&tt,0x40,w,16);WCierra(&tt,c);c=WAbre(&tt,0x34);WPon(&tt,2,AP,6);WCierra(&tt,c);Orden_(Q_CONECTAR,91,0,tr,tt.N);volt(3);
+  assert(g_Conectado&&!av[busca(A_FIN,d)].st&&g_En.Wps&&!g_En.Akm);ULONG k;assert(ultaso[24]&0x10);const UCHAR*q=ultaso+28;assert(!Ie(q,ultason-28,48,&k)&&EsWps(q,ultason-28));
+  int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);puts("   WPS bien");tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,92,0,tr,tt.N);volt(3);assert(!g_LlamarIeN);ciclo(100,7,0,0);}
  // nos echan
  {int d=avn;UCHAR z[26]={0xc0};memcpy(z+4,YOM,6);memcpy(z+10,AP,6);memcpy(z+16,AP,6);z[24]=6;Gest(z,26,36);volt(3);int i=busca(A_DESASOCIADO,d);assert(i>0&&!g_Conectado&&L32(av[i].d+10)==13&&!memcmp(av[i].d+4,AP,6));}
  akm=8;for(int i=0;i<80;i++)g_Red[i].Hay=0;{Orden_(Q_BUSCAR,79,0,tr,0);volt(3);}

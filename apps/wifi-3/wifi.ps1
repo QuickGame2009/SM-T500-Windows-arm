@@ -7,7 +7,6 @@ function Apunta($q) { $q | Out-String -Width 200 -Stream | Where-Object { $_.Tri
 function Version($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $d | Select-Object -First 1; if ($v) { "$((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data) $($v.Status) $($v.Problem)" } else { 'no esta' } }
 function Reinicia($t) { Write-Host $t -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
 function Fin($t, $color) {
-    logman stop T500Red -ets 2>&1 | Out-Null
     Di '######## registro del Wi-Fi'; Apunta (Get-Content $log -ErrorAction SilentlyContinue)
     Di '######## registro del sonido'; Apunta (Get-Content "$env:windir\T500Dsp.log" -ErrorAction SilentlyContinue | Select-Object -Last 100)
     Di '######## Windows'
@@ -193,7 +192,8 @@ if ($au -and (Version T500Dsp) -ne 'no esta' -and (Version T500Dsp) -notlike "$q
 }
 # el modem solo se puede arrancar una vez por encendido
 if ($cambio -or (Test-Path "$srv\T500Modem\Sesion") -or (Test-Path "$srv\T500Wifi\Sesion")) {
-    & "$aqui\T500Instalar.exe" quitar ROOT\T500Wifi | Out-Null; & "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null
+    # no se quita la tarjeta, porque Windows guarda las contrasenas por tarjeta: se deja sin arrancar en el siguiente encendido, y al instalar vuelve sola
+    & "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null; if (Test-Path "$srv\T500Wifi") { sc.exe config T500Wifi start= disabled | Out-Null }
     Reinicia 'Hay que empezar con la tablet recien encendida.  Guarda tus cosas; despues de reiniciar abre OTRA VEZ este archivo.'
 }
 Remove-Item "$aqui\resultado.*" -Force -ErrorAction SilentlyContinue
@@ -214,7 +214,8 @@ Di "  T500Rpm $(Version T500Rpm) (salida $r)"
 if ($r -in 3010, 1641) { Reinicia 'Windows pide reiniciar.  Despues abre OTRA VEZ este archivo.' }
 if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
 }
-& "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null; & "$aqui\T500Instalar.exe" quitar ROOT\T500Wifi | Out-Null
+& "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null
+Di "  redes recordadas antes: $(@(netsh wlan show profiles | Select-String ' : ').Count)"
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) { Set-ItemProperty $par Fallos 0 -Type DWord; Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
@@ -222,9 +223,10 @@ if ($script:mac -and (Test-Path $par)) {       # el driver la usa si ya esta apu
         $m = $script:mac; Set-ItemProperty $par Mac1 ($m[0] + $m[1] * 256 + $m[2] * 65536) -Type DWord; Set-ItemProperty $par Mac2 ($m[3] + $m[4] * 256 + $m[5] * 65536) -Type DWord
 }
 if (Test-Path $par) { 'Ensayo', 'Nombre', 'Tarjeta' | ForEach-Object { Remove-ItemProperty $par $_ -ErrorAction SilentlyContinue } }
-logman stop T500Red -ets 2>&1 | Out-Null; logman start T500Red -p Microsoft-Windows-NDIS 0xffffffffffffffff 5 -o "$aqui\ndis.etl" -max 32 -ets | Out-Null
 Write-Host 'Instalando y arrancando la radio.  La primera vez tarda uno o dos minutos y parece que no hace nada.' -ForegroundColor Yellow
 & "$aqui\T500Instalar.exe" instalar "$aqui\T500Wifi\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
+sc.exe config T500Wifi start= demand | Out-Null
+if ((Version T500Wifi) -match 'DISABLED') { $v = Get-PnpDevice -PresentOnly | Where-Object Service -eq 'T500Wifi' | Select-Object -First 1; Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
 if (-not (Test-Path $par)) { Fin 'T500Wifi no se ha instalado.' Red }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 Di "resultado $h; T500Wifi $(Version T500Wifi)"
@@ -236,15 +238,31 @@ if (-not $ad) { Fin 'La radio va, pero Windows no ha creado la tarjeta de red.' 
 Di "######## REDES (tarjeta '$($ad.Name)')"
 Start-Sleep 12; $n = netsh wlan show networks mode=bssid; Apunta (netsh wlan show drivers)
 $cuantas = @($n | Where-Object { $_ -match '^SSID ' }).Count; Write-Host "Windows ve $cuantas redes." -ForegroundColor Cyan
-Write-Host ''; Write-Host 'Ahora conectate a tu Wi-Fi desde el icono de red de Windows, como en cualquier PC.' -ForegroundColor Yellow
-$b = Read-Host 'Que ha pasado?  1 = conectado, 2 = no se conecta, 3 = no salen las redes'; Di "conectarse: $b"
+Di "  redes recordadas: $(@(netsh wlan show profiles | Select-String ' : ').Count)"
+function Red { ((netsh wlan show interfaces | Select-String '^\s+SSID\s+: (.+)$' | Select-Object -First 1).Matches.Groups[1].Value) }
+Write-Host 'Mirando si se conecta solo (medio minuto)...'
+$red = $null; for ($i = 0; $i -lt 15 -and -not $red; $i++) { Start-Sleep 2; $red = Red }
+Di "se conecta solo: $(if ($red) { 'si' } else { 'no' })"
+Write-Host ''; $b = Read-Host 'Quieres probar el WPS?  Hace falta un router con boton WPS.  1 = si, 2 = no'; Di "probar WPS: $b"
+if ($b -eq '1') {
+    Write-Host 'Para probarlo, Windows tiene que olvidar tu red.  Ten a mano la contrasena por si el WPS no fuera.' -ForegroundColor Yellow
+    if ($red -and (Read-Host "Olvidar '$red' ahora?  1 = si, 2 = no") -eq '1') { netsh wlan delete profile name="$red" | Out-Null; $red = $null; Start-Sleep 5 }
+    Write-Host '  1. Abre la lista de redes de Windows, elige la tuya y pulsa Conectar (con "Conectar automaticamente" marcado).'
+    Write-Host '  2. Donde pide la clave tiene que poner que tambien puedes pulsar el boton del router.  No escribas nada.'
+    Write-Host '  3. Pulsa el boton WPS del router y espera hasta dos minutos.'
+    $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale pero no se conecta'; Di "WPS: $b"
+    Apunta (netsh wlan show networks mode=bssid | Select-String -Pattern 'WPS')
+    Start-Sleep 3; $red = Red
+}
+if (-not $red) { Write-Host 'Conectate ahora a tu Wi-Fi con la contrasena, desde el icono de red.  Deja marcado "Conectar automaticamente".' -ForegroundColor Yellow; $b = Read-Host 'Que ha pasado?  1 = conectado, 2 = no se conecta, 3 = no salen las redes'; Di "conectarse: $b"; $red = Red }
+if ($red) { netsh wlan set profileparameter name="$red" connectionmode=auto | Out-Null; Di "  recordada: $(if (netsh wlan show profile name="$red" | Select-String 'autom') { 'si, y se conecta sola' } else { 'no' })" }
 Apunta (netsh wlan show interfaces)
 $ip = Get-NetIPAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
 $gw = (Get-NetRoute -InterfaceIndex $ad.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
 Di "  direccion: $(if ($ip) { $ip.PrefixOrigin } else { 'ninguna' }); router: $(if ($gw) { 'si' } else { 'no' })"
 if ($ip -and $gw) {
     Di '######## INTERNET (solo por el Wi-Fi)'
-    Apunta (ping -n 40 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
+    Apunta (ping -n 20 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
     $url = 'https://speed.cloudflare.com/__down?bytes=30000000'
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{size_download} %{speed_download} %{http_code}' $url; $x = "$k" -split ' '; Di "  bajar, 1 a la vez: $([Math]::Round([double]$x[1] * 8 / 1e6, 1)) Mbit/s ($($x[0]) bytes, $($x[2]))"
     $l = @(); foreach ($q in 1..6) { $l += '-o', 'NUL', $url }
@@ -255,8 +273,6 @@ if ($ip -and $gw) {
     $tmp = "$env:TEMP\t500sube.bin"; [IO.File]::WriteAllBytes($tmp, (New-Object byte[] 10000000))
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{speed_upload}' --data-binary "@$tmp" 'https://speed.cloudflare.com/__up'; Di "  subir: $([Math]::Round([double]$k * 8 / 1e6, 1)) Mbit/s"; Remove-Item $tmp -Force
 }
-Write-Host 'Ahora 5 minutos quieto, para ver si se corta.  Puedes usar la tablet mientras.' -ForegroundColor Yellow
-$cor = 0; if ($gw) { foreach ($q in 1..60) { Start-Sleep 5; if ((Get-NetAdapter -Name $ad.Name).Status -ne 'Up') { $cor++ } }; Di "  5 minutos quieto: $cor de 60 veces sin red"; Apunta (netsh wlan show interfaces | Select-String 'BSSID|Canal|Banda|Se.al|Estado') }
 $b = Read-Host 'El Bluetooth y el sonido, van?  1 = si, 2 = algo ha dejado de ir, 3 = no lo he mirado'; Di "Bluetooth y sonido: $b"
 if ($ip -and $gw) { Fin 'HAY WI-FI.  Reinicia cuando quieras: tiene que conectarse solo, medio minuto despues de encender.' Green }
 Fin 'Windows ve la tarjeta, pero no se ha conectado.' Yellow
