@@ -59,13 +59,13 @@ extern "C" int Probar()
             nd = GenerateWdiTaskScanToIhv(&p, 0, &c, &n, &o); if (nd) { Di("buscar: %x\n", nd); mal++; } else { Saca("buscar", n, o); FreeGenerated(o); }
         }
         {
-            WDI_SET_ADD_CIPHER_KEYS_PARAMETERS p{}; WDI_SET_CIPHER_KEY_INFO_CONTAINER k[2] = {}; UINT8 cl[16], tk[16], mi[16], pn[6] = {};
+            WDI_SET_ADD_CIPHER_KEYS_PARAMETERS p{}; WDI_SET_ADD_CIPHER_KEYS_CONTAINER k[2] = {}; UINT8 cl[16], tk[16], mi[16], pn[6] = {};
             for (int i = 0; i < 16; i++) { cl[i] = 0x33; tk[i] = (UINT8)i; mi[i] = (UINT8)(0x80 + i); }
             k[0].Optional.PeerMACAddress_IsPresent = 1; k[0].PeerMACAddress = ap; k[0].CipherKeyTypeInfo.CipherAlgorithm = WDI_CIPHER_ALGO_CCMP; k[0].CipherKeyTypeInfo.Direction = WDI_CIPHER_KEY_DIRECTION_BOTH; k[0].CipherKeyTypeInfo.KeyType = WDI_CIPHER_KEY_TYPE_PAIRWISE_KEY;
             k[0].Optional.CCMPKey_IsPresent = 1; k[0].CCMPKey.SimpleAssign(cl, 16);
             k[1].Optional.CipherKeyID_IsPresent = 1; k[1].CipherKeyID.CipherKeyID = 2; k[1].CipherKeyTypeInfo.CipherAlgorithm = WDI_CIPHER_ALGO_TKIP; k[1].CipherKeyTypeInfo.Direction = WDI_CIPHER_KEY_DIRECTION_INBOUND; k[1].CipherKeyTypeInfo.KeyType = WDI_CIPHER_KEY_TYPE_GROUP_KEY;
             k[1].Optional.TKIPInfo_IsPresent = 1; k[1].TKIPInfo.TKIPKey.SimpleAssign(tk, 16); k[1].TKIPInfo.TKIPMIC.SimpleAssign(mi, 16);
-            p.SetCipherKeyInfo.SimpleAssign(k, 2); (void)pn;
+            p.SetCipherKey.SimpleAssign(k, 2); (void)pn;
             nd = GenerateWdiSetAddCipherKeysToIhv(&p, 0, &c, &n, &o); if (nd) { Di("claves: %x\n", nd); mal++; } else { Saca("claves", n, o); FreeGenerated(o); }
         }
     }
