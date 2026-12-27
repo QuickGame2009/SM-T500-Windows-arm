@@ -173,7 +173,7 @@ static int saefase,sae_malconf;
 VOID RedAviso(ULONG A,ULONG Q,ULONG Tx,USHORT P,LONG St,const UCHAR*D,ULONG N){assert(P==3);{static FILE*fo;static int c[9];if(!fo)fo=fopen("mensajes.bin","wb");if(N&&c[A]++<6){ULONG h[2]={A,N};fwrite(h,8,1,fo);fwrite(D,N,1,fo);fflush(fo);}}av[avn].a=A;av[avn].q=Q;av[avn].tx=Tx;av[avn].st=St;av[avn].n=N;memcpy(av[avn++].d,D,N);
   if(A==A_SAE){ULONG n;ULONG t=L32(WTlv(D,N,0x14B,0,&n));printf("   [win] SAE pide %u\n",t);UCHAR z[96];memset(z,0x5a,96);TIRA o=tt;tn();WPon(&tt,2,AP,6);ULONG r=t==0?0:t==1||t==4?1:t==2?3:9;if(t==1){const UCHAR*f=WTlv(D,N,0x14D,0,&n);assert(f&&L16(f)==3&&L16(f+2)==1);}if(t==2){const UCHAR*f=WTlv(D,N,0x14E,0,&n);assert(f&&L16(f+2)==2);}
     if(r==9)return;WPon(&tt,0x14F,&r,4);if(r==0){ULONG a=WAbre(&tt,0x150);USHORT g=19;WPon(&tt,0x152,&g,2);WPon(&tt,0x153,z,32);WPon(&tt,0x154,z,64);WCierra(&tt,a);}if(r==1){ULONG a=WAbre(&tt,0x151);USHORT g=1;WPon(&tt,0x156,&g,2);WPon(&tt,0x157,z,32);WCierra(&tt,a);}Orden_(Q_SAE,0,0,tr,tt.N);tt=o;}}
-BOOLEAN RedAbortar(ULONG Tx){return aborta==Tx;}
+BOOLEAN RedAbortar(ULONG Tx){return Tx&&aborta==Tx;}
 ULONG RedSaca(UCHAR*B,ULONG C){if(txa==txb)return 0;if(txn[txa]<=C)memcpy(B,txq[txa],txn[txa]);return txn[txa];}
 VOID RedSacado(VOID){assert(txa!=txb);txa=(txa+1)%400;}
 BOOLEAN RedMete(const UCHAR*D,ULONG N){rxc++;memcpy(rxu,D,N);rxun=N;return 1;}
