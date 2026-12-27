@@ -1,0 +1,41 @@
+/*
+ * interfaz.h - T500Wifi: lo que une las dos mitades del driver.
+ *   red.cpp    habla con Windows (WiFiCx, NetAdapterCx): recibe ordenes y paquetes, y los deja aqui
+ *   nucleo.c   habla con la radio (es el codigo de T500Modem) y contesta.  Un solo hilo
+ */
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { Q_NADA, Q_BUSCAR, Q_CONECTAR, Q_CAMBIAR, Q_DESCONECTAR, Q_REINICIAR, Q_RADIO, Q_MODO, Q_CLAVES, Q_CLAVES_FUERA, Q_SAE };   /* ordenes de Windows */
+enum { A_FIN, A_REDES, A_ASOCIADO, A_DESASOCIADO, A_ENLACE, A_RADIO, A_SAE };                                                      /* avisos nuestros */
+
+typedef struct _ENCARGO {
+    LIST_ENTRY Lista;
+    PVOID Req;                  /* si Windows espera la respuesta (las claves); si no, NULL: ya se le dijo "recibido" */
+    ULONG Que, Tx, N;           /* Tx: numero de la orden, para avisar luego de que ha terminado */
+    USHORT Puerto;
+    UCHAR D[1];                 /* sus campos, sin la cabecera */
+} ENCARGO;
+
+/* De red.cpp, las usa el nucleo (a PASSIVE) */
+ENCARGO *RedEncargo(BOOLEAN Sae);                                       /* siguiente orden, o NULL.  Sae: solo las de WPA3 */
+VOID RedSuelta(ENCARGO *E, LONG Estado);                                /* acabada: contesta si hay Req, y libera */
+VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado, const UCHAR *D, ULONG N);
+BOOLEAN RedAbortar(ULONG Tx);                                           /* ha pedido Windows dejarla? */
+ULONG RedSaca(UCHAR *B, ULONG Cabe);                                    /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
+VOID RedSacado(VOID);                                                   /* ese ya esta */
+BOOLEAN RedMete(const UCHAR *D, ULONG N);                               /* un paquete que llega; FALSE si no habia sitio */
+VOID RedToca(VOID);                                                     /* despertar a Windows si hay algo hecho */
+
+/* Del nucleo, las usa red.cpp */
+extern KEVENT g_Trabajo;                                                /* hay algo que hacer */
+extern volatile ULONG64 g_Cuenta[6];                                    /* paquetes que salen, llegan, salen mal, llegan mal; bytes que salen, llegan */
+NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */
+VOID NucleoParar(VOID);
+VOID NucleoApagar(VOID);
+VOID NucleoLog(PCSTR Que, ULONG A, ULONG B);
+#ifdef __cplusplus
+}
+#endif

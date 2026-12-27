@@ -2,7 +2,7 @@ name: Compilar drivers (ARM64)
 
 on:
   push:
-    paths: ["drivers/**", "apps/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
+    paths: ["drivers/**", "!drivers/T500Wifi/**", "apps/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
   pull_request:
   workflow_dispatch:
 

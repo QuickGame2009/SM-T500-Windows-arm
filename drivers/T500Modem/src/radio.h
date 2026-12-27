@@ -199,7 +199,12 @@ static ULONG RadioMirar(VOID)               /* todo lo que haya llegado; devuelv
     return tot;
 }
 /* Una vuelta de todo: modem y radio */
-static VOID Vuelta(VOID) { RxTodo(); QrtrAtender(); RadioMirar(); }
+#ifdef T500_RED
+static VOID RedSinRadio(VOID);              /* wdi.h: contestar a Windows mientras la radio arranca */
+#else
+#define RedSinRadio()
+#endif
+static VOID Vuelta(VOID) { RxTodo(); QrtrAtender(); RadioMirar(); RedSinRadio(); }
 static BOOLEAN RadioEspera(volatile BOOLEAN *Que, ULONG Tope)
 {
     for (ULONG t0 = Ms(); !*Que; ) { Vuelta(); if (*Que) break; if (!Vivo() || !g_Wlfw || Ms() - t0 > Tope) return FALSE; Espera(1); }
@@ -266,6 +271,7 @@ static UCHAR g_Mac[6]; static ULONG g_Rd, g_HtCap, g_VhtCap, g_VhtMcs, g_Cadenas
 #define TieneServicio(s) ((g_Serv1[(s) / 4] >> ((s) % 4)) & 1)
 
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm);     /* redes.h: una trama de gestion */
+static ULONG g_SinBalizas;                  /* cuando dejo de oirse el punto de acceso, o 0 */
 static VOID SeCorto(ULONG Por);                                               /* el punto de acceso se ha ido */
 
 static VOID WmiLlega(const UCHAR *D, ULONG N)
@@ -307,7 +313,7 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5001: p = Marca(D, N, 0x28, 0, &t); g_VdevMal = p && t >= 16 ? L32(p + 12) : 99; g_VdevEmpezo = TRUE; break;
     case 0x5002: g_VdevParo = TRUE; break;
     case 0x5003: g_ClavePuesta = TRUE; break;
-    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) SeCorto(2); break;
+    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizas = Ms() | 1; break;
     case 0x6001: Log("WMI: el punto de acceso no contesta"); SeCorto(1); break;
     case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x7006: case 0x7007: case 0x1D00A: break;
     default: { static ULONG vistos; if (vistos++ < 30) Log("WMI: aviso %X, %u bytes", id, N); break; }
@@ -345,6 +351,7 @@ static BOOLEAN VdevPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o
 #define RX_CAB  356u                        /* lo que pone la radio delante de cada paquete */
 static volatile BOOLEAN g_EquipoHay;
 static MEMO g_RxAn, g_RxIdx, g_RxB[RX_BUF], g_TxB[N_ENVIOS], g_TxCab, g_TxFrag;
+static LONG g_Dbm;                         /* fuerza de lo ultimo que ha llegado del punto de acceso */
 static USHORT g_TxLibre[N_ENVIOS]; static ULONG g_TxLibres, g_RxPone;
 static ULONG64 g_RxPaq, g_TxPaq, g_TxMal, g_RxMal;
 
@@ -389,7 +396,7 @@ static VOID HttLlega(const UCHAR *D, ULONG N)
             const UCHAR *q = D + 8 + 12 * i; const ULONG64 f = L32(q) | ((ULONG64)L32(q + 4) << 32); const ULONG tam = L16(q + 8); PUCHAR b = RxBuffer(f); ULONG at;
             if (!b) { g_RxMal++; if (g_RxMal < 5) Log("HTT: buffer desconocido %llX", f); continue; }
             at = *(volatile ULONG *)b;
-            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; DatosLlegan(b + RX_CAB, tam); } else g_RxMal++;
+            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_Dbm = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam); } else g_RxMal++;
             *(volatile ULONG *)b = 0;
             ((volatile ULONG64 *)g_RxAn.V)[g_RxPone] = f; g_RxPone = (g_RxPone + 1) & (RX_N - 1);
         }

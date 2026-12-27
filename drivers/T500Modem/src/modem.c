@@ -12,12 +12,19 @@
  * DE PRUEBA: solo arranca si Parameters\Probar es 1, y se pone a 0 el solo al empezar: al encender la tablet no hace nada.
  * Exito: el modem sigue vivo pasados 40 s (sin los ficheros, su vigilante lo para), aparece el servicio 69 (el Wi-Fi en marcha), la radio despierta y
  * encuentra redes.  Parameters\Hecho: 0 en marcha, 1 el Wi-Fi arranca, 2 fallo, 3 el modem va pero sin Wi-Fi, 4 la radio despierta, 5 HAY REDES.  Paso: como en T500Dsp.
+ * T500Wifi (el driver de red de verdad) es este mismo codigo con T500_RED: alli no hay prueba, sino ordenes de Windows (wdi.h).
  * Particiones de ajustes (IMEI, calibracion): SOLO SE LEEN, a una copia en RAM.  Registro: C:\Windows\T500Modem.log
  */
 #include <ntddk.h>
 #include <wdf.h>
 #include <ntstrsafe.h>
+#ifdef T500_RED
+#define T500_LOG L"\\SystemRoot\\T500Wifi.log"
+#define FW_SESION     L"T500Wifi"
+#else
 #define T500_LOG L"\\SystemRoot\\T500Modem.log"
+#define FW_SESION     L"T500Modem"
+#endif
 #define T500_LOG_OPC FILE_WRITE_THROUGH
 #include "../../common/t500log.h"
 #define T500RPM_CON_RECURSOS
@@ -39,7 +46,6 @@ static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F
 #define AVISO_GLINK   (1u << 12)
 #define FW_NOMBRE     L"modem"
 #define FW_CARPETA    L"\\SystemRoot\\T500Wifi\\"
-#define FW_SESION     L"T500Modem"
 #define PAS_ADSP      4
 #define FW_FIS        0x4AB00000ull     /* modem_region del DT; la UEFI la deja reservada */
 #define FW_TAM        0x6900000u
@@ -54,6 +60,10 @@ static KEVENT g_Fin;
 #include "wlfw.h"
 #include "radio.h"
 #include "redes.h"
+#ifdef T500_RED
+#include "../../T500Wifi/src/interfaz.h"
+#include "../../T500Wifi/src/wdi.h"
+#endif
 
 static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 {
@@ -126,7 +136,8 @@ static BOOLEAN MemoriaCompartida(VOID)
 static BOOLEAN Alimentar(VOID)
 {
     static const struct { ULONG Id, Uv; } l[] = { { 8, 640000 }, { 16, 1800000 }, { 17, 1304000 }, { 23, 3304000 } };       /* las del DT de la tablet para el Wi-Fi */
-    NTSTATUS st = RpmRecurso(0x78637772 /* rwcx */, 0, VLVL, 384);
+    NTSTATUS st = STATUS_DEVICE_NOT_READY;
+    for (ULONG i = 0; i < 150 && !KeReadStateEvent(&g_Fin); i++) { st = RpmRecurso(0x78637772 /* rwcx */, 0, VLVL, 384); if (st != STATUS_DEVICE_NOT_READY) break; Espera(200); }       /* al encender, T500Rpm puede tardar */
     Log("RPM: VDD_CX: %08X", st);
     if (!NT_SUCCESS(st)) return FALSE;
     for (ULONG i = 0; i < ARRAYSIZE(l); i++) {
@@ -152,6 +163,7 @@ static BOOLEAN Preparar(VOID)
     return Paso(6, "hablar con el modem");
 }
 
+#ifndef T500_RED
 /* En la prueba no hay nadie que use los datos */
 static VOID DatosLlegan(const UCHAR *D, ULONG N) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(N); }
 static VOID DatosSalieron(VOID) { }
@@ -164,7 +176,7 @@ static ULONG ProbarRadio(VOID)
     g_W = Mapa(WLAN_FIS, WLAN_TAM, PAGE_NOCACHE); g_Smmu = Mapa(SMMU_FIS, SMMU_TAM, PAGE_NOCACHE);
     if (!g_W || !g_Smmu || !Paso(8, "colas y mensajes de la radio") || !RadioArrancar()) return 4;
     if (!Paso(9, "buscar redes") || !RadioPreparar()) return 4;
-    for (ULONG v = 0; v < 2; v++) { if (!BuscarEmpezar(NULL, 0, FALSE)) return 4; if (!RadioEspera(&g_BuscaFin, 25000)) { Log("la busqueda no acaba"); break; } }
+    for (ULONG v = 0; v < 2; v++) { if (!BuscarEmpezar(FALSE)) return 4; if (!RadioEspera(&g_BuscaFin, 25000)) { Log("la busqueda no acaba"); break; } }
     Log("%u balizas oidas", g_Balizas);
     for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (g_Red[i].Hay) {
         CHAR s[33]; ULONG k, r; const RED *q = &g_Red[i]; const UCHAR *n = Ie(q->T + 36, q->N - 36, 0, &k);
@@ -265,3 +277,99 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
 }
+
+#else   /* ---------------- T500Wifi ---------------- */
+KEVENT g_Trabajo;
+volatile ULONG64 g_Cuenta[6];
+static KEVENT g_Sabida;                         /* ya se sabe la direccion de la tarjeta (o que no va a haber) */
+static UCHAR g_MacVieja[6];
+
+static BOOLEAN MacBuena(const UCHAR *M) { return !(M[0] & 1) && (M[0] | M[1] | M[2] | M[3] | M[4] | M[5]); }
+
+static BOOLEAN Encender(VOID)
+{
+    if (!Paso(7, "despertar la radio") || !RadioDespertar()) return FALSE;
+    g_W = Mapa(WLAN_FIS, WLAN_TAM, PAGE_NOCACHE); g_Smmu = Mapa(SMMU_FIS, SMMU_TAM, PAGE_NOCACHE);
+    if (!g_W || !g_Smmu || !Paso(8, "colas y mensajes de la radio") || !RadioArrancar()) return FALSE;
+    Log("direccion: %02X:%02X:%02X:..:%02X", g_Mac[0], g_Mac[1], g_Mac[2], g_Mac[5]);
+    if (MacBuena(g_MacVieja)) RtlCopyMemory(g_Mac, g_MacVieja, 6);          /* la que ya le dijimos a Windows */
+    else if (!MacBuena(g_Mac)) { const ULONG64 t = (ULONG64)KeQueryPerformanceCounter(NULL).QuadPart * 0x9E3779B97F4A7C15ull; g_Mac[0] = 0x02; RtlCopyMemory(g_Mac + 1, &t, 5); Log("la radio no tiene direccion: se inventa una"); }
+    return Paso(9, "canales") && RadioPreparar();
+}
+static VOID Hilo(PVOID C)
+{
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
+    UNREFERENCED_PARAMETER(C);
+    /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
+    while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
+    una.Mask = 1;
+    KeSetSystemGroupAffinityThread(&una, &antes);
+    bien = Preparar();
+    KeRevertToUserGroupAffinityThread(&antes);
+    if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
+    else { Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
+    for (t0 = Ms(); ; ) {
+        const ULONG va = Ms() - t0, e = bien ? Smp2pEstado() : 0; BOOLEAN movida = TRUE;
+        if (e != estado) { Log("SMP2P: estado %X a los %u ms", e, va); estado = e; if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } }
+        if (bien && !caido && !g_Can.Roto) {
+            if (!version && ((e & B_LISTO) || va > 10000)) { version = TRUE; if (!GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) { Log("GLINK: no se puede preparar"); g_Can.Roto = TRUE; } }
+            if (version) { RxTodo(); QrtrAtender(); if (g_Lista) RadioMirar(); }
+        }
+        if (bien && !intento && (g_Wlfw || caido || g_Can.Roto || va > 60000)) {
+            intento = 1;
+            if (g_Wlfw && !caido && !g_Can.Roto && Encender()) {
+                ParamPon(L"Mac1", g_Mac[0] | (g_Mac[1] << 8) | (g_Mac[2] << 16)); ParamPon(L"Mac2", g_Mac[3] | (g_Mac[4] << 8) | (g_Mac[5] << 16));
+                g_Lista = TRUE; g_Meneo = Ms(); ParamPon(L"Hecho", 4); Log("==== RADIO LISTA a los %u ms", Ms() - t0);
+            } else { ParamPon(L"Hecho", 2); Log("==== la radio no arranca"); }
+            ParamPon(L"Paso", 0);
+            KeSetEvent(&g_Sabida, 0, FALSE);
+        }
+        if (intento == 1 && Ms() - t0 > 90000) { intento = 2; ParamPon(L"Fallos", 0); }         /* minuto y medio sin cuelgues: la proxima vez se arranca igual */
+        if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
+        if (movida != fino) { ExSetTimerResolution(movida ? 10000 : 0, movida); fino = movida; }
+        d.QuadPart = -10000ll * (movida ? 1 : g_Conectado ? 5 : 20);
+        if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
+    }
+    if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }
+    if (fino) ExSetTimerResolution(0, FALSE);
+    ParamPon(L"Paso", 0); ParamPon(L"Fallos", 0);       /* se para por las buenas */
+    Log("==== se deja de atender a la radio (salen %u, llegan %u)", (ULONG)g_Cuenta[0], (ULONG)g_Cuenta[1]);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+NTSTATUS NucleoEmpezar(UCHAR Mac[6])
+{
+    HANDLE h; OBJECT_ATTRIBUTES oa; ULONG a, b, f; NTSTATUS st; LARGE_INTEGER d;
+    static BOOLEAN ya;
+    if (g_Hilo) return STATUS_SUCCESS;
+    if (!ya) { ya = TRUE; KeInitializeEvent(&g_Fin, NotificationEvent, FALSE); KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeEvent(&g_Sabida, NotificationEvent, FALSE); }
+    Log("======== T500Wifi");
+    f = ParamLee(L"Fallos", 0);
+    if (f >= 2) { Log("se ha colgado %u veces seguidas al arrancar (paso %u): no se vuelve a intentar hasta instalarlo otra vez", f, ParamLee(L"Paso", 0)); return STATUS_UNSUCCESSFUL; }
+    if (!ParamPon(L"Fallos", f + 1)) return STATUS_UNSUCCESSFUL;
+    ParamPon(L"Hecho", 0);
+    a = ParamLee(L"Mac1", 0); b = ParamLee(L"Mac2", 0);
+    g_MacVieja[0] = (UCHAR)a; g_MacVieja[1] = (UCHAR)(a >> 8); g_MacVieja[2] = (UCHAR)(a >> 16); g_MacVieja[3] = (UCHAR)b; g_MacVieja[4] = (UCHAR)(b >> 8); g_MacVieja[5] = (UCHAR)(b >> 16);
+    KeClearEvent(&g_Fin); KeClearEvent(&g_Sabida);
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL);
+    if (!NT_SUCCESS(st)) return st;
+    ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_Hilo, NULL);
+    ZwClose(h);
+    if (MacBuena(g_MacVieja)) { RtlCopyMemory(Mac, g_MacVieja, 6); return STATUS_SUCCESS; }     /* no se hace esperar a Windows */
+    d.QuadPart = -120ll * 10000000;
+    KeWaitForSingleObject(&g_Sabida, Executive, KernelMode, FALSE, &d);
+    if (!g_Lista) { Log("la primera vez no ha salido: no se da de alta la tarjeta"); NucleoParar(); return STATUS_UNSUCCESSFUL; }
+    RtlCopyMemory(Mac, g_Mac, 6);
+    return STATUS_SUCCESS;
+}
+VOID NucleoParar(VOID)
+{
+    if (!g_Hilo) return;
+    KeSetEvent(&g_Fin, 0, FALSE);
+    KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(g_Hilo); g_Hilo = NULL;
+}
+VOID NucleoApagar(VOID) { ParamPon(L"Fallos", 0); }     /* la tablet se apaga: no es un cuelgue */
+VOID NucleoLog(PCSTR Que, ULONG A, ULONG B) { Log(Que, A, B); }
+#endif

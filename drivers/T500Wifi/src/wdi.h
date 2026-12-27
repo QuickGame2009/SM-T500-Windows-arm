@@ -1,0 +1,409 @@
+/*
+ * wdi.h - T500Wifi: las ordenes de Windows (formato WDI: tipo, largo y valor, uno dentro de otro).  Lo incluye modem.c con T500_RED.
+ * Lee cada orden, la hace con redes.h y escribe la respuesta.  No usa nada de Windows: se prueba entero en un PC.
+ * Referencia: documentacion publica de Microsoft (WDI_TLV_*, WiFiCx)
+ */
+#pragma once
+
+/* ---- leer y escribir campos ---- */
+static const UCHAR *WTlv(const UCHAR *D, ULONG N, ULONG Que, ULONG K, ULONG *Tam)
+{
+    ULONG o = 0;
+    *Tam = 0;
+    while (o + 4 <= N) { const ULONG t = L16(D + o + 2); if (t > N - o - 4) return NULL; if (L16(D + o) == Que && !K--) { *Tam = t; return D + o + 4; } o += 4 + t; }
+    return NULL;
+}
+static BOOLEAN EnLista(const UCHAR *D, ULONG N, ULONG V) { for (ULONG i = 0; i + 4 <= N; i += 4) if (L32(D + i) == V) return TRUE; return FALSE; }
+static ULONG Primero(const UCHAR *D, ULONG N) { return N >= 4 ? L32(D) : 0; }
+
+typedef struct { UCHAR *B; ULONG N, Cabe; BOOLEAN Mal; } TIRA;
+static UCHAR g_Tira[9000];
+static TIRA WNueva(VOID) { TIRA t; t.B = g_Tira; t.N = 0; t.Cabe = sizeof(g_Tira); t.Mal = FALSE; return t; }
+static VOID WMas(TIRA *T, const VOID *D, ULONG N) { if (N > T->Cabe - T->N) { T->Mal = TRUE; return; } if (N) RtlCopyMemory(T->B + T->N, D, N); T->N += N; }
+static VOID W32b(TIRA *T, ULONG V) { WMas(T, &V, 4); }
+static VOID W8b(TIRA *T, UCHAR V) { WMas(T, &V, 1); }
+static ULONG WAbre(TIRA *T, ULONG Que) { const USHORT c[2] = { (USHORT)Que, 0 }; WMas(T, c, 4); return T->N; }
+static VOID WCierra(TIRA *T, ULONG Donde) { const USHORT n = (USHORT)(T->N - Donde); if (!T->Mal) RtlCopyMemory(T->B + Donde - 2, &n, 2); }
+static VOID WPon(TIRA *T, ULONG Que, const VOID *D, ULONG N) { const ULONG a = WAbre(T, Que); WMas(T, D, N); WCierra(T, a); }
+
+static USHORT g_Puerto;                         /* el de Windows para esta tarjeta */
+static BOOLEAN g_Lista, g_Encendida = TRUE;     /* la radio ya anda; el usuario la tiene encendida */
+static struct { BOOLEAN Va, Lanzada, Siempre; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
+static ULONG g_CalidadDicha, g_CalidadCuando;
+
+static VOID Avisar(ULONG Aviso, TIRA *T) { if (T->Mal) Log("WDI: el aviso %u no cabe", Aviso); else RedAviso(Aviso, 0, 0, g_Puerto, 0, T->B, T->N); }
+static VOID Fin(ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado) { RedAviso(A_FIN, Que, Tx, Puerto, Estado, NULL, 0); }
+#define MAL ((LONG)0xC0000001)
+static ULONG Calidad(LONG Dbm) { return Dbm <= -100 ? 0 : Dbm >= -50 ? 100 : (ULONG)(2 * (Dbm + 100)); }
+
+/* ---- redes encontradas ---- */
+static VOID RedesContar(VOID)
+{
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) {
+        RED *r = &g_Red[i]; TIRA t; ULONG a; LONG v[2];
+        if (!r->Hay || !r->Nueva) continue;
+        r->Nueva = FALSE;
+        t = WNueva(); a = WAbre(&t, 0x8);
+        WPon(&t, 0x2, r->Dir, 6);
+        WPon(&t, r->Baliza ? 0xA : 0x9, r->T + 24, r->N - 24);
+        v[0] = r->Dbm; v[1] = (LONG)Calidad(r->Dbm); WPon(&t, 0xB, v, 8);
+        v[0] = (LONG)r->Canal; v[1] = r->Mhz < 5000 ? 1 : 2; WPon(&t, 0x3A, v, 8);
+        WCierra(&t, a);
+        Avisar(A_REDES, &t);
+    }
+    g_Esc.Conto = Ms();
+}
+static VOID BusquedaFin(LONG Estado)
+{
+    if (!g_Esc.Va) return;
+    if (g_Lista) { RedesContar(); if (g_Esc.Lanzada && !g_BuscaFin) BuscarParar(); }
+    g_Esc.Va = FALSE;
+    Fin(Q_BUSCAR, g_Esc.Tx, g_Esc.Puerto, Estado);
+}
+static VOID BusquedaMirar(VOID)
+{
+    if (!g_Esc.Va) return;
+    if (RedAbortar(g_Esc.Tx)) { BusquedaFin(0); return; }
+    if (!g_Lista || !g_Encendida) { if (Ms() - g_Esc.Desde > 4000 || !g_Encendida) BusquedaFin(0); return; }   /* arrancando: sin redes por ahora; Windows volvera a preguntar */
+    if (!g_Esc.Lanzada) {
+        for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) g_Red[i].Nueva = FALSE;
+        g_Esc.Desde = Ms(); g_Esc.Conto = Ms();
+        if (!BuscarEmpezar(FALSE)) { BusquedaFin(MAL); return; }
+        g_Esc.Lanzada = TRUE;
+        return;
+    }
+    if (Ms() - g_Esc.Conto >= 500) RedesContar();
+    if (g_BuscaFin) { if (g_Esc.Siempre) { RedesContar(); g_Esc.Lanzada = FALSE; } else BusquedaFin(0); }
+    else if (Ms() - g_Esc.Desde > 25000) { Log("WDI: la busqueda no acaba"); BusquedaFin(0); }
+}
+
+/* ---- conectarse ---- */
+static RED g_Elegida;                           /* copia: la lista puede cambiar mientras */
+static struct { ULONG Grupo, Parejas, Akms, Caps; } g_Rsn;             /* lo que admite el punto de acceso, un bit por numero */
+
+static BOOLEAN RsnLeer(const RED *R)
+{
+    ULONG n, o = 2, k; const UCHAR *p = Ie(R->T + 36, R->N - 36, 48, &n);
+    static const UCHAR oui[3] = { 0x00, 0x0F, 0xAC };
+    if (!p || n < 2 || L16(p) != 1) return FALSE;
+    g_Rsn.Grupo = 4; g_Rsn.Parejas = 1u << 4; g_Rsn.Akms = 1u << 1; g_Rsn.Caps = 0;
+    if (o + 4 > n) return TRUE;
+    g_Rsn.Grupo = memcmp(p + o, oui, 3) ? 99 : p[o + 3]; o += 4;
+    for (ULONG v = 0; v < 2; v++) {
+        ULONG m = 0;
+        if (o + 2 > n) return TRUE;
+        k = L16(p + o); o += 2;
+        if (k > (n - o) / 4) return FALSE;
+        for (; k; k--, o += 4) if (!memcmp(p + o, oui, 3) && p[o + 3] < 32) m |= 1u << p[o + 3];
+        if (v) g_Rsn.Akms = m; else g_Rsn.Parejas = m;
+    }
+    if (o + 2 <= n) g_Rsn.Caps = L16(p + o);
+    return TRUE;
+}
+/* Prepara E con la red K de la orden.  Devuelve 0, o por que no se puede (WDI_ASSOC_STATUS) */
+static ULONG Elegir(ENLACE *E, const UCHAR *C, ULONG Cn, const UCHAR *P, ULONG Pn, ULONG *Algo)
+{
+    ULONG n, k; const UCHAR *q, *nombre, *algos, *grupos, *parejas; ULONG na, ng, np; BOOLEAN mfp = FALSE; RED *r = NULL;
+    RtlZeroMemory(E, sizeof(*E));
+    q = WTlv(P, Pn, 0x2, 0, &n); if (!q || n < 6) return 1;
+    RtlCopyMemory(E->Dir, q, 6);
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, E->Dir, 6)) r = &g_Red[i];
+    if (r) g_Elegida = *r;
+    else {                                      /* ya no la recordamos: con lo que nos da Windows */
+        const UCHAR *f = WTlv(P, Pn, 0x9, 0, &n), *c = WTlv(P, Pn, 0x3A, 0, &k);
+        if (!f || n < 12) f = WTlv(P, Pn, 0xA, 0, &n);
+        if (!f || n < 12 || n > sizeof(g_Elegida.T) - 24 || !c || k < 4) return 31;
+        RtlZeroMemory(&g_Elegida, sizeof(g_Elegida));
+        RtlCopyMemory(g_Elegida.Dir, E->Dir, 6); RtlCopyMemory(g_Elegida.T + 24, f, n); g_Elegida.N = n + 24; g_Elegida.Canal = L32(c); g_Elegida.Mhz = MhzDe(g_Elegida.Canal);
+        if (!g_Elegida.Mhz) return 31;
+    }
+    E->R = &g_Elegida;
+    /* nombre: el de la red si esta en la lista; si la red es oculta, el primero de la lista */
+    nombre = Ie(E->R->T + 36, E->R->N - 36, 0, &k);
+    for (ULONG i = 0; (q = WTlv(C, Cn, 0x3B, i, &n)) != NULL; i++) {
+        if (n > 32) continue;
+        if (!i || (nombre && k == n && !memcmp(q, nombre, n))) { E->SsidN = n; RtlCopyMemory(E->Ssid, q, n); if (i || (k == n && nombre && !memcmp(q, nombre, n))) break; }
+    }
+    if (nombre && k && nombre[0] && (k != E->SsidN || memcmp(nombre, E->Ssid, k))) return 42;
+    q = WTlv(C, Cn, 0x3F, 0, &n); if (q && n >= 4) mfp = q[3] != 0;
+    algos = WTlv(C, Cn, 0x3C, 0, &na); grupos = WTlv(C, Cn, 0x3D, 0, &ng); parejas = WTlv(C, Cn, 0x3E, 0, &np);
+    *Algo = Primero(algos, na);
+    if (RsnLeer(E->R)) {
+        static const struct { UCHAR Algo, Akm; } a[] = { { 9, 8 }, { 7, 2 }, { 7, 6 }, { 11, 5 }, { 6, 1 }, { 6, 5 }, { 10, 18 } };
+        ULONG i;
+        for (i = 0; i < ARRAYSIZE(a); i++) if (EnLista(algos, na, a[i].Algo) && (g_Rsn.Akms & (1u << a[i].Akm))) break;
+        if (i == ARRAYSIZE(a)) { Log("WDI: la red no admite esa seguridad (%u; %X)", *Algo, g_Rsn.Akms); return 42; }
+        *Algo = a[i].Algo; E->Akm = a[i].Akm;
+        E->Pareja = (g_Rsn.Parejas & 0x10) && EnLista(parejas, np, 4) ? 4 : (g_Rsn.Parejas & 4) && EnLista(parejas, np, 2) ? 2 : 0;
+        E->Grupo = g_Rsn.Grupo;
+        if (!E->Pareja || (E->Grupo != 4 && E->Grupo != 2) || !EnLista(grupos, ng, E->Grupo)) { Log("WDI: cifrado que no tenemos (%X, %u)", g_Rsn.Parejas, g_Rsn.Grupo); return 42; }
+        E->Mfp = E->Akm == 8 || E->Akm == 18 || (mfp && (g_Rsn.Caps & 0x80));
+        if ((g_Rsn.Caps & 0x40) && !E->Mfp) return 42;
+    } else {
+        if (!EnLista(algos, na, 1) || (L16(E->R->T + 34) & 0x10)) { Log("WDI: seguridad antigua, sin poder usarla"); return 42; }
+        *Algo = 1;
+    }
+    q = WTlv(P, Pn, 0x9F, 0, &n); if (q && n == 16 && E->Akm) { E->ConPmkid = TRUE; RtlCopyMemory(E->Pmkid, q, 16); }
+    for (ULONG v = 0; v < 3; v++) {
+        q = v == 0 ? WTlv(C, Cn, 0x40, 0, &n) : v == 1 ? WTlv(P, Pn, 0x40, 0, &n) : E->Akm == 18 ? WTlv(C, Cn, 0x16A, 0, &n) : NULL;
+        if (q && n <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, q, n); E->MasN += n; }
+    }
+    return 0;
+}
+
+/* WPA3: las cuentas las hace Windows.  Se le pide que mandar, se manda, y se le da lo que contesten */
+static VOID SaeAvisar(const UCHAR *Dir, ULONG Tipo, BOOLEAN Trama, ULONG Estado)
+{
+    TIRA t = WNueva();
+    WPon(&t, 0x2, Dir, 6); WPon(&t, 0x14B, &Tipo, 4);
+    if (Trama) WPon(&t, Tipo == 1 ? 0x14D : 0x14E, g_Resp.T + 24, g_Resp.N - 24);
+    if (Tipo == 3) WPon(&t, 0x14C, &Estado, 4);
+    Avisar(A_SAE, &t);
+}
+static BOOLEAN SaeRespuesta(ULONG Vez, ULONG Tope)
+{
+    for (ULONG t0 = Ms(); Ms() - t0 < Tope; g_Resp.Hay = FALSE) {
+        if (!EsperaGestion(0xB0, Tope - min(Tope, Ms() - t0))) return FALSE;
+        if (g_Resp.N >= 30 && L16(g_Resp.T + 24) == 3 && L16(g_Resp.T + 26) == Vez) return TRUE;
+    }
+    return FALSE;
+}
+static BOOLEAN Sae(ENLACE *E, ULONG Tx)
+{
+    static UCHAR b[1100]; ENCARGO *e; ULONG fallos = 0;
+    while ((e = RedEncargo(TRUE)) != NULL) RedSuelta(e, 0);             /* restos de otro intento */
+    SaeAvisar(E->Dir, 0, FALSE, 0);
+    for (ULONG v = 0; v < 12; v++) {
+        ULONG tipo, n, k, o = 0, estado = 0, t0; const UCHAR *p, *q; BOOLEAN hay = FALSE;
+        for (t0 = Ms(); (e = RedEncargo(TRUE)) == NULL; ) { Vuelta(); if (g_Corte || !Vivo() || !g_Wlfw || RedAbortar(Tx) || Ms() - t0 > 8000) { Log("WPA3: Windows no contesta"); E->Estado = 0xFFFF; return FALSE; } Espera(1); }
+        p = WTlv(e->D, e->N, 0x14F, 0, &n); tipo = p && n >= 4 ? L32(p) : 2;
+        if (tipo == 0 || tipo == 4) {           /* compromiso */
+            p = WTlv(e->D, e->N, 0x150, 0, &n);
+            if (p) {
+                q = WTlv(p, n, 0x152, 0, &k); if (q && k >= 2) { RtlCopyMemory(b, q, 2); o = 2; }
+                q = WTlv(p, n, 0x155, 0, &k); if (tipo == 0 && q && k && k < 300) { RtlCopyMemory(b + o, q, k); o += k; }
+                for (ULONG c = 0x153; c <= 0x154; c++) { q = WTlv(p, n, c, 0, &k); if (q && k < 300) { RtlCopyMemory(b + o, q, k); o += k; } }
+                q = WTlv(p, n, 0x155, 0, &k); if (tipo == 4 && q && k && k < 250) { b[o] = 255; b[o + 1] = (UCHAR)(k + 1); b[o + 2] = 93; RtlCopyMemory(b + o + 3, q, k); o += 3 + k; }
+            }
+            estado = tipo == 4 ? 126 : 0;
+            RedSuelta(e, 0);
+            if (o < 10) { E->Estado = 0xFFFF; return FALSE; }
+            for (ULONG i = 0; i < 3 && !hay && !g_Corte; i++) { g_Resp.Hay = FALSE; if (!AutMandar(3, 1, estado, b, o)) return FALSE; hay = SaeRespuesta(1, 1000); }
+            if (!hay) { Log("WPA3: no contesta al compromiso"); E->Estado = 0xFFFF; SaeAvisar(E->Dir, 3, FALSE, 51); return FALSE; }
+            Log("WPA3: compromiso contestado, estado %u", L16(g_Resp.T + 28));
+            SaeAvisar(E->Dir, 1, TRUE, 0);
+        } else if (tipo == 1) {                 /* confirmacion */
+            p = WTlv(e->D, e->N, 0x151, 0, &n);
+            if (p) { q = WTlv(p, n, 0x156, 0, &k); if (q && k >= 2) { RtlCopyMemory(b, q, 2); o = 2; } q = WTlv(p, n, 0x157, 0, &k); if (q && k < 200) { RtlCopyMemory(b + o, q, k); o += k; } }
+            RedSuelta(e, 0);
+            if (o < 10) { E->Estado = 0xFFFF; return FALSE; }
+            g_Resp.Hay = FALSE;
+            if (!AutMandar(3, 2, 0, b, o)) return FALSE;
+            if (SaeRespuesta(2, 1000)) { Log("WPA3: confirmacion contestada, estado %u", L16(g_Resp.T + 28)); SaeAvisar(E->Dir, 2, TRUE, 0); }
+            else if (++fallos < 3 && !g_Corte) SaeAvisar(E->Dir, 4, FALSE, 0);
+            else { Log("WPA3: no contesta a la confirmacion"); E->Estado = 0xFFFF; SaeAvisar(E->Dir, 3, FALSE, 52); return FALSE; }
+        } else {
+            p = WTlv(e->D, e->N, 0x14C, 0, &n); estado = p && n >= 4 ? L32(p) : 0;
+            RedSuelta(e, 0);
+            Log("WPA3: Windows dice %s (%u)", tipo == 3 ? "que vale" : "que no", estado);
+            if (tipo != 3) E->Estado = g_Resp.N >= 30 && L16(g_Resp.T + 28) ? L16(g_Resp.T + 28) : 1;
+            return tipo == 3;
+        }
+    }
+    return FALSE;
+}
+/* Lo mas rapido que puede ir, en kbit/s, con una antena y lo acordado */
+static ULONG Velocidad(const ENLACE *E) { return E->Modo >= 8 ? (E->Ancho == 80 ? 433300 : E->Ancho == 40 ? 200000 : 86700) : E->Modo >= 4 ? (E->Ancho == 40 ? 150000 : 72200) : 54000; }
+
+static VOID EnlaceContar(VOID)
+{
+    TIRA t = WNueva(); const ULONG a = WAbre(&t, 0x56), c = Calidad(g_Dbm), v = Velocidad(&g_En);
+    WMas(&t, g_En.Dir, 6); W32b(&t, v); W32b(&t, v); W8b(&t, (UCHAR)c); WCierra(&t, a);
+    g_CalidadDicha = c; g_CalidadCuando = Ms();
+    Avisar(A_ENLACE, &t);
+}
+static VOID AsociadoContar(const ENLACE *E, ULONG Estado, ULONG Algo)
+{
+    TIRA t = WNueva(); const ULONG a = WAbre(&t, 0x35); ULONG b, fis = E->Modo >= 8 ? 8 : E->Modo >= 4 ? 7 : E->R && E->R->Mhz >= 5000 ? 4 : 6;
+    WPon(&t, 0x2, E->Dir, 6);
+    b = WAbre(&t, 0x2D);
+    W32b(&t, Estado); W32b(&t, Estado ? E->Estado : 0); W8b(&t, 0); W32b(&t, Algo); W32b(&t, E->Pareja); W32b(&t, E->Grupo); W32b(&t, E->Mfp ? 6 : 0);
+    W8b(&t, 0); W8b(&t, 0); W8b(&t, E->Wmm); W32b(&t, 3); W32b(&t, 0); W32b(&t, E->R && E->R->Mhz >= 5000 ? 2 : 1); W32b(&t, 0); W32b(&t, 0);
+    WCierra(&t, b);
+    if (E->PideN) WPon(&t, 0x2E, E->Pide, E->PideN);
+    if (E->ContestaN) WPon(&t, 0x2F, E->Contesta, E->ContestaN);
+    if (E->R) WPon(&t, 0x30, E->R->T + 24, E->R->N - 24);
+    WPon(&t, 0x19, &fis, 4);
+    WCierra(&t, a);
+    Avisar(A_ASOCIADO, &t);
+}
+static VOID DesasociadoContar(const UCHAR *Dir, ULONG Estado)
+{
+    TIRA t = WNueva(); const ULONG a = WAbre(&t, 0xBC);
+    WMas(&t, Dir, 6); W32b(&t, Estado); WCierra(&t, a);
+    Avisar(A_DESASOCIADO, &t);
+}
+/* Si estabamos conectados, se corta y se dice */
+static VOID Soltar(BOOLEAN Despedirse, ULONG Estado)
+{
+    const BOOLEAN estaba = g_Conectado; UCHAR d[6];
+    RtlCopyMemory(d, g_Ap, 6);
+    if (g_Lista && (g_Conectado || g_ApAlta || g_VdevVa)) Desconectar(Despedirse);
+    g_Corte = FALSE; g_SinBalizas = 0;
+    RtlSecureZeroMemory(g_En.Pmkid, sizeof(g_En.Pmkid));
+    if (estaba) DesasociadoContar(d, Estado);
+}
+static LONG Conectar(const ENCARGO *O)
+{
+    ENLACE *e = &g_En; const UCHAR *c, *p; ULONG cn, pn, algo = 0, k = 0;
+    if (!g_Lista || !g_Encendida) return MAL;
+    BusquedaFin(0);
+    Soltar(TRUE, 10);
+    c = WTlv(O->D, O->N, 0x33, 0, &cn);
+    if (!c) return MAL;
+    for (; (p = WTlv(O->D, O->N, 0x34, k, &pn)) != NULL && k < 8; k++) {
+        ULONG mal = Elegir(e, c, cn, p, pn, &algo); BOOLEAN ok = FALSE;
+        if (RedAbortar(O->Tx) || !Vivo()) return MAL;
+        for (ULONG v = 0; v < 2 && !ok && !mal; v++) {
+            const BOOLEAN sae = e->Akm == 8 && !e->ConPmkid;
+            if (!EnlaceEmpezar(e)) { mal = 1; break; }
+            if (sae ? !Sae(e, O->Tx) : !AutAbierta(e)) mal = e->Estado == 0xFFFF ? 41 : 44;
+            else if (!Asociar(e)) mal = e->Estado == 0xFFFF ? 51 : e->Estado ? 54 : 55;
+            else ok = TRUE;
+            if (!ok) {
+                Desconectar(FALSE);
+                if (e->Akm == 8 && e->ConPmkid && !RedAbortar(O->Tx)) { e->ConPmkid = FALSE; mal = 0; }     /* la clave recordada no le vale: desde el principio */
+            }
+        }
+        if (RedAbortar(O->Tx) && !ok) mal = 5;
+        Log("WDI: red %u: %s (%u, %u)", k, ok ? "CONECTADOS" : "no", mal, e->Estado);
+        if (e->Estado == 0xFFFF) e->Estado = 0;
+        AsociadoContar(e, ok ? 0 : mal ? mal : 1, algo);
+        if (ok) { EnlaceContar(); return 0; }
+        if (mal == 5) break;
+    }
+    return MAL;
+}
+
+/* ---- claves ---- */
+static ULONG Salir(VOID);
+static LONG Claves(const ENCARGO *O)
+{
+    const UCHAR *p, *q, *t; ULONG n, k, tn; LONG mal = 0;
+    if (!g_Conectado) { Log("WDI: claves sin estar conectados"); return MAL; }
+    for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x52, i, &n)) != NULL; i++) {
+        ULONG cifrado, tipo, id = 0; UCHAR b[32]; ULONG bn = 0;
+        t = WTlv(p, n, 0x4E, 0, &tn);
+        if (!t || tn < 13) { mal = MAL; continue; }
+        cifrado = L32(t); tipo = L32(t + 9);
+        q = WTlv(p, n, 0x4D, 0, &k); if (q && k >= 4) id = L32(q);
+        if (tipo == 3) { Log("WDI: clave de gestion de grupo: guardada por Windows, la radio no la usa"); continue; }
+        if (cifrado == 4) { q = WTlv(p, n, 0x50, 0, &k); if (q && k == 16) { RtlCopyMemory(b, q, 16); bn = 16; } }
+        else if (cifrado == 2 && (t = WTlv(p, n, 0x4B, 0, &tn)) != NULL) {
+            q = WTlv(t, tn, 0x49, 0, &k);
+            if (q && k == 16) {
+                RtlCopyMemory(b, q, 16);
+                q = WTlv(t, tn, 0x4A, 0, &k);
+                if (q && k == 16) { RtlCopyMemory(b + 16, q + 8, 8); RtlCopyMemory(b + 24, q, 8); bn = 32; }        /* Windows da primero la de recibir; la radio quiere primero la de mandar */
+            }
+        }
+        if (!bn) { Log("WDI: clave que no entendemos (cifrado %u, tipo %u)", cifrado, tipo); mal = MAL; continue; }
+        if (tipo == 1) {                        /* que salga antes, sin cifrar, el ultimo mensaje del saludo */
+            const ULONG t0 = Ms();
+            do { Salir(); Vuelta(); if (g_TxLibres == N_ENVIOS) break; Espera(1); } while (Ms() - t0 < 100);
+        }
+        if (!ClavePoner(tipo == 2, tipo == 2 ? id : 0, cifrado, b, bn)) mal = MAL;
+        RtlSecureZeroMemory(b, sizeof(b));
+    }
+    return mal;
+}
+
+/* ---- paquetes ---- */
+static ULONG Salir(VOID)                        /* de Windows a la radio; devuelve cuantos */
+{
+    static UCHAR b[1664]; ULONG n, van = 0;
+    while (van < 256 && g_TxLibres && CeLibres(4) >= 4 && (n = RedSaca(b, sizeof(b))) != 0) {
+        if (g_Conectado && n >= 32 && n <= sizeof(b)) {
+            if (!HttMandar(b, n, NULL, 0, g_En.Wmm ? 0 : 16, !g_ClavePar, FALSE)) break;
+            g_Cuenta[0]++; g_Cuenta[4] += n;
+        } else g_Cuenta[2]++;
+        RedSacado(); van++;
+    }
+    return van;
+}
+static ULONG g_Meneo;                           /* ultima vez que hubo paquetes */
+static VOID DatosLlegan(const UCHAR *D, ULONG N)
+{
+    static UCHAR b[2048]; ULONG h = 24;
+    if (!g_Conectado || N < 32 || N > sizeof(b) || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return;     /* solo datos, y con algo dentro */
+    g_OyoAlgo = g_Meneo = Ms();
+    if (!memcmp(D + 16, g_Mac, 6)) return;      /* nuestro propio aviso a todos, que el punto de acceso repite */
+    if (D[0] & 0x80) h = 26;
+    RtlCopyMemory(b, D, 24); RtlCopyMemory(b + 24, D + h, N - h);
+    b[0] &= 0x0F; b[1] &= ~0x40;                /* sin prioridad en la cabecera, y ya descifrado */
+    if (RedMete(b, N - h + 24)) { g_Cuenta[1]++; g_Cuenta[5] += N; } else g_Cuenta[3]++;
+}
+static VOID DatosSalieron(VOID) { g_Meneo = Ms(); }
+
+/* ---- repartir ---- */
+static VOID Atender(ENCARGO *O)
+{
+    LONG r = 0; ULONG n; const UCHAR *p;
+    g_Puerto = O->Puerto;
+    switch (O->Que) {
+    case Q_BUSCAR:
+        BusquedaFin(0);
+        RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = TRUE; g_Esc.Tx = O->Tx; g_Esc.Puerto = O->Puerto; g_Esc.Desde = Ms();
+        p = WTlv(O->D, O->N, 0x6, 0, &n); g_Esc.Siempre = p && n && p[0] == 0;
+        g_LlamarN = 0;
+        for (ULONG i = 0; g_LlamarN < ARRAYSIZE(g_Llamar) && (p = WTlv(O->D, O->N, 0x3B, i, &n)) != NULL; i++) if (n && n <= 32) { RtlZeroMemory(g_Llamar[g_LlamarN].S, 32); RtlCopyMemory(g_Llamar[g_LlamarN].S, p, n); g_Llamar[g_LlamarN++].N = n; }
+        RedSuelta(O, 0);
+        return;                                 /* el fin, cuando acabe */
+    case Q_CONECTAR: case Q_CAMBIAR: r = Conectar(O); Fin(O->Que, O->Tx, O->Puerto, r); break;
+    case Q_DESCONECTAR: Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_REINICIAR: BusquedaFin(0); Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_MODO: Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_RADIO: {
+        TIRA t = WNueva(); UCHAR e[2] = { 1, 1 };
+        p = WTlv(O->D, O->N, 0xA0, 0, &n); if (p && n) e[1] = p[0] != 0;
+        Log("WDI: Wi-Fi %s", e[1] ? "encendido" : "apagado");
+        if (!e[1]) { BusquedaFin(0); Soltar(TRUE, 3); }
+        if (g_Encendida != e[1]) { g_Encendida = e[1]; WPon(&t, 0xA1, e, 2); Avisar(A_RADIO, &t); }
+        Fin(O->Que, O->Tx, O->Puerto, 0);
+        break;
+    }
+    case Q_CLAVES: r = g_Lista ? Claves(O) : MAL; RtlSecureZeroMemory(O->D, O->N); break;
+    case Q_CLAVES_FUERA: break;                 /* se borran solas al desconectar, y las nuevas pisan a las viejas */
+    }
+    RedSuelta(O, r);
+}
+/* Mientras la radio no esta lista (o si no llega a estarlo) */
+static VOID RedSinRadio(VOID)
+{
+    ENCARGO *e;
+    if (g_Lista) return;
+    while ((e = RedEncargo(FALSE)) != NULL) Atender(e);
+    BusquedaMirar();
+}
+/* Una vuelta.  Devuelve si hay movimiento */
+static BOOLEAN RedVuelta(VOID)
+{
+    ENCARGO *e;
+    if (g_Lista && (!Vivo() || !g_Wlfw)) {
+        Log("WDI: la radio ha dejado de contestar");
+        if (g_Conectado) { g_Conectado = FALSE; DesasociadoContar(g_Ap, 62); }
+        g_Lista = FALSE; BusquedaFin(MAL);
+    }
+    if (!g_Lista) { RedSinRadio(); return FALSE; }
+    if (Salir()) g_Meneo = Ms();
+    while ((e = RedEncargo(FALSE)) != NULL) { Atender(e); RedToca(); if (Salir()) g_Meneo = Ms(); }
+    BusquedaMirar();
+    if (g_Conectado) {
+        const ULONG a = Ms();
+        if (g_SinBalizas && a - g_SinBalizas > 3000) { if (a - g_OyoAlgo > 3000) { g_Corte = TRUE; g_CorteMotivo = 0; } g_SinBalizas = 0; }
+        if (g_Corte) { Log("WDI: conexion cortada (motivo %u)", g_CorteMotivo); Soltar(FALSE, g_CorteMotivo ? 13 : 62); }
+        else if (a - g_CalidadCuando > 2000) { const LONG d = (LONG)Calidad(g_Dbm) - (LONG)g_CalidadDicha; if (d >= 5 || d <= -5) EnlaceContar(); else g_CalidadCuando = a; }
+    }
+    RedToca();
+    return g_Esc.Va || Ms() - g_Meneo < 1000;
+}

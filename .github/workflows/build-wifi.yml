@@ -3,7 +3,7 @@ name: Driver de red del Wi-Fi
 # T500Wifi (WiFiCx), aparte de los demas drivers mientras se desarrolla
 on:
   push:
-    paths: ['drivers/T500Wifi/**', '.github/workflows/build-wifi.yml']
+    paths: ['drivers/T500Wifi/**', 'drivers/T500Modem/src/**', '.github/workflows/build-wifi.yml']
   workflow_dispatch:
 
 permissions:
@@ -28,9 +28,9 @@ jobs:
         run: |
           tar -C C:\ -xf C:\toolchain-cache\toolchain.tar
           reg import C:\toolchain-cache\kits.reg
-      - name: Que hay
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compilar T500Wifi
         shell: pwsh
         run: |
-          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          Get-ChildItem "$k\Include", "$k\Lib" -Recurse -Include *wificx*, *wdiwifi*, *TLVGen*, *dot11wificx*, netadaptercx*, netadapter.h, *wifi*.h -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($k.Length) + "  $($_.Length)" }
-          Get-ChildItem "$k\build" -Recurse -Include *netadapter*, *wificx* -ErrorAction SilentlyContinue | ForEach-Object FullName
+          msbuild drivers/T500Wifi/T500Wifi.sln /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
+          if ($LASTEXITCODE) { exit 1 }
