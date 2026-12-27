@@ -24,7 +24,14 @@ Write-Host '(A los 3, 30, 60 y 90 segundos el juego se parara un momento: es la 
 $t0 = Get-Date
 while (-not (Get-Process $juego -ErrorAction SilentlyContinue)) { Start-Sleep 1; if (((Get-Date) - $t0).TotalMinutes -gt 15) { break } }
 $t0 = Get-Date
-while (Get-Process $juego -ErrorAction SilentlyContinue) { Start-Sleep 1 }
+$caido = $null
+while (Get-Process $juego -ErrorAction SilentlyContinue) {
+    Start-Sleep 2       # si el juego falla se queda delante, con la imagen parada: se cierra
+    $caido = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = $t0 } -MaxEvents 5 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match $juego } | Select-Object -First 1
+    if ($caido) { Start-Sleep 3; Stop-Process -Name $juego -Force -ErrorAction SilentlyContinue }
+}
+if (-not $caido) { Start-Sleep 3; $caido = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = $t0 } -MaxEvents 5 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match $juego } | Select-Object -First 1 }
+if ($caido) { $m = $caido.Message -replace '\s+', ' '; Di "FALLO: $m" }
 $fin = Test-Path "$car\imagen-90.txt"
 Remove-Item $lista -ErrorAction SilentlyContinue
 Di "captura completa: $([bool]$fin), $([int]((Get-Date) - $t0).TotalSeconds) s"

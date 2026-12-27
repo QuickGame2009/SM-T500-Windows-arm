@@ -6573,9 +6573,27 @@ index e642299..bb19864 100644
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_draw.c b/src/gallium/drivers/freedreno/freedreno_draw.c
-index 837f03d..fe7fc72 100644
+index 837f03d..cf18996 100644
 --- a/src/gallium/drivers/freedreno/freedreno_draw.c
 +++ b/src/gallium/drivers/freedreno/freedreno_draw.c
+@@ -56,7 +56,7 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
+    unsigned buffers = 0, restore_buffers = 0;
+ 
+    if (dirty & (FD_DIRTY_FRAMEBUFFER | FD_DIRTY_ZSA)) {
+-      if (fd_depth_enabled(ctx)) {
++      if (fd_depth_enabled(ctx) && pfb->zsbuf.texture) {
+          if (fd_resource(pfb->zsbuf.texture)->valid) {
+             restore_buffers |= FD_BUFFER_DEPTH;
+             /* storing packed d/s depth also stores stencil, so we need
+@@ -76,7 +76,7 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
+          }
+       }
+ 
+-      if (fd_stencil_enabled(ctx)) {
++      if (fd_stencil_enabled(ctx) && pfb->zsbuf.texture) {
+          if (fd_resource(pfb->zsbuf.texture)->valid) {
+             restore_buffers |= FD_BUFFER_STENCIL;
+             /* storing packed d/s stencil also stores depth, so we need
 @@ -377,6 +377,10 @@ fd_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
     batch->cost += ctx->draw_cost;
  
@@ -6587,6 +6605,15 @@ index 837f03d..fe7fc72 100644
  
     if (unlikely(ctx->stats_users > 0))
        update_draw_stats(ctx, info, draws, num_draws);
+@@ -446,7 +450,7 @@ batch_clear_tracking(struct fd_batch *batch, unsigned buffers) assert_dt
+          if (buffers & (PIPE_CLEAR_COLOR0 << i))
+             resource_written(batch, pfb->cbufs[i].texture);
+ 
+-   if (buffers & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL)) {
++   if ((buffers & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL)) && pfb->zsbuf.texture) {
+       resource_written(batch, pfb->zsbuf.texture);
+       batch->gmem_reason |= FD_GMEM_CLEARS_DEPTH_STENCIL;
+    }
 diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
 index 2ee9b0b..333a545 100644
 --- a/src/gallium/drivers/freedreno/freedreno_gmem.c
@@ -39214,10 +39241,10 @@ index 0000000..62d4527
 +#endif /* _NINE_SHADER_H_ */
 diff --git a/src/gallium/frontends/nine/nine_state.c b/src/gallium/frontends/nine/nine_state.c
 new file mode 100644
-index 0000000..debb911
+index 0000000..ade4a8d
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nine_state.c
-@@ -0,0 +1,3885 @@
+@@ -0,0 +1,3888 @@
 +/*
 + * Copyright 2011 Joakim Sindholt <opensource@zhasha.com>
 + * Copyright 2013 Christoph Bumiller
@@ -39577,7 +39604,7 @@ index 0000000..debb911
 +prepare_dsa(struct NineDevice9 *device)
 +{
 +    nine_convert_dsa_state(&device->context.pipe_data.dsa, device->context.rs);
-+    if (!device->context.ds) {         /* SM-T500: probar la profundidad sin tener donde: Direct3D 9 no hace nada, freedreno se cae */
++    if (!device->context.pipe_data.fb.zsbuf.texture) {         /* SM-T500: probar la profundidad sin tener donde (ninguna, o mas pequena que el destino, como LIMBO): Direct3D 9 no hace nada, freedreno se cae */
 +        struct pipe_depth_stencil_alpha_state *z = &device->context.pipe_data.dsa;
 +        z->depth_enabled = z->depth_writemask = 0;
 +        z->stencil[0].enabled = z->stencil[1].enabled = 0;
@@ -40004,6 +40031,10 @@ index 0000000..debb911
 +
 +    fb->width = w;
 +    fb->height = h;
++    if ((fb->zsbuf.texture != NULL) != context->hay_z) {        /* tambien si cambia al borrar, que quita NINE_STATE_FB */
++        context->hay_z = fb->zsbuf.texture != NULL;
++        context->changed.group |= NINE_STATE_DSA;
++    }
 +
 +    pipe->set_framebuffer_state(pipe, fb); /* XXX: cso ? */
 +
@@ -40477,8 +40508,6 @@ index 0000000..debb911
 +    /* ff_update may change VS/PS dirty bits */
 +    if (unlikely(!context->programmable_vs || !context->ps))
 +        nine_ff_update(device);
-+    if (context->changed.group & NINE_STATE_FB)
-+        context->changed.group |= NINE_STATE_DSA;       /* SM-T500: depende de si hay profundidad puesta */
 +    group = context->changed.group;
 +
 +    if (group & (NINE_STATE_SHADER_CHANGE_VS | NINE_STATE_SHADER_CHANGE_PS)) {
@@ -40491,6 +40520,7 @@ index 0000000..debb911
 +    if (group & (NINE_STATE_COMMON | NINE_STATE_VS)) {
 +        if (group & NINE_STATE_FB)
 +            update_framebuffer(device, false);
++        group |= context->changed.group & NINE_STATE_DSA;
 +        if (group & NINE_STATE_BLEND)
 +            prepare_blend(device);
 +        if (group & NINE_STATE_DSA)
@@ -43105,10 +43135,10 @@ index 0000000..debb911
 +}
 diff --git a/src/gallium/frontends/nine/nine_state.h b/src/gallium/frontends/nine/nine_state.h
 new file mode 100644
-index 0000000..2d6030c
+index 0000000..5b45981
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nine_state.h
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,697 @@
 +/*
 + * Copyright 2011 Joakim Sindholt <opensource@zhasha.com>
 + * SPDX-License-Identifier: MIT
@@ -43417,6 +43447,7 @@ index 0000000..2d6030c
 +    uint16_t bound_samplers_mask_ps;
 +    uint16_t enabled_samplers_mask_ps;
 +
++    bool hay_z;             /* SM-T500: hay profundidad puesta de verdad en el driver */
 +    int dummy_vbo_bound_at; /* -1 = not bound , >= 0 = bound index */
 +
 +    bool inline_constants;
