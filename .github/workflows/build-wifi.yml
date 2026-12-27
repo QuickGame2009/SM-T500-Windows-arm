@@ -1,0 +1,36 @@
+name: Driver de red del Wi-Fi
+
+# T500Wifi (WiFiCx), aparte de los demas drivers mientras se desarrolla
+on:
+  push:
+    paths: ['drivers/T500Wifi/**', '.github/workflows/build-wifi.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TOOLCHAIN_KEY: toolchain-vs2022-arm64-wdk22621-v2
+
+jobs:
+  wifi:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: tc
+        with:
+          path: C:\toolchain-cache
+          key: ${{ env.TOOLCHAIN_KEY }}
+          fail-on-cache-miss: true
+      - name: Poner las herramientas
+        shell: pwsh
+        run: |
+          tar -C C:\ -xf C:\toolchain-cache\toolchain.tar
+          reg import C:\toolchain-cache\kits.reg
+      - name: Que hay
+        shell: pwsh
+        run: |
+          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          Get-ChildItem "$k\Include", "$k\Lib" -Recurse -Include *wificx*, *wdiwifi*, *TLVGen*, *dot11wificx*, netadaptercx*, netadapter.h, *wifi*.h -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($k.Length) + "  $($_.Length)" }
+          Get-ChildItem "$k\build" -Recurse -Include *netadapter*, *wificx* -ErrorAction SilentlyContinue | ForEach-Object FullName
