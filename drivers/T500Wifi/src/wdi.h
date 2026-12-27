@@ -186,7 +186,7 @@ static BOOLEAN Sae(ENLACE *E, ULONG Tx)
                 q = WTlv(p, n, 0x16F, 0, &k); if (tipo == 4 && q && k && k < 100) { b[o] = 255; b[o + 1] = (UCHAR)(k + 1); b[o + 2] = 92; RtlCopyMemory(b + o + 3, q, k); o += 3 + k; }     /* grupos que no quisieron */
                 q = WTlv(p, n, 0x155, 0, &k); if (tipo == 4 && q && k && k < 250) { b[o] = 255; b[o + 1] = (UCHAR)(k + 1); b[o + 2] = 93; RtlCopyMemory(b + o + 3, q, k); o += 3 + k; }
             }
-            q = p ? WTlv(p, n, 0x208, 0, &k) : NULL; estado = q && k >= 2 ? L16(q) : tipo == 4 ? 126 : 0;
+            k = 0; q = p ? WTlv(p, n, 0x208, 0, &k) : NULL; estado = q && k >= 2 ? L16(q) : tipo == 4 ? 126 : 0;
             RedSuelta(e, 0);
             if (o < 10) { E->Estado = 0xFFFF; return FALSE; }
             for (ULONG i = 0; i < 3 && !hay && !g_Corte; i++) { g_Resp.Hay = FALSE; if (!AutMandar(3, 1, estado, b, o)) return FALSE; hay = SaeRespuesta(1, 1000); }
