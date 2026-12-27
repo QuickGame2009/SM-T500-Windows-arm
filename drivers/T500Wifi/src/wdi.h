@@ -442,7 +442,7 @@ static BOOLEAN RedVuelta(VOID)
         if (g_SinBalizas) {                     /* la radio dice que no lo oye: se le llama, y solo si calla 4 s se da por perdido */
             static ULONG desde, dichos;
             if (!g_Llamado) desde = g_SinBalizas;
-            if ((LONG)(g_OyoAlgo - desde) > 0) { if (dichos++ < 20) Log("WDI: el punto de acceso sigue ahi (llamado %u veces)", g_Llamado); g_SinBalizas = g_Llamado = 0; }
+            if (g_Llamado && (LONG)(g_OyoAlgo - desde) >= 0) { if (dichos++ < 20) Log("WDI: el punto de acceso sigue ahi (llamado %u veces)", g_Llamado); g_SinBalizas = g_Llamado = 0; }
             else if (a - desde > 4000) { g_Corte = TRUE; g_CorteMotivo = 0; g_SinBalizas = g_Llamado = 0; }
             else if (a - desde >= g_Llamado * 500) { g_Llamado++; Llamarlo(&g_En); }
         }

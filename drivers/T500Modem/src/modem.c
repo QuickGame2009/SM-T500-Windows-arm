@@ -296,6 +296,7 @@ KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
 static KEVENT g_Sabida;                         /* ya se sabe la direccion de la tarjeta (o que no va a haber) */
 static UCHAR g_MacVieja[6];
+static ULONG g_FallosVa;
 
 static BOOLEAN MacBuena(const UCHAR *M) { return !(M[0] & 1) && (M[0] | M[1] | M[2] | M[3] | M[4] | M[5]); }
 
@@ -315,9 +316,11 @@ static VOID Hilo(PVOID C)
     UNREFERENCED_PARAMETER(C);
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
     while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
+    /* al encender, durante un rato Windows no deja guardar en el registro: sin poder apuntar el intento no se arranca, asi que se espera */
+    for (ULONG v = 0; !(bien = ParamPon(L"Fallos", g_FallosVa)) && v < 60 && !KeReadStateEvent(&g_Fin); v++) for (ULONG k = 0; k < 10; k++) { RedSinRadio(); Espera(100); }
     una.Mask = 1;
     KeSetSystemGroupAffinityThread(&una, &antes);
-    bien = Preparar();
+    bien = bien && Preparar();
     KeRevertToUserGroupAffinityThread(&antes);
     if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
     else { Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
@@ -361,7 +364,7 @@ NTSTATUS NucleoEmpezar(UCHAR Mac[6])
     Log("======== T500Wifi");
     f = ParamLee(L"Fallos", 0);
     if (f >= 2) { Log("se ha colgado %u veces seguidas al arrancar (paso %u): no se vuelve a intentar hasta instalarlo otra vez", f, ParamLee(L"Paso", 0)); return STATUS_UNSUCCESSFUL; }
-    if (!ParamPon(L"Fallos", f + 1)) return STATUS_UNSUCCESSFUL;
+    g_FallosVa = f + 1;                         /* lo apunta el hilo, justo antes de arrancar */
     ParamPon(L"Hecho", 0);
     a = ParamLee(L"Mac1", 0); b = ParamLee(L"Mac2", 0);
     g_MacVieja[0] = (UCHAR)a; g_MacVieja[1] = (UCHAR)(a >> 8); g_MacVieja[2] = (UCHAR)(a >> 16); g_MacVieja[3] = (UCHAR)b; g_MacVieja[4] = (UCHAR)(b >> 8); g_MacVieja[5] = (UCHAR)(b >> 16);

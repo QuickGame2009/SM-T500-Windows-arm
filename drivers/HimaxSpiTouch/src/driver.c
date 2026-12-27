@@ -393,13 +393,79 @@ static NTSTATUS BringUpTouch(PDEVICE_CONTEXT c)
     return s;
 }
 
+/* ---- vigilancia: que un dedo pegado o un chip colgado no dejen la tablet sin tactil ---- */
+#define MS(n) ((ULONGLONG)(n) * 10000)
+static VOID SoltarTodo(PDEVICE_CONTEXT c)
+{
+    TOUCH_DATA nada; HID_TOUCH_REPORT rep; BOOLEAN hay = FALSE;
+    for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) hay = TRUE;
+    if (!hay) return;
+    RtlZeroMemory(&nada, sizeof(nada));
+    ReportBuildHid(c, &nada, &rep, TRUE);
+    VhfDeviceSubmit(c, &rep);
+}
+/* Reinicia el chip y le vuelve a cargar el firmware, como al encender.  Entre una y otra, 10 s, 20 s, 40 s... hasta 10 min: si no sirve, que no estorbe */
+static BOOLEAN Recuperar(PDEVICE_CONTEXT c, PCSTR Motivo, ULONG Dato)
+{
+    static ULONGLONG proxima; static ULONG veces, seguidas; NTSTATUS s; const ULONGLONG t0 = KeQueryInterruptTime();
+    if (t0 < proxima || c->DisplayOff || c->SuspAplicado || c->Stage != 6 || !c->Firmware) return FALSE;
+    HxLog("RECUPERAR (%u): %s (%u)", ++veces, Motivo, Dato);
+    SoltarTodo(c);
+    KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
+    s = FwDownload(c);
+    if (!NT_SUCCESS(s)) { HxLog("RECUPERAR: carga %08X; se repite", s); (VOID)GeniSpiInit(c); s = HimaxDetect(c); if (NT_SUCCESS(s)) s = FwDownload(c); }
+    if (NT_SUCCESS(s)) { (VOID)HimaxRegWrite32(c, HX_REG_RAW_OUT_SEL, 0); (VOID)HimaxRegWrite32(c, HX_REG_SORTING_MODE, 0); s = HimaxSenseOn(c); }
+    KeReleaseMutex(&c->SpiLock, FALSE);
+    if (proxima && t0 - proxima > MS(600000)) seguidas = 0;
+    proxima = KeQueryInterruptTime() + MS(10000 << seguidas); if (seguidas < 6) seguidas++;
+    HxLog("RECUPERAR: %08X en %u ms", s, (ULONG)((KeQueryInterruptTime() - t0) / 10000));
+    return TRUE;
+}
+typedef struct { ULONGLONG Buena, Quieto[TOUCH_MAX_CONTACTS], Salud; USHORT X[TOUCH_MAX_CONTACTS], Y[TOUCH_MAX_CONTACTS]; ULONG Iguales, Malas, Mudo; BOOLEAN Avisa; } VIGIA;
+/* Ha llegado una lectura buena */
+static VOID VigiaBuena(PDEVICE_CONTEXT c, VIGIA *v, const TOUCH_DATA *Td)
+{
+    const ULONGLONG t = KeQueryInterruptTime(); BOOLEAN igual = FALSE;
+    for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) {
+        const TOUCH_CONTACT *d = &Td->Contacts[i];
+        if (!d->Down) { v->Quieto[i] = 0; continue; }
+        if (c->PrevDown[i] && d->X == c->PrevX[i] && d->Y == c->PrevY[i]) igual = TRUE;
+        if (!v->Quieto[i] || abs((int)d->X - v->X[i]) > 12 || abs((int)d->Y - v->Y[i]) > 12) { v->Quieto[i] = t; v->X[i] = d->X; v->Y[i] = d->Y; }
+        else if (t - v->Quieto[i] > MS(60000)) { v->Quieto[i] = t; (VOID)Recuperar(c, "un dedo clavado 60 s en el mismo sitio", i); return; }
+    }
+    /* El chip sigue mandando lecturas aunque el dedo este quieto?  Entonces, si calla con un dedo puesto, es que se ha levantado */
+    if (igual && t - v->Buena < MS(60)) { if (++v->Iguales == 20 && !v->Avisa) { v->Avisa = TRUE; HxLog("el chip avisa tambien con el dedo quieto"); } } else v->Iguales = 0;
+    v->Buena = t; v->Malas = 0;
+}
+/* En cada vuelta sin nada nuevo */
+static VOID VigiaCalma(PDEVICE_CONTEXT c, VIGIA *v)
+{
+    const ULONGLONG t = KeQueryInterruptTime(); BOOLEAN dedo = FALSE;
+    if (c->DisplayOff || c->SuspAplicado) return;
+    for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) dedo = TRUE;
+    if (dedo && t - c->LastReport > MS(v->Avisa ? 400 : 10000)) { HxLog("dedo sin noticias en %u ms: se suelta", (ULONG)((t - c->LastReport) / 10000)); SoltarTodo(c); }
+    if (!dedo && t - v->Buena > MS(5000) && t - v->Salud > MS(10000)) {          /* sin tocar nada: sigue vivo el chip? */
+        UCHAR d[4] = { 0 }; NTSTATUS s; ULONG x;
+        v->Salud = t;
+        KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
+        s = HimaxRegRead(c, HX_REG_CENTRAL_STATE, d, 4);
+        KeReleaseMutex(&c->SpiLock, FALSE);
+        x = d[0] | (d[1] << 8) | (d[2] << 16) | ((ULONG)d[3] << 24);
+        { static ULONG antes = 0xFFFFFFFE, dichos; if (x != antes && dichos++ < 30) HxLog("estado del chip: %08X (%08X)", x, s); antes = x; }
+        if (!NT_SUCCESS(s) || x == 0 || x == 0xFFFFFFFF) v->Mudo++; else v->Mudo = 0;
+        if (v->Mudo >= 3 && Recuperar(c, "el chip no contesta", x)) v->Mudo = 0;
+    }
+}
+
 static VOID WorkerThread(PVOID Context)
 {
     PDEVICE_CONTEXT c = (PDEVICE_CONTEXT)Context;
     UCHAR buf[HX_TOUCH_INFO_SIZE];
     TOUCH_DATA td;
     HID_TOUCH_REPORT rep;
+    static VIGIA vig;
 
+    RtlZeroMemory(&vig, sizeof(vig));
     NTSTATUS s = BringUpTouch(c);
     c->InitStatus = s;
     KeSetEvent(&c->InitEvent, IO_NO_INCREMENT, FALSE);
@@ -450,7 +516,8 @@ static VOID WorkerThread(PVOID Context)
         BOOLEAN irqWake = FALSE;
         if (useIrq) {
             /* Con un dedo puesto, 6 ms para detectar cuándo se levanta; si no, 1 s de seguridad. */
-            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((ReportAnyHeld(c) || c->DtDown) ? 6 : 1000) * 10000;
+            BOOLEAN dedo = FALSE; for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) dedo = TRUE;
+            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((ReportAnyHeld(c) || c->DtDown) ? 6 : vig.Malas ? 50 : dedo ? 100 : 1000) * 10000;
             PVOID objs[2] = { &c->StopEvent, &c->IrqEvent };
             NTSTATUS w = KeWaitForMultipleObjects(2, objs, WaitAny, Executive, KernelMode, FALSE, &due, NULL);
             if (w == STATUS_WAIT_0) break;
@@ -486,8 +553,12 @@ static VOID WorkerThread(PVOID Context)
                 ReportBuildHid(c, &td, &rep, TRUE);
                 VhfDeviceSubmit(c, &rep);
             }
+            vig.Malas = 0;
+            VigiaCalma(c, &vig);
             continue;
         }
+        if (vig.Malas > 60 && Recuperar(c, "lecturas malas seguidas", vig.Malas)) { vig.Malas = 0; continue; }
+        vig.Malas++;                                /* la pone a 0 la primera lectura buena */
 
         KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
         s = HimaxReadEventStack(c, buf, HX_TOUCH_INFO_SIZE);
@@ -530,6 +601,7 @@ static VOID WorkerThread(PVOID Context)
             if (same == HX_TOUCH_INFO_SIZE && (first == 0xEB || first == 0xEC || first == 0xEE)) {
                 excp++;
                 if (excp <= 3 || (excp % 500) == 0) HxLog("event stack: excepción todo %02X (%u)", first, excp);
+                if (vig.Malas > 10 && Recuperar(c, "el firmware ha fallado", first)) vig.Malas = 0;
                 continue;
             }
         }
@@ -537,6 +609,7 @@ static VOID WorkerThread(PVOID Context)
         good++;
         if (good <= 3)
             HxLog("toque: n=%u x0=%u y0=%u", td.Count, td.Contacts[0].X, td.Contacts[0].Y);
+        vig.Malas = 0;
         if (c->DisplayOff && c->DtEnabled) {
             if (ReportAnyHeld(c)) {             /* soltar lo que hubiera antes de apagarse */
                 RtlZeroMemory(&td, sizeof(td));
@@ -547,6 +620,7 @@ static VOID WorkerThread(PVOID Context)
             DobleToque(c, &td, TRUE);
             continue;
         }
+        VigiaBuena(c, &vig, &td);
         ReportBuildHid(c, &td, &rep, FALSE);
         if (TurnoPasa(c, &rep)) VhfDeviceSubmit(c, &rep);
     }

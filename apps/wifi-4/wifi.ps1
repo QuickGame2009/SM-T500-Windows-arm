@@ -9,8 +9,9 @@ function Reinicia($t) { Write-Host $t -ForegroundColor Yellow; Read-Host 'Pulsa 
 function Fin($t, $color) {
     Di '######## registro del Wi-Fi'; Apunta (Get-Content $log -ErrorAction SilentlyContinue)
     Di '######## registro del sonido'; Apunta (Get-Content "$env:windir\T500Dsp.log" -ErrorAction SilentlyContinue | Select-Object -Last 100)
+    Di '######## registro del tactil'; Apunta (Get-Content "$env:windir\HimaxSpiTouch.log" -ErrorAction SilentlyContinue | Select-Object -Last 80)
     Di '######## Windows'
-    Di "  T500Wifi $(Version T500Wifi), T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Dsp $(Version T500Dsp)"
+    Di "  T500Wifi $(Version T500Wifi), T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Dsp $(Version T500Dsp), HimaxSpiTouch $(Version HimaxSpiTouch)"
     Di "  parametros: $((Get-Item $par -ErrorAction SilentlyContinue).GetValueNames() | Where-Object { $_ -notlike 'Mac*' } | ForEach-Object { "$_=$((Get-ItemProperty $par).$_)" })"
     foreach ($f in 'ndis.sys', 'NetAdapterCx.sys', 'WifiCx.sys', 'nwifi.sys', 'vwififlt.sys') { $x = Get-Item "$env:windir\System32\drivers\$f" -ErrorAction SilentlyContinue; Di "  $f $(if ($x) { $x.VersionInfo.FileVersionRaw } else { 'NO ESTA' })" }
     Apunta (Get-Service WlanSvc, NativeWifiP, vwififlt -ErrorAction SilentlyContinue | Select-Object Name, Status, StartType)
@@ -189,6 +190,14 @@ if ($au -and (Version T500Dsp) -ne 'no esta' -and (Version T500Dsp) -notlike "$q
     if ((Get-PnpDevice -InstanceId $au.InstanceId).Problem -eq 'CM_PROB_DISABLED') { pnputil /add-driver "$aqui\T500Dsp\T500Dsp.inf" /install | Out-Null; $cambio = $true }
     Enable-PnpDevice -InstanceId $au.InstanceId -Confirm:$false -ErrorAction SilentlyContinue
     if (-not $cambio) { Write-Host 'El sonido esta en uso: se deja como estaba.' }
+}
+# el tactil: el nuevo se recupera solo si se queda enganchado.  Queda puesto al reiniciar
+$th = ((Get-Content "$aqui\HimaxSpiTouch\HimaxSpiTouch.inf" | Where-Object { $_ -match '^DriverVer' }) -split ',')[1].Trim()
+if ((Version HimaxSpiTouch) -notlike "$th *") {
+    Write-Host 'Poniendo el driver del tactil nuevo...  El tactil puede dejar de ir unos segundos.'
+    foreach ($c in Get-ChildItem "$aqui\HimaxSpiTouch\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+    pnputil /add-driver "$aqui\HimaxSpiTouch\HimaxSpiTouch.inf" /install | Out-Null
+    $tp = "$srv\HimaxSpiTouch\Parameters"; if (-not (Test-Path $tp)) { New-Item $tp | Out-Null }; Set-ItemProperty $tp Log 1 -Type DWord; $cambio = $true
 }
 # el modem solo se puede arrancar una vez por encendido
 if ($cambio -or (Test-Path "$srv\T500Modem\Sesion") -or (Test-Path "$srv\T500Wifi\Sesion")) {
