@@ -226,6 +226,7 @@ if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
 }
 & "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null
 Di "  redes recordadas antes: $(@(netsh wlan show profiles | Select-String ' : ').Count)"
+$previo = @(Get-Content $log -ErrorAction SilentlyContinue | Select-String '========|LISTA|CONECTADOS|no se|registro:|WPS|candidata' | Select-Object -Last 25); Di '  encendidos anteriores:'; Apunta $previo
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) { Set-ItemProperty $par Fallos 0 -Type DWord; Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
@@ -257,9 +258,11 @@ Write-Host ''; $b = Read-Host 'Quieres probar el WPS?  Hace falta un router con 
 if ($b -eq '1') {
     Write-Host 'Para probarlo, Windows tiene que olvidar tu red.  Ten a mano la contrasena por si el WPS no fuera.' -ForegroundColor Yellow
     if ($red -and (Read-Host "Olvidar '$red' ahora?  1 = si, 2 = no") -eq '1') { netsh wlan delete profile name="$red" | Out-Null; $red = $null; Start-Sleep 5 }
+    if (-not $red) { $red = Red }; if ($red) { netsh wlan disconnect | Out-Null }
     Write-Host '  1. Abre la lista de redes de Windows, elige la tuya y pulsa Conectar (con "Conectar automaticamente" marcado).'
     Write-Host '  2. Donde pide la clave tiene que poner que tambien puedes pulsar el boton del router.  No escribas nada.'
-    Write-Host '  3. Pulsa el boton WPS del router y espera hasta dos minutos.'
+    Write-Host '  3. Con ese mensaje en pantalla, pulsa el boton WPS del router y espera hasta dos minutos sin tocar nada.'
+    $b = Read-Host 'Has pulsado el boton del router?  1 = si, 2 = no (contesta cuando termine)'; Di "boton pulsado: $b"
     $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale pero no se conecta'; Di "WPS: $b"
     Apunta (netsh wlan show networks mode=bssid | Select-String -Pattern 'WPS')
     Start-Sleep 3; $red = Red

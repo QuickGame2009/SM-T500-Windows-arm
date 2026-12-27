@@ -443,7 +443,7 @@ static VOID VigiaCalma(PDEVICE_CONTEXT c, VIGIA *v)
     const ULONGLONG t = KeQueryInterruptTime(); BOOLEAN dedo = FALSE;
     if (c->DisplayOff || c->SuspAplicado) return;
     for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) dedo = TRUE;
-    if (dedo && t - c->LastReport > MS(v->Avisa ? 400 : 10000)) { HxLog("dedo sin noticias en %u ms: se suelta", (ULONG)((t - c->LastReport) / 10000)); SoltarTodo(c); }
+    if (dedo && t - c->LastReport > MS(v->Avisa ? 70 : 10000)) { static ULONG dichos; if (dichos++ < 30 || !v->Avisa) HxLog("dedo sin noticias en %u ms: se suelta", (ULONG)((t - c->LastReport) / 10000)); SoltarTodo(c); }
     if (!dedo && t - v->Buena > MS(5000) && t - v->Salud > MS(10000)) {          /* sin tocar nada: sigue vivo el chip? */
         UCHAR d[4] = { 0 }; NTSTATUS s; ULONG x;
         v->Salud = t;
@@ -517,7 +517,7 @@ static VOID WorkerThread(PVOID Context)
         if (useIrq) {
             /* Con un dedo puesto, 6 ms para detectar cuándo se levanta; si no, 1 s de seguridad. */
             BOOLEAN dedo = FALSE; for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) dedo = TRUE;
-            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((ReportAnyHeld(c) || c->DtDown) ? 6 : vig.Malas ? 50 : dedo ? 100 : 1000) * 10000;
+            LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((ReportAnyHeld(c) || c->DtDown) ? 6 : dedo ? 20 : vig.Malas ? 50 : 1000) * 10000;
             PVOID objs[2] = { &c->StopEvent, &c->IrqEvent };
             NTSTATUS w = KeWaitForMultipleObjects(2, objs, WaitAny, Executive, KernelMode, FALSE, &due, NULL);
             if (w == STATUS_WAIT_0) break;
@@ -605,7 +605,22 @@ static VOID WorkerThread(PVOID Context)
                 continue;
             }
         }
-        if (!NT_SUCCESS(ReportParse(buf, &td))) { badSum++; continue; }
+        /* Al levantar el dedo es normal pillar el paquete a medio escribir: se vuelve a leer enseguida, porque ese aviso no se repite */
+        NTSTATUS bien = ReportParse(buf, &td);
+        if (!NT_SUCCESS(bien)) {
+            static ULONG dichos; ULONG v;
+            badSum++;
+            if (dichos < 12) HxLog("lectura mala: %02X%02X%02X%02X %02X%02X%02X%02X .. %02X%02X%02X%02X %02X%02X%02X%02X", buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[48], buf[49], buf[50], buf[51], buf[52], buf[53], buf[54], buf[55]);
+            for (v = 0; v < 3 && !NT_SUCCESS(bien); v++) {
+                HxSleepMs(1);
+                KeWaitForSingleObject(&c->SpiLock, Executive, KernelMode, FALSE, NULL);
+                s = HimaxReadEventStack(c, buf, HX_TOUCH_INFO_SIZE);
+                KeReleaseMutex(&c->SpiLock, FALSE);
+                if (NT_SUCCESS(s)) bien = ReportParse(buf, &td);
+            }
+            if (dichos++ < 12) HxLog("  otra vez: %s a la %u, %u dedos; %02X%02X%02X%02X .. %02X%02X%02X%02X", NT_SUCCESS(bien) ? "bien" : "mal", v, NT_SUCCESS(bien) ? td.Count : 0, buf[0], buf[1], buf[2], buf[3], buf[52], buf[53], buf[54], buf[55]);
+            if (!NT_SUCCESS(bien)) continue;
+        }
         good++;
         if (good <= 3)
             HxLog("toque: n=%u x0=%u y0=%u", td.Count, td.Contacts[0].X, td.Contacts[0].Y);

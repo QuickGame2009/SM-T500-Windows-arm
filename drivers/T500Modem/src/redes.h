@@ -5,7 +5,7 @@
  * Referencia (Linux, ISC): drivers/net/wireless/ath/ath10k/mac.c, wmi-tlv.c; IEEE 802.11
  */
 #pragma once
-typedef struct { UCHAR Dir[6]; BOOLEAN Hay, Baliza, Nueva; ULONG Mhz, Canal, Cuando, N; LONG Dbm; UCHAR T[1600]; } RED;        /* T: la trama entera, desde la cabecera */
+typedef struct { UCHAR Dir[6]; BOOLEAN Hay, Baliza, Nueva; ULONG Mhz, Canal, Cuando, N; LONG Dbm; UCHAR T[1600]; UCHAR Otra[1600]; ULONG OtraN, OtraCuando; UCHAR Wps; } RED;        /* T: la ultima trama entera, desde la cabecera; Otra: la ultima de la otra clase (baliza o respuesta) */
 static RED g_Red[80];
 static const UCHAR g_Todos[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 
@@ -27,6 +27,18 @@ static const UCHAR *Ie(const UCHAR *P, ULONG N, UCHAR Id, ULONG *Tam)
     return NULL;
 }
 
+/* El campo WPS: 0 no lo lleva; 1 si; 3 ademas espera ahora mismo a alguien (le han dado al boton) */
+static UCHAR WpsEstado(const UCHAR *P, ULONG N)
+{
+    const UCHAR *r; ULONG k;
+    for (; (r = Ie(P, N, 221, &k)) != NULL; N -= (ULONG)(r + k - P), P = r + k)
+        if (k >= 4 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 4) {
+            BOOLEAN espera = FALSE;
+            for (ULONG o = 4; o + 4 <= k; ) { const ULONG t = (r[o] << 8) | r[o + 1], l = (r[o + 2] << 8) | r[o + 3]; if (l > k - o - 4) break; if (t == 0x1041 && l == 1 && r[o + 4]) espera = TRUE; o += 4 + l; }
+            return espera ? 3 : 1;
+        }
+    return 0;
+}
 /* ---- lo que llega de gestion ---- */
 static struct { volatile BOOLEAN Hay; ULONG N; UCHAR T[1600]; } g_Resp;      /* autenticacion o asociacion de nuestro punto de acceso */
 static UCHAR g_Ap[6]; static ULONG g_ApCanal; static volatile BOOLEAN g_Conectado, g_Corte; static ULONG g_CorteMotivo;
@@ -48,9 +60,12 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         for (i = 0; i < ARRAYSIZE(g_Red); i++) { if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, D + 16, 6)) break; if (!g_Red[i].Hay || (g_Red[viejo].Hay && g_Red[i].Cuando < g_Red[viejo].Cuando)) viejo = i; }
         r = &g_Red[i < ARRAYSIZE(g_Red) ? i : viejo];
         if (i < ARRAYSIZE(g_Red)) { ULONG k; const UCHAR *s = Ie(D + 36, N - 36, 0, &k); if (tipo == 0x80 && !r->Baliza && (!s || !k || !s[0])) { r->Cuando = Ms(); r->Dbm = Dbm; return; } }   /* red oculta: vale mas la respuesta, que lleva el nombre */
+        if (i >= ARRAYSIZE(g_Red)) { r->OtraN = 0; r->Wps = 0; }
+        else if (r->Baliza != (tipo == 0x80)) { RtlCopyMemory(r->Otra, r->T, r->N); r->OtraN = r->N; r->OtraCuando = r->Cuando; }
         RtlCopyMemory(r->Dir, D + 16, 6); r->Canal = Canal; r->Mhz = MhzDe(Canal); r->Dbm = Dbm; r->Cuando = Ms(); r->Baliza = tipo == 0x80;
         { ULONG o = 36; const ULONG t = min(N, sizeof(r->T)); while (o + 2 <= t && o + 2 + D[o + 1] <= t) o += 2 + D[o + 1]; r->N = o; }     /* sin dejar un campo a medias */
         RtlCopyMemory(r->T, D, r->N); r->Hay = r->Mhz != 0; r->Nueva = TRUE;
+        { const UCHAR w = WpsEstado(r->T + 36, r->N - 36); static ULONG dichos; if ((w == 3) != (r->Wps == 3) && dichos++ < 40) Log("WPS: el punto %02X:..:%02X (canal %u) %s", r->Dir[0], r->Dir[5], r->Canal, w == 3 ? "ESPERA A ALGUIEN: le han dado al boton" : "ya no espera"); r->Wps = w; }
         return;
     }
     if (memcmp(D + 10, g_Ap, 6)) return;

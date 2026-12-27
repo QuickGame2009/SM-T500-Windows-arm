@@ -45,7 +45,10 @@ static VOID RedesContar(VOID)
         r->Nueva = FALSE;
         t = WNueva(); a = WAbre(&t, 0x8);
         WPon(&t, 0x2, r->Dir, 6);
-        WPon(&t, r->Baliza ? 0xA : 0x9, r->T + 24, r->N - 24);
+        /* las dos clases de trama, si las hay: el WPS solo dice todo lo suyo en la respuesta */
+        if (!r->Baliza) WPon(&t, 0x9, r->T + 24, r->N - 24);
+        if (r->OtraN && Ms() - r->OtraCuando < 15000) WPon(&t, r->Baliza ? 0x9 : 0xA, r->Otra + 24, r->OtraN - 24);
+        if (r->Baliza) WPon(&t, 0xA, r->T + 24, r->N - 24);
         v[0] = r->Dbm; v[1] = (LONG)Calidad(r->Dbm); WPon(&t, 0xB, v, 8);
         v[0] = (LONG)r->Canal; v[1] = r->Mhz < 5000 ? 1 : 2; WPon(&t, 0x3A, v, 8);
         WCierra(&t, a);
@@ -275,15 +278,29 @@ static VOID Soltar(BOOLEAN Despedirse, ULONG Estado)
     RtlSecureZeroMemory(g_En.Pmkid, sizeof(g_En.Pmkid));
     if (estaba) DesasociadoContar(d, Estado);
 }
+static ULONG Nota(const UCHAR *D, ULONG N, ULONG K)       /* 1 si es de 5 GHz y llega con fuerza de sobra */
+{
+    ULONG n, t; const UCHAR *p = WTlv(D, N, 0x34, K, &n), *q = p ? WTlv(p, n, 0x2, 0, &t) : NULL;
+    if (!q || t < 6) return 0;
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, q, 6)) {
+        Log("WDI: candidata %u: canal %u, %d dBm", K, g_Red[i].Canal, g_Red[i].Dbm);
+        return g_Red[i].Mhz > 5000 && g_Red[i].Dbm >= -70 ? 1 : 0;
+    }
+    return 0;
+}
 static LONG Conectar(const ENCARGO *O)
 {
-    ENLACE *e = &g_En; const UCHAR *c, *p; ULONG cn, pn, algo = 0, k = 0;
+    ENLACE *e = &g_En; const UCHAR *c, *p; ULONG cn, pn, algo = 0, k = 0, n = 0, orden[8], nota[8];
     if (!g_Lista || !g_Encendida) return MAL;
     BusquedaFin(0);
     Soltar(TRUE, 10);
     c = WTlv(O->D, O->N, 0x33, 0, &cn);
     if (!c) return MAL;
-    for (; (p = WTlv(O->D, O->N, 0x34, k, &pn)) != NULL && k < 8; k++) {
+    while (n < 8 && WTlv(O->D, O->N, 0x34, n, &pn) != NULL) { orden[n] = n; n++; }
+    /* Windows las da por fuerza de la senal, y deja cambiar el orden: si la de 5 GHz llega bien, primero, que corre mucho mas */
+    for (ULONG i = 0; i < n; i++) nota[i] = Nota(O->D, O->N, i);
+    for (ULONG i = 1; i < n; i++) for (ULONG j = i; j && nota[orden[j]] > nota[orden[j - 1]]; j--) { const ULONG z = orden[j]; orden[j] = orden[j - 1]; orden[j - 1] = z; }
+    for (; k < n && (p = WTlv(O->D, O->N, 0x34, orden[k], &pn)) != NULL; k++) {
         ULONG mal = Elegir(e, c, cn, p, pn, &algo); BOOLEAN ok = FALSE;
         if (RedAbortar(O->Tx) || !Vivo()) return MAL;
         for (ULONG v = 0; v < 2 && !ok && !mal; v++) {
@@ -395,6 +412,7 @@ static VOID Atender(ENCARGO *O)
         p = WTlv(O->D, O->N, 0x6, 0, &n); g_Esc.Siempre = p && n && p[0] == 0;
         g_LlamarN = g_LlamarIeN = 0;
         p = WTlv(O->D, O->N, 0x5, 0, &n); if (p && n <= sizeof(g_LlamarIe)) { RtlCopyMemory(g_LlamarIe, p, n); g_LlamarIeN = n; }
+        { static ULONG dichos; if (EsWps(g_LlamarIe, g_LlamarIeN) && dichos++ < 60) Log("WDI: Windows busca con WPS"); }
         for (ULONG i = 0; g_LlamarN < ARRAYSIZE(g_Llamar) && (p = WTlv(O->D, O->N, 0x3B, i, &n)) != NULL; i++) if (n && n <= 32) { RtlZeroMemory(g_Llamar[g_LlamarN].S, 32); RtlCopyMemory(g_Llamar[g_LlamarN].S, p, n); g_Llamar[g_LlamarN++].N = n; }
         RedSuelta(O, 0);
         return;                                 /* el fin, cuando acabe */

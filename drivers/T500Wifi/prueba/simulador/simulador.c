@@ -120,11 +120,11 @@ static void Htc(ULONG c,UCHAR ep,const void*d,ULONG n,int cred){static UCHAR b[2
 static UCHAR ev[2048];static ULONG en;static ULONG*T(ULONG tag,ULONG n){ev[en]=n;ev[en+1]=n>>8;ev[en+2]=tag;ev[en+3]=tag>>8;memset(ev+en+4,0,n);en+=4+n;return(ULONG*)(ev+en-n);}
 static void E0(ULONG id){*(ULONG*)ev=id;en=4;} static void E1(void){Htc(2,2,ev,en,0);}
 static const UCHAR AP[6]={0x10,0x20,0x30,0x40,0x50,0x60},YOM[6]={0x8c,0xe5,1,2,3,4};
-static void Gest(const UCHAR*f,ULONG n,ULONG canal){E0(0x7001);ULONG*p=T(0x2C,40);p[0]=canal;p[1]=45;p[4]=n;UCHAR*q=(UCHAR*)T(0x11,(n+3)&~3);memcpy(q,f,n);E1();}
+static int fuerza;static void Gest(const UCHAR*f,ULONG n,ULONG canal){E0(0x7001);ULONG*p=T(0x2C,40);p[0]=canal;p[1]=fuerza;p[4]=n;UCHAR*q=(UCHAR*)T(0x11,(n+3)&~3);memcpy(q,f,n);E1();}
 static ULONG Baliza(UCHAR*f,const UCHAR*ap,const char*s,UCHAR tipo,ULONG canal){memset(f,0,36);f[0]=tipo;memset(f+4,255,6);memcpy(f+10,ap,6);memcpy(f+16,ap,6);f[32]=100;f[34]=0x11;f[35]=4;ULONG o=36,k=strlen(s);f[o++]=0;f[o++]=k;memcpy(f+o,s,k);o+=k;static const UCHAR v[]={1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,48,20,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,2,0,0};memcpy(f+o,v,sizeof v);if(akm)f[o+sizeof v-3]=akm;else{memset(f+o+10,0,22);f[o+10]=200;f[o+11]=20;f[34]=1;}o+=sizeof v;
   f[o]=45;f[o+1]=26;memset(f+o+2,0,26);f[o+2]=0xef;f[o+3]=1;f[o+4]=0x17;f[o+5]=0xff;f[o+6]=0xff;o+=28;f[o]=61;f[o+1]=22;memset(f+o+2,0,22);f[o+2]=canal;f[o+3]=5;o+=24;f[o]=191;f[o+1]=12;ULONG vc=0x0f8259b2;memcpy(f+o+2,&vc,4);USHORT m=0xfffa;memcpy(f+o+6,&m,2);f[o+8]=f[o+9]=0;memcpy(f+o+10,&m,2);f[o+12]=f[o+13]=0;o+=14;f[o]=192;f[o+1]=5;f[o+2]=1;f[o+3]=42;f[o+4]=0;f[o+5]=f[o+6]=0;o+=7;
   static const UCHAR w[]={221,24,0,0x50,0xf2,2,1,1};memcpy(f+o,w,8);memset(f+o+8,0,18);o+=26;return o;}
-static int llamadas;static int arr,claves,datos,vueltas;static ULONG64 anillo,idx;static ULONG rxlee;static UCHAR ultaso[900];static ULONG ultason;static int modoch,sin_ptk;
+static int llamadas,fuerza=20;static int arr,claves,datos,vueltas;static ULONG64 anillo,idx;static ULONG rxlee;static UCHAR ultaso[900];static ULONG ultason;static int modoch,sin_ptk;
 static void DatoRx(const UCHAR*f,ULONG n){ULONG w=*(ULONG*)(size_t)idx;assert(rxlee!=w);ULONG64 b=((ULONG64*)(size_t)anillo)[rxlee];rxlee=(rxlee+1)&2047;*(ULONG*)(size_t)b=0x80000000;memcpy((char*)(size_t)b+356,f,n);UCHAR m[20]={0x12,0,1,0,0,0,1,0};memcpy(m+8,&b,8);m[16]=n;m[17]=n>>8;Htc(1,1,m,20,0);}
 static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;const ULONG*p;UCHAR f[1200];
   // comprobar que los campos cuadran
@@ -213,6 +213,10 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
   d=avn;tn();ULONG c=WAbre(&tt,0x33),al=1,ci=0;UCHAR s[16]={0};WPon(&tt,0x3f,s,16);WPon(&tt,0x3b,"mi casa",7);WPon(&tt,0x3c,&al,4);WPon(&tt,0x3d,&ci,4);WPon(&tt,0x3e,&ci,4);WPon(&tt,0x40,w,16);WCierra(&tt,c);c=WAbre(&tt,0x34);WPon(&tt,2,AP,6);WCierra(&tt,c);Orden_(Q_CONECTAR,91,0,tr,tt.N);volt(3);
   assert(g_Conectado&&!av[busca(A_FIN,d)].st&&g_En.Wps&&!g_En.Akm);ULONG k;assert(ultaso[24]&0x10);const UCHAR*q=ultaso+28;assert(!Ie(q,ultason-28,48,&k)&&EsWps(q,ultason-28));
   int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);puts("   WPS bien");tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,92,0,tr,tt.N);volt(3);assert(!g_LlamarIeN);ciclo(100,7,0,0);}
+ // la de 5 GHz con buena senal, la primera; las dos clases de trama a Windows
+ {fuerza=45;int d=avn;tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,93,0,tr,tt.N);volt(3);int dos=0;for(int i=d;i<avn;i++)if(av[i].a==A_REDES){ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,8,0,&n);if(WTlv(p,n,9,0,&m)&&WTlv(p,n,10,0,&m))dos++;}printf("   con las dos: %d\n",dos);
+  d=avn;conecta(94,7,0,0);volt(3);int i=busca(A_ASOCIADO,d);ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,0x35,0,&n);assert(L32(WTlv(p,n,0x2d,0,&m))==0&&g_Conectado);fuerza=20;tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,95,0,tr,tt.N);volt(3);
+  static const UCHAR w[]={221,14,0,0x50,0xf2,4,0x10,0x4a,0,1,0x10,0x10,0x41,0,1,1};assert(WpsEstado(w,16)==3&&WpsEstado(w,11)==0);}
  // nos echan
  {int d=avn;UCHAR z[26]={0xc0};memcpy(z+4,YOM,6);memcpy(z+10,AP,6);memcpy(z+16,AP,6);z[24]=6;Gest(z,26,36);volt(3);int i=busca(A_DESASOCIADO,d);assert(i>0&&!g_Conectado&&L32(av[i].d+10)==13&&!memcmp(av[i].d+4,AP,6));}
  akm=8;for(int i=0;i<80;i++)g_Red[i].Hay=0;{Orden_(Q_BUSCAR,79,0,tr,0);volt(3);}
