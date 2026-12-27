@@ -26,7 +26,7 @@ foreach ($m in '0', '1') {
 }
 $env:T500_MEDIA = $null; Remove-Item "$aqui\s.txt", "$aqui\e.txt" -Force -ErrorAction SilentlyContinue
 try { $x = [IO.File]::ReadAllBytes("$aqui\nueve0.raw"); $y = [IO.File]::ReadAllBytes("$aqui\nueve1.raw"); $n = 320 * 240 * 4
-    for ($i = 0; ($i + 1) * $n -le [Math]::Min($x.Length, $y.Length); $i++) { $d = 0; $mx = 0; for ($k = $i * $n; $k -lt ($i + 1) * $n; $k += 28) { $z = [Math]::Abs($x[$k] - $y[$k]); if ($z -gt 2) { $d++ }; if ($z -gt $mx) { $mx = $z } }; Di "escena ${i}: $d de 10972 distintos, como mucho $mx" }
+    for ($i = 0; ($i + 1) * $n -le [Math]::Min($x.Length, $y.Length); $i++) { $d = 0; $mx = 0; for ($k = $i * $n; $k -lt ($i + 1) * $n; $k += 7) { $z = [Math]::Abs([int]$x[$k] - $y[$k]); if ($z -gt 2) { $d++ }; if ($z -gt $mx) { $mx = $z } }; Di "escena ${i}: $d de 43886 distintos, como mucho $mx" }
 } catch { Di "comparar: $($_.Exception.Message)" }
 Write-Host ''; Write-Host 'Ahora abre LIMBO y juega un par de minutos, a poder ser en el mismo sitio que antes.  Fijate en si los colores se ven bien.  Al terminar, cierralo.' -ForegroundColor Green
 $t0 = Get-Date; while (-not (Get-Process $juego -ErrorAction SilentlyContinue)) { Start-Sleep 1; if (((Get-Date) - $t0).TotalMinutes -gt 15) { break } }

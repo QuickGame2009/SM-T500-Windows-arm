@@ -6971,37 +6971,39 @@ index 2a61330..3bc1463 100644
        fd_device_disable_explicit_sync_heuristic(dev);
  
 diff --git a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
-index 052f28e..fbb5086 100644
+index 052f28e..4d30526 100644
 --- a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
 +++ b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,8 @@
  #include "ir3/ir3_compiler.h"
  #include "ir3/ir3_descriptor.h"
  #include "ir3/ir3_gallium.h"
 +#include "ir3_media.h"
++unsigned t500_media_n[2];           /* sombreadores y cuentas pasados a 16 bits */
  #include "ir3/ir3_nir.h"
  #include "ir3/ir3_shader.h"
  
-@@ -312,6 +313,8 @@ ir3_shader_state_create(struct pipe_context *pctx,
-          tgsi_dump(cso->tokens, 0);
+@@ -313,6 +315,8 @@ ir3_shader_state_create(struct pipe_context *pctx,
        }
        nir = tgsi_to_nir(cso->tokens, pctx->screen, false);
-+      if (nir->info.stage == MESA_SHADER_FRAGMENT && media_toca())          /* SM-T500 */
-+         ir3_media(nir);
     }
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && media_toca())          /* SM-T500: Nine ya los trae en NIR */
++      ir3_media(nir);
  
     if (ctx->screen->gen >= 6)
+       ir3_nir_lower_io_to_bindless(nir);
 diff --git a/src/gallium/drivers/freedreno/ir3/ir3_media.h b/src/gallium/drivers/freedreno/ir3/ir3_media.h
 new file mode 100644
-index 0000000..e935294
+index 0000000..92e3a55
 --- /dev/null
 +++ b/src/gallium/drivers/freedreno/ir3/ir3_media.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,120 @@
 +/* SM-T500: hacer en 16 bits las cuentas de color de un sombreador de pixeles.  La Adreno 610 las hace al doble de velocidad, y el destino
 + * es de 8 o 10 bits.  Solo se bajan las cuentas que acaban en el color; las coordenadas de textura y todo lo demas siguen en 32 bits.
-+ * Direct3D 9 pide mas precision que esto: solo se usa con los juegos de la lista de Nueve.cpp.  SPDX-License-Identifier: MIT */
++ * Direct3D 9 pide mas precision que esto: solo se usa con los juegos de la lista de media_toca.  SPDX-License-Identifier: MIT */
 +#include "nir.h"
 +#include "nir_builder.h"
++#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include "util/u_process.h"
@@ -7041,11 +7043,12 @@ index 0000000..e935294
 +   return i->intrinsic == nir_intrinsic_store_output && nir_intrinsic_io_semantics(i).location != FRAG_RESULT_DEPTH &&
 +          nir_intrinsic_io_semantics(i).location != FRAG_RESULT_STENCIL && nir_intrinsic_io_semantics(i).location != FRAG_RESULT_SAMPLE_MASK;
 +}
++extern unsigned t500_media_n[2];
 +static bool
 +ir3_media(nir_shader *s)
 +{
 +   nir_function_impl *f = nir_shader_get_entrypoint(s); nir_index_ssa_defs(f);
-+   bool *si = calloc(f->ssa_alloc + 1, 1), otra = true, algo = false;
++   bool *si = calloc(f->ssa_alloc + 1, 1), otra = true, algo = false; unsigned cuentas = 0;
 +   nir_foreach_block (b, f) nir_foreach_instr (i, b) if (i->type == nir_instr_type_alu) {
 +      nir_alu_instr *a = nir_instr_as_alu(i); si[a->def.index] = media_vale(a->op) && a->def.bit_size == 32;
 +   }
@@ -7082,7 +7085,7 @@ index 0000000..e935294
 +               for (unsigned q = 0; q < k; q++) a->src[n].swizzle[q] = q;
 +            }
 +         if (!cmp) a->def.bit_size = 16;
-+         algo = true;
++         algo = true; cuentas++;
 +      } else if (i->type == nir_instr_type_intrinsic && media_salida(nir_instr_as_intrinsic(i))) {
 +         nir_intrinsic_instr *o = nir_instr_as_intrinsic(i);
 +         if (o->src[0].ssa->bit_size == 32) nir_src_rewrite(&o->src[0], nir_f2f16(&c, o->src[0].ssa));
@@ -7110,7 +7113,8 @@ index 0000000..e935294
 +         nir_alu_instr *a = nir_instr_as_alu(p); a->op = nir_op_mov; nir_src_rewrite(&a->src[0].src, &h->def);
 +      }
 +   }
-+   free(si);
++   free(si); t500_media_n[0] += algo; t500_media_n[1] += cuentas;
++   if (getenv("T500_MEDIA")) fprintf(stderr, "16 bits: %s, %u cuentas\n", s->info.name ? s->info.name : "?", cuentas);
 +   if (algo) { nir_opt_copy_prop(s); nir_opt_dce(s); nir_opt_cse(s); nir_progress(true, f, nir_metadata_control_flow); nir_validate_shader(s, "ir3_media"); }
 +   return algo;
 +}
@@ -8855,10 +8859,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..4da16e4
+index 0000000..3344387
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,886 @@
+@@ -0,0 +1,887 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8887,6 +8891,7 @@ index 0000000..4da16e4
 +extern "C" uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
 +extern "C" void t500_suelta_imagen(uint32_t id);
 +extern "C" void t500_limpia(uint32_t id);
++extern "C" unsigned t500_media_n[2];
 +#define MAX_FLUJOS 16
 +#ifndef MAXD3DDECLLENGTH
 +#define MAXD3DDECLLENGTH 64
@@ -12745,7 +12750,7 @@ index 0000000..9f275f1
 +}
 diff --git a/src/gallium/frontends/d3d10umd/captura9.h b/src/gallium/frontends/d3d10umd/captura9.h
 new file mode 100644
-index 0000000..2bf5d62
+index 0000000..364b352
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/captura9.h
 @@ -0,0 +1,117 @@
@@ -12803,7 +12808,7 @@ index 0000000..2bf5d62
 +      LARGE_INTEGER t; QueryPerformanceCounter(&t); if (!K9.Frec.QuadPart) QueryPerformanceFrequency(&K9.Frec);
 +      if (!K9.Cuenta) K9.Primera = K9.Cuenta = t.QuadPart;
 +      const LONGLONG u = (t.QuadPart - K9.Cuenta) * 1000 / K9.Frec.QuadPart; K9.Hechas++;
-+      if (u >= 10000) { DebugPrintf("d3d9: ritmo: %.1f imagenes por segundo, %u dibujos cada una\n", K9.Hechas * 1000.0 / u, K9.Dibujos / K9.Hechas); K9.Cuenta = t.QuadPart; K9.Hechas = K9.Dibujos = 0; }
++      if (u >= 10000) { DebugPrintf("d3d9: ritmo: %.1f imagenes por segundo, %u dibujos cada una; en 16 bits, %u sombreadores y %u cuentas\n", K9.Hechas * 1000.0 / u, K9.Dibujos / K9.Hechas, t500_media_n[0], t500_media_n[1]); K9.Cuenta = t.QuadPart; K9.Hechas = K9.Dibujos = 0; }
 +   }
 +   if (K9.Modo != 2) return;
 +   if (K9.Ya) { UINT n = 0, c = 0; CAP("PRESENTAR %p\n", (void *)a); if (a) CapMini(d, "presentada", Gpu(a, is, &n, &c), n, c); fclose(K9.T); fclose(K9.R); K9.Ya = false; }
