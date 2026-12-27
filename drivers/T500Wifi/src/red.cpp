@@ -203,7 +203,7 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
     case A_SAE: id = WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED; break;
     default: return;
     }
-    if (!g_Ada) return;
+    if (!g_Ada && Aviso != A_FIN) return;
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = g_Dev;
     if (!NT_SUCCESS(WdfMemoryCreate(&a, NonPagedPoolNx, ETIQ, CABE + N, &m, &b))) return;
     RtlZeroMemory(b, CABE);

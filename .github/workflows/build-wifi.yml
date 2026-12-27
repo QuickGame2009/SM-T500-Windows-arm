@@ -44,3 +44,13 @@ jobs:
           cl /nologo /c /std:c++17 /kernel /Od /W3 /D_AMD64_ /D_WIN64 /DNTDDI_VERSION=0x0A00000C /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNDIS_MINIPORT_DRIVER=1 /DNDIS_WDM=1 /DNDIS686_MINIPORT=1 /I"%K%\Include\10.0.22621.0\km" /I"%K%\Include\10.0.22621.0\km\wlan\2.0" /I"%K%\Include\10.0.22621.0\shared" /I"%K%\Include\10.0.22621.0\km\crt" prueba.cpp || exit /b 1
           link /nologo /OUT:prueba.exe prueba.obj cosas.obj "%K%\Lib\10.0.22621.0\km\x64\wlan\2.0\wificxtlvgenparse.lib" ntdll.lib || exit /b 1
           prueba.exe mensajes.bin
+      - name: Guardar el driver en su rama
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\T500Wifi"; New-Item -ItemType Directory -Force $d | Out-Null
+          Get-ChildItem drivers/T500Wifi -Recurse -File | Where-Object { $_.FullName -match '\\ARM64\\Debug\\' -and $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object { Copy-Item $_.FullName $d -Force }
+          if (@(Get-ChildItem $d).Count -lt 4) { throw 'faltan archivos' }
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan paquete-wifi; git rm -rq --cached .
+          New-Item -ItemType Directory -Force paq | Out-Null; Copy-Item $d paq/ -Recurse -Force
+          git add -f paq; git commit -qm "T500Wifi de $env:GITHUB_SHA"; git push -f origin HEAD:refs/heads/paquete-wifi

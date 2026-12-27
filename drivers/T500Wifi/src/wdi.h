@@ -28,7 +28,7 @@ static VOID WPon(TIRA *T, ULONG Que, const VOID *D, ULONG N) { const ULONG a = W
 
 static USHORT g_Puerto;                         /* el de Windows para esta tarjeta */
 static BOOLEAN g_Lista, g_Encendida = TRUE;     /* la radio ya anda; el usuario la tiene encendida */
-static struct { BOOLEAN Va, Lanzada, Siempre; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
+static struct { BOOLEAN Va, Lanzada, Siempre, Nuestra; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
 static ULONG g_CalidadDicha, g_CalidadCuando;
 
 static VOID Avisar(ULONG Aviso, TIRA *T) { if (T->Mal) Log("WDI: el aviso %u no cabe", Aviso); else RedAviso(Aviso, 0, 0, g_Puerto, 0, T->B, T->N); }
@@ -58,7 +58,13 @@ static VOID BusquedaFin(LONG Estado)
     if (!g_Esc.Va) return;
     if (g_Lista) { RedesContar(); if (g_Esc.Lanzada && !g_BuscaFin) BuscarParar(); }
     g_Esc.Va = FALSE;
-    Fin(Q_BUSCAR, g_Esc.Tx, g_Esc.Puerto, Estado);
+    if (!g_Esc.Nuestra) Fin(Q_BUSCAR, g_Esc.Tx, g_Esc.Puerto, Estado);
+}
+/* Nada mas estar lista la radio: que Windows sepa que redes hay sin tener que preguntar, y se conecte solo */
+static VOID BusquedaNuestra(VOID)
+{
+    if (g_Esc.Va || !g_Encendida) return;
+    RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = g_Esc.Nuestra = TRUE; g_Esc.Puerto = g_Puerto; g_Esc.Desde = Ms(); g_LlamarN = 0;
 }
 static VOID BusquedaMirar(VOID)
 {

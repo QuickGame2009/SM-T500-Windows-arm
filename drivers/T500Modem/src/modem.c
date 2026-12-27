@@ -148,8 +148,21 @@ static BOOLEAN Alimentar(VOID)
     return TRUE;
 }
 
+#ifdef T500_RED
+static BOOLEAN YaArrancado(VOID)               /* lo ha arrancado antes el driver de pruebas T500Modem? */
+{
+    UNICODE_STRING us = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\T500Modem\\Sesion"); OBJECT_ATTRIBUTES oa; HANDLE h;
+    InitializeObjectAttributes(&oa, &us, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) return FALSE;
+    ZwClose(h); Log("el modem ya lo ha arrancado T500Modem: reinicia la tablet");
+    return TRUE;
+}
+#else
+#define YaArrancado() FALSE
+#endif
 static BOOLEAN Preparar(VOID)
 {
+    if (YaArrancado()) return FALSE;
     if (!Paso(1, "copiar a la RAM los ajustes del modem (solo leer)") || !DiscoAjustes()) return FALSE;
     if (!Paso(2, "memoria compartida")) return FALSE;
     g_Apcs = Mapa(0x0F111000ull, 0x1000, PAGE_NOCACHE);
@@ -319,7 +332,7 @@ static VOID Hilo(PVOID C)
             intento = 1;
             if (g_Wlfw && !caido && !g_Can.Roto && Encender()) {
                 ParamPon(L"Mac1", g_Mac[0] | (g_Mac[1] << 8) | (g_Mac[2] << 16)); ParamPon(L"Mac2", g_Mac[3] | (g_Mac[4] << 8) | (g_Mac[5] << 16));
-                g_Lista = TRUE; g_Meneo = Ms(); ParamPon(L"Hecho", 4); Log("==== RADIO LISTA a los %u ms", Ms() - t0);
+                g_Lista = TRUE; g_Meneo = Ms(); BusquedaNuestra(); ParamPon(L"Hecho", 4); Log("==== RADIO LISTA a los %u ms", Ms() - t0);
             } else { ParamPon(L"Hecho", 2); Log("==== la radio no arranca"); }
             ParamPon(L"Paso", 0);
             KeSetEvent(&g_Sabida, 0, FALSE);
