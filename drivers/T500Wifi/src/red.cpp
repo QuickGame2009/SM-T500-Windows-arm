@@ -296,7 +296,7 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
 static NTSTATUS Capacidades(WDFDEVICE D)
 {
     NTSTATUS st;
-    WIFI_DEVICE_CAPABILITIES d; WIFI_DEVICE_CAPABILITIES_INIT(&d);
+    WIFI_DEVICE_CAPABILITIES d = {}; d.Size = sizeof(d);
     d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = FALSE;
     RtlCopyMemory(d.FirmwareVersion, "HL.3.2.4", sizeof("HL.3.2.4"));
     d.NumRxStreams = 1; d.NumTxStreams = 1; d.SAEAuthenticationSupported = TRUE;
@@ -310,7 +310,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
         { DOT11_AUTH_ALGO_WPA3_SAE, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_OWE, DOT11_CIPHER_ALGO_CCMP } };
     DOT11_AUTH_CIPHER_PAIR ges[] = { { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_RSNA, DOT11_CIPHER_ALGO_BIP }, { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_BIP },
         { DOT11_AUTH_ALGO_WPA3_SAE, DOT11_CIPHER_ALGO_BIP }, { DOT11_AUTH_ALGO_OWE, DOT11_CIPHER_ALGO_BIP } };
-    WIFI_STATION_CAPABILITIES s; WIFI_STATION_CAPABILITIES_INIT(&s);
+    WIFI_STATION_CAPABILITIES s = {}; s.Size = sizeof(s);
     s.ScanSSIDListSize = 4; s.DesiredSSIDListSize = 1; s.PrivacyExemptionListSize = 1; s.KeyMappingTableSize = 32; s.DefaultKeyTableSize = 4; s.WEPKeyValueMaxLength = 0x20; s.MaxNumPerSTA = 4;
     s.MFPCapable = TRUE;
     s.NumSupportedUnicastAlgorithms = ARRAYSIZE(uni); s.UnicastAlgorithmsList = uni;
@@ -327,7 +327,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     WIFI_BAND_INFO bi[2] = {};
     bi[0].BandID = WDI_BAND_ID_2400; bi[0].BandState = TRUE; bi[0].NumValidPhyTypes = ARRAYSIZE(f2); bi[0].ValidPhyTypeList = f2; bi[0].NumValidChannelTypes = ARRAYSIZE(c2); bi[0].ValidChannelTypes = c2; bi[0].NumChannelWidths = ARRAYSIZE(a2); bi[0].ChannelWidthList = a2;
     bi[1].BandID = WDI_BAND_ID_5000; bi[1].BandState = TRUE; bi[1].NumValidPhyTypes = ARRAYSIZE(f5); bi[1].ValidPhyTypeList = f5; bi[1].NumValidChannelTypes = ARRAYSIZE(c5); bi[1].ValidChannelTypes = c5; bi[1].NumChannelWidths = ARRAYSIZE(a5); bi[1].ChannelWidthList = a5;
-    WIFI_BAND_CAPABILITIES b; WIFI_BAND_CAPABILITIES_INIT(&b); b.NumBands = 2; b.BandInfoList = bi;
+    WIFI_BAND_CAPABILITIES b = {}; b.Size = sizeof(b); b.NumBands = 2; b.BandInfoList = bi;
     st = WifiDeviceSetBandCapabilities(D, &b);
     if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (3): %08X", (ULONG)st, 0); return st; }
 
@@ -338,7 +338,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
         fi[k].PhyType = t[k]; fi[k].NumberDataRateEntries = a - de;
         for (UINT j = de; j < a; j++) { fi[k].DataRateList[j - de].DataRateFlag = WDI_DATA_RATE_RX_RATE | WDI_DATA_RATE_TX_RATE; fi[k].DataRateList[j - de].DataRateValue = vel[j]; }
     }
-    WIFI_PHY_CAPABILITIES p; WIFI_PHY_CAPABILITIES_INIT(&p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
+    WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
     if (!NT_SUCCESS(st)) NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0);
     return st;
