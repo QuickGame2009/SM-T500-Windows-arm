@@ -5151,10 +5151,10 @@ index 0000000..3abf7ae
 +void *t500_mapa(uint64_t offset) { const uint32_t id = offset >> 32; return id < MAX_BO ? bos[id].dir : NULL; }
 diff --git a/src/freedreno/drm/t500/t500_mide.c b/src/freedreno/drm/t500/t500_mide.c
 new file mode 100644
-index 0000000..de597a0
+index 0000000..96821e4
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.c
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,191 @@
 +/*
 + * t500_mide.c - en que se va el tiempo de un programa.  Solo si existe C:\T500Traza\mide.txt (mirar-juego.cmd).
 + * Cada 10 s apunta en C:\T500Traza\mide-programa-numero.txt los fotogramas, las cuentas de freedreno, lo que se le pide al driver y
@@ -5168,7 +5168,8 @@ index 0000000..de597a0
 +#include <string.h>
 +#include "t500_mide.h"
 +
-+int t500_mide = -1, t500_modo;
++int t500_mide = -1, t500_modo, t500_modos = 3;
++const char *t500_modo_nombre[4] = { "normal", "sin hilo de OpenGL", "sin elegir nucleos", "" };
 +#define CLASES 16
 +static struct { volatile LONG n; volatile LONG64 us; } pedidos[CLASES];
 +static const char *nombres[CLASES] = { "info", "nueva", "suelta", "manda", "espera", "cache", "comparte", "abre", "envuelve" };
@@ -5287,7 +5288,7 @@ index 0000000..de597a0
 +      if (vueltas) {
 +         DWORD w; int l; const LONG f = InterlockedExchange(&fotos, 0); const double d = f ? f : 1;
 +#define PON(...) (l = snprintf(t, sizeof(t), __VA_ARGS__), WriteFile(libro, t, l < (int)sizeof(t) ? l : (int)sizeof(t) - 1, &w, NULL))
-+         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo == 1 ? "sin hilo de OpenGL" : t500_modo == 2 ? "sin elegir nucleos" : "normal", f, f / seg, ancho, alto, principal);
++         PON("==== %.1f s, %s: %ld fotogramas, %.1f por segundo, %ldx%ld; hilo principal %lu\r\n", seg, t500_modo_nombre[t500_modo & 3], f, f / seg, ancho, alto, principal);
 +         PON("por fotograma: esperar y leer la imagen %.2f ms, darsela a Windows %.2f ms\r\n", InterlockedExchange64(&us_leer, 0) / d / 1000, InterlockedExchange64(&us_gdi, 0) / d / 1000);
 +         PON("hilo principal en un nucleo rapido: %.0f %% de los fotogramas; hilo de OpenGL: %.1f tandas y %.1f esperas por fotograma\r\n", 100 * InterlockedExchange(&enrapido, 0) / d, InterlockedExchange(&lotes, 0) / d, InterlockedExchange(&sinc, 0) / d);
 +         static const char *que[8] = { "dibujos", "tandas", "en la RAM", "por trozos", "sin dibujo", "recargadas", "subidas aparte", "subidas con copia" };
@@ -5301,7 +5302,7 @@ index 0000000..de597a0
 +         FlushFileBuffers(libro);
 +         memset(puntos, 0, sizeof(puntos));
 +      }
-+      t500_modo = vueltas % 3;
++      t500_modo = vueltas % t500_modos;
 +      if (vueltas++ >= 60) { t500_modo = 0; break; }             /* 10 minutos */
 +      /* los que mas trabajan, y siempre el principal */
 +      DWORD mirar[4]; unsigned nm = 0;
@@ -5347,15 +5348,16 @@ index 0000000..de597a0
 +}
 diff --git a/src/freedreno/drm/t500/t500_mide.h b/src/freedreno/drm/t500/t500_mide.h
 new file mode 100644
-index 0000000..07c4660
+index 0000000..e1107e1
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_mide.h
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,14 @@
 +#pragma once
 +#include <stdbool.h>
 +#include <stdint.h>
 +/* medir un programa (t500_mide.c) */
 +struct pipe_context;
++extern int t500_modos; extern const char *t500_modo_nombre[4];
 +extern int t500_mide, t500_modo;       /* modo: 0 lo que decida freedreno, 1 esperando a la GPU para enseñar cada imagen, 2 siempre directo a la RAM */
 +bool t500_mide_hay(void);
 +double t500_us(void);
@@ -6447,7 +6449,7 @@ index aa8bf9a..866f310 100644
     if (!history)
        return fallback_use_bypass(batch);
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
-index e642299..bb19864 100644
+index e642299..564055e 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
 +++ b/src/gallium/drivers/freedreno/freedreno_context.c
 @@ -23,6 +23,11 @@
@@ -6553,7 +6555,7 @@ index e642299..bb19864 100644
  
     ctx->in_fence_fd = -1;
  
-@@ -749,6 +827,21 @@ fail:
+@@ -749,6 +827,20 @@ fail:
     return NULL;
  }
  
@@ -6566,7 +6568,6 @@ index e642299..bb19864 100644
 +   struct fd_context *ctx = fd_context(threaded_context_unwrap_sync(pctx));
 +   static int base = -1;
 +   if (base < 0) { base = fd_mesa_debug; ctx->stats_users++; }
-+   fd_mesa_debug = base;     /* se va cambiando mientras se mide */
 +   v[0] = ctx->stats.draw_calls; v[1] = ctx->stats.batch_total; v[2] = ctx->stats.batch_sysmem; v[3] = ctx->stats.batch_gmem;
 +   v[4] = ctx->stats.batch_nondraw; v[5] = ctx->stats.batch_restore; v[6] = ctx->stats.staging_uploads; v[7] = ctx->stats.shadow_uploads;
 +}
@@ -8711,10 +8712,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..eb97ef8
+index 0000000..fa530f9
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,913 @@
+@@ -0,0 +1,944 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8743,6 +8744,8 @@ index 0000000..eb97ef8
 +extern "C" uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
 +extern "C" void t500_suelta_imagen(uint32_t id);
 +extern "C" void t500_limpia(uint32_t id);
++extern "C" { extern int t500_mide, t500_modo, t500_modos; extern const char *t500_modo_nombre[4]; bool t500_mide_hay(void); void t500_fotograma(const uint64_t *c, double leer, double gdi, unsigned w, unsigned h); void t500_hilos(unsigned s, unsigned l, bool r); void t500_cuentas(struct pipe_context *p, uint64_t *v); }
++#include "util/t500_nucleos.h"
 +#define MAX_FLUJOS 16
 +#ifndef MAXD3DDECLLENGTH
 +#define MAXD3DDECLLENGTH 64
@@ -8765,6 +8768,7 @@ index 0000000..eb97ef8
 +struct Tarj { HANDLE Rt; struct pipe_screen *S; void *T; bool Bien; UINT Nf; FORMATOP F[80]; };
 +#define DEV Disp *d = (Disp *)h; Traza9(__func__)
 +#define REC(x) ((Rec *)(x))
++static inline struct pipe_context *P9(Disp *d) { return t9_pipe(d->D); }       /* para usarlo aqui: antes espera al hilo de Nine, si lo hay.  d->P a secas, solo para d->P->screen */
 +#define AVISA(...) do { static LONG n_; if (InterlockedIncrement(&n_) <= 5) DebugPrintf("d3d9: " __VA_ARGS__); } while (0)
 +
 +static void Traza9(const char *f) { static int si = -1; static LONG n; if (si < 0) si = getenv("T500_TRAZA") != NULL; if (si && InterlockedIncrement(&n) < 5000) DebugPrintf("d3d9> %s\n", f); }
@@ -8876,8 +8880,9 @@ index 0000000..eb97ef8
 +static void
 +Suelta(Disp *d, Rec *r)
 +{
++   if (r->Envuelta || r->Km || (!r->Tex && !r->O)) P9(d);       /* que nadie la este usando */
 +   for (UINT i = 0; i < r->N; i++) {
-+      if (r->S[i].Tr) d->P->texture_unmap(d->P, r->S[i].Tr);
++      if (r->S[i].Tr) P9(d)->texture_unmap(d->P, r->S[i].Tr);
 +      if (!r->Tex && r->S[i].Sup) r->S[i].Sup->Release();
 +      pipe_resource_reference(&r->S[i].Lisa, NULL);
 +   }
@@ -8912,7 +8917,7 @@ index 0000000..eb97ef8
 +   if (getenv("T500_SOLO")) return S_OK;
 +   memset(&wh, 0, sizeof wh);
 +   wh.type = WINSYS_HANDLE_TYPE_SHARED;
-+   if (!res || !d->P->screen->resource_get_handle(d->P->screen, d->P, res, &wh, 0)) return E_OUTOFMEMORY;
++   if (!res || !d->P->screen->resource_get_handle(d->P->screen, P9(d), res, &wh, 0)) return E_OUTOFMEMORY;
 +   memset(&m, 0, sizeof m);
 +   m.Magia = T500D_MAGIA; m.Ancho = res->width0; m.Alto = res->height0; m.Paso = wh.stride; m.Tam = wh.stride * res->height0; m.Formato = r->F; m.Nombre = (unsigned)(uintptr_t)wh.handle; m.Marcas = res->bind;
 +   m.Dxgi = r->F == D3DDDIFMT_A8R8G8B8 ? 87 : r->F == D3DDDIFMT_X8R8G8B8 ? 88 : r->F == D3DDDIFMT_A8B8G8R8 || r->F == D3DDDIFMT_X8B8G8R8 ? 28 : r->F == D3DDDIFMT_R5G6B5 ? 85 : 0;
@@ -9082,7 +9087,7 @@ index 0000000..eb97ef8
 +   if (l->Flags.Discard) u |= p->last_level || p->array_size > 1 ? PIPE_MAP_DISCARD_RANGE : PIPE_MAP_DISCARD_WHOLE_RESOURCE;
 +   if (l->Flags.NoOverwrite) u |= PIPE_MAP_UNSYNCHRONIZED;
 +   if (l->Flags.DoNotWait) u |= PIPE_MAP_DONTBLOCK;
-+   l->pSurfData = d->P->texture_map(d->P, p, nivel, u, &b, &s->Tr);
++   l->pSurfData = P9(d)->texture_map(d->P, p, nivel, u, &b, &s->Tr);
 +   if (!l->pSurfData) { s->Tr = NULL; return l->Flags.DoNotWait ? D3DDDIERR_WASSTILLDRAWING : E_OUTOFMEMORY; }
 +   l->Pitch = s->Tr->stride; l->SlicePitch = s->Tr->layer_stride;
 +   return S_OK;
@@ -9095,7 +9100,7 @@ index 0000000..eb97ef8
 +   if (l->Flags.NotifyOnly || r->Cpu) return S_OK;
 +   if (r->Vb) return r->Vb->Unlock();
 +   if (r->Ib) return r->Ib->Unlock();
-+   if (l->SubResourceIndex < r->N && r->S[l->SubResourceIndex].Tr) { d->P->texture_unmap(d->P, r->S[l->SubResourceIndex].Tr); r->S[l->SubResourceIndex].Tr = NULL; }
++   if (l->SubResourceIndex < r->N && r->S[l->SubResourceIndex].Tr) { P9(d)->texture_unmap(d->P, r->S[l->SubResourceIndex].Tr); r->S[l->SubResourceIndex].Tr = NULL; }
 +   return S_OK;
 +}
 +static HRESULT APIENTRY CierraA(HANDLE h, D3DDDIARG_LOCKASYNC *l)
@@ -9124,22 +9129,22 @@ index 0000000..eb97ef8
 +      struct pipe_resource *p = Gpu(a, ia, &na, &ca);
 +      if (!p) return;
 +      u_box_3d(x, y, z + ca, an, al, pr, &b);
-+      d->P->texture_subdata(d->P, p, na, PIPE_MAP_WRITE, &b, (char *)s->Cpu + oz * s->Capa + oy / o->Bh * s->Paso + ox / o->Bw * o->Bloque, s->Paso, s->Capa ? s->Capa : s->Paso * DIV_ROUND_UP(s->Al, o->Bh));
++      P9(d)->texture_subdata(d->P, p, na, PIPE_MAP_WRITE, &b, (char *)s->Cpu + oz * s->Capa + oy / o->Bh * s->Paso + ox / o->Bw * o->Bloque, s->Paso, s->Capa ? s->Capa : s->Paso * DIV_ROUND_UP(s->Al, o->Bh));
 +   } else if (a->Cpu) {                 /* traer de la GPU */
 +      struct pipe_resource *p = Gpu(o, io, &no, &co); struct pipe_transfer *tr = NULL;
 +      if (!p) return;
 +      u_box_3d(ox, oy, oz + co, an, al, pr, &b);
-+      const char *q = (const char *)d->P->texture_map(d->P, p, no, PIPE_MAP_READ, &b, &tr);
++      const char *q = (const char *)P9(d)->texture_map(d->P, p, no, PIPE_MAP_READ, &b, &tr);
 +      if (!q) return;
 +      const UINT f = DIV_ROUND_UP(an, a->Bw) * a->Bloque;
 +      for (UINT k = 0; k < pr; k++) for (UINT j = 0; j < DIV_ROUND_UP(al, a->Bh); j++)
 +         memcpy((char *)t->Cpu + (z + k) * t->Capa + (y / a->Bh + j) * t->Paso + x / a->Bw * a->Bloque, q + k * tr->layer_stride + j * tr->stride, f);
-+      d->P->texture_unmap(d->P, tr);
++      P9(d)->texture_unmap(d->P, tr);
 +   } else {
 +      struct pipe_resource *p = Gpu(a, ia, &na, &ca), *q = Gpu(o, io, &no, &co);
 +      if (!p || !q) return;
 +      u_box_3d(ox, oy, oz + co, an, al, pr, &b);
-+      d->P->resource_copy_region(d->P, p, na, x, y, z + ca, q, no, &b);
++      P9(d)->resource_copy_region(d->P, p, na, x, y, z + ca, q, no, &b);
 +   }
 +}
 +static UINT Primero(const Rec *a, const Rec *o) { UINT k = 0; while (k + 1 < o->Niveles && (o->S[k].An > a->S[0].An || o->S[k].Al > a->S[0].Al || o->S[k].Pr > a->S[0].Pr)) k++; return k; }
@@ -9215,7 +9220,7 @@ index 0000000..eb97ef8
 +   if (b->Flags.MirrorUpDown) { i.src.box.y += i.src.box.height; i.src.box.height = -i.src.box.height; }
 +   i.mask = util_format_is_depth_or_stencil(i.dst.format) ? PIPE_MASK_ZS : PIPE_MASK_RGBA;
 +   i.filter = b->Flags.Linear && !igual && i.mask == PIPE_MASK_RGBA ? PIPE_TEX_FILTER_LINEAR : PIPE_TEX_FILTER_NEAREST;
-+   d->P->blit(d->P, &i);
++   P9(d)->blit(d->P, &i);
 +   if (K9.Ya) CapMini(d, "copiado", i.dst.resource, na, ca);
 +   return S_OK;
 +}
@@ -9427,7 +9432,7 @@ index 0000000..eb97ef8
 +   DEV;
 +   Pide *p = (Pide *)q->hQuery;
 +   if (p->Q) { if (q->Flags.Begin) p->Q->Issue(D3DISSUE_BEGIN); if (q->Flags.End) p->Q->Issue(D3DISSUE_END); }
-+   else if (p->Tipo == D3DDDIQUERYTYPE_EVENT && q->Flags.End) { if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); d->P->flush(d->P, &p->Aviso, PIPE_FLUSH_DEFERRED); }
++   else if (p->Tipo == D3DDDIQUERYTYPE_EVENT && q->Flags.End) { if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); P9(d)->flush(d->P, &p->Aviso, PIPE_FLUSH_DEFERRED); }
 +   return S_OK;
 +}
 +static HRESULT APIENTRY
@@ -9436,20 +9441,42 @@ index 0000000..eb97ef8
 +   DEV;
 +   Pide *p = (Pide *)q->hQuery;
 +   if (p->Q) return p->Q->GetData(q->pData, q->pData ? p->Q->GetDataSize() : 0, 0);
-+   if (p->Aviso && !d->P->screen->fence_finish(d->P->screen, d->P, p->Aviso, 0)) return S_FALSE;
++   if (p->Aviso && !d->P->screen->fence_finish(d->P->screen, P9(d), p->Aviso, 0)) return S_FALSE;
 +   if (q->pData) { if (p->Tipo == D3DDDIQUERYTYPE_EVENT) *(BOOL *)q->pData = TRUE; else if (p->Tipo == D3DDDIQUERYTYPE_TIMESTAMPFREQ) *(UINT64 *)q->pData = 1000000000; else *(BOOL *)q->pData = FALSE; }
 +   return S_OK;
 +}
 +
 +/* ---------------- presentar ---------------- */
-+static HRESULT APIENTRY Vacia(HANDLE h) { DEV; d->P->flush(d->P, NULL, 0); return S_OK; }
++static HRESULT APIENTRY Vacia(HANDLE h) { DEV; P9(d)->flush(d->P, NULL, 0); return S_OK; }
++/* al ensenar cada imagen: el hilo del juego a los nucleos rapidos y, si se esta midiendo (t500_mide.c), apuntarla y cambiar de forma de hacerlo cada 10 s */
++static void
++Ritmo9(Disp *d, UINT an, UINT al, LARGE_INTEGER t0, LARGE_INTEGER t1, LARGE_INTEGER t2)
++{
++   static __declspec(thread) UINT seguidas, puesto; static __declspec(thread) DWORD antes;
++   static UINT mascara, mirada; static int rapidos = -1;
++   const DWORD t = GetTickCount();
++   seguidas = t - antes < 150 ? seguidas + 1 : 0; antes = t;
++   if (!mirada) { ULONG ids[32]; t500_rapidos_lista(ids, 32, &mascara); mirada = 1; static const char *n[4] = { "como antes", "nucleos rapidos", "otro hilo", "otro hilo y nucleos rapidos" }; for (int i = 0; i < 4; i++) t500_modo_nombre[i] = n[i]; t500_modos = 4; }
++   if (rapidos < 0) rapidos = getenv("T500_RAPIDOS9") != NULL;
++   const bool mide = t500_mide_hay();
++   static int cada = -1; static UINT nc; if (cada < 0) { const char *e = getenv("T500_CADA9"); cada = e ? atoi(e) : 0; }
++   if (mide && cada > 0 && !(++nc % cada)) t500_modo = (t500_modo + 1) % 4;        /* solo para probar en un PC: cambiar a menudo */
++   const UINT quiere = seguidas > 20 && (mide ? t500_modo & 1 : rapidos);
++   if (quiere != puesto) { t500_en_rapidos(quiere); puesto = quiere; }
++   if (!mide) return;
++   LARGE_INTEGER f; QueryPerformanceFrequency(&f);
++   uint64_t v[8]; t500_cuentas(P9(d), v);
++   t500_hilos(0, 0, mascara >> (GetCurrentProcessorNumber() & 31) & 1);
++   t500_fotograma(v, (t1.QuadPart - t0.QuadPart) * 1e6 / f.QuadPart, (t2.QuadPart - t1.QuadPart) * 1e6 / f.QuadPart, an, al);
++   t9_hilo(d->D, (t500_modo & 2) != 0);
++}
 +static HRESULT
 +Presentar(Disp *d, HANDLE src, UINT is, HANDLE dst, UINT id)
 +{
 +   Rec *a = REC(src), *b = REC(dst);
 +   CapPresenta(d, a, is);
 +   struct pipe_screen *s = d->P->screen; struct pipe_fence_handle *f = NULL;
-+   if (!a || is >= a->N) { d->P->flush(d->P, NULL, 0); return S_OK; }
++   if (!a || is >= a->N) { P9(d)->flush(d->P, NULL, 0); return S_OK; }
 +   HRESULT hr = AWindows(d, a, is);
 +   if (SUCCEEDED(hr) && b && id < b->N) hr = AWindows(d, b, id);
 +   if (SUCCEEDED(hr) && a->S[is].Lisa) {
@@ -9457,9 +9484,10 @@ index 0000000..eb97ef8
 +      k.src.resource = Gpu(a, is, &nivel, &capa); k.dst.resource = a->S[is].Lisa; k.src.format = k.src.resource->format; k.dst.format = k.dst.resource->format;
 +      k.src.box.width = k.dst.box.width = a->S[is].An; k.src.box.height = k.dst.box.height = a->S[is].Al; k.src.box.depth = k.dst.box.depth = 1;
 +      k.mask = PIPE_MASK_RGBA; k.filter = PIPE_TEX_FILTER_NEAREST;
-+      d->P->blit(d->P, &k);
++      P9(d)->blit(d->P, &k);
 +   }
-+   d->P->flush(d->P, &f, 0);
++   LARGE_INTEGER t0, t1, t2; QueryPerformanceCounter(&t0);
++   P9(d)->flush(d->P, &f, 0);
 +   if (f) {     /* que este mandado de verdad, y no ir mas de una imagen por delante de la GPU (como en DxgiFns.cpp) */
 +      s->fence_finish(s, d->P, f, 0);
 +      if (d->Antes) s->fence_finish(s, d->P, d->Antes, 1000000000ull);
@@ -9473,7 +9501,10 @@ index 0000000..eb97ef8
 +   D3DDDICB_PRESENT p;
 +   memset(&p, 0, sizeof p);
 +   p.hSrcAllocation = a->S[is].Alloc; p.hDstAllocation = b && id < b->N ? b->S[id].Alloc : 0; p.hContext = d->Ctx;
++   QueryPerformanceCounter(&t1);
 +   hr = d->Cb.pfnPresentCb(d->Rt, &p);
++   QueryPerformanceCounter(&t2);
++   Ritmo9(d, a->S[is].An, a->S[is].Al, t0, t1, t2);
 +   static LONG n;
 +   if (InterlockedIncrement(&n) <= 5 || (FAILED(hr) && n < 40)) DebugPrintf("d3d9: presentar %ux%u (%u de %u, %s), a %x: %08lx\n", a->S[is].An, a->S[is].Al, is, a->N, a->S[is].Lisa ? "juntando las muestras" : "tal cual", p.hDstAllocation, hr);
 +   return hr;
@@ -9496,7 +9527,7 @@ index 0000000..eb97ef8
 +   struct pipe_resource *p = Gpu(r, u->SubResourceIndex, &nivel, &capa);
 +   if (!p) return E_FAIL;
 +   u_box_3d(u->DstBox.Left, u->DstBox.Top, capa, u->DstBox.Right - u->DstBox.Left, u->DstBox.Bottom - u->DstBox.Top, 1, &b);
-+   d->P->texture_subdata(d->P, p, nivel, PIPE_MAP_WRITE, &b, u->pSysMemUP, u->RowPitch, u->DepthPitch);
++   P9(d)->texture_subdata(d->P, p, nivel, PIPE_MAP_WRITE, &b, u->pSysMemUP, u->RowPitch, u->DepthPitch);
 +   return S_OK;
 +}
 +static HRESULT APIENTRY
@@ -9522,7 +9553,8 @@ index 0000000..eb97ef8
 +FueraDisp(HANDLE h)
 +{
 +   DEV;
-+   d->P->flush(d->P, NULL, 0);
++   P9(d)->flush(d->P, NULL, 0);
++   t9_hilo(d->D, true);         /* para que Nine lo cierre */
 +   d->P->screen->fence_reference(d->P->screen, &d->Antes, NULL);
 +   if (d->Ctx) { D3DDDICB_DESTROYCONTEXT c; memset(&c, 0, sizeof c); c.hContext = d->Ctx; d->Cb.pfnDestroyContextCb(d->Rt, &c); }
 +   d->D->Release();
@@ -12628,7 +12660,7 @@ index 0000000..9f275f1
 +}
 diff --git a/src/gallium/frontends/d3d10umd/captura9.h b/src/gallium/frontends/d3d10umd/captura9.h
 new file mode 100644
-index 0000000..2bf5d62
+index 0000000..57e7fa4
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/captura9.h
 @@ -0,0 +1,117 @@
@@ -12658,7 +12690,7 @@ index 0000000..2bf5d62
 +   UINT c[4] = { (UINT)q, (UINT)(UINT_PTR)s, tam, 0 };
 +   fwrite(c, 4, 4, K9.S); fwrite(k, 1, tam, K9.S); fflush(K9.S);
 +}
-+static void CapEspera(Disp *d) { struct pipe_fence_handle *f = NULL; struct pipe_screen *s = d->P->screen; d->P->flush(d->P, &f, 0); if (f) { s->fence_finish(s, d->P, f, 4000000000ull); s->fence_reference(s, &f, NULL); } }
++static void CapEspera(Disp *d) { struct pipe_fence_handle *f = NULL; struct pipe_screen *s = d->P->screen; P9(d)->flush(d->P, &f, 0); if (f) { s->fence_finish(s, d->P, f, 4000000000ull); s->fence_reference(s, &f, NULL); } }
 +static void CapMini(Disp *d, const char *q, struct pipe_resource *p, UINT nivel, UINT capa)
 +{
 +   if (!p) return;
@@ -12666,7 +12698,7 @@ index 0000000..2bf5d62
 +   struct pipe_transfer *t = NULL; struct pipe_box b; static uint8_t m[90][160][4]; UINT64 su[4] = {}; UINT max[4] = {};
 +   if (util_format_is_depth_or_stencil(p->format)) return;
 +   u_box_3d(0, 0, capa, an, al, 1, &b);
-+   const uint8_t *c = (const uint8_t *)d->P->texture_map(d->P, p, nivel, PIPE_MAP_READ, &b, &t);
++   const uint8_t *c = (const uint8_t *)P9(d)->texture_map(d->P, p, nivel, PIPE_MAP_READ, &b, &t);
 +   if (!c) { CAP("  %s: no se puede leer\n", q); return; }
 +   const UINT bw = util_format_get_blockwidth(p->format), bh = util_format_get_blockheight(p->format), bl = util_format_get_blocksize(p->format);
 +   for (UINT y = 0; y < 90; y++) for (UINT x = 0; x < 160; x++) {
@@ -12675,7 +12707,7 @@ index 0000000..2bf5d62
 +      else util_format_read_4ub(p->format, m[y][x], 4, o, t->stride, 0, 0, 1, 1);
 +      for (int i = 0; i < 4; i++) { su[i] += m[y][x][i]; max[i] = MAX2(max[i], m[y][x][i]); }
 +   }
-+   d->P->texture_unmap(d->P, t);
++   P9(d)->texture_unmap(d->P, t);
 +   fwrite(m, 1, sizeof m, K9.R);
 +   CAP("  %s: %ux%u %s, miniatura %u, media %u %u %u %u, max %u %u %u %u\n", q, an, al, util_format_short_name(p->format), K9.Mini++, (UINT)(su[0] / 14400), (UINT)(su[1] / 14400), (UINT)(su[2] / 14400), (UINT)(su[3] / 14400), max[0], max[1], max[2], max[3]);
 +}
@@ -39271,10 +39303,10 @@ index 0000000..62d4527
 +#endif /* _NINE_SHADER_H_ */
 diff --git a/src/gallium/frontends/nine/nine_state.c b/src/gallium/frontends/nine/nine_state.c
 new file mode 100644
-index 0000000..ade4a8d
+index 0000000..edaf18c
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nine_state.c
-@@ -0,0 +1,3888 @@
+@@ -0,0 +1,3894 @@
 +/*
 + * Copyright 2011 Joakim Sindholt <opensource@zhasha.com>
 + * Copyright 2013 Christoph Bumiller
@@ -39309,6 +39341,9 @@ index 0000000..ade4a8d
 +/* CSMT headers */
 +#include "nine_queue.h"
 +#include "nine_csmt_helper.h"
++#ifdef _WIN32
++#include "util/t500_nucleos.h"
++#endif
 +#include "util/u_thread.h"
 +
 +#define DBG_CHANNEL DBG_DEVICE
@@ -39356,6 +39391,9 @@ index 0000000..ade4a8d
 +    DBG("CSMT worker spawned\n");
 +
 +    u_thread_setname("CSMT-Worker");
++#ifdef _WIN32
++    t500_en_rapidos(true);
++#endif
 +
 +    while (1) {
 +        nine_queue_wait_flush(ctx->pool);
@@ -43941,10 +43979,10 @@ index 0000000..8e90336
 +#endif /* _NINE_NINEEXOVERLAYEXTENSION_H_ */
 diff --git a/src/gallium/frontends/nine/nueve_c.c b/src/gallium/frontends/nine/nueve_c.c
 new file mode 100644
-index 0000000..b95557b
+index 0000000..3bc55e8
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nueve_c.c
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,121 @@
 +/* nueve_c.c - SM-T500: crea el dispositivo de Nine sin ventana ni sistema de ventanas: presentar lo hace la capa de Windows (d3d10umd/Nueve.cpp).
 + * SPDX-License-Identifier: MIT */
 +#include "device9.h"
@@ -44009,7 +44047,7 @@ index 0000000..b95557b
 +   g_ctx.hal = g_ctx.ref = s;
 +   strcpy(g_ctx.identifier.Description, "Adreno 610 (SM-T500)"); strcpy(g_ctx.identifier.Driver, "T500D3D.dll");
 +   g_ctx.identifier.VendorId = 0x5143; g_ctx.identifier.DeviceId = 0x0610;
-+   g_ctx.csmt_force = 0; g_ctx.override_vram_size = -1; g_ctx.memfd_virtualsizelimit = -1; g_ctx.destroy = NadaCtx;
++   g_ctx.csmt_force = getenv("T500_HILO9") || GetFileAttributesA("C:\\T500Mira\\hilo.txt") != INVALID_FILE_ATTRIBUTES; g_ctx.override_vram_size = -1; g_ctx.memfd_virtualsizelimit = -1; g_ctx.destroy = NadaCtx;
 +   a = NULL;
 +   return FAILED(NineAdapter9_new(&g_ctx, &a)) ? NULL : a;
 +}
@@ -44039,7 +44077,16 @@ index 0000000..b95557b
 +   p.BackBufferWidth = p.BackBufferHeight = 16; p.BackBufferFormat = D3DFMT_X8R8G8B8; p.BackBufferCount = 1; p.SwapEffect = D3DSWAPEFFECT_DISCARD; p.Windowed = TRUE; p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
 +   return NineAdapter9_CreateDeviceEx(t, 0, D3DDEVTYPE_HAL, NULL, D3DCREATE_FPU_PRESERVE | D3DCREATE_HARDWARE_VERTEXPROCESSING, &p, NULL, &g_9, &g_g, (IDirect3DDevice9Ex **)dev);
 +}
-+struct pipe_context *t9_pipe(void *d) { return ((struct NineDevice9 *)d)->context.pipe; }
++struct pipe_context *t9_pipe(void *d) { return nine_context_get_pipe(d); }        /* espera a que el hilo de Nine acabe lo que tenga: despues se puede usar directamente */
++/* que lo que pide el juego lo haga otro hilo (el de Nine), o no.  Solo si el dispositivo se hizo con el.  Devuelve si queda puesto */
++bool
++t9_hilo(void *d, bool si)
++{
++   struct NineDevice9 *t = d;
++   if (!t->csmt_ctx) return false;
++   if (!!t->csmt_active != si) { nine_csmt_process(t); t->csmt_active = si; }
++   return si;
++}
 +struct pipe_resource *t9_recurso(void *r) { return ((struct NineResource9 *)r)->resource; }
 +void t9_indices(void *ib, unsigned b) { ((struct NineIndexBuffer9 *)ib)->index_size = b; }
 +long
@@ -44059,10 +44106,10 @@ index 0000000..b95557b
 +}
 diff --git a/src/gallium/frontends/nine/nueve_c.h b/src/gallium/frontends/nine/nueve_c.h
 new file mode 100644
-index 0000000..e92bf8c
+index 0000000..cdbb28b
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nueve_c.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,22 @@
 +/* nueve_c.h - SM-T500: lo que la capa de Direct3D 9 de Windows (d3d10umd/Nueve.cpp) necesita de dentro de Nine */
 +#pragma once
 +#include <stdbool.h>
@@ -44079,6 +44126,7 @@ index 0000000..e92bf8c
 +struct pipe_context *t9_pipe(void *dev9);
 +struct pipe_resource *t9_recurso(void *res9);
 +long t9_superficie(void *dev9, struct pipe_resource *r, unsigned formato, unsigned uso, void **sup9);     /* una imagen hecha fuera de Nine */
++bool t9_hilo(void *dev9, bool si);
 +void t9_indices(void *ib9, unsigned bytes);
 +void t9_niveles(void *dev9, struct pipe_resource *r, bool lineal);
 +#ifdef __cplusplus
