@@ -3,6 +3,7 @@
 #pragma once
 #define T500RPM_NOMBRE L"\\Device\\T500Rpm"
 #define IOCTL_T500RPM_LDO CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define T500RPM_FIJO 0x100      /* sumado a Id: que nadie mas lo pueda apagar (On = 1) o que ya se pueda (On = 0) */
 typedef struct _T500RPM_LDO {
     ULONG Id;       /* numero de LDO del PM6125 */
     ULONG On;

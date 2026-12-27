@@ -7,10 +7,14 @@
 #define SMEM_FIS      0x46000000ull
 #define SMEM_TAM      0x200000u
 #define MUTEX_FIS     0x00343000ull     /* tcsr_mutex 0x00340000, cerrojo 3 */
+#ifndef QUIEN                           /* T500Modem define los suyos antes de incluir este fichero */
+#define QUIEN         "ADSP"
 #define ADSP_HOST     2
 #define DE_ADSP       443               /* smp2p: lo que dice el ADSP */
 #define A_ADSP        429               /* smp2p: lo que le decimos */
 #define SMEM_FALLO    423               /* por que se ha caido el ADSP (texto) */
+#define AVISO_SMP2P   (1u << 10)
+#endif
 
 static PUCHAR g_Smem, g_Mutex, g_Part;
 static ULONG g_PartTam, g_PartLinea;
@@ -32,14 +36,14 @@ static BOOLEAN SmemAbrir(VOID)
     for (ULONG i = 0; i < n; i++) {
         const volatile ULONG *e = t + 8 + 12 * i; ULONG h = e[3], h0 = h & 0xFFFF, h1 = h >> 16; const SMEM_PART *p;
         if (!e[0] || !e[1] || !((h0 == 0 && h1 == ADSP_HOST) || (h1 == 0 && h0 == ADSP_HOST))) continue;
-        if ((e[0] & 7) || e[0] >= SMEM_TAM || e[1] > SMEM_TAM - e[0]) { Log("SMEM: particion del ADSP fuera de sitio (%X, %X)", e[0], e[1]); return FALSE; }
+        if ((e[0] & 7) || e[0] >= SMEM_TAM || e[1] > SMEM_TAM - e[0]) { Log("SMEM: particion del " QUIEN " fuera de sitio (%X, %X)", e[0], e[1]); return FALSE; }
         p = (const SMEM_PART *)(g_Smem + e[0]);
-        if (*(const ULONG *)p->Magia != 0x54525024 /* $PRT */ || p->Tam != e[1] || p->FinSin > p->Tam || p->FinCon > p->Tam || p->FinSin > p->FinCon) { Log("SMEM: particion del ADSP rota"); return FALSE; }
+        if (*(const ULONG *)p->Magia != 0x54525024 /* $PRT */ || p->Tam != e[1] || p->FinSin > p->Tam || p->FinCon > p->Tam || p->FinSin > p->FinCon) { Log("SMEM: particion del " QUIEN " rota"); return FALSE; }
         g_Part = g_Smem + e[0]; g_PartTam = e[1]; g_PartLinea = e[4] ? e[4] : 32;
         Log("SMEM: particion %u-%u en +%X, %u KB, usada hasta %X, con cache desde %X", h0, h1, e[0], e[1] >> 10, p->FinSin, p->FinCon);
         return TRUE;
     }
-    Log("SMEM: no hay particion para el ADSP");
+    Log("SMEM: no hay particion para el " QUIEN);
     return FALSE;
 }
 
@@ -115,7 +119,7 @@ static BOOLEAN Smp2pPreparar(VOID)
     Dsb();
     g_Sal->VerFun = 2;                  /* version 2, sin funciones opcionales */
     Dsb();
-    W32(g_Apcs, 8, 1u << 10);
+    W32(g_Apcs, 8, AVISO_SMP2P);
     return TRUE;
 }
 
@@ -124,7 +128,7 @@ static ULONG Smp2pEstado(VOID)          /* los bits de "slave-kernel" */
     ULONG t, n;
     if (!g_Ent) { g_Ent = (volatile SMP2P *)SmemBuscar(DE_ADSP, &t); if (g_Ent && t < sizeof(SMP2P)) g_Ent = NULL; }
     if (!g_Ent || !(g_Ent->VerFun & 0xFF)) return 0;
-    if ((g_Ent->VerFun & 0xFF) < (g_Sal->VerFun & 0xFF)) { Log("SMP2P: el ADSP usa la version %u", g_Ent->VerFun & 0xFF); g_Sal->VerFun = g_Ent->VerFun & 0xFF; Dsb(); W32(g_Apcs, 8, 1u << 10); }
+    if ((g_Ent->VerFun & 0xFF) < (g_Sal->VerFun & 0xFF)) { Log("SMP2P: el " QUIEN " usa la version %u", g_Ent->VerFun & 0xFF); g_Sal->VerFun = g_Ent->VerFun & 0xFF; Dsb(); W32(g_Apcs, 8, AVISO_SMP2P); }
     n = min(g_Ent->Validas, 16);
     for (ULONG i = 0; i < n; i++) {
         CHAR b[16];
@@ -137,8 +141,8 @@ static ULONG Smp2pEstado(VOID)          /* los bits de "slave-kernel" */
 static VOID PorQueCayo(VOID)
 {
     ULONG t; const volatile UCHAR *s = (const volatile UCHAR *)SmemBuscar(SMEM_FALLO, &t); CHAR b[201]; ULONG k = 0;
-    if (!s) { Log("ADSP: no dice por que"); return; }
+    if (!s) { Log(QUIEN ": no dice por que"); return; }
     for (; k < sizeof(b) - 1 && k < t && s[k]; k++) b[k] = s[k] >= 32 && s[k] < 127 ? (CHAR)s[k] : ' ';
     b[k] = 0;
-    Log("ADSP: dice \"%s\"", b);
+    Log(QUIEN ": dice \"%s\"", b);
 }

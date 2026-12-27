@@ -1,0 +1,56 @@
+; T500Modem.inf - el modem del SM-T500, que lleva dentro el Wi-Fi.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = T500Modem.cat
+DriverVer   = 12/27/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+T500Modem.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTarm64
+
+[Std.NTarm64]
+%DevDesc% = Modem_Inst, ROOT\T500Modem
+
+[Modem_Inst.NT]
+CopyFiles = Modem_Files
+
+[Modem_Files]
+T500Modem.sys
+
+[Modem_Inst.NT.Services]
+AddService = T500Modem, 0x00000002, Modem_Service
+
+[Modem_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\T500Modem.sys
+AddReg        = Modem_Params
+
+[Modem_Params]
+HKR,Parameters,"Paso",0x00010001,0
+HKR,Parameters,"Probar",0x00010003,0
+
+[Modem_Inst.NT.Wdf]
+KmdfService = T500Modem, Modem_wdfsect
+
+[Modem_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov    = "SM-T500 WoA"
+Disk    = "T500Modem"
+DevDesc = "Modem y Wi-Fi (SM-T500)"

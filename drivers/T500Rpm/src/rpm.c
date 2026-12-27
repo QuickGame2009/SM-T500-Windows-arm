@@ -285,6 +285,7 @@ static BOOLEAN PedirLdoMa(GLINK *g, ULONG Id, BOOLEAN On, ULONG Uv, ULONG Ma, UL
 }
 
 static GLINK g_Gl;
+static BOOLEAN g_Fijo[32];              /* LDO que el Wi-Fi necesita encendidos: los comparte con el Bluetooth, y si este los apaga no se hace caso */
 static BOOLEAN g_Listo;
 static WDFWAITLOCK g_Cerrojo;
 static ULONG g_Msg;
@@ -293,6 +294,7 @@ static ULONG g_Msg;
 static const struct { ULONG Id, Min, Max; } g_Permitidos[] = {
     { 5, 1648000, 3056000 },    /* microSD: senales */
     { 7, 1200000, 1304000 },    /* microSD: polarizacion */
+    { 8, 400000, 728000 },      /* Wi-Fi: nucleo de la radio */
     { 16, 1700000, 1900000 },   /* Bluetooth: cristal */
     { 17, 1232000, 1304000 },   /* Bluetooth: nucleo */
     { 22, 2952000, 3304000 },   /* microSD: tarjeta */
@@ -450,14 +452,17 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
     if (Code != IOCTL_T500RPM_LDO) { WdfRequestComplete(R, STATUS_INVALID_DEVICE_REQUEST); return; }
     st = WdfRequestRetrieveInputBuffer(R, sizeof(*p), (PVOID *)&p, NULL);
     if (NT_SUCCESS(st)) {
-        BOOLEAN vale = FALSE;
+        BOOLEAN vale = FALSE, fijo = (p->Id & T500RPM_FIJO) != 0;
+        p->Id &= ~T500RPM_FIJO;
         for (ULONG i = 0; i < ARRAYSIZE(g_Permitidos); i++)
             if (p->Id == g_Permitidos[i].Id && (!p->On || (p->Uv >= g_Permitidos[i].Min && p->Uv <= g_Permitidos[i].Max)) && p->Ma <= 800) vale = TRUE;
         if (!vale) { Log("peticion no permitida: L%u a %u uV", p->Id, p->Uv); st = STATUS_ACCESS_DENIED; }
         else {
             WdfWaitLockAcquire(g_Cerrojo, NULL);
             if (!g_Listo) st = STATUS_DEVICE_NOT_READY;
+            else if (!p->On && !fijo && g_Fijo[p->Id & 31]) { Log("L%u se queda encendido: lo usa el Wi-Fi", p->Id); st = STATUS_SUCCESS; }
             else st = PedirLdoMa(&g_Gl, p->Id, p->On != 0, p->Uv, p->Ma, ++g_Msg) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+            if (fijo && NT_SUCCESS(st)) g_Fijo[p->Id & 31] = p->On != 0;
             WdfWaitLockRelease(g_Cerrojo);
         }
     }
