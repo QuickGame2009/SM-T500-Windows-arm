@@ -193,7 +193,8 @@ if ($au -and (Version T500Dsp) -ne 'no esta' -and (Version T500Dsp) -notlike "$q
 }
 # el tactil: el nuevo se recupera solo si se queda enganchado.  Queda puesto al reiniciar
 $th = ((Get-Content "$aqui\HimaxSpiTouch\HimaxSpiTouch.inf" | Where-Object { $_ -match '^DriverVer' }) -split ',')[1].Trim()
-if ((Version HimaxSpiTouch) -notlike "$th *") {
+if ((Version HimaxSpiTouch) -notlike "$th *" -and -not (Test-Path "$aqui\tactil-puesto.txt")) {       # una sola vez, para no reiniciar sin fin
+    Set-Content "$aqui\tactil-puesto.txt" $th
     Write-Host 'Poniendo el driver del tactil nuevo...  El tactil puede dejar de ir unos segundos.'
     foreach ($c in Get-ChildItem "$aqui\HimaxSpiTouch\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
     pnputil /add-driver "$aqui\HimaxSpiTouch\HimaxSpiTouch.inf" /install | Out-Null
