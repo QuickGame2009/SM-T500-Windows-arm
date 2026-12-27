@@ -154,10 +154,32 @@ static LONG WINAPI Cae(EXCEPTION_POINTERS *e)
     void *f[24]; const USHORT k = CaptureStackBackTrace(0, 24, f, nullptr); for (USHORT i = 0; i < k; i++) { m = nullptr; r[0] = 0; GetModuleHandleExA(6, (LPCSTR)f[i], &m); GetModuleFileNameA(m, r, MAX_PATH); Di("    %s+%llX", strrchr(r, '\\') ? strrchr(r, '\\') + 1 : r, (unsigned long long)((BYTE *)f[i] - (BYTE *)m)); }
     TerminateProcess(GetCurrentProcess(), 9); return 1;
 }
+// /grande: el mismo dibujo en imagenes sueltas, normales y con 4 muestras, de varios tamanos.  Guarda grande.raw: 1 punto de cada 4 (de 4 en 4), con un texto en el .txt
+static void Grande(const char *sal)
+{
+    static const UINT T0[3][2] = { { 320, 240 }, { 1280, 720 }, { 2000, 1200 } }; char b[MAX_PATH]; snprintf(b, sizeof b, "%s-grande.raw", sal); FILE *o = fopen(b, "wb");
+    for (int i = 0; i < 3; i++) { const UINT an = T0[i][0], al = T0[i][1]; DWORD *g[2] = {};
+        for (int q = 0; q < 2; q++) {
+            static char que[60]; snprintf(que, sizeof que, "%ux%u con %d muestras", an, al, q ? 4 : 1); g_que = que;
+            IDirect3DSurface9 *c = nullptr, *z = nullptr, *u = nullptr, *m = nullptr; T(D->CreateRenderTarget(an, al, D3DFMT_A8R8G8B8, q ? D3DMULTISAMPLE_4_SAMPLES : D3DMULTISAMPLE_NONE, 0, FALSE, &c, nullptr)); T(D->CreateDepthStencilSurface(an, al, D3DFMT_D24S8, q ? D3DMULTISAMPLE_4_SAMPLES : D3DMULTISAMPLE_NONE, 0, FALSE, &z, nullptr));
+            T(D->CreateRenderTarget(an, al, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &u, nullptr)); T(D->CreateOffscreenPlainSurface(an, al, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &m, nullptr)); if (!c || !z || !u || !m) continue;
+            D->SetDepthStencilSurface(nullptr); T(D->SetRenderTarget(0, c)); T(D->SetDepthStencilSurface(z)); D3DVIEWPORT9 v = { 0, 0, an, al, 0, 1 }; T(D->SetViewport(&v)); D->SetVertexShader(nullptr); D->SetPixelShader(nullptr); D->SetTexture(0, nullptr);
+            D->SetRenderState(D3DRS_ZENABLE, 1); D->SetRenderState(D3DRS_ZWRITEENABLE, 1); D->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL); D->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE); D->SetRenderState(D3DRS_ALPHABLENDENABLE, 0); D->SetRenderState(D3DRS_ALPHATESTENABLE, 0);
+            T(D->BeginScene()); T(D->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFF203040, 1, 0)); const float w = (float)an, h = (float)al;
+            const VC x[9] = { { w * .1f, h * .9f, .6f, 1, 0xFFFF0000 }, { w * .5f, h * .05f, .6f, 1, 0xFF00FF00 }, { w * .95f, h * .85f, .6f, 1, 0xFF0000FF }, { w * .3f, h * .2f, .3f, 1, 0xFFFFFF00 }, { w * .9f, h * .3f, .3f, 1, 0xFFFFFF00 }, { w * .4f, h * .6f, .3f, 1, 0xFFFFFF00 }, { 0, h * .5f, .8f, 1, 0xFFFFFFFF }, { w, h * .45f, .8f, 1, 0xFF808080 }, { w, h * .55f, .8f, 1, 0xFF808080 } };
+            T(D->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE)); D->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); D->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE); T(D->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 3, x, sizeof(VC))); T(D->EndScene());
+            T(D->StretchRect(c, nullptr, u, nullptr, D3DTEXF_NONE)); T(D->GetRenderTargetData(u, m)); D3DLOCKED_RECT k = {}; T(m->LockRect(&k, nullptr, D3DLOCK_READONLY));
+            g[q] = (DWORD *)calloc(an * al, 4); if (k.pBits) for (UINT y = 0; y < al; y++) memcpy(g[q] + y * an, (BYTE *)k.pBits + y * k.Pitch, an * 4); m->UnlockRect();
+            if (o) for (UINT y = 0; y < al; y += 4) for (UINT xx = 0; xx < an; xx += 4) fwrite(&g[q][y * an + xx], 4, 1, o);
+            D->SetDepthStencilSurface(nullptr); D->SetRenderTarget(0, u); c->Release(); z->Release(); u->Release(); m->Release(); }
+        if (g[0] && g[1]) { UINT mal = 0; for (UINT y = 0; y < an * al; y++) { int d = 0; for (int k = 0; k < 24; k += 8) d = d > abs((int)(g[0][y] >> k & 255) - (int)(g[1][y] >> k & 255)) ? d : abs((int)(g[0][y] >> k & 255) - (int)(g[1][y] >> k & 255)); mal += d > 16; } Di("%ux%u: %u puntos distintos con 4 muestras (%.2f %%)", an, al, mal, mal * 100.0 / (an * al)); }
+        free(g[0]); free(g[1]); }
+    if (o) fclose(o);
+}
 int main(int n, char **a)
 {
     SetUnhandledExceptionFilter(Cae);
-    const char *sal = "nueve", *dll = nullptr, *ref = nullptr; bool ent = false, mue = false; for (int i = 1; i < n; i++) if (!strcmp(a[i], "/entera")) ent = true; else if (!strcmp(a[i], "/muestras")) ent = mue = true; else if (!strcmp(a[i], "/dll") && i + 1 < n) dll = a[++i]; else if (!strcmp(a[i], "/sal") && i + 1 < n) sal = a[++i]; else if (!strcmp(a[i], "/compara") && i + 1 < n) ref = a[++i];
+    const char *sal = "nueve", *dll = nullptr, *ref = nullptr; bool ent = false, mue = false, gra = false; for (int i = 1; i < n; i++) if (!strcmp(a[i], "/entera")) ent = true; else if (!strcmp(a[i], "/muestras")) ent = mue = true; else if (!strcmp(a[i], "/grande")) gra = true; else if (!strcmp(a[i], "/dll") && i + 1 < n) dll = a[++i]; else if (!strcmp(a[i], "/sal") && i + 1 < n) sal = a[++i]; else if (!strcmp(a[i], "/compara") && i + 1 < n) ref = a[++i];
     if (n > 2 && !strcmp(a[1], "/mira")) { Mira(a[2]); return 0; }
     char b[300]; snprintf(b, sizeof b, "%s.txt", sal); g_f = fopen(b, "w"); if (dll) { MultiByteToWideChar(CP_ACP, 0, dll, -1, g_dll, MAX_PATH); Engancha(); }
     WNDCLASSA c = {}; c.lpfnWndProc = DefWindowProcA; c.lpszClassName = "T500Nueve"; RegisterClassA(&c); HWND w = CreateWindowA("T500Nueve", "Direct3D 9", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, W + 16, H + 39, nullptr, nullptr, nullptr, nullptr);
@@ -166,8 +188,9 @@ int main(int n, char **a)
     D3DPRESENT_PARAMETERS p = {}; p.BackBufferWidth = W; p.BackBufferHeight = H; p.BackBufferFormat = D3DFMT_X8R8G8B8; p.BackBufferCount = 1; p.SwapEffect = D3DSWAPEFFECT_DISCARD; p.hDeviceWindow = w; p.Windowed = TRUE; p.EnableAutoDepthStencil = TRUE; p.AutoDepthStencilFormat = D3DFMT_D24S8; p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     if (ent) { D3DDISPLAYMODE q = {}; T(d->GetAdapterDisplayMode(0, &q)); Di("pantalla: %ux%u, formato %d, %u Hz", q.Width, q.Height, q.Format, q.RefreshRate); p.BackBufferWidth = q.Width; p.BackBufferHeight = q.Height; p.Windowed = FALSE; p.PresentationInterval = D3DPRESENT_INTERVAL_ONE; if (mue) p.MultiSampleType = D3DMULTISAMPLE_4_SAMPLES; SetWindowLongA(w, GWL_STYLE, WS_POPUP | WS_VISIBLE); }
     h = d->CreateDevice(0, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &p, &D); Di("dispositivo: %08lX", (unsigned long)h); if (FAILED(h)) return 1;
+    if (gra) { Grande(sal); const ULONG z = D->Release(); Di("cerrado: %lu", z); return 0; }
     if (ent) {
-        LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&x); int c = 0; g_que = "pantalla completa"; IDirect3DSurface9 *bb = nullptr; if (mue) { T(D->GetDepthStencilSurface(&g_z)); T(D->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_rt)); } else { T(D->CreateRenderTarget(W, H, D3DFMT_A2R10G10B10, D3DMULTISAMPLE_NONE, 0, FALSE, &g_rt, nullptr)); T(D->CreateDepthStencilSurface(W, H, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, nullptr)); } do { Escena(c % 60 < 30 ? 0 : 3); if (!mue) T(D->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)); if (!mue && bb) { T(D->StretchRect(g_rt, nullptr, bb, nullptr, D3DTEXF_LINEAR)); bb->Release(); } h = D->Present(nullptr, nullptr, nullptr, nullptr); if (FAILED(h) && c < 5) Di("presentar: %08lX", (unsigned long)h); c++; QueryPerformanceCounter(&y); MSG q; while (PeekMessageA(&q, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&q); } while (y.QuadPart - x.QuadPart < 4 * f.QuadPart);
+        LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&x); int c = 0; g_que = "pantalla completa"; IDirect3DSurface9 *bb = nullptr; if (mue) { T(D->GetDepthStencilSurface(&g_z)); T(D->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_rt)); } else { T(D->CreateRenderTarget(W, H, D3DFMT_A2R10G10B10, D3DMULTISAMPLE_NONE, 0, FALSE, &g_rt, nullptr)); T(D->CreateDepthStencilSurface(W, H, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, FALSE, &g_z, nullptr)); } do { Escena(c % 60 < 30 ? 0 : 3); if (!mue) T(D->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)); if (!mue && bb) { T(D->StretchRect(g_rt, nullptr, bb, nullptr, D3DTEXF_LINEAR)); bb->Release(); } h = D->Present(nullptr, nullptr, nullptr, nullptr); if (FAILED(h) && c < 5) Di("presentar: %08lX", (unsigned long)h); c++; QueryPerformanceCounter(&y); MSG q; while (PeekMessageA(&q, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&q); } while (y.QuadPart - x.QuadPart < (mue ? 12 : 4) * f.QuadPart);
         Di("pantalla completa: %.1f imagenes por segundo", c * (double)f.QuadPart / (y.QuadPart - x.QuadPart)); if (g_z) g_z->Release(); if (g_rt) g_rt->Release(); const ULONG z = D->Release(); Di("cerrado: %lu", z); d->Release(); Di("FIN"); return 0;
     }
     IDirect3DSurface9 *m = nullptr; T(D->GetRenderTarget(0, &g_rt)); T(D->GetDepthStencilSurface(&g_z)); T(D->CreateOffscreenPlainSurface(W, H, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &m, nullptr));
