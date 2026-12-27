@@ -503,7 +503,8 @@ static NTSTATUS APIENTRY Ensena(IN_CONST_HANDLE a, INOUT_PDXGKARG_PRESENT p)
     if (p->Flags.Flip && dwm && de && !de->DeDwm) { static LONG veces; if (InterlockedIncrement(&veces) <= 5) DI("dwm ensena la imagen de otro programa: %ux%u, formato %u, avisos %X", de->Ancho, de->Alto, de->Dxgi, p->Flags.Value); }
     if (redirigida && !dwm) hayRedir = TRUE;
 #ifdef T500_COMPLETA
-    const BOOLEAN suya = de && (de->Libre[0] == 1 || de->Clase == 1) && !redirigida && SuPantalla();        /* un juego de Direct3D 9 que se ha quedado con la pantalla: se turna entre la suya y la que da Windows (clase 1) */
+    const BOOLEAN suya = de && (de->Libre[0] == 1 || de->Clase == 1) && !redirigida;        /* un juego de Direct3D 9 que se ha quedado con la pantalla: se turna entre la suya y la que da Windows (clase 1).  Aunque lo ultimo que se ve sea de dwm: tras cambiar de resolucion dwm cuela una suya, y Portal se quedaba en negro */
+    if (suya && p->Flags.Flip && !dwm && !SuPantalla()) { static LONG veces; if (InterlockedIncrement(&veces) <= 20) DI("programa %u: recupera la pantalla, que tenia otra imagen de Windows, avisos %X, %ux%u", HandleToULong(PsGetCurrentProcessId()), p->Flags.Value, de->Ancho, de->Alto); }
 #else
     const BOOLEAN suya = FALSE;
 #endif
