@@ -31,6 +31,9 @@ DRIVER_INITIALIZE DriverEntry;
 #define Dsb()         __dsb(_ARM64_BARRIER_SY)
 static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F111000 + 8 */
 
+static KEVENT g_Fin;
+static VOID ClienteFinge(VOID);         /* flujo.h */
+
 #include "smem.h"
 #include "glink.h"
 #include "apr.h"
@@ -43,7 +46,7 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 #include "flujo.h"
 #include "amp.h"
 
-static PKTHREAD g_Hilo; static KEVENT g_Fin; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
+static PKTHREAD g_Hilo; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
 
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
 {
