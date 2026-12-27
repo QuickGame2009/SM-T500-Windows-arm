@@ -236,6 +236,7 @@ static NTSTATUS APIENTRY Pregunta(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_QUERYADAP
         c.PresentationCaps.MaxTextureWidthShift = 3;
         c.PresentationCaps.MaxTextureHeightShift = 3;
         c.FlipCaps.FlipOnVSyncMmIo = TRUE;
+        c.FlipCaps.FlipImmediateMmIo = TRUE;     /* sin la sincronizacion vertical (Portal): sin esto Windows no pide nunca el cambio.  Se ve en el siguiente refresco, como los demas */
         c.SchedulingCaps.MultiEngineAware = 1;
         c.SchedulingCaps.PreemptionAware = 1;
         c.MemoryManagementCaps.CrossAdapterResource = 1;

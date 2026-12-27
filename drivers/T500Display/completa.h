@@ -14,7 +14,7 @@ VOID DpuDireccion(ULONG64 Dir);         /* dpu.cxx: la direccion que se le dice 
 VOID DpuAvisarC(BOOLEAN Si);
 VOID DpuRgba(BOOLEAN Si);
 
-static struct { DATOS *volatile Nueva; DATOS *Ahora; ULONG64 Dir; KMUTEX Llave; KEVENT Hay; PETHREAD Hilo; volatile BOOLEAN Fin; volatile LONG Altas; LONG Vistas, Mal; ULONG64 Us; } g_Pan;
+static struct { DATOS *volatile Nueva; DATOS *Ahora; ULONG64 Dir; KMUTEX Llave; KEVENT Hay; PETHREAD Hilo; volatile BOOLEAN Fin; volatile LONG Altas, YaN; LONG Vistas, Mal; ULONG64 Us; } g_Pan;
 
 static VOID Ensenala(DATOS *d)          /* con la llave */
 {
@@ -40,7 +40,7 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
         if (n == 200) {
             T500GPU_CUENTA k = { 0 }; const LONG64 us = max((c - t0) * 1000000 / f.QuadPart, 1);
             KPide(IOCTL_T500GPU_K_ULTIMO, NULL, 0, &k, sizeof(k));
-            DI("fluidez: %u imagenes por segundo; cada una: esperar a la GPU %u us, girar %u us; la GPU trabaja %u us por imagen (%u%%), a %u MHz; directas %u de 200", (ULONG)(199000000ll / us), (ULONG)(esp * 1000000 / f.QuadPart / 200), (ULONG)(gir * 1000000 / f.QuadPart / 200), (ULONG)((k.Us - us0) / 200), (ULONG)((k.Us - us0) * 100 / us), k.MHz, directas);
+            DI("fluidez: %u imagenes por segundo; cada una: esperar a la GPU %u us, girar %u us; la GPU trabaja %u us por imagen (%u%%), a %u MHz; directas %u de 200; %d cambios al momento desde que se encendio", (ULONG)(199000000ll / us), (ULONG)(esp * 1000000 / f.QuadPart / 200), (ULONG)(gir * 1000000 / f.QuadPart / 200), (ULONG)((k.Us - us0) / 200), (ULONG)((k.Us - us0) * 100 / us), k.MHz, directas, g_Pan.YaN);
             n = 0;
         }
     }
@@ -90,6 +90,7 @@ static NTSTATUS APIENTRY PDireccion(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_SETVIDP
     d->Dir = (ULONG64)p->PrimaryAddress.QuadPart;
     g_DeJuego = (BOOLEAN)(d->Libre[0] == 1 || d->Clase == 1);
     if (KeGetCurrentIrql() == PASSIVE_LEVEL) DI("ensenar %ux%u, avisos %X, en %u:%llX", d->Ancho, d->Alto, p->Flags.Value, p->PrimarySegment, d->Dir);
+    if (p->Flags.FlipImmediate) InterlockedIncrement(&g_Pan.YaN);
     InterlockedExchangePointer((PVOID volatile *)&g_Pan.Nueva, d);
     if (KeGetCurrentIrql() <= DISPATCH_LEVEL) KeSetEvent(&g_Pan.Hay, IO_VIDEO_INCREMENT, FALSE);
     if (KeGetCurrentIrql() > PASSIVE_LEVEL) InterlockedIncrement(&g_Pan.Altas);
