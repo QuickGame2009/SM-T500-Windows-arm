@@ -7,6 +7,10 @@
  * Referencias: github.com/linux-msm rmtfs, tqftpserv y pd-mapper (BSD-3)
  */
 #pragma once
+#ifdef CON_RADIO
+#define P_WLFW   0x4003u
+static VOID WlfwLlega(const PAQ *P);     /* wlfw.h */
+#endif
 #define P_RMTFS 0x4000u
 #define P_TFTP  0x4001u
 #define P_REG   0x4002u
@@ -270,6 +274,9 @@ static VOID Datos(const PAQ *P)
 {
     if (P->APuerto == P_RMTFS) { Rmtfs(P); return; }
     if (P->APuerto == P_REG) { Registro(P); return; }
+#ifdef CON_RADIO
+    if (P->APuerto == P_WLFW) { WlfwLlega(P); return; }
+#endif
     if (P->APuerto == P_TFTP) {
         ULONG op = P->N >= 4 ? ((ULONG)P->D[0] << 8) | P->D[1] : 0;
         if (op == 1 || op == 2) TPide(P, op == 2); else Log("TFTP: orden %u", op);

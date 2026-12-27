@@ -5,9 +5,13 @@
  *   qrtr.h                           canal de mensajes
  *   ficheros.h                       lo que el modem nos pide: sus ajustes, ficheros y donde esta cada servicio
  *
- * FASES 1 y 2, DE PRUEBA: solo arranca si Parameters\Probar es 1, y se pone a 0 el solo al empezar: al encender la tablet no hace nada.
- * Exito: el modem sigue vivo pasados 40 s (sin los ficheros, su vigilante lo para) y aparece el servicio 69 (WLFW), que es el Wi-Fi en marcha.
- * Parameters\Hecho: 0 en marcha, 1 el Wi-Fi ha arrancado, 2 fallo, 3 el modem va pero sin Wi-Fi.  Paso: como en T500Dsp.
+ *   wlfw.h                           despertar la radio
+ *   radio.h                          sus colas y sus mensajes
+ *   redes.h                          buscar redes y conectarse
+ *
+ * DE PRUEBA: solo arranca si Parameters\Probar es 1, y se pone a 0 el solo al empezar: al encender la tablet no hace nada.
+ * Exito: el modem sigue vivo pasados 40 s (sin los ficheros, su vigilante lo para), aparece el servicio 69 (el Wi-Fi en marcha), la radio despierta y
+ * encuentra redes.  Parameters\Hecho: 0 en marcha, 1 el Wi-Fi arranca, 2 fallo, 3 el modem va pero sin Wi-Fi, 4 la radio despierta, 5 HAY REDES.  Paso: como en T500Dsp.
  * Particiones de ajustes (IMEI, calibracion): SOLO SE LEEN, a una copia en RAM.  Registro: C:\Windows\T500Modem.log
  */
 #include <ntddk.h>
@@ -42,9 +46,14 @@ static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F
 
 #include "../../T500Dsp/src/smem.h"
 #include "../../T500Dsp/src/fw.h"
+#define CON_RADIO
+static KEVENT g_Fin;
 #include "qrtr.h"
 #include "ficheros.h"
 #include "disco.h"
+#include "wlfw.h"
+#include "radio.h"
+#include "redes.h"
 
 static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 {
@@ -52,7 +61,7 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
     return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Cache);
 }
 
-static PKTHREAD g_Hilo; static KEVENT g_Fin;
+static PKTHREAD g_Hilo;
 
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
 {
@@ -143,9 +152,32 @@ static BOOLEAN Preparar(VOID)
     return Paso(6, "hablar con el modem");
 }
 
+/* En la prueba no hay nadie que use los datos */
+static VOID DatosLlegan(const UCHAR *D, ULONG N) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(N); }
+static VOID DatosSalieron(VOID) { }
+
+/* Con el Wi-Fi ya en marcha dentro del modem: despertar la radio y buscar redes.  Devuelve hasta donde ha llegado (1, 4 o 5) */
+static ULONG ProbarRadio(VOID)
+{
+    ULONG redes = 0;
+    if (!Paso(7, "despertar la radio") || !RadioDespertar()) return 1;
+    g_W = Mapa(WLAN_FIS, WLAN_TAM, PAGE_NOCACHE); g_Smmu = Mapa(SMMU_FIS, SMMU_TAM, PAGE_NOCACHE);
+    if (!g_W || !g_Smmu || !Paso(8, "colas y mensajes de la radio") || !RadioArrancar()) return 4;
+    if (!Paso(9, "buscar redes") || !RadioPreparar()) return 4;
+    for (ULONG v = 0; v < 2; v++) { if (!BuscarEmpezar(NULL, 0, FALSE)) return 4; if (!RadioEspera(&g_BuscaFin, 25000)) { Log("la busqueda no acaba"); break; } }
+    Log("%u balizas oidas", g_Balizas);
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (g_Red[i].Hay) {
+        CHAR s[33]; ULONG k, r; const RED *q = &g_Red[i]; const UCHAR *n = Ie(q->T + 36, q->N - 36, 0, &k);
+        k = n ? min(k, 32) : 0; for (ULONG j = 0; j < k; j++) s[j] = n[j] >= 32 && n[j] < 127 ? (CHAR)n[j] : '?'; s[k] = 0;
+        Log("  RED \"%s\", canal %u, %d dBm%s", s, q->Canal, q->Dbm, Ie(q->T + 36, q->N - 36, 48, &r) ? ", con clave" : ""); redes++;
+    }
+    Log("REDES: %u", redes);
+    return redes ? 5 : 4;
+}
+
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, hecho = 0; BOOLEAN listo, caido = FALSE, fino, version = FALSE;
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, hecho = 0, radio = 0; BOOLEAN listo, caido = FALSE, fino, version = FALSE;
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -166,13 +198,14 @@ static VOID Hilo(PVOID C)
                 version = TRUE;
                 if (!GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) { Log("GLINK: no se puede preparar"); g_Can.Roto = TRUE; }
             }
-            if (version) { RxTodo(); QrtrAtender(); }
+            if (version) { RxTodo(); QrtrAtender(); if (radio > 1) RadioMirar(); }
         }
-        if (!hecho && (caido || g_Can.Roto || va > 100000 || (g_Wlfw && va > 60000))) {
-            hecho = caido || g_Can.Roto || !g_Can.Abierto ? 2 : g_Wlfw ? 1 : 3;
+        if (g_Wlfw && !radio && !caido && !g_Can.Roto) radio = ProbarRadio();
+        if (!hecho && (caido || g_Can.Roto || va > 100000 || (radio && va > 60000))) {
+            hecho = caido || g_Can.Roto || !g_Can.Abierto ? 2 : radio ? radio : 3;
             for (ULONG i = 0; i < ARRAYSIZE(g_Parti); i++) Log("%s: leidos %u KB, escritos en RAM %u KB", g_Parti[i].Ruta, g_Parti[i].Lee >> 10, g_Parti[i].Escribe >> 10);
             Log("servicios del modem: %u; huecos %u; paquetes sin atender %u", g_ServN, g_HuN, g_Paqs);
-            Log("==== a los %u s: %s", va / 1000, hecho == 1 ? "EL WI-FI HA ARRANCADO DENTRO DEL MODEM" : hecho == 3 ? "el modem va, pero el Wi-Fi no ha aparecido" : "EL MODEM SE HA PARADO");
+            Log("==== a los %u s: %s", va / 1000, hecho == 5 ? "EL WI-FI VE REDES" : hecho == 4 ? "la radio despierta, pero no ha encontrado redes" : hecho == 1 ? "el Wi-Fi arranca dentro del modem, pero la radio no despierta" : hecho == 3 ? "el modem va, pero el Wi-Fi no ha aparecido" : "EL MODEM SE HA PARADO");
             ParamPon(L"Paso", 0); ParamPon(L"Hecho", hecho);
             if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; }
         }
@@ -191,7 +224,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
     HANDLE h; OBJECT_ATTRIBUTES oa; ULONG p;
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(A); UNREFERENCED_PARAMETER(B);
     if (g_Hilo || ParamLee(L"Probar", 0) != 1) return STATUS_SUCCESS;
-    Log("======== T500Modem, fases 1 y 2");
+    Log("======== T500Modem, fases 1 a 4");
     p = ParamLee(L"Paso", 0);
     if (p) { Log("la vez anterior se corto en el paso %u: no se arranca (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
     KeClearEvent(&g_Fin);
