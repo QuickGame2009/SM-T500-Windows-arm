@@ -173,8 +173,19 @@ function Ficheros {
 }
 if ($SoloFicheros) { $ErrorActionPreference = 'Stop'; Ficheros; exit }
 
+# el sonido: a veces no arrancaba al encender.  T500Audio llama directamente a T500Dsp, asi que se apaga mientras se cambia
+$qs = ((Get-Content "$aqui\T500Dsp\T500Dsp.inf" | Where-Object { $_ -match '^DriverVer' }) -split ',')[1].Trim(); $cambio = $false
+$au = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq 'T500Audio' | Select-Object -First 1
+if ($au -and (Version T500Dsp) -ne 'no esta' -and (Version T500Dsp) -notlike "$qs *") {
+    Write-Host 'Poniendo el driver de sonido nuevo...'
+    foreach ($c in Get-ChildItem "$aqui\T500Dsp\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+    Disable-PnpDevice -InstanceId $au.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep 2
+    if ((Get-PnpDevice -InstanceId $au.InstanceId).Problem -eq 'CM_PROB_DISABLED') { pnputil /add-driver "$aqui\T500Dsp\T500Dsp.inf" /install | Out-Null; $cambio = $true }
+    Enable-PnpDevice -InstanceId $au.InstanceId -Confirm:$false -ErrorAction SilentlyContinue
+    if (-not $cambio) { Write-Host 'El sonido esta en uso: se deja como estaba.' }
+}
 # el modem solo se puede arrancar una vez por encendido
-if ((Test-Path "$srv\T500Modem\Sesion") -or (Test-Path "$srv\T500Wifi\Sesion")) {
+if ($cambio -or (Test-Path "$srv\T500Modem\Sesion") -or (Test-Path "$srv\T500Wifi\Sesion")) {
     & "$aqui\T500Instalar.exe" quitar ROOT\T500Wifi | Out-Null; & "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null
     Reinicia 'Hay que empezar con la tablet recien encendida.  Guarda tus cosas; despues de reiniciar abre OTRA VEZ este archivo.'
 }

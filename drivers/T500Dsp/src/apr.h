@@ -79,16 +79,19 @@ static BOOLEAN AprHaz(ULONG Svc, ULONG Orden, USHORT Puerto, const VOID *D, ULON
 
 static BOOLEAN AprPresentarse(VOID)
 {
-    ULONG lista = 0;
-    for (ULONG v = 0; v < 20 && !lista; v++) {
+    ULONG lista = 0, noes = 0;
+    BOOLEAN hay = FALSE;
+    /* recien encendido puede contestar con un error (visto el 27-dic: 0x16) y estar bien un momento despues: se insiste */
+    for (ULONG v = 0; v < 50 && !lista && !KeReadStateEvent(&g_Fin); v++) {
         if (!AprPide(SVC_CORE, 0x1290C, 0, NULL, 0, "estado")) return FALSE;
-        if (g_Res.Orden == 0x110E8) { Log("APR: no dice su estado (%X)", g_Res.D[1]); break; }
+        if (g_Res.Orden == 0x110E8) { if (!noes++) Log("APR: no dice su estado (%X); se insiste", g_Res.D[1]); ClienteFinge(); Espera(100); continue; }
         lista = g_Res.D[0];
         if (!lista) Espera(100);
     }
-    Log("APR: servicios de sonido %s", lista ? "LISTOS" : "sin confirmar");
+    Log("APR: servicios de sonido %s", lista ? "LISTOS" : "sin confirmar"); if (noes) Log("APR: %u veces sin decir su estado", noes);
     if (AprPide(SVC_CORE, 0x1292C, 0, NULL, 0, "versiones") && g_Res.Orden == 0x1292D) {
         ULONG n = min(g_Res.D[4], (ARRAYSIZE(g_Res.D) - 5) / 3);
+        hay = g_Res.D[4] != 0;
         Log("APR: version %u.%u.%u.%u, %u servicios", g_Res.D[0], g_Res.D[1], g_Res.D[2], g_Res.D[3], g_Res.D[4]);
         for (ULONG i = 0; i < n; i++) Log("APR:   servicio %u, version %u.%u", g_Res.D[5 + 3 * i], g_Res.D[6 + 3 * i], g_Res.D[7 + 3 * i]);
     } else if (AprPide(SVC_CORE, 0x12905, 0, NULL, 0, "versiones antiguas") && g_Res.Orden == 0x12906) {
@@ -96,7 +99,7 @@ static BOOLEAN AprPresentarse(VOID)
         Log("APR: version %08X, %u servicios", g_Res.D[0], g_Res.D[1]);
         for (ULONG i = 0; i < n; i++) Log("APR:   servicio %u, version %08X", g_Res.D[2 + 2 * i], g_Res.D[3 + 2 * i]);
     }
-    return lista != 0;
+    return lista != 0 || hay;           /* con la lista de servicios basta para probar: si algo falta, lo dira el paso 7 */
 }
 
 /* Reloj del puerto de los altavoces: 48000 x 16 bits x 2 = 1,536 MHz; 0 = apagarlo */

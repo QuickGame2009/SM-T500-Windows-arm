@@ -471,7 +471,6 @@ static BOOLEAN RadioArrancar(VOID)
     g_EpWmi = HtcServicio(0x100); if (g_EpWmi == EP_NADA) return FALSE;
     g_Credito = 1;
     { UCHAR m[12] = { 5 }; if (!HtcMandar(0, 0, 0, m, 12, NULL, 0)) return FALSE; }
-    HtcServicio(0x600);                     /* sus registros internos: si no lo tiene, da igual */
     if (!RadioEspera(&g_ServListo, 5000)) { Log("WMI: no dice que esta listo"); return FALSE; }
     if (!WmiIniciar()) return FALSE;
     if (!RadioEspera(&g_RadioVa, 5000)) { Log("WMI: no se pone en marcha"); return FALSE; }
