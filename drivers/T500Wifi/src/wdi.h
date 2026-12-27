@@ -290,7 +290,7 @@ static ULONG Nota(const UCHAR *D, ULONG N, ULONG K)       /* 1 si es de 5 GHz y 
 }
 static LONG Conectar(const ENCARGO *O)
 {
-    ENLACE *e = &g_En; const UCHAR *c, *p; ULONG cn, pn, algo = 0, k = 0, n = 0, orden[8], nota[8];
+    ENLACE *e = &g_En; const UCHAR *c, *p; ULONG cn, pn, algo = 0, k = 0, n = 0, orden[8] = { 0 }, nota[8] = { 0 };
     if (!g_Lista || !g_Encendida) return MAL;
     BusquedaFin(0);
     Soltar(TRUE, 10);
