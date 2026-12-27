@@ -1,3 +1,4 @@
+#include <unistd.h>
 // simulacion: el hilo de verdad (qrtr.h, ficheros.h) contra un modem fingido
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,7 +124,7 @@ static void Gest(const UCHAR*f,ULONG n,ULONG canal){E0(0x7001);ULONG*p=T(0x2C,40
 static ULONG Baliza(UCHAR*f,const UCHAR*ap,const char*s,UCHAR tipo,ULONG canal){memset(f,0,36);f[0]=tipo;memset(f+4,255,6);memcpy(f+10,ap,6);memcpy(f+16,ap,6);f[32]=100;f[34]=0x11;f[35]=4;ULONG o=36,k=strlen(s);f[o++]=0;f[o++]=k;memcpy(f+o,s,k);o+=k;static const UCHAR v[]={1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,48,20,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,2,0,0};memcpy(f+o,v,sizeof v);if(akm)f[o+sizeof v-3]=akm;else{memset(f+o+10,0,22);f[o+10]=200;f[o+11]=20;f[34]=1;}o+=sizeof v;
   f[o]=45;f[o+1]=26;memset(f+o+2,0,26);f[o+2]=0xef;f[o+3]=1;f[o+4]=0x17;f[o+5]=0xff;f[o+6]=0xff;o+=28;f[o]=61;f[o+1]=22;memset(f+o+2,0,22);f[o+2]=canal;f[o+3]=5;o+=24;f[o]=191;f[o+1]=12;ULONG vc=0x0f8259b2;memcpy(f+o+2,&vc,4);USHORT m=0xfffa;memcpy(f+o+6,&m,2);f[o+8]=f[o+9]=0;memcpy(f+o+10,&m,2);f[o+12]=f[o+13]=0;o+=14;f[o]=192;f[o+1]=5;f[o+2]=1;f[o+3]=42;f[o+4]=0;f[o+5]=f[o+6]=0;o+=7;
   static const UCHAR w[]={221,24,0,0x50,0xf2,2,1,1};memcpy(f+o,w,8);memset(f+o+8,0,18);o+=26;return o;}
-static int arr,claves,datos,vueltas;static ULONG64 anillo,idx;static ULONG rxlee;static UCHAR ultaso[900];static ULONG ultason;static int modoch,sin_ptk;
+static int llamadas;static int arr,claves,datos,vueltas;static ULONG64 anillo,idx;static ULONG rxlee;static UCHAR ultaso[900];static ULONG ultason;static int modoch,sin_ptk;
 static void DatoRx(const UCHAR*f,ULONG n){ULONG w=*(ULONG*)(size_t)idx;assert(rxlee!=w);ULONG64 b=((ULONG64*)(size_t)anillo)[rxlee];rxlee=(rxlee+1)&2047;*(ULONG*)(size_t)b=0x80000000;memcpy((char*)(size_t)b+356,f,n);UCHAR m[20]={0x12,0,1,0,0,0,1,0};memcpy(m+8,&b,8);m[16]=n;m[17]=n>>8;Htc(1,1,m,20,0);}
 static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;const ULONG*p;UCHAR f[1200];
   // comprobar que los campos cuadran
@@ -137,14 +138,16 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
   case 0x5003:{p=(void*)Marca(d,n,0x58,0,&t);assert(t==72);p=(void*)Marca(d,n,0x50,0,&t);assert(t==24);printf("   [radio] canal %u centro %u modo %u marcas %X\n",p[0],p[1],p[3]&255,p[3]);modoch=p[3]&63;E0(0x5001);p=T(0x28,16);E1();break;}
   case 0x6001:{UCHAR m[12]={3,0,0,1,0};memcpy(m+5,(UCHAR*)Marca(d,n,0x61,0,&t)+4,6);assert(t==16&&!memcmp(m+5,AP,6));Htc(1,1,m,12,0);break;}
   case 0x7008:{p=(void*)Marca(d,n,0x1a6,0,&t);assert(t==28);const UCHAR*g=(void*)(size_t)p[3];ULONG k=p[5];assert(!memcmp(g,(void*)Marca(d,n,0x11,0,&t2),p[6]>k?k:p[6]));
-    if(mudo)break;if(g[0]==0xb0){assert(!memcmp(g+4,AP,6)&&!memcmp(g+10,YOM,6)&&k>=30);UCHAR r[60]={0xb0};memcpy(r+4,YOM,6);memcpy(r+10,AP,6);memcpy(r+16,AP,6);r[24]=g[24];r[26]=g[24]==3?g[26]:2;Gest(r,40,36);}
+    if(g[0]==0x40){llamadas++;assert(!memcmp(g+4,AP,6)&&k==24+9+10);}
+    if(mudo)break;if(g[0]==0x40){ULONG z=Baliza(f,AP,"mi casa",0x50,36);Gest(f,z,36);}if(g[0]==0xb0){assert(!memcmp(g+4,AP,6)&&!memcmp(g+10,YOM,6)&&k>=30);UCHAR r[60]={0xb0};memcpy(r+4,YOM,6);memcpy(r+10,AP,6);memcpy(r+16,AP,6);r[24]=g[24];r[26]=g[24]==3?g[26]:2;Gest(r,40,36);}
     if(g[0]==0){ultason=k;memcpy(ultaso,g,k);UCHAR r[400];ULONG z=Baliza(f,AP,"mi casa",0x80,36);memset(r,0,30);r[0]=0x10;memcpy(r+4,YOM,6);memcpy(r+10,AP,6);memcpy(r+16,AP,6);r[24]=0x11;r[28]=5;r[29]=0xc0;ULONG q=45;memcpy(r+30,f+q,z-q);Gest(r,30+z-q,36);}
     break;}
   case 0x6005:{p=(void*)Marca(d,n,0x65,0,&t);assert(t==76&&p[4]==5&&p[14]==modoch&&p[17]==8&&p[18]==8&&!memcmp(p,AP,6));printf("   [radio] acordado: marcas %X vel %X ht %X vht %X mpdu %u dens %u\n",p[5],p[11],p[8],p[13],p[9],p[10]);p=(void*)Marca(d,n,0x66,0,&t);assert(t==16);printf("   [radio] vht %X %X\n",p[1],p[3]);break;}
   case 0x5005:p=(void*)Marca(d,n,0x5c,0,&t);assert(p[1]==5);arr=1;break;
   case 0x5009:{p=(void*)Marca(d,n,0x60,0,&t);const UCHAR*k=(void*)Marca(d,n,0x11,0,&t);if(tkip&&p[5]==2){assert(t==32&&p[3]==2&&p[4]==1&&k[5]==5&&k[16]==0x88&&k[24]==0x80);tkip=3;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}assert(p[20]==16&&p[5]==4);assert(t==16&&k[3]==0x33);claves++;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}
   case 0x5007:arr=0;break; case 0x6002:break; case 0x5006:E0(0x5002);T(0x29,4);E1();break;
-  default:printf("   [radio] orden %X\n",id);assert(0);}
+  case 0x500D:p=(void*)Marca(d,n,0xc7,0,&t);assert(t==116&&p[0]==0&&p[2]==15&&p[3]==1023&&p[4]>=2);break;
+ default:printf("   [radio] orden %X\n",id);assert(0);}
 }
 static int saludo;
 static void Mira(ULONG c){ULONG b=0x240000+0x1000*c,w=reg[g_Sombra[c]/4],N=reg[(b+8)/4];static UCHAR m[4096];ULONG n=0;
@@ -201,6 +204,10 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
  ciclo(100,7,0,0);
  // busqueda con conexion
  {int d=avn;tn();Orden_(Q_BUSCAR,78,0,tr,0);volt(3);assert(busca(A_FIN,d)>0&&g_Conectado);}
+ // la radio deja de oirlo: contesta a la llamada, y luego no
+ {ULONG*q;int d=avn;usleep(20000);E0(0xB001);q=T(0x30,8);q[1]=2;E1();for(int i=0;i<20;i++){volt(1);usleep(20000);}assert(g_Conectado&&!g_SinBalizas&&llamadas>=1&&busca(A_DESASOCIADO,d)<0);
+  llamadas=0;mudo=1;E0(0xB001);q=T(0x30,8);q[1]=2;E1();for(int i=0;i<250&&g_Conectado;i++){volt(1);usleep(20000);}mudo=0;printf("   llamadas %d\n",llamadas);assert(!g_Conectado&&llamadas>=7&&busca(A_DESASOCIADO,d)>0);
+  ciclo(100,7,0,0);}
  // nos echan
  {int d=avn;UCHAR z[26]={0xc0};memcpy(z+4,YOM,6);memcpy(z+10,AP,6);memcpy(z+16,AP,6);z[24]=6;Gest(z,26,36);volt(3);int i=busca(A_DESASOCIADO,d);assert(i>0&&!g_Conectado&&L32(av[i].d+10)==13&&!memcmp(av[i].d+4,AP,6));}
  akm=8;for(int i=0;i<80;i++)g_Red[i].Hay=0;{Orden_(Q_BUSCAR,79,0,tr,0);volt(3);}

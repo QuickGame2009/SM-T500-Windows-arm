@@ -44,6 +44,7 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         ULONG i, viejo = 0; RED *r;
         if (N < 36) return;
         g_Balizas++;
+        if (g_Conectado && !memcmp(D + 16, g_Ap, 6)) g_OyoAlgo = Ms();
         for (i = 0; i < ARRAYSIZE(g_Red); i++) { if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, D + 16, 6)) break; if (!g_Red[i].Hay || (g_Red[viejo].Hay && g_Red[i].Cuando < g_Red[viejo].Cuando)) viejo = i; }
         r = &g_Red[i < ARRAYSIZE(g_Red) ? i : viejo];
         if (i < ARRAYSIZE(g_Red)) { ULONG k; const UCHAR *s = Ie(D + 36, N - 36, 0, &k); if (tipo == 0x80 && !r->Baliza && (!s || !k || !s[0])) { r->Cuando = Ms(); r->Dbm = Dbm; return; } }   /* red oculta: vale mas la respuesta, que lleva el nombre */
@@ -73,6 +74,7 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
     o = Nueva(); p = Tlv(&o, 0x51, 24); p[1] = p[2] = p[3] = 0x37; p[4] = p[5] = 0x30;     /* ETSI */
     if (!WmiMandar(&o, 0x4001)) return FALSE;
     PdevPon(0x22, 1); PdevPon(0x0A, 1);         /* claves de gestion por calidad y ancho variable, como Linux */
+    PdevPon(0x30, 0); PdevPon(0x23, 0); PdevPon(0x25, 1);        /* sin rafagas, ARP sin prioridad propia, ajuste al ruido */
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) n++;
     o = Nueva(); p = Tlv(&o, 0x4F, 4); p[0] = n;
     p = Tlv(&o, 0x12, n * 28);
@@ -260,6 +262,29 @@ static BOOLEAN VdevEmpezar(const ENLACE *E)
 static BOOLEAN PuntoOrden(ULONG Tipo, ULONG Id, const UCHAR *A, ULONG N) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, Tipo, N); p[0] = 0; PonMac(p + 1, A); return WmiMandar(&o, Id); }
 static BOOLEAN PuntoPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x64, 20); p[0] = 0; PonMac(p + 1, g_Ap); p[3] = Id; p[4] = V; return WmiMandar(&o, 0x6004); }
 
+/* Turnos para salir segun la prioridad (WMM), los que manda el punto de acceso; si no dice nada, los normales */
+static VOID TurnosPoner(const UCHAR *Ies, ULONG N)
+{
+    /* en la radio van normal, fondo, video y voz, que es el orden del campo.  Cada uno: hueco, espera minima y maxima, tiempo seguido (32 us) */
+    ULONG t[4][4] = { { 3, 15, 1023, 0 }, { 7, 15, 1023, 0 }, { 2, 7, 15, 94 }, { 2, 3, 7, 47 } }, k, *p; const UCHAR *w = Ies, *r; ORDEN o = Nueva();
+    for (ULONG q = N; (r = Ie(w, q, 221, &k)) != NULL; q -= (ULONG)(r + k - w), w = r + k)
+        if (k >= 24 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 2 && r[4] == 1) {
+            for (ULONG i = 0; i < 4; i++) { const UCHAR *a = r + 8 + 4 * i; const ULONG c = (a[0] >> 5) & 3; if ((a[0] & 15) < 2) continue; t[c][0] = a[0] & 15; t[c][1] = (1u << (a[1] & 15)) - 1; t[c][2] = (1u << (a[1] >> 4)) - 1; t[c][3] = L16(a + 2); }
+            break;
+        }
+    p = Tlv(&o, 0xC7, 116); p[0] = 0;
+    for (ULONG i = 0; i < 4; i++) { ULONG *a = p + 1 + 7 * i; a[1] = t[i][1]; a[2] = t[i][2]; a[3] = t[i][0]; a[4] = t[i][3] * 32; }
+    WmiMandar(&o, 0x500D);
+}
+/* "Sigues ahi?": llamar a nuestro punto de acceso por su nombre.  Contesta con sus datos y eso cuenta como oirlo */
+static VOID Llamarlo(const ENLACE *E)
+{
+    static const UCHAR vel[] = { 1, 8, 0x8C, 0x12, 0x98, 0x24, 0xB0, 0x48, 0x60, 0x6C }; UCHAR b[80]; ULONG o = Cabecera(b, 0x40, g_Ap);
+    b[o++] = 0; b[o++] = (UCHAR)E->SsidN; RtlCopyMemory(b + o, E->Ssid, E->SsidN); o += E->SsidN;
+    RtlCopyMemory(b + o, vel, sizeof(vel)); o += sizeof(vel);
+    GestionMandar(b, o);
+}
+
 /* Lo que hemos acordado con el punto de acceso */
 static BOOLEAN PuntoContar(ENLACE *E)
 {
@@ -357,6 +382,7 @@ static BOOLEAN Asociar(ENLACE *E)
         if (!PuntoContar(E)) return FALSE;
         { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5C, 16); p[0] = 0; p[1] = E->Aid; PonMac(p + 2, E->Dir); if (!WmiMandar(&o, 0x5005)) return FALSE; }
         PuntoPon(0xFF, 1);
+        if (E->Wmm) TurnosPoner(E->Contesta + 6, E->ContestaN - 6);
         { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6C, 8); p[0] = 0; p[1] = 0; WmiMandar(&o, 0x9001); }      /* sin dormirse: primero que vaya */
         g_Conectado = TRUE; g_Mfp = E->Mfp; g_OyoAlgo = Ms();
         Log("802.11: ASOCIADOS, numero %u", E->Aid);

@@ -255,13 +255,14 @@ static VOID DesasociadoContar(const UCHAR *Dir, ULONG Estado)
     WMas(&t, Dir, 6); W32b(&t, Estado); WCierra(&t, a);
     Avisar(A_DESASOCIADO, &t);
 }
+static ULONG g_Llamado;                         /* veces que se ha llamado al punto de acceso porque no se le oia */
 /* Si estabamos conectados, se corta y se dice */
 static VOID Soltar(BOOLEAN Despedirse, ULONG Estado)
 {
     const BOOLEAN estaba = g_Conectado; UCHAR d[6];
     RtlCopyMemory(d, g_Ap, 6);
     if (g_Lista && (g_Conectado || g_ApAlta || g_VdevVa)) Desconectar(Despedirse);
-    g_Corte = FALSE; g_SinBalizas = 0;
+    g_Corte = FALSE; g_SinBalizas = g_Llamado = 0;
     RtlSecureZeroMemory(g_En.Pmkid, sizeof(g_En.Pmkid));
     if (estaba) DesasociadoContar(d, Estado);
 }
@@ -344,6 +345,22 @@ static ULONG Salir(VOID)                        /* de Windows a la radio; devuel
     return van;
 }
 static ULONG g_Meneo;                           /* ultima vez que hubo paquetes */
+static ULONG g_VueltaMax, g_LibresMin = N_ENVIOS;
+/* Cada 5 s, si ha habido movimiento, como va: para encontrar que frena */
+static VOID TraficoContar(VOID)
+{
+    static ULONG t0, ant, dichos; static ULONG64 c[6], mal, sale; const ULONG a = Ms(); ULONG dt;
+    if (ant && a - ant > g_VueltaMax) g_VueltaMax = a - ant;
+    ant = a;
+    if (g_TxLibres < g_LibresMin) g_LibresMin = g_TxLibres;
+    if ((dt = a - t0) < 5000) return;
+    if (t0 && g_Cuenta[1] + g_Cuenta[0] - c[1] - c[0] > 2000 && dichos++ < 60)
+        Log("TRAFICO: baja %u kbit/s (%u), sube %u (%u); sin sitio %u, malos %u, salida mal %u/%u; vuelta %u ms, huecos %u, senal %d",
+            (ULONG)((g_Cuenta[5] - c[5]) * 8 / dt), (ULONG)(g_Cuenta[1] - c[1]), (ULONG)((g_Cuenta[4] - c[4]) * 8 / dt), (ULONG)(g_Cuenta[0] - c[0]), (ULONG)(g_Cuenta[3] - c[3]), (ULONG)(g_RxMal - mal),
+            (ULONG)(g_Cuenta[2] - c[2]), (ULONG)(g_TxMal - sale), g_VueltaMax, g_LibresMin, g_Dbm);
+    for (ULONG i = 0; i < 6; i++) c[i] = g_Cuenta[i];
+    mal = g_RxMal; sale = g_TxMal; t0 = a; g_VueltaMax = 0; g_LibresMin = N_ENVIOS;
+}
 static VOID DatosLlegan(const UCHAR *D, ULONG N)
 {
     static UCHAR b[2048]; ULONG h = 24;
@@ -412,10 +429,17 @@ static BOOLEAN RedVuelta(VOID)
     BusquedaMirar();
     if (g_Conectado) {
         const ULONG a = Ms();
-        if (g_SinBalizas && a - g_SinBalizas > 3000) { if (a - g_OyoAlgo > 3000) { g_Corte = TRUE; g_CorteMotivo = 0; } g_SinBalizas = 0; }
+        if (g_SinBalizas) {                     /* la radio dice que no lo oye: se le llama, y solo si calla 4 s se da por perdido */
+            static ULONG desde, dichos;
+            if (!g_Llamado) desde = g_SinBalizas;
+            if ((LONG)(g_OyoAlgo - desde) > 0) { if (dichos++ < 20) Log("WDI: el punto de acceso sigue ahi (llamado %u veces)", g_Llamado); g_SinBalizas = g_Llamado = 0; }
+            else if (a - desde > 4000) { g_Corte = TRUE; g_CorteMotivo = 0; g_SinBalizas = g_Llamado = 0; }
+            else if (a - desde >= g_Llamado * 500) { g_Llamado++; Llamarlo(&g_En); }
+        }
         if (g_Corte) { Log("WDI: conexion cortada (motivo %u)", g_CorteMotivo); Soltar(FALSE, g_CorteMotivo ? 13 : 62); }
         else if (a - g_CalidadCuando > 2000) { const LONG d = (LONG)Calidad(g_Dbm) - (LONG)g_CalidadDicha; if (d >= 5 || d <= -5) EnlaceContar(); else g_CalidadCuando = a; }
     }
     RedToca();
+    TraficoContar();
     return g_Esc.Va || Ms() - g_Meneo < 1000;
 }

@@ -3,7 +3,7 @@ param([string]$Disco = '', [string]$Destino = "$env:windir\T500Wifi", [switch]$S
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services'; $par = "$srv\T500Wifi\Parameters"; $log = "$env:windir\T500Wifi.log"
 function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
-function Apunta($q) { $q | Out-String -Width 200 -Stream | Where-Object { $_.Trim() } | ForEach-Object { Add-Content $sal "  $_" -Encoding UTF8 } }
+function Apunta($q) { $q | Out-String -Width 200 -Stream | Where-Object { $_.Trim() } | ForEach-Object { Add-Content $sal "  $($_ -replace '(?i)([0-9a-f]{2}[:-]){5}[0-9a-f]{2}', '(direccion)')" -Encoding UTF8 } }
 function Version($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $d | Select-Object -First 1; if ($v) { "$((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data) $($v.Status) $($v.Problem)" } else { 'no esta' } }
 function Reinicia($t) { Write-Host $t -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
 function Fin($t, $color) {
@@ -154,7 +154,7 @@ function Ficheros {
   $discos = if ($Disco) { @($Disco) } else { @(Get-Disk | Sort-Object Number | ForEach-Object { "\\.\PhysicalDrive$($_.Number)" }) }
   foreach ($x in $discos) {
     $mo = $null
-    try { $script:base = [long]0; $script:fs = Abre $x; $mo = Busca-Parte 'modem'; $su = Busca-Parte 'super' } catch { Di "  $x`: $($_.Exception.Message)" }
+    try { $script:base = [long]0; $script:fs = Abre $x; $mo = Busca-Parte 'modem'; $su = Busca-Parte 'super'; $ef = Busca-Parte 'efs' } catch { Di "  $x`: $($_.Exception.Message)" }
     if ($mo -and $su) { break }
     if ($script:fs) { $script:fs.Dispose(); $script:fs = $null }
   }
@@ -168,6 +168,12 @@ function Ficheros {
     if (-not $b -or $b.Length -le 1MB) { throw 'no encuentro el firmware del Wi-Fi' }
     [IO.File]::WriteAllBytes((Join-Path $Destino 'wlanmdsp.mbn'), $b)
     $w = Ext4-Busca (Ext4-Busca $f 'wlan') 'qca_cld'; foreach ($n in 'bdwlan.bin', 'regdb.bin') { $i = Ext4-Busca $w $n; if (-not $i) { throw "no encuentro $n" }; $k = Get-Contenido $i; [IO.File]::WriteAllBytes((Join-Path $Destino $n), $k); Di "  calibracion: $n, $($k.Length) bytes" }
+    # la direccion de fabrica del Wi-Fi: esta en la particion efs de esta misma tablet.  Solo se lee, y no se escribe en el resultado
+    if ($ef) { try {
+      $script:base = $ef; Open-Ext4; $i = Ext4-Busca (Ext4-Busca 2 'wifi') '.mac.info'
+      if ($i) { $m = [Text.Encoding]::ASCII.GetString((Get-Contenido $i)).Trim(); if ($m -match '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$') { $m = @($m -split ':' | ForEach-Object { [Convert]::ToInt32($_, 16) }); if (-not ($m[0] -band 1) -and ($m | Measure-Object -Sum).Sum) { $script:mac = $m } } }
+    } catch { Di "  direccion de fabrica: $($_.Exception.Message)" } }
+    Di "  direccion de fabrica: $(if ($script:mac) { 'encontrada' } else { 'no esta; se usa la inventada' })"
   } finally { $script:fs.Dispose() }
   $tam = (Get-Item (Join-Path $Destino 'modem.mdt') -ErrorAction SilentlyContinue).Length
   if ($tam -lt 1000 -or (Get-Item (Join-Path $Destino 'wlanmdsp.mbn')).Length -ne $b.Length) { throw 'los archivos no se han copiado bien' }
@@ -212,6 +218,10 @@ if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) { Set-ItemProperty $par Fallos 0 -Type DWord; Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
+if ($script:mac -and (Test-Path $par)) {       # el driver la usa si ya esta apuntada
+        $m = $script:mac; Set-ItemProperty $par Mac1 ($m[0] + $m[1] * 256 + $m[2] * 65536) -Type DWord; Set-ItemProperty $par Mac2 ($m[3] + $m[4] * 256 + $m[5] * 65536) -Type DWord
+}
+if (Test-Path $par) { 'Ensayo', 'Nombre', 'Tarjeta' | ForEach-Object { Remove-ItemProperty $par $_ -ErrorAction SilentlyContinue } }
 logman stop T500Red -ets 2>&1 | Out-Null; logman start T500Red -p Microsoft-Windows-NDIS 0xffffffffffffffff 5 -o "$aqui\ndis.etl" -max 32 -ets | Out-Null
 Write-Host 'Instalando y arrancando la radio.  La primera vez tarda uno o dos minutos y parece que no hace nada.' -ForegroundColor Yellow
 & "$aqui\T500Instalar.exe" instalar "$aqui\T500Wifi\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
@@ -224,8 +234,7 @@ $ad = $null; for ($i = 0; $i -lt 30 -and -not $ad; $i++) { Start-Sleep 1; $ad = 
 if (-not $ad) { Fin 'La radio va, pero Windows no ha creado la tarjeta de red.' Yellow }
 
 Di "######## REDES (tarjeta '$($ad.Name)')"
-Start-Sleep 12; $n = netsh wlan show networks mode=bssid; Apunta $n
-Apunta (netsh wlan show drivers)
+Start-Sleep 12; $n = netsh wlan show networks mode=bssid; Apunta (netsh wlan show drivers)
 $cuantas = @($n | Where-Object { $_ -match '^SSID ' }).Count; Write-Host "Windows ve $cuantas redes." -ForegroundColor Cyan
 Write-Host ''; Write-Host 'Ahora conectate a tu Wi-Fi desde el icono de red de Windows, como en cualquier PC.' -ForegroundColor Yellow
 $b = Read-Host 'Que ha pasado?  1 = conectado, 2 = no se conecta, 3 = no salen las redes'; Di "conectarse: $b"
@@ -235,11 +244,19 @@ $gw = (Get-NetRoute -InterfaceIndex $ad.ifIndex -DestinationPrefix '0.0.0.0/0' -
 Di "  direccion: $(if ($ip) { $ip.PrefixOrigin } else { 'ninguna' }); router: $(if ($gw) { 'si' } else { 'no' })"
 if ($ip -and $gw) {
     Di '######## INTERNET (solo por el Wi-Fi)'
-    Apunta (ping -n 20 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
-    foreach ($v in 1, 2) { $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{size_download} %{speed_download} %{http_code}' 'https://speed.cloudflare.com/__down?bytes=30000000'; $x = "$k" -split ' '; Di "  bajar: $([Math]::Round([double]$x[1] * 8 / 1e6, 1)) Mbit/s ($($x[0]) bytes, $($x[2]))" }
+    Apunta (ping -n 40 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
+    $url = 'https://speed.cloudflare.com/__down?bytes=30000000'
+    $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{size_download} %{speed_download} %{http_code}' $url; $x = "$k" -split ' '; Di "  bajar, 1 a la vez: $([Math]::Round([double]$x[1] * 8 / 1e6, 1)) Mbit/s ($($x[0]) bytes, $($x[2]))"
+    $l = @(); foreach ($q in 1..6) { $l += '-o', 'NUL', $url }
+    $t = [Diagnostics.Stopwatch]::StartNew(); $k = curl.exe -s -Z --parallel-immediate --interface $ip.IPAddress --max-time 40 -w '%{size_download} ' $l; $n = 0; "$k" -split ' ' | Where-Object { $_ } | ForEach-Object { $n += [double]$_ }
+    Di "  bajar, 6 a la vez: $([Math]::Round($n * 8 / 1e6 / $t.Elapsed.TotalSeconds, 1)) Mbit/s ($n bytes)"
+    Di "  ajuste de Windows: $((netsh int tcp show global | Select-String -Pattern 'ventana|Window' | Out-String).Trim())"
+    Apunta (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object ReceivedUnicastPackets, ReceivedDiscardedPackets, ReceivedPacketErrors, SentUnicastPackets, OutboundDiscardedPackets)
     $tmp = "$env:TEMP\t500sube.bin"; [IO.File]::WriteAllBytes($tmp, (New-Object byte[] 10000000))
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{speed_upload}' --data-binary "@$tmp" 'https://speed.cloudflare.com/__up'; Di "  subir: $([Math]::Round([double]$k * 8 / 1e6, 1)) Mbit/s"; Remove-Item $tmp -Force
 }
+Write-Host 'Ahora 5 minutos quieto, para ver si se corta.  Puedes usar la tablet mientras.' -ForegroundColor Yellow
+$cor = 0; if ($gw) { foreach ($q in 1..60) { Start-Sleep 5; if ((Get-NetAdapter -Name $ad.Name).Status -ne 'Up') { $cor++ } }; Di "  5 minutos quieto: $cor de 60 veces sin red"; Apunta (netsh wlan show interfaces | Select-String 'BSSID|Canal|Banda|Se.al|Estado') }
 $b = Read-Host 'El Bluetooth y el sonido, van?  1 = si, 2 = algo ha dejado de ir, 3 = no lo he mirado'; Di "Bluetooth y sonido: $b"
 if ($ip -and $gw) { Fin 'HAY WI-FI.  Reinicia cuando quieras: tiene que conectarse solo, medio minuto despues de encender.' Green }
 Fin 'Windows ve la tarjeta, pero no se ha conectado.' Yellow

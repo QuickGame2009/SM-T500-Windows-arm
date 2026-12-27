@@ -311,7 +311,7 @@ static BOOLEAN Encender(VOID)
 }
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, seguidas = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
     UNREFERENCED_PARAMETER(C);
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
     while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
@@ -322,11 +322,11 @@ static VOID Hilo(PVOID C)
     if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
     else { Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
     for (t0 = Ms(); ; ) {
-        const ULONG va = Ms() - t0, e = bien ? Smp2pEstado() : 0; BOOLEAN movida = TRUE;
+        const ULONG va = Ms() - t0, e = bien ? Smp2pEstado() : 0; BOOLEAN movida = TRUE; ULONG lleg = 0;
         if (e != estado) { Log("SMP2P: estado %X a los %u ms", e, va); estado = e; if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } }
         if (bien && !caido && !g_Can.Roto) {
             if (!version && ((e & B_LISTO) || va > 10000)) { version = TRUE; if (!GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) { Log("GLINK: no se puede preparar"); g_Can.Roto = TRUE; } }
-            if (version) { RxTodo(); QrtrAtender(); if (g_Lista) RadioMirar(); }
+            if (version) { RxTodo(); QrtrAtender(); if (g_Lista) lleg = RadioMirar(); }
         }
         if (bien && !intento && (g_Wlfw || caido || g_Can.Roto || va > 60000)) {
             intento = 1;
@@ -340,6 +340,8 @@ static VOID Hilo(PVOID C)
         if (intento == 1 && Ms() - t0 > 90000) { intento = 2; ParamPon(L"Fallos", 0); }         /* minuto y medio sin cuelgues: la proxima vez se arranca igual */
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
         if (movida != fino) { ExSetTimerResolution(movida ? 10000 : 0, movida); fino = movida; }
+        if (lleg && seguidas < 20 && !KeReadStateEvent(&g_Fin)) { seguidas++; continue; }        /* si sigue llegando, sin esperar */
+        seguidas = 0;
         d.QuadPart = -10000ll * (movida ? 1 : g_Conectado ? 5 : 20);
         if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
     }
