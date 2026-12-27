@@ -6423,10 +6423,10 @@ index 6e5af75..8cb80ed 100644
  };
  
 diff --git a/src/gallium/drivers/freedreno/freedreno_autotune.c b/src/gallium/drivers/freedreno/freedreno_autotune.c
-index aa8bf9a..866f310 100644
+index aa8bf9a..713147f 100644
 --- a/src/gallium/drivers/freedreno/freedreno_autotune.c
 +++ b/src/gallium/drivers/freedreno/freedreno_autotune.c
-@@ -177,6 +177,21 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
+@@ -177,6 +177,24 @@ fd_autotune_use_bypass(struct fd_autotune *at, struct fd_batch *batch)
           return fallback_use_bypass(batch);
     }
  
@@ -6439,6 +6439,9 @@ index aa8bf9a..866f310 100644
 +            bytes += util_format_get_blocksize(pfb->cbufs[i].format);
 +      /* con uno o dos dibujos (o solo un borrado), llevar y traer los trozos cuesta mas (2 ms a 1280x720) que pintar en la RAM */
 +      if (batch->num_draws <= 2 && pfb->samples <= 1)
++         return true;
++      /* si sigue sobre lo que ya habia pintado, por trozos hay que traerlo todo y volverlo a llevar: 3 ms por imagen en Portal a 1280x768 (9,9 frente a 6,9) */
++      if (batch->restore && pfb->samples <= 1)
 +         return true;
 +      const uint64_t trozos = (uint64_t)pfb->width * pfb->height * bytes * MAX2(pfb->samples, 1) / batch->ctx->screen->gmemsize_bytes + 1;
 +      if (trozos * batch->num_draws > 3000)
@@ -43979,7 +43982,7 @@ index 0000000..8e90336
 +#endif /* _NINE_NINEEXOVERLAYEXTENSION_H_ */
 diff --git a/src/gallium/frontends/nine/nueve_c.c b/src/gallium/frontends/nine/nueve_c.c
 new file mode 100644
-index 0000000..3bc55e8
+index 0000000..40db516
 --- /dev/null
 +++ b/src/gallium/frontends/nine/nueve_c.c
 @@ -0,0 +1,121 @@
@@ -44047,7 +44050,7 @@ index 0000000..3bc55e8
 +   g_ctx.hal = g_ctx.ref = s;
 +   strcpy(g_ctx.identifier.Description, "Adreno 610 (SM-T500)"); strcpy(g_ctx.identifier.Driver, "T500D3D.dll");
 +   g_ctx.identifier.VendorId = 0x5143; g_ctx.identifier.DeviceId = 0x0610;
-+   g_ctx.csmt_force = getenv("T500_HILO9") || GetFileAttributesA("C:\\T500Mira\\hilo.txt") != INVALID_FILE_ATTRIBUTES; g_ctx.override_vram_size = -1; g_ctx.memfd_virtualsizelimit = -1; g_ctx.destroy = NadaCtx;
++   g_ctx.csmt_force = !getenv("T500_SINHILO9") && GetFileAttributesA("C:\\T500Mira\\sinhilo.txt") == INVALID_FILE_ATTRIBUTES;        /* lo que pide el juego, en otro hilo: Portal, de 38 a 40 y de 44 a 49 imagenes por segundo */ g_ctx.override_vram_size = -1; g_ctx.memfd_virtualsizelimit = -1; g_ctx.destroy = NadaCtx;
 +   a = NULL;
 +   return FAILED(NineAdapter9_new(&g_ctx, &a)) ? NULL : a;
 +}
