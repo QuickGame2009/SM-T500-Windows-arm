@@ -45,7 +45,7 @@ HKR, NetworkInterface, *ConnectionType,     0x00010001, 1
 HKR, NetworkInterface, *DirectionType,      0x00010001, 0
 HKR, NetworkInterface, *AccessType,         0x00010001, 2
 HKR, NetworkInterface, *HardwareLoopback,   0x00010001, 0
-HKR, , NumberOfNetworkInterfaces, 0x00010001, 5
+HKR, , NumberOfNetworkInterfaces, 0x00010001, 1
 
 [Wifi_Inst.NT.Services]
 AddService = T500Wifi, 0x00000002, Wifi_Service
@@ -60,6 +60,8 @@ AddReg        = Wifi_Params
 [Wifi_Params]
 HKR,Parameters,"Paso",0x00010001,0
 HKR,Parameters,"Fallos",0x00010001,0
+HKR,Parameters,"Ensayo",0x00010001,1     ; wifi.ps1 lo pone a 0 cuando Windows acepta la tarjeta
+HKR,Parameters,"Nombre",0x00010001,0
 
 [Wifi_Inst.NT.Wdf]
 KmdfService = T500Wifi, Wifi_wdfsect
@@ -70,4 +72,4 @@ KmdfLibraryVersion = 1.33
 [Strings]
 Prov    = "SM-T500 WoA"
 Disk    = "T500Wifi"
-DevDesc = "Wi-Fi del SM-T500 (WCN3950)"
+DevDesc = "Wi-Fi SM-T500 WCN3950"

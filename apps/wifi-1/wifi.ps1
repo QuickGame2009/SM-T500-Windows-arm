@@ -12,7 +12,7 @@ function Fin($t, $color) {
     Di '######## Windows'
     Di "  T500Wifi $(Version T500Wifi), T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Dsp $(Version T500Dsp)"
     Di "  parametros: $((Get-Item $par -ErrorAction SilentlyContinue).GetValueNames() | Where-Object { $_ -notlike 'Mac*' } | ForEach-Object { "$_=$((Get-ItemProperty $par).$_)" })"
-    foreach ($f in 'NetAdapterCx.sys', 'WifiCx.sys', 'nwifi.sys', 'vwififlt.sys') { $x = Get-Item "$env:windir\System32\drivers\$f" -ErrorAction SilentlyContinue; Di "  $f $(if ($x) { $x.VersionInfo.ProductVersion } else { 'NO ESTA' })" }
+    foreach ($f in 'ndis.sys', 'NetAdapterCx.sys', 'WifiCx.sys', 'nwifi.sys', 'vwififlt.sys') { $x = Get-Item "$env:windir\System32\drivers\$f" -ErrorAction SilentlyContinue; Di "  $f $(if ($x) { $x.VersionInfo.FileVersionRaw } else { 'NO ESTA' })" }
     Apunta (Get-Service WlanSvc, NativeWifiP, vwififlt -ErrorAction SilentlyContinue | Select-Object Name, Status, StartType)
     Apunta (Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object InterfaceDescription -match 'T500|Wi-Fi' | Select-Object Name, InterfaceDescription, Status, LinkSpeed, MediaType)
     Apunta (Get-WinEvent -LogName 'Microsoft-Windows-WLAN-AutoConfig/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $(($_.Message -replace '\s+', ' '))" })
@@ -211,13 +211,40 @@ if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) { Set-ItemProperty $par Fallos 0 -Type DWord; Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
-Write-Host 'Instalando y arrancando la radio.  La primera vez tarda uno o dos minutos y parece que no hace nada.' -ForegroundColor Yellow
+# primero, sin tocar la radio: acepta Windows la tarjeta?  Se prueba de dos maneras y se queda la que vaya
+function Id { (Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'ROOT\T500Wifi' } | Select-Object -First 1).InstanceId }
+function Otra([hashtable]$v) {
+    $i = Id; Disable-PnpDevice -InstanceId $i -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep 2
+    foreach ($k in $v.Keys) { Set-ItemProperty $par $k $v[$k] -Type DWord }
+    Enable-PnpDevice -InstanceId $i -Confirm:$false -ErrorAction SilentlyContinue
+}
+function Tarjeta { for ($i = 0; $i -lt 20; $i++) { $t = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Tarjeta; if ($t) { return $t }; Start-Sleep 1 }; return 0 }
+Write-Host 'Comprobando si Windows acepta la tarjeta de red...' -ForegroundColor Yellow
+logman start T500Red -p Microsoft-Windows-NDIS 0xffffffffffffffff 5 -o "$aqui\ndis.etl" -ets | Out-Null
 & "$aqui\T500Instalar.exe" instalar "$aqui\T500Wifi\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
-if (-not (Test-Path $par)) { Fin 'T500Wifi no se ha instalado.' Red }
+if (-not (Test-Path $par)) { logman stop T500Red -ets | Out-Null; Fin 'T500Wifi no se ha instalado.' Red }
+$va = $false
+foreach ($p in 'recien instalado', 'otra vez', 'con nombre') {
+    if ($p -eq 'otra vez') { Otra @{ Tarjeta = 0; Nombre = 0 } } elseif ($p -eq 'con nombre') { Otra @{ Tarjeta = 0; Nombre = 1 } }
+    $t = Tarjeta; Di ("ENSAYO, {0}: {1:X8}; {2}" -f $p, $t, (Version T500Wifi)); if ($t -eq 1) { $va = $true; break }
+}
+logman stop T500Red -ets | Out-Null
+if (-not $va) {
+    Di '######## por que no: lo que lee Windows al crear la tarjeta'
+    $dr = (Get-PnpDeviceProperty -InstanceId (Id) -KeyName DEVPKEY_Device_Driver).Data; Apunta (reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\$dr" /s)
+    Apunta (Get-WinEvent -Path "$aqui\ndis.etl" -Oldest -ErrorAction SilentlyContinue | Select-Object -Last 150 | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -replace '\s+', ' ')) $(($_.Properties | ForEach-Object Value) -join ',')" })
+    $z = "$aqui\para-claude.zip"; Remove-Item $z -Force -ErrorAction SilentlyContinue
+    Compress-Archive -Path (@('ndis.sys', 'NetAdapterCx.sys', 'WifiCx.sys', 'Wdf01000.sys' | ForEach-Object { "$env:windir\System32\drivers\$_" }) + "$aqui\ndis.etl") -DestinationPath $z -ErrorAction SilentlyContinue
+    Write-Host 'Mandame tambien para-claude.zip, que esta al lado.' -ForegroundColor Green
+    Fin 'Windows sigue sin aceptar la tarjeta.  La radio no se ha tocado: no hace falta reiniciar.' Yellow
+}
+Write-Host 'Windows acepta la tarjeta.  Ahora, la radio.  La primera vez tarda uno o dos minutos y parece que no hace nada.' -ForegroundColor Yellow
+Otra @{ Ensayo = 0 }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 Di "resultado $h; T500Wifi $(Version T500Wifi)"
 if ($h -ne 4) { Fin 'La radio no ha arrancado; el registro dice hasta donde ha llegado.' Yellow }
-$ad = $null; for ($i = 0; $i -lt 30 -and -not $ad; $i++) { Start-Sleep 1; $ad = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object InterfaceDescription -match 'SM-T500' | Select-Object -First 1 }
+if ((Version T500Wifi) -match 'FAILED') { Fin 'La radio va, pero Windows ha rechazado la tarjeta de red.' Yellow }
+$ad = $null; for ($i = 0; $i -lt 30 -and -not $ad; $i++) { Start-Sleep 1; $ad = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'SM-T500' -and $_.Status -and $_.Status -ne 'Not Present' } | Select-Object -First 1 }
 if (-not $ad) { Fin 'La radio va, pero Windows no ha creado la tarjeta de red.' Yellow }
 
 Di "######## REDES (tarjeta '$($ad.Name)')"
