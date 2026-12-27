@@ -8711,7 +8711,7 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..c86eda5
+index 0000000..eb97ef8
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
 @@ -0,0 +1,913 @@
@@ -8848,7 +8848,7 @@ index 0000000..c86eda5
 +   default: break;
 +   }
 +   static LONG n;
-+   if (InterlockedIncrement(&n) <= 40) DebugPrintf("d3d9: pregunta %d, %u bytes\n", c->Type, c->DataSize);
++   if (InterlockedIncrement(&n) <= 6) DebugPrintf("d3d9: pregunta %d, %u bytes\n", c->Type, c->DataSize);
 +   return S_OK;
 +}
 +
