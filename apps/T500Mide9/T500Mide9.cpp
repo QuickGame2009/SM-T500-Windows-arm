@@ -4,6 +4,7 @@
 #include <d3d9.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 typedef HRESULT (WINAPI *COMP)(LPCVOID, SIZE_T, LPCSTR, const void *, void *, LPCSTR, LPCSTR, UINT, UINT, IUnknown **, IUnknown **);
 struct Blob : IUnknown { virtual void *STDMETHODCALLTYPE P() = 0; virtual SIZE_T STDMETHODCALLTYPE N() = 0; };
 static IDirect3DDevice9 *D; static IDirect3DQuery9 *Q; static LARGE_INTEGER F;
@@ -47,7 +48,14 @@ static void Mide(const Caso &c)
         D->BeginScene(); if (c.z) D->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1, 0); const double a = Espera(); Capas(j ? 40 : 10); const double b = Espera() - a; D->EndScene(); if (b < m[j]) m[j] = b; }
     const double una = (m[1] - m[0]) / 30; printf("%-46s %7.3f ms por capa, %6.0f millones de puntos/s, fijo %.2f ms\n", c.q, una, s.Width * s.Height / (una > 0 ? una : 1) / 1000, m[0] - una * 10); fflush(stdout);
 }
-int main()
+// /carga N: cada trabajo, N segundos seguidos, para que el driver mida la GPU trabajando
+static void Carga(const Caso &c, int seg)
+{
+    LARGE_INTEGER a, b; SYSTEMTIME h; double ms = 0; UINT n = 0; Mide(c); D3DSURFACE_DESC s; c.d->GetDesc(&s); GetLocalTime(&h); QueryPerformanceCounter(&a);
+    do { D->BeginScene(); if (c.z) D->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1, 0); Capas(40); D->EndScene(); Espera(); n += 40; QueryPerformanceCounter(&b); ms = (b.QuadPart - a.QuadPart) * 1000.0 / F.QuadPart; } while (ms < seg * 1000);
+    printf("%02d:%02d:%02d carga: %s, %d s: %.3f ms por capa, %.0f millones de puntos/s\n", h.wHour, h.wMinute, h.wSecond, c.q, seg, ms / n, s.Width * (double)s.Height * n / ms / 1000); fflush(stdout);
+}
+int main(int n, char **v)
 {
     QueryPerformanceFrequency(&F);
     HWND h = CreateWindowA("STATIC", "T500Mide9", WS_POPUP | WS_VISIBLE, 0, 0, 320, 200, nullptr, nullptr, nullptr, nullptr);
@@ -81,6 +89,7 @@ int main()
         { "textura x1,5, afinando el nivel", Ps("sampler2D s:register(s0); float4 k:register(c0); float4 main(float4 t:TEXCOORD0):COLOR { return tex2Dbias(s, float4(t.xy, 0, k.w)); }"), t4, a, nullptr, false, false, true, B, 1.5f },
         { "4 texturas sueltas", Ps("sampler2D s:register(s0); float4 main(float4 t:TEXCOORD0):COLOR { return tex2D(s, t.xy) + tex2D(s, t.xy + .1) + tex2D(s, t.xy + .2) + tex2D(s, t.xy + .3); }"), t5, a, nullptr, false, false, false, 0, .5f },
         { "como el juego, otra vez", spr, t4, a, z, true, true, true, B, 1.5f } };
+    if (n > 2 && !strcmp(v[1], "/carga")) { static const int que[] = { 1, 6, 8, 0 }; for (int q : que) Carga(c[q], atoi(v[2])); return 0; }
     for (const Caso &x : c) Mide(x);
     double m = 1e9; for (int i = 0; i < 4; i++) { const double y = Espera(); for (int j = 0; j < 10; j++) D->StretchRect(j & 1 ? a : a2, nullptr, j & 1 ? a2 : a, nullptr, D3DTEXF_NONE); const double w = Espera() - y; if (w < m) m = w; }
     printf("%-46s %7.3f ms\n", "copia de 1280x720", m / 10); return 0;

@@ -73,7 +73,7 @@ static TARJETA g_T;
 #define TJ(x) ((TARJETA *)(x))
 #endif
 static LONG g_Lineas;
-#define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 3000) Log(__VA_ARGS__); } while (0)
+#define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 12000) Log(__VA_ARGS__); } while (0)
 static PVOID Pide(SIZE_T n) { PVOID p = ExAllocatePoolWithTag(NonPagedPoolNx, n, TAG); if (p) RtlZeroMemory(p, n); return p; }
 
 #include "mueve.h"

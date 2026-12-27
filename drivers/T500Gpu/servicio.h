@@ -27,7 +27,7 @@ static ULONG64 *g_L3[VA_PAGS / 512];
 static ULONG g_Mandado, g_Cuelgues;
 static ULONG64 g_UltimoMs, g_AvanceMs;  /* ultimo trabajo mandado; ultima vez que avanzo */
 static ULONG g_AvanceN;
-static BOOLEAN g_Encendida, g_Lenta, g_Alta;
+static BOOLEAN g_Encendida, g_Lenta, g_Alta, g_Mide, g_Elegidos;
 static LONG g_Abiertos;
 static WDFWAITLOCK g_Candado;
 static KEVENT g_HayTrabajo;
@@ -353,7 +353,7 @@ static VOID ApagarGpu(VOID)             /* con el candado */
     OrdenesParar(); Apagar(); Desmapear();
     if (g_Vel[g_VelAhora].Nivel > 256) RpmRecurso(0x78637772, 0, 0x6C766C76, 256);      /* la tension, otra vez a la normal: despues de quitar la velocidad */
     g_VelAhora = 0;
-    g_Encendida = FALSE;
+    g_Encendida = FALSE; g_Elegidos = FALSE;
 }
 static BOOLEAN EncenderGpu(VOID)        /* con el candado */
 {
@@ -397,6 +397,52 @@ static VOID Calor(VOID)                 /* con el candado y la GPU en marcha: se
     t = (LONG)(v & 0xFFF); if (t & 0x800) t |= ~0xFFF;
     if (t >= 950) freno = 2; else if (t >= 850) freno = max(freno, 1); else if (t < 780) freno = 0;
     if (freno != g_Freno) { g_Freno = freno; if (!g_Lenta) PonNucleo(); Log("calor: %d,%d C, nucleo a %u MHz", t / 10, t % 10, g_Vel[g_VelAhora].MHz * 2 / (2 + g_Freno)); }
+}
+/* Medir de verdad, con la GPU trabajando: ciclos del nucleo y contadores internos.  Solo si Parameters\MideGpu = 1 (se mira cada medio segundo):
+ * MideVel, la velocidad (0 a 4, g_Vel); MideReposo = 1, relojes siempre andando.  Con MideGpu = 0 vuelve todo a lo normal. */
+static VOID Mide(VOID)                  /* con el candado, desde Vigila */
+{
+    static const USHORT sp[] = { 0, 1, 40, 44, 7, 71, 6, 4 }, rb[] = { 0, 5, 22, 29, 32, 35 };
+    enum { N = 1 + ARRAYSIZE(sp) + ARRAYSIZE(rb) };
+    static ULONG64 mira, a[N], ta, tr, oa; static ULONG vel = 4, reposo;
+    ULONG64 v[N], t, o; const ULONG64 ya = Ahora();
+    if (ya - mira >= 500) {
+        DECLARE_CONST_UNICODE_STRING(n1, L"MideGpu"); DECLARE_CONST_UNICODE_STRING(n2, L"MideVel"); DECLARE_CONST_UNICODE_STRING(n3, L"MideReposo");
+        const BOOLEAN si = Param(&n1, 0) == 1;
+        const ULONG q = si ? min(Param(&n2, VEL_ALTA), VEL_ALTA) : VEL_ALTA, p = si ? Param(&n3, 0) : 0;
+        mira = ya;
+        if (!g_Encendida || g_Lenta) { ta = 0; return; }
+        if ((si || g_Mide) && (q != g_VelAhora || p != reposo || q != vel || !g_Elegidos)) {
+            BOOLEAN ok = TRUE;
+            if (q != g_VelAhora) { g_Callado = TRUE; ok = Velocidad(&g_Vel[q]); g_Callado = FALSE; }
+            GW(0xAE, p ? 0 : 0xAAA8AA82);
+            vel = q; reposo = p; ta = 0;
+            Log("medir: %s, nucleo a %u MHz (%s), relojes %s", si ? "si" : "no, todo como siempre", g_Vel[g_VelAhora].MHz, ok ? "bien" : "NO SE PUEDE", p ? "siempre andando" : "en reposo cuando no hacen falta");
+        }
+        g_Mide = si;
+    }
+    if (!g_Mide || !g_Encendida || g_Lenta) { ta = 0; return; }
+    if (!g_Elegidos) {
+        GW(0x8D0, 0);
+        for (ULONG i = 0; i < ARRAYSIZE(sp); i++) GW(0xAE10 + i, sp[i]);
+        for (ULONG i = 0; i < ARRAYSIZE(rb); i++) GW(0x8E10 + i, rb[i]);
+        g_Elegidos = TRUE; ta = 0; return;
+    }
+    if (ta && ya - ta < 1000) return;
+    Contar();
+    t = GR(0x980) | ((ULONG64)GR(0x981) << 32); o = g_Ocupada;
+    for (ULONG i = 0; i < N; i++) { const ULONG d = i == 0 ? 0x400 : i <= ARRAYSIZE(sp) ? 0x4A6 + 2 * (i - 1) : 0x4D6 + 2 * (i - 1 - ARRAYSIZE(sp)); v[i] = GR(d) | ((ULONG64)GR(d + 1) << 32); }
+    if (ta) {
+        const ULONG64 dt = t - tr, c = v[0] - a[0];
+        if (dt && c && c < 1ull << 40) {
+            #define CM(i) (ULONG)((v[i] - a[i]) * 100 / c)              /* por cada 100 ciclos */
+            Log("medido: %u MHz de verdad (pedidos %u), ocupada %u%%.  Por cada 100 ciclos, SP: ocupado %u, ALU %u, cuentas %u, instrucciones %u, sin ejecutar %u, EU %u, espera al RB %u, a texturas %u",
+                (ULONG)(c * 192 / 10 / dt), g_Vel[g_VelAhora].MHz, (ULONG)((o - oa) * 100 / dt), CM(1), CM(2), CM(3), CM(4), CM(5), CM(6), CM(7), CM(8));
+            Log("  RB: ocupado %u, sin nada del SP %u, puntos %u, puntos 3D %u, color %u, espera al CCU %u", CM(9), CM(10), CM(11), CM(12), CM(13), CM(14));
+        }
+    }
+    for (ULONG i = 0; i < N; i++) a[i] = v[i];
+    ta = ya; tr = t; oa = o;
 }
 static VOID Colgada(PCSTR Por)          /* con el candado */
 {
@@ -479,6 +525,7 @@ static VOID Vigila(PVOID C)
                 if (h != g_Mandado) { if (t - g_AvanceMs > 3000) Colgada("un trabajo no acaba"); }
                 else if (t - g_UltimoMs > APAGA_MS) { ApagarGpu(); Ram(FALSE); }
                 else if (t - g_UltimoMs > 100) Marcha(TRUE);
+                Mide();
                 if (g_Encendida && !g_Lenta && t - g_CalorMs > 1000) { g_CalorMs = t; Calor(); }
                 if (g_Encendida && !g_RamAlta && t - g_RamMs > 3000) { g_RamMs = t; Ram(TRUE); }
                 if (g_Encendida && !g_Alta && t - g_SubeMs > 3000) {        /* al encender Windows, T500Rpm puede no estar todavia */
