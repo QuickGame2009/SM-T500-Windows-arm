@@ -37,7 +37,7 @@ static void Mide(const Caso &c)
     if (FAILED(Vb->Lock(0, 0, (void **)&v, 0))) return;
     for (int i = 0; i < 4; i++) { const V k = { i & 1 ? 1.f : -1.f, i & 2 ? -1.f : 1.f, .5f, i & 1 ? U : 0, i & 2 ? X : 0, 0, 0, { 1, 1, .5f, 1 } }; v[i] = k; }
     Vb->Unlock();
-    T(D->SetPixelShader(c.p)); T(D->SetTexture(0, t)); const float k[4] = { 1, 0, 0, c.bias }; D->SetPixelShaderConstantF(0, k, 1);
+    T(D->SetPixelShader(c.p)); T(D->SetTexture(0, t)); const float k[4] = { 1, .9f, .8f, c.bias }; D->SetPixelShaderConstantF(0, k, 1);
     D->SetSamplerState(0, D3DSAMP_MIPFILTER, c.tri ? D3DTEXF_LINEAR : D3DTEXF_POINT); D->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR); D->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
     D->SetRenderState(D3DRS_ALPHABLENDENABLE, c.mezcla); D->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); D->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     D->SetRenderState(D3DRS_ALPHATESTENABLE, c.alfa); D->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER); D->SetRenderState(D3DRS_ALPHAREF, 0);
@@ -70,7 +70,7 @@ int main()
     if (!a || !b || !z || !g || !bb || !a2 || !t4 || !t5 || !t8 || !spr || !una || !nada || !vs) { printf("falta algo\n"); return 1; }
     const float B = -.585f;
     /* que cuesta: las entradas, las cuentas o la textura */
-    auto Cuentas = [](int n, bool suelta) { static char b[9000]; char *q = b + sprintf(b, "float4 k:register(c0); float4 main(float4 t:TEXCOORD0, float4 c:TEXCOORD1):COLOR { float4 a = c; "); for (int i = 0; i < n; i++) q += suelta ? sprintf(q, "a = a * k.x + c.yzwx * %d.37; ", i + 1) : sprintf(q, "a.x = a.x * a.x + %d.37; ", i + 1); sprintf(q, "return a; }"); return Ps(b); };
+    auto Cuentas = [](int n, bool suelta) { static char b[9000]; char *q = b + sprintf(b, "float4 k:register(c0); float4 main(float4 t:TEXCOORD0, float4 c:TEXCOORD1):COLOR { float4 a = c; "); for (int i = 0; i < n; i++) q += suelta ? sprintf(q, "a = a * k.x + c.yzwx * %d.37; ", i + 1) : sprintf(q, "a.x = a.x * k.y + c.z * %d.37; ", i + 1); sprintf(q, "return a; }"); return Ps(b); };
     const Caso c[] = {
         { "como el juego", spr, t4, a, z, true, true, true, B, 1.5f },
         { "solo 4 entradas", nada, nullptr, a, nullptr, false, false, true, 0, 1 },

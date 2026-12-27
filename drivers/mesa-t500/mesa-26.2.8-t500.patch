@@ -6970,28 +6970,6 @@ index 2a61330..3bc1463 100644
     if (driQueryOptionb(config->options, "disable_explicit_sync_heuristic"))
        fd_device_disable_explicit_sync_heuristic(dev);
  
-diff --git a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
-index 052f28e..4d30526 100644
---- a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
-+++ b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
-@@ -25,6 +25,8 @@
- #include "ir3/ir3_compiler.h"
- #include "ir3/ir3_descriptor.h"
- #include "ir3/ir3_gallium.h"
-+#include "ir3_media.h"
-+unsigned t500_media_n[2];           /* sombreadores y cuentas pasados a 16 bits */
- #include "ir3/ir3_nir.h"
- #include "ir3/ir3_shader.h"
- 
-@@ -313,6 +315,8 @@ ir3_shader_state_create(struct pipe_context *pctx,
-       }
-       nir = tgsi_to_nir(cso->tokens, pctx->screen, false);
-    }
-+   if (nir->info.stage == MESA_SHADER_FRAGMENT && media_toca())          /* SM-T500: Nine ya los trae en NIR */
-+      ir3_media(nir);
- 
-    if (ctx->screen->gen >= 6)
-       ir3_nir_lower_io_to_bindless(nir);
 diff --git a/src/gallium/drivers/freedreno/meson.build b/src/gallium/drivers/freedreno/meson.build
 index b04379b..15a8cbe 100644
 --- a/src/gallium/drivers/freedreno/meson.build
@@ -8733,10 +8711,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..3344387
+index 0000000..f7a9ac4
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,887 @@
+@@ -0,0 +1,886 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8765,7 +8743,6 @@ index 0000000..3344387
 +extern "C" uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
 +extern "C" void t500_suelta_imagen(uint32_t id);
 +extern "C" void t500_limpia(uint32_t id);
-+extern "C" unsigned t500_media_n[2];
 +#define MAX_FLUJOS 16
 +#ifndef MAXD3DDECLLENGTH
 +#define MAXD3DDECLLENGTH 64
@@ -9423,7 +9400,7 @@ index 0000000..3344387
 +   c->hQuery = p;
 +   return S_OK;
 +}
-+static HRESULT APIENTRY FueraPregunta(HANDLE h, HANDLE q) { DEV; Pide *p = (Pide *)q; if (p->Q) p->Q->Release(); if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); free(p); return S_OK; }
++static HRESULT APIENTRY FueraPregunta(HANDLE h, HANDLE q) { DEV; Pide *p = (Pide *)q; if (!p) return S_OK; if (p->Q) p->Q->Release(); if (p->Aviso) d->P->screen->fence_reference(d->P->screen, &p->Aviso, NULL); free(p); return S_OK; }
 +static HRESULT APIENTRY
 +Pregunta(HANDLE h, CONST D3DDDIARG_ISSUEQUERY *q)
 +{
@@ -12624,7 +12601,7 @@ index 0000000..9f275f1
 +}
 diff --git a/src/gallium/frontends/d3d10umd/captura9.h b/src/gallium/frontends/d3d10umd/captura9.h
 new file mode 100644
-index 0000000..364b352
+index 0000000..2bf5d62
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/captura9.h
 @@ -0,0 +1,117 @@
@@ -12682,7 +12659,7 @@ index 0000000..364b352
 +      LARGE_INTEGER t; QueryPerformanceCounter(&t); if (!K9.Frec.QuadPart) QueryPerformanceFrequency(&K9.Frec);
 +      if (!K9.Cuenta) K9.Primera = K9.Cuenta = t.QuadPart;
 +      const LONGLONG u = (t.QuadPart - K9.Cuenta) * 1000 / K9.Frec.QuadPart; K9.Hechas++;
-+      if (u >= 10000) { DebugPrintf("d3d9: ritmo: %.1f imagenes por segundo, %u dibujos cada una; en 16 bits, %u sombreadores y %u cuentas\n", K9.Hechas * 1000.0 / u, K9.Dibujos / K9.Hechas, t500_media_n[0], t500_media_n[1]); K9.Cuenta = t.QuadPart; K9.Hechas = K9.Dibujos = 0; }
++      if (u >= 10000) { DebugPrintf("d3d9: ritmo: %.1f imagenes por segundo, %u dibujos cada una\n", K9.Hechas * 1000.0 / u, K9.Dibujos / K9.Hechas); K9.Cuenta = t.QuadPart; K9.Hechas = K9.Dibujos = 0; }
 +   }
 +   if (K9.Modo != 2) return;
 +   if (K9.Ya) { UINT n = 0, c = 0; CAP("PRESENTAR %p\n", (void *)a); if (a) CapMini(d, "presentada", Gpu(a, is, &n, &c), n, c); fclose(K9.T); fclose(K9.R); K9.Ya = false; }
