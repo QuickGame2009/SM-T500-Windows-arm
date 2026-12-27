@@ -280,7 +280,7 @@ static VOID Soltar(BOOLEAN Despedirse, ULONG Estado)
 }
 static ULONG Nota(const UCHAR *D, ULONG N, ULONG K)       /* 1 si es de 5 GHz y llega con fuerza de sobra */
 {
-    ULONG n, t; const UCHAR *p = WTlv(D, N, 0x34, K, &n), *q = p ? WTlv(p, n, 0x2, 0, &t) : NULL;
+    ULONG n = 0, t = 0; const UCHAR *p = WTlv(D, N, 0x34, K, &n), *q = p ? WTlv(p, n, 0x2, 0, &t) : NULL;
     if (!q || t < 6) return 0;
     for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, q, 6)) {
         Log("WDI: candidata %u: canal %u, %d dBm", K, g_Red[i].Canal, g_Red[i].Dbm);
