@@ -1,7 +1,7 @@
 // prueba.cpp - comprueba con la biblioteca oficial de Microsoft (WificxTLVGenParse) los mensajes que escribe wdi.h, sacados del simulador,
 // y escribe otros como los de Windows para darselos a wdi.h.  Se ejecuta en GitHub Actions; no va en la tablet.
 #include <ntddk.h>
-#include <ntddndis.h>
+#include <ndis.h>
 #include "dot11wificxintf.h"
 #include "dot11wificxtypes.hpp"
 #include "TLVGeneratorParser.hpp"
