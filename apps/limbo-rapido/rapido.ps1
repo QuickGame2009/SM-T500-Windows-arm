@@ -21,9 +21,10 @@ foreach ($m in '0', '1') {
         Write-Host "Midiendo ($($q[0]), 16 bits: $m)..."
         $a = @{ FilePath = "$aqui\$($q[0])"; WorkingDirectory = $aqui; PassThru = $true; NoNewWindow = $true; RedirectStandardOutput = "$aqui\s.txt"; RedirectStandardError = "$aqui\e.txt" }; if ($q[1]) { $a.ArgumentList = $q[1] }
         $p = Start-Process @a; $null = $p.Handle; $bien = $p.WaitForExit(90000); if (-not $bien) { $p.Kill() }; Start-Sleep 1
-        Add-Content $sal (@("==== $($q[0]), 16 bits: $m, $(if ($bien) { "salida $($p.ExitCode)" } else { 'NO ACABA' })") + @(Get-Content "$aqui\s.txt") + @(Get-Content "$aqui\e.txt" | Select-Object -First 80)) -Encoding UTF8
+        Add-Content $sal (@("==== $($q[0]), 16 bits: $m, $(if ($bien) { "salida $($p.ExitCode)" } else { 'NO ACABA' })") + @(Get-Content "$aqui\s.txt") + @(Get-Content "$aqui\e.txt" | Select-Object -First 200)) -Encoding UTF8
     }
 }
+Di "16 bits activos: $(if (Select-String -Path $sal -Pattern '^16 bits: .* [1-9]\d* cuentas' -Quiet) { 'si' } else { 'NO' })"
 $env:T500_MEDIA = $null; Remove-Item "$aqui\s.txt", "$aqui\e.txt" -Force -ErrorAction SilentlyContinue
 try { $x = [IO.File]::ReadAllBytes("$aqui\nueve0.raw"); $y = [IO.File]::ReadAllBytes("$aqui\nueve1.raw"); $n = 320 * 240 * 4
     for ($i = 0; ($i + 1) * $n -le [Math]::Min($x.Length, $y.Length); $i++) { $d = 0; $mx = 0; for ($k = $i * $n; $k -lt ($i + 1) * $n; $k += 7) { $z = [Math]::Abs([int]$x[$k] - $y[$k]); if ($z -gt 2) { $d++ }; if ($z -gt $mx) { $mx = $z } }; Di "escena ${i}: $d de 43886 distintos, como mucho $mx" }
