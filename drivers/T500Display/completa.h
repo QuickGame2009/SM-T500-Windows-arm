@@ -31,7 +31,7 @@ static VOID Ensenala(DATOS *d)          /* con la llave */
     if (ok) g_Pan.Vistas++; else g_Pan.Mal++;
     DpuRgba(FALSE);
     static LONG gpu;
-    if (d->Nombre) {            /* cada 200 imagenes seguidas de la GPU: a cuantas por segundo y donde se va el tiempo */
+    if (d->Nombre || (d->Clase == 1 && d->Trabajo)) {            /* cada 200 imagenes seguidas de la GPU: a cuantas por segundo y donde se va el tiempo */
         static LONG n; static LONG64 t0, esp, gir; static ULONG64 us0; static LONG64 antes; static ULONG directas;
         const LONG64 c = KeQueryPerformanceCounter(NULL).QuadPart;
         gpu++;

@@ -21,5 +21,9 @@ Di "$(Get-Date -Format 'HH:mm:ss') fin"
 1..3 | ForEach-Object { [console]::Beep(880, 400); Start-Sleep -Milliseconds 200 }
 $n = 0; while ((Get-Process $juego -ErrorAction SilentlyContinue) -and $n++ -lt 300) { Start-Sleep 1 }
 @(Get-Content $reg -Tail 9000 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'limbo.*(ritmo|fall)|fluidez' } | Select-Object -Last 150) | Set-Content "$aqui\registro.txt"
-Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path @(@(Get-ChildItem $mira -File | Where-Object LastWriteTime -gt $t0 | ForEach-Object FullName) + $sal + "$aqui\registro.txt")
+$tmp = "$aqui\datos"; New-Item $tmp -ItemType Directory -Force | Out-Null; Copy-Item $sal, "$aqui\registro.txt" $tmp -Force
+foreach ($a in Get-ChildItem $mira -File | Where-Object LastWriteTime -gt $t0) {      # otro programa puede tenerlos abiertos
+    try { $f = [IO.File]::Open($a.FullName, 'Open', 'Read', 'ReadWrite, Delete'); $g = [IO.File]::Create("$tmp\$($a.Name)"); $f.CopyTo($g); $g.Close(); $f.Close() } catch { Write-Host "$($a.Name): $($_.Exception.Message)" }
+}
+Compress-Archive -Force -DestinationPath "$aqui\resultado.zip" -Path "$tmp\*"
 Write-Host ''; Write-Host 'LISTO.  Mandame resultado.zip.' -ForegroundColor Green
