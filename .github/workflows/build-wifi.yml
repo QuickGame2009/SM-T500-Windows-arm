@@ -37,8 +37,10 @@ jobs:
       - name: Comprobar los mensajes con la biblioteca de Microsoft
         shell: cmd
         run: |
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 || exit /b 1
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" 10.0.22621.0 || exit /b 1
           set K=%ProgramFiles(x86)%\Windows Kits\10
           cd drivers\T500Wifi\prueba
-          cl /nologo /std:c++17 /EHsc /Od /MT /W3 /D_CRT_SECURE_NO_WARNINGS /I"%K%\Include\10.0.26100.0\um\wlan\2.0" prueba.cpp /link "%K%\Lib\10.0.26100.0\um\x64\wlan\2.0\WificxTLVGenParse.lib" ntdll.lib advapi32.lib || exit /b 1
+          cl /nologo /c /MT cosas.c || exit /b 1
+          cl /nologo /c /std:c++17 /kernel /Od /W3 /D_AMD64_ /D_WIN64 /DNTDDI_VERSION=0x0A00000C /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNDIS_WDM=1 /DNDIS680=1 /I"%K%\Include\10.0.22621.0\km" /I"%K%\Include\10.0.22621.0\km\wlan\2.0" /I"%K%\Include\10.0.22621.0\shared" /I"%K%\Include\10.0.22621.0\km\crt" prueba.cpp || exit /b 1
+          link /nologo /OUT:prueba.exe prueba.obj cosas.obj "%K%\Lib\10.0.22621.0\km\x64\wlan\2.0\wificxtlvgenparse.lib" ntdll.lib || exit /b 1
           prueba.exe mensajes.bin
