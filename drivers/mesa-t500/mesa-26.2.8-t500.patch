@@ -8711,10 +8711,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..2f6c9c7
+index 0000000..c86eda5
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,908 @@
+@@ -0,0 +1,913 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8956,12 +8956,17 @@ index 0000000..2f6c9c7
 +      q.bind = m.ZBuffer ? PIPE_BIND_DEPTH_STENCIL : PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_RENDER_TARGET;
 +      if (f == (D3DDDIFORMAT)MAKEFOURCC('N','U','L','L')) { hr = d->D->CreateRenderTarget(l[i].Width, l[i].Height, ff, D3DMULTISAMPLE_NONE, 0, FALSE, &r->S[i].Sup, NULL); continue; }
 +      if (!m.ZBuffer && !q.nr_samples && (f == D3DDDIFMT_X8R8G8B8 || f == D3DDDIFMT_A8R8G8B8 || f == D3DDDIFMT_X8B8G8R8 || f == D3DDDIFMT_A8B8G8R8)) q.bind |= PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
-+      if (i && m.Primary && q.nr_samples && r->S[0].Sup) {       /* con varias muestras siempre es DISCARD: todas las pantallas comparten la de pintar (38 MB a 2000x1200) */
++      if (i && m.Primary && r->S[0].Lisa) {       /* con varias muestras siempre es DISCARD: todas las pantallas comparten la de pintar (38 MB a 2000x1200) */
 +         (r->S[i].Sup = r->S[0].Sup)->AddRef();
 +         if (FAILED(hr = AWindows(d, r, i))) break;
 +         continue;
 +      }
 +      p = d->P->screen->resource_create(d->P->screen, &q);
++      if (p && q.nr_samples && p->nr_samples <= 1 && (m.Primary || m.SharedResource)) {       /* el suavizado esta quitado (t500_muestras) y ha salido una normal, pero en mosaico: hecha seguida, para que se pueda ensenar */
++         pipe_resource_reference(&p, NULL);
++         q.nr_samples = q.nr_storage_samples = 0; q.bind |= PIPE_BIND_SHARED | PIPE_BIND_LINEAR;
++         p = d->P->screen->resource_create(d->P->screen, &q);
++      }
 +      if (!p) { hr = E_OUTOFMEMORY; break; }
 +      hr = t9_superficie(d->D, p, f, m.ZBuffer ? D3DUSAGE_DEPTHSTENCIL : D3DUSAGE_RENDERTARGET, (void **)&r->S[i].Sup);
 +      pipe_resource_reference(&p, NULL);
@@ -9470,7 +9475,7 @@ index 0000000..2f6c9c7
 +   p.hSrcAllocation = a->S[is].Alloc; p.hDstAllocation = b && id < b->N ? b->S[id].Alloc : 0; p.hContext = d->Ctx;
 +   hr = d->Cb.pfnPresentCb(d->Rt, &p);
 +   static LONG n;
-+   if (InterlockedIncrement(&n) <= 5 || (FAILED(hr) && n < 40)) DebugPrintf("d3d9: presentar %ux%u, a %x: %08lx\n", a->S[is].An, a->S[is].Al, p.hDstAllocation, hr);
++   if (InterlockedIncrement(&n) <= 5 || (FAILED(hr) && n < 40)) DebugPrintf("d3d9: presentar %ux%u (%u de %u, %s), a %x: %08lx\n", a->S[is].An, a->S[is].Al, is, a->N, a->S[is].Lisa ? "juntando las muestras" : "tal cual", p.hDstAllocation, hr);
 +   return hr;
 +}
 +static HRESULT APIENTRY Presenta(HANDLE h, CONST D3DDDIARG_PRESENT *p) { DEV; return Presentar(d, p->hSrcResource, p->SrcSubResourceIndex, p->hDstResource, p->DstSubResourceIndex); }
