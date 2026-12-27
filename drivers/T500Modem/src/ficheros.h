@@ -123,9 +123,10 @@ static VOID Rmtfs(const PAQ *P)
 /* ---------------- donde esta cada servicio ---------------- */
 static VOID Registro(const PAQ *P)
 {
-    static const struct { PCSTR Servicio, Donde; ULONG Inst; } t[] = {      /* de los .jsn de la tablet */
+    static const struct { PCSTR Servicio, Donde; ULONG Inst; } t[] = {      /* de los .jsn de la tablet, y wlan_pd como en Linux (qcom_pd_mapper.c, sm6115): sin "kernel/elf_loader" el modem no carga el Wi-Fi */
         { "tms/servreg", "msm/modem/root_pd", 180 }, { "gps/gps_service", "msm/modem/root_pd", 180 }, { "tms/servreg", "msm/adsp/root_pd", 74 },
         { "tms/servreg", "msm/adsp/sensor_pd", 74 }, { "tms/servreg", "msm/adsp/audio_pd", 74 }, { "avs/audio", "msm/adsp/audio_pd", 74 }, { "tms/servreg", "msm/cdsp/root_pd", 76 },
+        { "tms/servreg", "msm/modem/wlan_pd", 180 }, { "kernel/elf_loader", "msm/modem/wlan_pd", 180 }, { "wlan/fw", "msm/modem/wlan_pd", 180 },
     };
     static RESP r; ULONG orden, n; const UCHAR *c; CHAR s[65]; UCHAR l[512]; ULONG o = 1; USHORT cuantos = 0, rev = 1;
     if (P->N < 7 || P->D[0] != 0) return;

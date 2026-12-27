@@ -8,6 +8,7 @@ function Version($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyCont
 function Reinicia($t) { Write-Host $t -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
 function Fin($t, $color) {
     Di '######## registro del Wi-Fi'; Apunta (Get-Content $log -ErrorAction SilentlyContinue)
+    Di '######## registro del sonido'; Apunta (Get-Content "$env:windir\T500Dsp.log" -ErrorAction SilentlyContinue | Select-Object -Last 100)
     Di '######## Windows'
     Di "  T500Wifi $(Version T500Wifi), T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Dsp $(Version T500Dsp)"
     Di "  parametros: $((Get-Item $par -ErrorAction SilentlyContinue).GetValueNames() | Where-Object { $_ -notlike 'Mac*' } | ForEach-Object { "$_=$((Get-ItemProperty $par).$_)" })"
@@ -188,10 +189,13 @@ $ErrorActionPreference = 'Stop'; try { Ficheros } catch { Di "  FALLO: $($_.Exce
 
 Di "######## INSTALAR: T500Rpm $(Version T500Rpm)"
 foreach ($c in Get-ChildItem "$aqui\T500Rpm\*.cer", "$aqui\T500Wifi\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+$quiere = ((Get-Content "$aqui\T500Rpm\T500Rpm.inf" | Where-Object { $_ -match '^DriverVer' }) -split ',')[1].Trim()
+if ((Version T500Rpm) -like "$quiere *") { Di '  T500Rpm ya es el bueno: no se toca' } else {
 pnputil /add-driver "$aqui\T500Rpm\T500Rpm.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }; $r = $LASTEXITCODE
 Di "  T500Rpm $(Version T500Rpm) (salida $r)"
 if ($r -in 3010, 1641) { Reinicia 'Windows pide reiniciar.  Despues abre OTRA VEZ este archivo.' }
 if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
+}
 & "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null; & "$aqui\T500Instalar.exe" quitar ROOT\T500Wifi | Out-Null
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) { Set-ItemProperty $par Fallos 0 -Type DWord; Set-ItemProperty $par Paso 0 -Type DWord; Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue }
