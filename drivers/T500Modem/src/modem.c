@@ -35,6 +35,7 @@ DRIVER_INITIALIZE DriverEntry;
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
 #define Dsb()         __dsb(_ARM64_BARRIER_SY)
+#define CacheLinea(a) __sys(0x5BF1 /* dc civac */, (__int64)(a))
 static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F111000 + 8 */
 
 #define QUIEN         "modem"           /* para smem.h y fw.h */
@@ -186,7 +187,7 @@ static BOOLEAN Preparar(VOID)
 
 #ifndef T500_RED
 /* En la prueba no hay nadie que use los datos */
-static VOID DatosLlegan(const UCHAR *D, ULONG N) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(N); }
+static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(N); UNREFERENCED_PARAMETER(Suma); }
 static VOID DatosSalieron(VOID) { }
 
 /* Con el Wi-Fi ya en marcha dentro del modem: despertar la radio y buscar redes.  Devuelve hasta donde ha llegado (1, 4 o 5) */
@@ -231,7 +232,7 @@ static VOID Hilo(PVOID C)
                 version = TRUE;
                 if (!GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) { Log("GLINK: no se puede preparar"); g_Can.Roto = TRUE; }
             }
-            if (version) { RxTodo(); QrtrAtender(); if (radio > 1) RadioMirar(); }
+            if (version) { RxTodo(); QrtrAtender(); if (radio > 1) RadioMirar(TRUE); }
         }
         if (g_Wlfw && !radio && !caido && !g_Can.Roto) radio = ProbarRadio();
         if (!hecho && (caido || g_Can.Roto || va > 100000 || (radio && va > 60000))) {
@@ -302,6 +303,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 #else   /* ---------------- T500Wifi ---------------- */
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
+volatile BOOLEAN g_Denso;
 static KEVENT g_Sabida;                         /* ya se sabe la direccion de la tarjeta (o que no va a haber) */
 static UCHAR g_MacVieja[6];
 static ULONG g_FallosVa;
@@ -320,7 +322,7 @@ static BOOLEAN Encender(VOID)
 }
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, seguidas = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
     UNREFERENCED_PARAMETER(C);
     MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
@@ -333,12 +335,14 @@ static VOID Hilo(PVOID C)
     KeRevertToUserGroupAffinityThread(&antes);
     if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
     else { if (g_RmPedida) { MmFreeContiguousMemory(g_RmPedida); g_RmPedida = NULL; } Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
-    for (t0 = Ms(); ; ) {
-        const ULONG va = Ms() - t0, e = bien ? Smp2pEstado() : 0; BOOLEAN movida = TRUE; ULONG lleg = 0;
+    for (t0 = Ms(); ; vueltas++) {
+        const BOOLEAN todo = !g_Denso || !(vueltas & 7);        /* con mucho trafico, lo que casi nunca cambia se mira una de cada ocho */
+        const ULONG64 antes7 = g_Cuenta[0] + g_Cuenta[1]; const LONGLONG q0 = KeQueryPerformanceCounter(NULL).QuadPart;
+        const ULONG va = Ms() - t0, e = !bien ? 0 : todo ? Smp2pEstado() : estado; BOOLEAN movida = TRUE;
         if (e != estado) { Log("SMP2P: estado %X a los %u ms", e, va); estado = e; if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } }
         if (bien && !caido && !g_Can.Roto) {
             if (!version && ((e & B_LISTO) || va > 10000)) { version = TRUE; if (!GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) { Log("GLINK: no se puede preparar"); g_Can.Roto = TRUE; } }
-            if (version) { RxTodo(); QrtrAtender(); if (g_Lista) lleg = RadioMirar(); }
+            if (version) { if (todo) { RxTodo(); QrtrAtender(); } if (g_Lista) RadioMirar(todo); }
         }
         if (bien && !intento && (g_Wlfw || caido || g_Can.Roto || va > 60000)) {
             intento = 1;
@@ -352,9 +356,10 @@ static VOID Hilo(PVOID C)
         if (intento == 1 && Ms() - t0 > 90000) { intento = 2; ParamPon(L"Fallos", 0); }         /* minuto y medio sin cuelgues: la proxima vez se arranca igual */
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
         if (movida != fino) { ExSetTimerResolution(movida ? 10000 : 0, movida); fino = movida; }
-        if (lleg && seguidas < 20 && !KeReadStateEvent(&g_Fin)) { seguidas++; continue; }        /* si sigue llegando, sin esperar */
-        seguidas = 0;
-        d.QuadPart = -10000ll * (movida ? 1 : g_Conectado ? 5 : 20);
+        /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
+        g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
+        g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
+        d.QuadPart = -10000ll * (movida ? (g_Denso ? 2 : 1) : g_Conectado ? 5 : 20);
         if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
     }
     if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }

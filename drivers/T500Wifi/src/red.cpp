@@ -12,6 +12,7 @@
 #include <net/packet.h>
 #include <net/fragment.h>
 #include <net/virtualaddress.h>
+#include <net/checksum.h>
 #include <wificx.h>
 #include <dot11wificxintf.h>
 #include <dot11wificxtypes.hpp>
@@ -44,16 +45,17 @@ static BOOLEAN g_Cerrada = TRUE;                        /* ya no hay hilo que at
 /* ---------------- anillos ---------------- */
 struct ANILLOS {
     NETPACKETQUEUE Q; NET_RING_COLLECTION const *R; NET_EXTENSION Va;
-    KSPIN_LOCK L; BOOLEAN Anda; UINT32 P, F, FinP, FinF, Vez; volatile LONG Avisa; EX_RUNDOWN_REF Usa;     /* P y F: siguiente paquete y siguiente trozo */
+    KSPIN_LOCK L; BOOLEAN Anda; UINT32 P, F, FinP, FinF, Vez, VeP, VeF; volatile LONG Avisa; EX_RUNDOWN_REF Usa;     /* P y F: siguiente paquete y siguiente trozo; VeP y VeF: hasta donde se ensena a Windows */
 };
 static ANILLOS g_Tx, g_Rx;
+static NET_EXTENSION g_RxSuma; static volatile BOOLEAN g_SumaIp = TRUE, g_SumaTcp = TRUE;      /* sumas comprobadas por la radio */
 
 static VOID AnilloEmpieza(ANILLOS *A)
 {
     KIRQL i;
     ExInitializeRundownProtection(&A->Usa);
     KeAcquireSpinLock(&A->L, &i);
-    A->P = A->FinP = NetRingCollectionGetPacketRing(A->R)->BeginIndex; A->F = A->FinF = NetRingCollectionGetFragmentRing(A->R)->BeginIndex;
+    A->P = A->FinP = NetRingCollectionGetPacketRing(A->R)->BeginIndex; A->F = A->FinF = NetRingCollectionGetFragmentRing(A->R)->BeginIndex; A->VeP = A->P; A->VeF = A->F;
     A->Avisa = 0; A->Vez++; A->Anda = TRUE;
     KeReleaseSpinLock(&A->L, i);
 }
@@ -63,12 +65,14 @@ static VOID AnilloPara(ANILLOS *A)
     KeAcquireSpinLock(&A->L, &i); andaba = A->Anda; A->Anda = FALSE; A->Vez++; KeReleaseSpinLock(&A->L, i);
     if (andaba) ExWaitForRundownProtectionRelease(&A->Usa);
 }
-static VOID AnilloAvanza(ANILLOS *A)                    /* devolver lo hecho y coger lo nuevo */
+static BOOLEAN AnilloAvanza(ANILLOS *A)                 /* devolver lo hecho y coger lo nuevo; si hay algo nuevo */
 {
-    KIRQL i; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
+    KIRQL i; BOOLEAN hay = FALSE; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
     KeAcquireSpinLock(&A->L, &i);
-    if (A->Anda) { p->BeginIndex = A->P; f->BeginIndex = A->F; A->FinP = p->EndIndex; A->FinF = f->EndIndex; }
+    if (A == &g_Tx) { A->VeP = A->P; A->VeF = A->F; }   /* lo que llega, en cambio, se ensena por tandas (RedToca): asi Windows puede unir los paquetes */
+    if (A->Anda) { p->BeginIndex = A->VeP; f->BeginIndex = A->VeF; A->FinP = p->EndIndex; A->FinF = f->EndIndex; hay = A->P != A->FinP; }
     KeReleaseSpinLock(&A->L, i);
+    return hay;
 }
 static VOID AnilloCancela(ANILLOS *A)                   /* devolverlo todo ya */
 {
@@ -76,14 +80,16 @@ static VOID AnilloCancela(ANILLOS *A)                   /* devolverlo todo ya */
     KeAcquireSpinLock(&A->L, &i);
     A->Vez++;
     if (A == &g_Rx) for (UINT32 k = A->P; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
-    p->BeginIndex = A->P = A->FinP = p->EndIndex; f->BeginIndex = A->F = A->FinF = f->EndIndex;
+    p->BeginIndex = A->P = A->VeP = A->FinP = p->EndIndex; f->BeginIndex = A->F = A->VeF = A->FinF = f->EndIndex;
     KeReleaseSpinLock(&A->L, i);
 }
 static BOOLEAN AnilloToca(ANILLOS *A)
 {
     KIRQL i; BOOLEAN hay = FALSE;
-    if (!A->Avisa) return FALSE;
+    if (A->VeP == A->P && !A->Avisa) return FALSE;
     KeAcquireSpinLock(&A->L, &i);
+    A->VeP = A->P; A->VeF = A->F;
+    if (!A->Avisa) { KeReleaseSpinLock(&A->L, i); return FALSE; }
     if (A->Anda && A->P != NetRingCollectionGetPacketRing(A->R)->BeginIndex && ExAcquireRundownProtection(&A->Usa)) hay = TRUE;
     KeReleaseSpinLock(&A->L, i);
     if (hay && !InterlockedExchange(&A->Avisa, 0)) { ExReleaseRundownProtection(&A->Usa); hay = FALSE; }
@@ -128,17 +134,23 @@ extern "C" VOID RedSacado(VOID)
     }
     KeReleaseSpinLock(&g_Tx.L, i);
 }
-extern "C" BOOLEAN RedMete(const UCHAR *D, ULONG N)
+extern "C" BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma)
 {
     KIRQL i; BOOLEAN ok = FALSE;
     KeAcquireSpinLock(&g_Rx.L, &i);
     if (g_Rx.Anda && g_Rx.P != g_Rx.FinP && g_Rx.F != g_Rx.FinF) {
         NET_RING *p = NetRingCollectionGetPacketRing(g_Rx.R), *f = NetRingCollectionGetFragmentRing(g_Rx.R);
         NET_FRAGMENT *t = NetRingGetFragmentAtIndex(f, g_Rx.F); NET_PACKET *q = NetRingGetPacketAtIndex(p, g_Rx.P);
-        if (N <= t->Capacity) {
-            RtlCopyMemory(NetExtensionGetFragmentVirtualAddress(&g_Rx.Va, g_Rx.F)->VirtualAddress, D, N);
-            t->Offset = 0; t->ValidLength = N;
+        if (Nh + N <= t->Capacity) {
+            UCHAR *b = (UCHAR *)NetExtensionGetFragmentVirtualAddress(&g_Rx.Va, g_Rx.F)->VirtualAddress;
+            RtlCopyMemory(b, H, Nh); RtlCopyMemory(b + Nh, D, N);
+            t->Offset = 0; t->ValidLength = Nh + N;
             q->FragmentIndex = g_Rx.F; q->FragmentCount = 1; q->Layout = {}; q->Ignore = 0;
+            if (g_RxSuma.Enabled) {
+                NET_PACKET_CHECKSUM *s = NetExtensionGetPacketChecksum(&g_RxSuma, g_Rx.P);
+                *s = {}; s->Layer3 = g_SumaIp && (Suma & 1) ? NetPacketRxChecksumEvaluationValid : NetPacketRxChecksumEvaluationNotChecked;
+                s->Layer4 = g_SumaTcp && (Suma & 2) ? NetPacketRxChecksumEvaluationValid : NetPacketRxChecksumEvaluationNotChecked;
+            }
             g_Rx.F = NetRingIncrementIndex(f, g_Rx.F); g_Rx.P = NetRingIncrementIndex(p, g_Rx.P);
             ok = TRUE;
         }
@@ -147,16 +159,22 @@ extern "C" BOOLEAN RedMete(const UCHAR *D, ULONG N)
     return ok;
 }
 
+static BOOLEAN Pendiente(ANILLOS *A)                    /* hay algo hecho que Windows no ha recogido */
+{
+    KIRQL i; BOOLEAN hay;
+    KeAcquireSpinLock(&A->L, &i); hay = A->Anda && A->P != NetRingCollectionGetPacketRing(A->R)->BeginIndex; KeReleaseSpinLock(&A->L, i);
+    return hay;
+}
 static VOID EvtTxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Tx); }
 static VOID EvtTxPara(NETPACKETQUEUE)    { AnilloPara(&g_Tx); }
-static VOID EvtTxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_Tx); KeSetEvent(&g_Trabajo, 0, FALSE); }
+static VOID EvtTxAvanza(NETPACKETQUEUE)  { if (AnilloAvanza(&g_Tx) && !g_Denso) KeSetEvent(&g_Trabajo, 0, FALSE); }
 static VOID EvtTxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Tx); }
-static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Tx.Avisa, Si ? 1 : 0); if (Si) KeSetEvent(&g_Trabajo, 0, FALSE); }
+static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Tx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Tx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
 static VOID EvtRxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Rx); }
 static VOID EvtRxPara(NETPACKETQUEUE)    { AnilloPara(&g_Rx); }
 static VOID EvtRxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_Rx); }
 static VOID EvtRxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Rx); }
-static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Rx.Avisa, Si ? 1 : 0); if (Si) KeSetEvent(&g_Trabajo, 0, FALSE); }
+static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Rx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Rx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
 
 static VOID Extension(NET_EXTENSION_QUERY *Q) { NET_EXTENSION_QUERY_INIT(Q, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_NAME, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_VERSION_1, NetExtensionTypeFragment); }
 
@@ -178,6 +196,9 @@ static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
     if (!NT_SUCCESS(st)) { NucleoLog("red: cola de entrada: %08X", (ULONG)st, 0); return st; }
     g_Rx.Q = q; g_Rx.R = NetRxQueueGetRingCollection(q);
     Extension(&e); NetRxQueueGetExtension(q, &e, &g_Rx.Va);
+    NET_EXTENSION_QUERY_INIT(&e, NET_PACKET_EXTENSION_CHECKSUM_NAME, NET_PACKET_EXTENSION_CHECKSUM_VERSION_1, NetExtensionTypePacket);
+    NetRxQueueGetExtension(q, &e, &g_RxSuma);
+    NucleoLog("red: sumas %u", g_RxSuma.Enabled, 0);
     return STATUS_SUCCESS;
 }
 
@@ -348,6 +369,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     return st;
 }
 
+static VOID EvtSumas(NETADAPTER, NETOFFLOAD O) { g_SumaIp = NetOffloadIsRxChecksumIPv4Enabled(O); g_SumaTcp = NetOffloadIsRxChecksumTcpEnabled(O) && NetOffloadIsRxChecksumUdpEnabled(O); }
 static VOID EvtFiltro(NETADAPTER, NETRECEIVEFILTER) { }     /* a la radio solo llega lo nuestro y lo de todos: filtra Windows */
 static VOID EvtTarjetaFuera(WDFOBJECT A) { if (g_Ada == static_cast<NETADAPTER>(A)) g_Ada = NULL; }
 
@@ -375,6 +397,8 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
     f.SupportedPacketFilters = NetPacketFilterFlagDirected | NetPacketFilterFlagMulticast | NetPacketFilterFlagBroadcast | NetPacketFilterFlagPromiscuous | NetPacketFilterFlagAllMulticast;
     f.MaximumMulticastAddresses = 32;
     NetAdapterSetReceiveFilterCapabilities(t, &f);
+    NET_ADAPTER_OFFLOAD_RX_CHECKSUM_CAPABILITIES sumas; NET_ADAPTER_OFFLOAD_RX_CHECKSUM_CAPABILITIES_INIT(&sumas, EvtSumas);
+    NetAdapterOffloadSetRxChecksumCapabilities(t, &sumas);
     NET_ADAPTER_LINK_STATE e; NET_ADAPTER_LINK_STATE_INIT(&e, 433300000ull, MediaConnectStateConnected, MediaDuplexStateFull, NetAdapterPauseFunctionTypeUnsupported, NetAdapterAutoNegotiationFlagNone);
     NetAdapterSetLinkState(t, &e);              /* en Wi-Fi siempre "conectada": si hay red o no lo dice WiFiCx */
     g_Ada = t;

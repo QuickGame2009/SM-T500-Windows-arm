@@ -46,6 +46,9 @@ HKR, NetworkInterface, *DirectionType,      0x00010001, 0
 HKR, NetworkInterface, *AccessType,         0x00010001, 2
 HKR, NetworkInterface, *HardwareLoopback,   0x00010001, 0
 HKR, , NumberOfNetworkInterfaces, 0x00010001, 1
+; que Windows una los paquetes seguidos de una misma descarga (RSC).  La radio no sabe: con estas claves lo hace NetAdapterCx
+HKR, , *RscIPv4, 0, "1"
+HKR, , *RscIPv6, 0, "1"
 
 [Wifi_Inst.NT.Services]
 AddService = T500Wifi, 0x00000002, Wifi_Service

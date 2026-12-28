@@ -198,8 +198,10 @@ if ((Version HimaxSpiTouch) -notlike "$th *" -and -not (Test-Path "$aqui\tactil-
     Write-Host 'Poniendo el driver del tactil nuevo...  El tactil puede dejar de ir unos segundos.'
     foreach ($c in Get-ChildItem "$aqui\HimaxSpiTouch\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
     pnputil /add-driver "$aqui\HimaxSpiTouch\HimaxSpiTouch.inf" /install | Out-Null
-    $tp = "$srv\HimaxSpiTouch\Parameters"; if (-not (Test-Path $tp)) { New-Item $tp | Out-Null }; Set-ItemProperty $tp Log 1 -Type DWord; $cambio = $true
+    $tp = "$srv\HimaxSpiTouch\Parameters"; if (-not (Test-Path $tp)) { New-Item $tp | Out-Null }; $cambio = $true
 }
+# el registro del tactil escribia en el disco cada segundo: ya no hace falta
+if (Test-Path "$srv\HimaxSpiTouch\Parameters") { Set-ItemProperty "$srv\HimaxSpiTouch\Parameters" Log 0 -Type DWord }
 # el modem solo se puede arrancar una vez por encendido
 if ($cambio -or (Test-Path "$srv\T500Modem\Sesion") -or (Test-Path "$srv\T500Wifi\Sesion")) {
     # no se quita la tarjeta, porque Windows guarda las contrasenas por tarjeta: se deja sin arrancar en el siguiente encendido, y al instalar vuelve sola
@@ -284,6 +286,26 @@ if ($ip -and $gw) {
     Di "  bajar, 6 a la vez: $([Math]::Round($n * 8 / 1e6 / $t.Elapsed.TotalSeconds, 1)) Mbit/s ($n bytes)"
     Di "  ajuste de Windows: $((netsh int tcp show global | Select-String -Pattern 'ventana|Window' | Out-String).Trim())"
     Apunta (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object ReceivedUnicastPackets, ReceivedDiscardedPackets, ReceivedPacketErrors, SentUnicastPackets, OutboundDiscardedPackets)
+    Di '######## CUANTO TRABAJA EL PROCESADOR'
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class T500Cpu { [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long i, out long k, out long u); public static long[] Mira() { long i, k, u; GetSystemTimes(out i, out k, out u); return new long[] { i, k + u }; } }'
+    function Trabajo($nombre) {      # baja durante 12 s y apunta que programas gastan
+        $l = @('-s', '-Z', '--parallel-immediate', '--interface', $ip.IPAddress, '--max-time', '12', '-w', '%{size_download},'); foreach ($q in 1..6) { $l += '-o', 'NUL', 'https://speed.cloudflare.com/__down?bytes=90000000' }
+        $r0 = (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue).RscStatistics; $p0 = @{}; Get-Process | ForEach-Object { if ($_.Id) { $p0[$_.Id] = $_.TotalProcessorTime.Ticks } }; $c0 = [T500Cpu]::Mira(); $t = [Diagnostics.Stopwatch]::StartNew()
+        $k = curl.exe $l; $s = $t.Elapsed.TotalSeconds; $c1 = [T500Cpu]::Mira(); $n = 0; "$k" -split '[, ]+' | Where-Object { $_ } | ForEach-Object { $n += [double]$_ }
+        $r1 = (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue).RscStatistics
+        $tot = [Math]::Max(1, $c1[1] - $c0[1]); $usa = 100 * (1 - ($c1[0] - $c0[0]) / $tot); $mb = $n * 8 / 1e6 / $s
+        Di "  ${nombre}: $([Math]::Round($mb, 1)) Mbit/s, procesador al $([Math]::Round($usa)) %$(if ($mb -gt 1) { ", $([Math]::Round($usa * 100 / $mb)) % por cada 100 Mbit/s" }); unidos $($r1.CoalescedPackets - $r0.CoalescedPackets) paquetes en $($r1.CoalescingEvents - $r0.CoalescingEvents)"
+        Apunta (Get-Process | Where-Object Id | ForEach-Object { [pscustomobject]@{ Programa = $_.ProcessName; Parte = [Math]::Round(100 * ($_.TotalProcessorTime.Ticks - $(if ($p0.ContainsKey($_.Id)) { $p0[$_.Id] } else { 0 })) / $tot, 1) } } | Where-Object Parte -ge 0.5 | Sort-Object Parte -Descending | Select-Object -First 8 | ForEach-Object { "$($_.Parte) % $($_.Programa)" })
+    }
+    Write-Host 'Midiendo el procesador mientras descarga (medio minuto).  No toques nada.' -ForegroundColor Yellow
+    Apunta (Get-NetAdapterRsc -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object IPv4Enabled, IPv4OperationalState, IPv4FailureReason, IPv6Enabled, IPv6OperationalState | Format-List)
+    Apunta (Get-NetAdapterChecksumOffload -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object IpIPv4Enabled, TcpIPv4Enabled, UdpIPv4Enabled | Format-List)
+    $global = (Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue).ReceiveSegmentCoalescing; Di "  unir paquetes, en Windows: $global"
+    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Enabled -ErrorAction SilentlyContinue; Start-Sleep 2
+    Trabajo 'uniendo paquetes'
+    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Disabled -ErrorAction SilentlyContinue; Start-Sleep 2
+    Trabajo 'de uno en uno'
+    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Enabled -ErrorAction SilentlyContinue
     $tmp = "$env:TEMP\t500sube.bin"; [IO.File]::WriteAllBytes($tmp, (New-Object byte[] 10000000))
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{speed_upload}' --data-binary "@$tmp" 'https://speed.cloudflare.com/__up'; Di "  subir: $([Math]::Round([double]$k * 8 / 1e6, 1)) Mbit/s"; Remove-Item $tmp -Force
 }

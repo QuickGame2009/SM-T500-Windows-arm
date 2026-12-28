@@ -372,31 +372,32 @@ static ULONG Salir(VOID)                        /* de Windows a la radio; devuel
 }
 static ULONG g_Meneo;                           /* ultima vez que hubo paquetes */
 static ULONG g_VueltaMax, g_LibresMin = N_ENVIOS;
+static LONGLONG g_Ocupado; static ULONG g_Vueltas, g_Sumas;     /* cuanto trabaja el hilo; paquetes con la suma ya comprobada por la radio */
 /* Cada 5 s, si ha habido movimiento, como va: para encontrar que frena */
 static VOID TraficoContar(VOID)
 {
-    static ULONG t0, ant, dichos; static ULONG64 c[6], mal, sale; const ULONG a = Ms(); ULONG dt;
+    static ULONG t0, ant, dichos; static ULONG64 c[6], mal, sale; const ULONG a = Ms(); ULONG dt; LARGE_INTEGER hz;
     if (ant && a - ant > g_VueltaMax) g_VueltaMax = a - ant;
     ant = a;
     if (g_TxLibres < g_LibresMin) g_LibresMin = g_TxLibres;
     if ((dt = a - t0) < 5000) return;
+    KeQueryPerformanceCounter(&hz);
     if (t0 && g_Cuenta[1] + g_Cuenta[0] - c[1] - c[0] > 2000 && dichos++ < 60)
-        Log("TRAFICO: baja %u kbit/s (%u), sube %u (%u); sin sitio %u, malos %u, salida mal %u/%u; vuelta %u ms, huecos %u, senal %d",
+        Log("TRAFICO: baja %u kbit/s (%u), sube %u (%u); sin sitio %u, malos %u, salida mal %u/%u; vuelta %u ms, huecos %u, senal %d; hilo %u%% en %u vueltas, sumas %u",
             (ULONG)((g_Cuenta[5] - c[5]) * 8 / dt), (ULONG)(g_Cuenta[1] - c[1]), (ULONG)((g_Cuenta[4] - c[4]) * 8 / dt), (ULONG)(g_Cuenta[0] - c[0]), (ULONG)(g_Cuenta[3] - c[3]), (ULONG)(g_RxMal - mal),
-            (ULONG)(g_Cuenta[2] - c[2]), (ULONG)(g_TxMal - sale), g_VueltaMax, g_LibresMin, g_Dbm);
+            (ULONG)(g_Cuenta[2] - c[2]), (ULONG)(g_TxMal - sale), g_VueltaMax, g_LibresMin, g_Dbm, (ULONG)(g_Ocupado * 100000 / hz.QuadPart / dt), g_Vueltas, g_Sumas);
     for (ULONG i = 0; i < 6; i++) c[i] = g_Cuenta[i];
-    mal = g_RxMal; sale = g_TxMal; t0 = a; g_VueltaMax = 0; g_LibresMin = N_ENVIOS;
+    mal = g_RxMal; sale = g_TxMal; t0 = a; g_VueltaMax = 0; g_LibresMin = N_ENVIOS; g_Ocupado = 0; g_Vueltas = g_Sumas = 0;
 }
-static VOID DatosLlegan(const UCHAR *D, ULONG N)
+static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma)
 {
-    static UCHAR b[2048]; ULONG h = 24;
-    if (!g_Conectado || N < 32 || N > sizeof(b) || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return;     /* solo datos, y con algo dentro */
+    UCHAR b[24]; const ULONG h = N && (D[0] & 0x80) ? 26 : 24;
+    if (!g_Conectado || N < h + 8 || N > 2048 || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return;     /* solo datos, y con algo dentro */
     g_OyoAlgo = g_Meneo = Ms();
     if (!memcmp(D + 16, g_Mac, 6)) return;      /* nuestro propio aviso a todos, que el punto de acceso repite */
-    if (D[0] & 0x80) h = 26;
-    RtlCopyMemory(b, D, 24); RtlCopyMemory(b + 24, D + h, N - h);
+    RtlCopyMemory(b, D, 24);
     b[0] &= 0x0F; b[1] &= ~0x40;                /* sin prioridad en la cabecera, y ya descifrado */
-    if (RedMete(b, N - h + 24)) { g_Cuenta[1]++; g_Cuenta[5] += N; } else g_Cuenta[3]++;
+    if (RedMete(b, 24, D + h, N - h, Suma)) { g_Cuenta[1]++; g_Cuenta[5] += N; if (Suma & 2) g_Sumas++; } else g_Cuenta[3]++;
 }
 static VOID DatosSalieron(VOID) { g_Meneo = Ms(); }
 

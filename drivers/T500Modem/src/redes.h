@@ -389,6 +389,7 @@ static BOOLEAN AutAbierta(ENLACE *E)
 }
 static BOOLEAN Asociar(ENLACE *E)
 {
+    BOOLEAN esperado = FALSE;
     for (ULONG v = 0; v < 3; v++) {
         g_Resp.Hay = FALSE;
         if (!AsocMandar(E)) return FALSE;
@@ -396,6 +397,13 @@ static BOOLEAN Asociar(ENLACE *E)
         if (g_Resp.N < 30) return FALSE;
         E->ContestaN = min(g_Resp.N - 24, sizeof(E->Contesta)); RtlCopyMemory(E->Contesta, g_Resp.T + 24, E->ContestaN);
         E->Estado = L16(E->Contesta + 2); E->Aid = L16(E->Contesta + 4) & 0x3FFF;
+        if (E->Estado == 30 && !esperado) {     /* "vuelve luego": aun nos tiene apuntados de antes.  Dice cuanto esperar, en 1,024 ms */
+            ULONG k, ms = 200; const UCHAR *q = Ie(E->Contesta + 6, E->ContestaN - 6, 56, &k);
+            if (q && k >= 5 && q[0] == 3) ms = min(L32(q + 1), 1500) + 20;
+            Log("802.11: pide que esperemos %u ms", ms);
+            esperado = TRUE; v = 0; { const ULONG t0 = Ms(); while (Ms() - t0 < ms && Vivo()) { Vuelta(); Espera(1); } }
+            continue;
+        }
         if (E->Estado) { Log("802.11: asociacion rechazada (%u)", E->Estado); return FALSE; }
         if (!PuntoContar(E)) return FALSE;
         { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5C, 16); p[0] = 0; p[1] = E->Aid; PonMac(p + 2, E->Dir); if (!WmiMandar(&o, 0x5005)) return FALSE; }

@@ -67,6 +67,26 @@ static BOOLEAN Dma(MEMO *M, ULONG N)
     return TRUE;
 }
 
+/* Memoria con cache, solo para los paquetes que llegan: leerla sin cache es lento.  La radio no mira la cache, asi que se vacia a mano (como Linux):
+ * antes de darle un trozo y otra vez antes de leer lo que ha escrito.  Mientras lo tiene la radio, nadie lo toca. */
+static struct { PUCHAR V; ULONG64 F; } g_RxCacho[16]; static ULONG g_RxCachoN;
+static VOID CacheVacia(const VOID *P, ULONG N) { for (ULONG64 a = (ULONG64)P & ~63ull; a < (ULONG64)P + N; a += 64) CacheLinea(a); Dsb(); }
+static BOOLEAN DmaCache(MEMO *B, ULONG Cuantos, ULONG Tam)      /* Cuantos trozos de Tam (divisor de CACHO) */
+{
+    PHYSICAL_ADDRESS cero, alto; const ULONG caben = CACHO / Tam;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
+    for (ULONG i = 0; i < Cuantos; i++) {
+        if (!(i % caben)) {
+            PUCHAR v = g_RxCachoN < ARRAYSIZE(g_RxCacho) ? (PUCHAR)MmAllocateContiguousMemorySpecifyCache(CACHO, cero, alto, cero, MmCached) : NULL;
+            if (!v) { Log("RADIO: no hay %u KB seguidos para recibir", CACHO >> 10); return FALSE; }
+            RtlZeroMemory(v, CACHO); CacheVacia(v, CACHO);
+            g_RxCacho[g_RxCachoN].V = v; g_RxCacho[g_RxCachoN++].F = (ULONG64)MmGetPhysicalAddress(v).QuadPart;
+        }
+        B[i].V = g_RxCacho[g_RxCachoN - 1].V + Tam * (i % caben); B[i].F = g_RxCacho[g_RxCachoN - 1].F + Tam * (i % caben);
+    }
+    return TRUE;
+}
+
 /* ---------------- CE ---------------- */
 typedef struct { ULONG64 Dir; USHORT Bytes, Marcas; ULONG Hash; } CED;
 C_ASSERT(sizeof(CED) == 16);
@@ -176,11 +196,11 @@ static VOID HtcLlega(ULONG C, const UCHAR *D, ULONG N)
     else if (ep == g_EpWmi) WmiLlega(D, N);
     else if (ep == g_EpHtt) HttLlega(D, N);
 }
-static ULONG RadioMirar(VOID)               /* todo lo que haya llegado; devuelve cuantos mensajes */
+static ULONG RadioMirar(BOOLEAN Todo)        /* lo que haya llegado; devuelve cuantos mensajes.  Sin Todo, solo las tres colas que se usan a menudo */
 {
     static const UCHAR cual[] = { 2, 1, 5, 9, 10, 11, 8 }; static UCHAR b[2048]; ULONG tot = 0;
     if (!g_CeVa) return 0;
-    for (ULONG k = 0; k < sizeof(cual); k++) {
+    for (ULONG k = 0; k < (Todo ? sizeof(cual) : 3); k++) {
         const ULONG c = cual[k]; ANILLO *a = &g_Ce[c].Viene; ULONG n, v = 0;
         for (; v < a->N; v++) {
             volatile CED *d = (volatile CED *)a->D.V + a->Lee;
@@ -204,7 +224,7 @@ static VOID RedSinRadio(VOID);              /* wdi.h: contestar a Windows mientr
 #else
 #define RedSinRadio()
 #endif
-static VOID Vuelta(VOID) { RxTodo(); QrtrAtender(); RadioMirar(); RedSinRadio(); }
+static VOID Vuelta(VOID) { RxTodo(); QrtrAtender(); RadioMirar(TRUE); RedSinRadio(); }
 static BOOLEAN RadioEspera(volatile BOOLEAN *Que, ULONG Tope)
 {
     for (ULONG t0 = Ms(); !*Que; ) { Vuelta(); if (*Que) break; if (!Vivo() || !g_Wlfw || Ms() - t0 > Tope) return FALSE; Espera(1); }
@@ -355,13 +375,13 @@ static LONG g_Dbm;                         /* fuerza de lo ultimo que ha llegado
 static USHORT g_TxLibre[N_ENVIOS]; static ULONG g_TxLibres, g_RxPone;
 static ULONG64 g_RxPaq, g_TxPaq, g_TxMal, g_RxMal;
 
-static VOID DatosLlegan(const UCHAR *D, ULONG N);       /* redes.h: una trama de datos 802.11 */
+static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma);       /* redes.h: una trama de datos 802.11.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
 static VOID DatosSalieron(VOID);                        /* hay huecos otra vez */
 
 static BOOLEAN HttReservar(VOID)
 {
     if (!Dma(&g_RxAn, RX_N * 8) || !Dma(&g_RxIdx, 64) || !Dma(&g_TxCab, N_ENVIOS * 44) || !Dma(&g_TxFrag, N_ENVIOS * 72)) return FALSE;
-    for (ULONG i = 0; i < RX_BUF; i++) if (!Dma(&g_RxB[i], 2048)) return FALSE;
+    if (!DmaCache(g_RxB, RX_BUF, 2048)) return FALSE;
     for (ULONG i = 0; i < N_ENVIOS; i++) { if (!Dma(&g_TxB[i], 1664)) return FALSE; g_TxLibre[i] = (USHORT)i; }
     g_TxLibres = N_ENVIOS;
     for (g_RxPone = 0; g_RxPone < RX_BUF; g_RxPone++) ((volatile ULONG64 *)g_RxAn.V)[g_RxPone] = g_RxB[g_RxPone].F;
@@ -370,8 +390,14 @@ static BOOLEAN HttReservar(VOID)
 }
 static PUCHAR RxBuffer(ULONG64 F)           /* de direccion fisica a la nuestra */
 {
-    for (ULONG i = 0; i < g_CachoN; i++) if (F >= g_Cacho[i].M.F && F + 2048 <= g_Cacho[i].M.F + CACHO) return g_Cacho[i].M.V + (F - g_Cacho[i].M.F);
+    for (ULONG i = 0; i < g_RxCachoN; i++) if (F >= g_RxCacho[i].F && F < g_RxCacho[i].F + CACHO && !(F & 2047)) return g_RxCacho[i].V + (F - g_RxCacho[i].F);
     return NULL;
+}
+/* La radio comprueba las sumas de IP, TCP y UDP (como Linux, ath10k_htt_rx_get_csum_state).  Si dice que alguna esta mal, o es un trozo, que lo mire Windows */
+static ULONG SumaBien(ULONG At, ULONG Info)
+{
+    if ((At & 0xC0000) || !(Info & 0xC00) || (Info & 0x4000)) return 0;
+    return (Info & 0x400 ? 1 : 0) | (Info & 0x3000 ? 2 : 0);
 }
 static VOID HttLlega(const UCHAR *D, ULONG N)
 {
@@ -395,9 +421,10 @@ static VOID HttLlega(const UCHAR *D, ULONG N)
         for (ULONG i = 0; i < n; i++) {
             const UCHAR *q = D + 8 + 12 * i; const ULONG64 f = L32(q) | ((ULONG64)L32(q + 4) << 32); const ULONG tam = L16(q + 8); PUCHAR b = RxBuffer(f); ULONG at;
             if (!b) { g_RxMal++; if (g_RxMal < 5) Log("HTT: buffer desconocido %llX", f); continue; }
+            CacheVacia(b, RX_CAB + min(tam, 2048 - RX_CAB));
             at = *(volatile ULONG *)b;
-            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_Dbm = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam); } else g_RxMal++;
-            *(volatile ULONG *)b = 0;
+            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_Dbm = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam, SumaBien(at, L32(b + 32))); } else g_RxMal++;
+            *(volatile ULONG *)b = 0; CacheVacia(b, 4);
             ((volatile ULONG64 *)g_RxAn.V)[g_RxPone] = f; g_RxPone = (g_RxPone + 1) & (RX_N - 1);
         }
         Dsb(); *(volatile ULONG *)g_RxIdx.V = g_RxPone; Dsb();

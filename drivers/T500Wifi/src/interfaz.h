@@ -26,12 +26,13 @@ VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado, cons
 BOOLEAN RedAbortar(ULONG Tx);                                           /* ha pedido Windows dejarla? */
 ULONG RedSaca(UCHAR *B, ULONG Cabe);                                    /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
 VOID RedSacado(VOID);                                                   /* ese ya esta */
-BOOLEAN RedMete(const UCHAR *D, ULONG N);                               /* un paquete que llega; FALSE si no habia sitio */
+BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma);   /* un paquete que llega: cabecera y resto; FALSE si no habia sitio.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
 VOID RedToca(VOID);                                                     /* despertar a Windows si hay algo hecho */
 
 /* Del nucleo, las usa red.cpp */
 extern KEVENT g_Trabajo;                                                /* hay algo que hacer */
 extern volatile ULONG64 g_Cuenta[6];                                    /* paquetes que salen, llegan, salen mal, llegan mal; bytes que salen, llegan */
+extern volatile BOOLEAN g_Denso;                                        /* mucho trafico: el hilo ya da vueltas solo, no hace falta despertarlo */
 NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */
 VOID NucleoParar(VOID);
 VOID NucleoApagar(VOID);
