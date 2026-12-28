@@ -4,6 +4,8 @@
  *   fw.h     arrancarlo (TrustZone)            smem.h   memoria compartida y avisos
  *   glink.h  canales de mensajes               apr.h    ordenes de sonido
  *   flujo.h  mandar sonido                     amp.h    amplificadores
+ *   rpc.h    llamadas del ADSP a nosotros      disco.h  los ficheros que nos pide
+ *   sens.h   los sensores                      giro.h   el acelerometro, para Windows
  *
  * Al encender la tablet arranca el ADSP (una sola vez) y deja puestos los ajustes y las protecciones de los cuatro amplificadores, apagados.
  * La tarjeta de sonido de Windows es otro driver, T500Audio, que le da el sonido (common/t500dsp.h).  Altavoces, reloj y pines se encienden cuando
@@ -11,10 +13,13 @@
  * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
  * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB (de serie, como Samsung), 0,375 dB por paso.
  * Parameters\Giro: 0 apaisada (de serie), 1, 2 y 3 cada cuarto de vuelta mas: que altavoces hacen de izquierda.
+ * Parameters\Sensores: 0 = sin sensores.  FallosSens, CaidasSens: con 2 cortes al arrancarlos, o 3 caidas del ADSP, no se vuelven a encender.
+ * Parameters\Ejes: cuartos de vuelta entre la tablet de pie y la pantalla segun Windows (0 a 3), y 4 mas si va en espejo.
  * Registro: C:\Windows\T500Dsp.log
  */
 #include <ntddk.h>
 #include <wdf.h>
+#include <vhf.h>
 #include <ntstrsafe.h>
 #define T500_LOG L"\\SystemRoot\\T500Dsp.log"
 #define T500_LOG_OPC FILE_WRITE_THROUGH
@@ -45,6 +50,12 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 }
 #include "flujo.h"
 #include "amp.h"
+static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto);
+static VOID ParamApunta(PCWSTR Nombre, ULONG V);
+#include "giro.h"
+#include "disco.h"
+#include "rpc.h"
+#include "sens.h"
 
 static PKTHREAD g_Hilo; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
 
@@ -68,6 +79,14 @@ static NTSTATUS ParamPon1(PCWSTR Nombre, ULONG V)
     if (NT_SUCCESS(st)) st = ZwFlushKey(WdfRegistryWdmGetHandle(k));
     WdfRegistryClose(k);
     return st;
+}
+static VOID ParamApunta(PCWSTR Nombre, ULONG V)         /* sin prisa por llegar al disco */
+{
+    WDFKEY k; UNICODE_STRING n;
+    RtlInitUnicodeString(&n, Nombre);
+    if (!NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &k))) return;
+    (VOID)WdfRegistryAssignULong(k, &n, V);
+    WdfRegistryClose(k);
 }
 /* Al encender, Windows tarda unos segundos en dejar guardar el registro: se espera */
 static BOOLEAN ParamPon(PCWSTR Nombre, ULONG V)
@@ -111,7 +130,7 @@ static VOID SonidoCerrar(VOID)
 {
     g_Va = FALSE;
     AmpPararTodos();
-    if (g_Can.Abierto && !(Smp2pEstado() & B_FATAL)) {
+    if (g_Ca[C_APR].Abierto && !(Smp2pEstado() & B_FATAL)) {
         FlujoCerrar();
         if (g_Puerto) AfePuerto(FALSE);
         if (g_Reloj) AfeReloj(0);
@@ -147,7 +166,7 @@ static BOOLEAN Preparar(VOID)
     if (!Paso(3, "arrancar el ADSP") || !FwEstreno() || !FwArrancar()) return FALSE;
     if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
     if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
-    if (!Hasta(&g_Can.Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Can.Suyo); return FALSE; }
+    if (!Hasta(&g_Ca[C_APR].Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Ca[C_APR].Suyo); return FALSE; }
     if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
     if (!Paso(7, "sonido en silencio") || !SmmuAbrir()) return FALSE;
     ok = SonidoAbrir() && FlujoComprobar(300);
@@ -160,11 +179,15 @@ static BOOLEAN Preparar(VOID)
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0; BOOLEAN listo, caido, fino = FALSE; LONGLONG ultimo = 0; PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
     ParamPon(L"Hecho", 0);
+    if (ParamLee(L"Sensores", 1) && ParamLee(L"CaidasSens", 0) < 3) {
+        sensF = ParamLee(L"FallosSens", 0);
+        if (sensF >= 2) Log("sensores: %u cortes seguidos al arrancarlos: se dejan apagados", sensF); else g_Quiero = (1u << CANALES) - 1;
+    }
     listo = Preparar();
     KeRevertToUserGroupAffinityThread(&antes);
     ParamPon(L"Paso", 0);
@@ -172,16 +195,24 @@ static VOID Hilo(PVOID C)
     Log("==== %s", listo ? "LISTO" : "sin sonido");
     caido = g_Smem && (Smp2pEstado() & B_FATAL) != 0;
     if (caido) PorQueCayo();
+    if (listo && !caido && g_Quiero != (1u << C_APR) && ParamPon(L"FallosSens", sensF + 1)) {
+        Log("---- sensores");
+        SensEmpezar();
+        sensT = Ahora();
+        if (!g_Sens) { ParamPon(L"FallosSens", 0); sensOk = TRUE; Log("sensores: sin sensores"); }
+    } else sensOk = TRUE;
     KeSetPriorityThread(KeGetCurrentThread(), 26);
     for (;;) {
         NTSTATUS st; BOOLEAN corre;
-        d.QuadPart = -10000ll * (g_Sonando ? 2 : g_Cli.Corre ? 10 : 50);
+        d.QuadPart = -10000ll * (prisa ? 1 : g_Sonando ? 2 : g_Cli.Corre ? 10 : 50);
         st = KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL);
         if (st == STATUS_WAIT_0) break;
         if (g_EnMarcha && g_Smem) {
             ULONG e = Smp2pEstado();
-            if (e != estado) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; g_Va = FALSE; PorQueCayo(); } estado = e; }
+            if (e != estado) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; g_Va = FALSE; PorQueCayo(); if (g_Sens) { g_Sens = FALSE; ParamPon(L"CaidasSens", ParamLee(L"CaidasSens", 0) + 1); } } estado = e; }
         }
+        if (!sensOk && Ahora() - sensT > 60 * g_Frec) { sensOk = TRUE; ParamPon(L"FallosSens", 0); }     /* un minuto sin cortes */
+        prisa = listo && !caido && !g_Can.Roto && SensAtender();
         corre = g_Cli.Corre;
         if (!listo || caido || g_Can.Roto) { if (g_Va || g_Sonando) SonidoCerrar(); ClienteFinge(); if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; } continue; }
         if (g_Sonando) {
@@ -208,6 +239,7 @@ static VOID Hilo(PVOID C)
     }
     if (g_Sonando) SonidoCerrar();
     if (fino) ExSetTimerResolution(0, FALSE);
+    if (!sensOk) ParamPon(L"FallosSens", 0);              /* se para por las buenas */
     /* el ADSP se queda en marcha, y la memoria del sonido con el */
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -248,6 +280,7 @@ static NTSTATUS EvtRelease(WDFDEVICE D, WDFCMRESLIST A)
         ObDereferenceObject(g_Hilo);
         g_Hilo = NULL;
     }
+    GiQuitar();
     return STATUS_SUCCESS;
 }
 static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S); g_Dormir = FALSE; return STATUS_SUCCESS; }
@@ -277,6 +310,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (!NT_SUCCESS(st)) return st;
     st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
     if (!NT_SUCCESS(st)) return st;
+    GiCrear(dev);
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
     qc.PowerManaged = WdfFalse;
     qc.EvtIoInternalDeviceControl = EvtInterna;

@@ -30,6 +30,13 @@ CopyFiles = Dsp_Files
 [Dsp_Files]
 T500Dsp.sys
 
+[Dsp_Inst.NT.HW]
+AddReg = Dsp_HW
+
+[Dsp_HW]
+; para el sensor de movimiento (HID virtual)
+HKR,,"LowerFilters",0x00010000,"vhf"
+
 [Dsp_Inst.NT.Services]
 AddService = T500Dsp, 0x00000002, Dsp_Service
 

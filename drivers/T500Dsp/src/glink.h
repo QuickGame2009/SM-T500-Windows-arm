@@ -7,23 +7,29 @@
 #pragma once
 enum { G_VER, G_VER_ACK, G_OPEN, G_CLOSE, G_OPEN_ACK, G_HUECO, G_LEIDO, G_PIDE, G_PIDE_ACK, G_DATOS, G_CLOSE_ACK = 11, G_DATOS_MAS, G_NOTIFICA, G_LEIDO_REUSA, G_SENALES };
 #define COLA     0x4000u
-#define HUECOS   20                     /* los del DT de la tablet para apr_audio_svc: 20 de 512 bytes */
-#define HUECO_T  512u
-#define MIO      1                      /* nuestro numero de canal */
+/* los canales que usamos.  Los huecos son los del DT de la tablet */
+enum { C_APR, C_RPC, C_QRTR, CANALES }; /* sonido, llamadas (FastRPC) y servicios (QRTR).  Nuestro numero de canal es este mas 1 */
+static const struct { PCSTR Nombre; ULONG N[3], T[3]; } g_Can0[CANALES] = {
+    { "apr_audio_svc", { 20 }, { 512 } }, { "fastrpcglink-apps-dsp", { 64 }, { 100 } }, { "IPCRTR", { 5, 3, 2 }, { 0x800, 0x2000, 0x4400 } } };
+#define HUECOS   80
+#define HUECO_MAX 0x12000u
 
 static volatile ULONG *g_Desc;          /* salida: cola, cabeza; entrada: cola, cabeza */
 static PUCHAR g_TxF, g_RxF; static ULONG g_TxL, g_RxL;
 static ULONG g_Fun;                     /* funciones acordadas; 1 = los huecos se pueden repetir */
-static struct { BOOLEAN Version, Suyo, Abierto, Roto; ULONG Rcid; LONG Pedido; struct { ULONG Id, Tam; BOOLEAN Hay, Usa; } H[64]; } g_Can;
-static UCHAR g_Buf[HUECOS][HUECO_T]; static ULONG g_BufN[HUECOS];
-static ULONG g_Dado;                    /* huecos extra que ha pedido el ADSP */
+static struct { BOOLEAN Version, Roto; } g_Can;
+typedef struct { BOOLEAN Suyo, Abierto; ULONG Rcid; LONG Pedido; struct { ULONG Id, Tam; BOOLEAN Hay, Usa; } H[80]; ULONG HuN; struct { PUCHAR B; ULONG Tam, N; } Hu[HUECOS]; } CANAL;
+static CANAL g_Ca[CANALES];
+static ULONG g_Quiero = 1u << C_APR;    /* los canales que se aceptan */
 
-static VOID Llega(const UCHAR *D, ULONG N);     /* apr.h: un mensaje entero */
+static VOID Llega(const UCHAR *D, ULONG N);         /* apr.h: un mensaje entero */
+static VOID RpcLlega(const UCHAR *D, ULONG N);      /* rpc.h */
+static VOID QrtrLlega(const UCHAR *D, ULONG N);     /* sens.h */
 
 static BOOLEAN GlinkPreparar(VOID)
 {
     ULONG t; volatile ULONG *d = (volatile ULONG *)SmemCrear(478, 32, &t);
-    RtlZeroMemory(&g_Can, sizeof(g_Can)); RtlZeroMemory(g_BufN, sizeof(g_BufN)); g_Fun = 1; g_Dado = 0;
+    RtlZeroMemory(&g_Can, sizeof(g_Can)); RtlZeroMemory(g_Ca, sizeof(g_Ca)); g_Fun = 1;
     if (!d || t != 32) { Log("GLINK: descriptor de %u bytes", t); return FALSE; }
     g_TxF = (PUCHAR)SmemCrear(479, COLA, &g_TxL); g_RxF = NULL; g_RxL = 0; g_Desc = d;
     if (!g_TxF || g_TxL < 1024 || (g_TxL & 7)) return FALSE;
@@ -75,7 +81,16 @@ static BOOLEAN TxDos(const VOID *A, ULONG Na, const VOID *B, ULONG Nb)
     return TRUE;
 }
 static BOOLEAN TxOrden(ULONG Cmd, ULONG P1, ULONG P2) { ULONG m[2]; m[0] = Cmd | (P1 << 16); m[1] = P2; return TxDos(m, 8, NULL, 0); }
-static BOOLEAN DarHueco(ULONG Id, ULONG Tam) { ULONG m[4]; m[0] = G_HUECO | (MIO << 16); m[1] = 1; m[2] = Tam; m[3] = Id; return TxDos(m, 16, NULL, 0); }
+static BOOLEAN DarHueco(ULONG C, ULONG I) { ULONG m[4]; m[0] = G_HUECO | ((C + 1) << 16); m[1] = 1; m[2] = g_Ca[C].Hu[I].Tam; m[3] = I + 1; return TxDos(m, 16, NULL, 0); }
+static BOOLEAN NuevoHueco(ULONG C, ULONG Tam)
+{
+    CANAL *c = &g_Ca[C];
+    if (c->HuN >= HUECOS || !Tam || Tam > HUECO_MAX) return FALSE;
+    c->Hu[c->HuN].B = (PUCHAR)ExAllocatePool2(POOL_FLAG_PAGED, Tam, 'psDT'); c->Hu[c->HuN].Tam = Tam; c->Hu[c->HuN].N = 0;
+    if (!c->Hu[c->HuN].B) return FALSE;
+    return DarHueco(C, c->HuN++);
+}
+static ULONG CualEs(ULONG Rcid) { for (ULONG i = 0; i < CANALES; i++) if (g_Ca[i].Suyo && g_Ca[i].Rcid == Rcid) return i; return CANALES; }
 
 /* Atiende todo lo que haya mandado el ADSP.  FALSE: algo que no se entiende, y se deja de hablar */
 static BOOLEAN RxTodo(VOID)
@@ -103,72 +118,83 @@ static BOOLEAN RxTodo(VOID)
             if (hay < ((8 + n + 7) & ~7u)) return TRUE;
             RxMira(b, 8, min(n, 32)); RxPasa(8 + n);
             Log("GLINK: el ADSP abre el canal %u \"%s\"", p1, b);
-            if (!strcmp(b, "apr_audio_svc") && !g_Can.Suyo) {
-                static const struct { ULONG a, b; CHAR n[16]; } abre = { G_OPEN | (MIO << 16), 14, "apr_audio_svc" };
-                g_Can.Suyo = TRUE; g_Can.Rcid = p1;
+            for (ULONG i = 0; i < CANALES; i++) if (((g_Quiero >> i) & 1) && !strcmp(b, g_Can0[i].Nombre) && !g_Ca[i].Suyo) {
+                ULONG k = (ULONG)strlen(b) + 1; struct { ULONG a, b; CHAR n[32]; } abre = { 0 };
+                abre.a = G_OPEN | ((i + 1) << 16); abre.b = k; RtlCopyMemory(abre.n, b, k);
+                g_Ca[i].Suyo = TRUE; g_Ca[i].Rcid = p1;
                 TxOrden(G_OPEN_ACK, p1, 0);
-                TxDos(&abre, 24, NULL, 0);
+                TxDos(&abre, 8 + ((k + 7) & ~7u), NULL, 0);
             }
             break;
         }
         case G_OPEN_ACK:
             RxPasa(8);
             Log("GLINK: canal %u aceptado", p1);
-            if (p1 == MIO) { g_Can.Abierto = TRUE; for (ULONG i = 0; i < HUECOS; i++) DarHueco(i + 1, HUECO_T); }
+            if (p1 && p1 <= CANALES && !g_Ca[p1 - 1].Abierto) { g_Ca[p1 - 1].Abierto = TRUE; for (ULONG k = 0; k < 3; k++) for (ULONG i = 0; i < g_Can0[p1 - 1].N[k]; i++) NuevoHueco(p1 - 1, g_Can0[p1 - 1].T[k]); }
             break;
         case G_HUECO: {
-            ULONG n = p2, par[2];
+            ULONG n = p2, par[2], c = CualEs(p1);
             if (n > 256) goto mal;
             if (hay < 8 + 8 * n) return TRUE;
             for (ULONG i = 0; i < n; i++) {
                 RxMira(par, 8 + 8 * i, 8);
-                if (p1 == g_Can.Rcid && g_Can.Suyo) for (ULONG k = 0; k < ARRAYSIZE(g_Can.H); k++) if (!g_Can.H[k].Hay) {
-                    g_Can.H[k].Hay = TRUE; g_Can.H[k].Usa = FALSE; g_Can.H[k].Tam = par[0]; g_Can.H[k].Id = par[1]; break;
+                if (c < CANALES) for (ULONG k = 0; k < ARRAYSIZE(g_Ca[c].H); k++) if (!g_Ca[c].H[k].Hay) {
+                    g_Ca[c].H[k].Hay = TRUE; g_Ca[c].H[k].Usa = FALSE; g_Ca[c].H[k].Tam = par[0]; g_Ca[c].H[k].Id = par[1]; break;
                 }
             }
             RxPasa(8 + 8 * n);
             break;
         }
-        case G_LEIDO: case G_LEIDO_REUSA:
+        case G_LEIDO: case G_LEIDO_REUSA: {
+            const ULONG c = CualEs(p1);
             RxPasa(8);
-            if (p1 == g_Can.Rcid) for (ULONG k = 0; k < ARRAYSIZE(g_Can.H); k++) if (g_Can.H[k].Hay && g_Can.H[k].Id == p2) { g_Can.H[k].Usa = FALSE; if (cmd == G_LEIDO) g_Can.H[k].Hay = FALSE; break; }
+            if (c < CANALES) for (ULONG k = 0; k < ARRAYSIZE(g_Ca[c].H); k++) if (g_Ca[c].H[k].Hay && g_Ca[c].H[k].Id == p2) { g_Ca[c].H[k].Usa = FALSE; if (cmd == G_LEIDO) g_Ca[c].H[k].Hay = FALSE; break; }
             break;
-        case G_PIDE:
+        }
+        case G_PIDE: {
+            const ULONG c = CualEs(p1); BOOLEAN si;
             RxPasa(8);
-            Log("GLINK: el ADSP pide sitio para %u bytes (canal %u)", p2, p1);
-            if (p1 == g_Can.Rcid && g_Can.Suyo) TxOrden(G_PIDE_ACK, MIO, 0);    /* solo los 20 huecos de siempre, que se repiten */
+            if (c >= CANALES) break;
+            si = c != C_APR && NuevoHueco(c, p2);           /* para el sonido, solo los 20 de siempre, que se repiten */
+            Log("GLINK: el ADSP pide sitio para %u bytes (%s): %s", p2, g_Can0[c].Nombre, si ? "si" : "no");
+            TxOrden(G_PIDE_ACK, c + 1, si);
             break;
-        case G_PIDE_ACK:
+        }
+        case G_PIDE_ACK: {
+            const ULONG c = CualEs(p1);
             RxPasa(8);
-            if (p1 == g_Can.Rcid) g_Can.Pedido = p2 ? 1 : 0;
+            if (c < CANALES) g_Ca[c].Pedido = p2 ? 1 : 0;
             break;
+        }
         case G_DATOS: case G_DATOS_MAS: {
-            ULONG h[4], id;
+            ULONG h[4], id; const ULONG c = CualEs(p1);
             if (hay < 16) return TRUE;
             RxMira(h, 0, 16);
             if (h[2] > g_RxL - 32) goto mal;
             if (hay < 16 + h[2]) return TRUE;
             id = p2 - 1;
-            if (p1 == g_Can.Rcid && g_Can.Suyo && id < HUECOS) {
-                if (g_BufN[id] + h[2] <= HUECO_T) { RxMira(g_Buf[id] + g_BufN[id], 16, h[2]); g_BufN[id] += h[2]; }
+            if (c < CANALES && id < g_Ca[c].HuN) {
+                if (h[2] <= g_Ca[c].Hu[id].Tam - g_Ca[c].Hu[id].N) { RxMira(g_Ca[c].Hu[id].B + g_Ca[c].Hu[id].N, 16, h[2]); g_Ca[c].Hu[id].N += h[2]; }
                 else Log("GLINK: mensaje mas grande que su hueco");
                 RxPasa(16 + h[2]);
                 if (!h[3]) {
-                    ULONG n = g_BufN[id];
-                    g_BufN[id] = 0;
-                    Llega(g_Buf[id], n);
-                    if (g_Fun & 1) TxOrden(G_LEIDO_REUSA, MIO, p2);
-                    else { TxOrden(G_LEIDO, MIO, p2); DarHueco(p2, HUECO_T); }
+                    const ULONG n = g_Ca[c].Hu[id].N; const UCHAR *b = g_Ca[c].Hu[id].B;
+                    g_Ca[c].Hu[id].N = 0;
+                    if (c == C_APR) Llega(b, n); else if (c == C_RPC) RpcLlega(b, n); else QrtrLlega(b, n);
+                    if (g_Fun & 1) TxOrden(G_LEIDO_REUSA, c + 1, p2);
+                    else { TxOrden(G_LEIDO, c + 1, p2); DarHueco(c, id); }
                 }
             } else RxPasa(16 + h[2]);
             break;
         }
-        case G_CLOSE:
+        case G_CLOSE: {
+            const ULONG c = CualEs(p1);
             RxPasa(8);
             Log("GLINK: el ADSP cierra el canal %u", p1);
             TxOrden(G_CLOSE_ACK, p1, 0);
-            if (p1 == g_Can.Rcid) { g_Can.Suyo = g_Can.Abierto = FALSE; }
+            if (c < CANALES) g_Ca[c].Suyo = g_Ca[c].Abierto = FALSE;
             break;
+        }
         case G_NOTIFICA: RxPasa(8); W32(g_Apcs, 8, 1u << 8); break;
         case G_CLOSE_ACK: case G_SENALES: RxPasa(8); break;
         default: goto mal;
@@ -193,22 +219,23 @@ static BOOLEAN Hasta(volatile BOOLEAN *Que, ULONG Ms)
     }
 }
 
-static BOOLEAN CanalMandar(const VOID *D, ULONG N)
+static BOOLEAN CanalMandar(ULONG C, const VOID *D, ULONG N)
 {
-    for (ULONG v = 0; v < 3; v++) {
+    CANAL *c = &g_Ca[C];
+    for (ULONG v = 0; v < 3 && c->Abierto; v++) {
         ULONG mejor = 0xFFFFFFFF, m[4]; BOOLEAN pedido;
-        for (ULONG k = 0; k < ARRAYSIZE(g_Can.H); k++) if (g_Can.H[k].Hay && !g_Can.H[k].Usa && g_Can.H[k].Tam >= N && (mejor == 0xFFFFFFFF || g_Can.H[k].Tam < g_Can.H[mejor].Tam)) mejor = k;
+        for (ULONG k = 0; k < ARRAYSIZE(c->H); k++) if (c->H[k].Hay && !c->H[k].Usa && c->H[k].Tam >= N && (mejor == 0xFFFFFFFF || c->H[k].Tam < c->H[mejor].Tam)) mejor = k;
         if (mejor != 0xFFFFFFFF) {
-            g_Can.H[mejor].Usa = TRUE;
-            m[0] = G_DATOS | (MIO << 16); m[1] = g_Can.H[mejor].Id; m[2] = N; m[3] = 0;
+            c->H[mejor].Usa = TRUE;
+            m[0] = G_DATOS | ((C + 1) << 16); m[1] = c->H[mejor].Id; m[2] = N; m[3] = 0;
             return TxDos(m, 16, D, N);
         }
-        g_Can.Pedido = -1;
-        if (!TxOrden(G_PIDE, MIO, N)) return FALSE;
-        for (ULONG i = 0; i < 1000 && g_Can.Pedido < 0; i++) { if (!RxTodo()) return FALSE; if (g_Can.Pedido < 0) Espera(1); }
-        pedido = g_Can.Pedido == 1;
+        c->Pedido = -1;
+        if (!TxOrden(G_PIDE, C + 1, N)) return FALSE;
+        for (ULONG i = 0; i < 1000 && c->Pedido < 0; i++) { if (!RxTodo()) return FALSE; if (c->Pedido < 0) Espera(1); }
+        pedido = c->Pedido == 1;
         for (ULONG i = 0; i < 20; i++) { RxTodo(); Espera(1); }       /* el hueco puede venir despues del si */
-        if (!pedido) { Log("GLINK: el ADSP no da sitio para %u bytes", N); return FALSE; }
+        if (!pedido) { Log("GLINK: el ADSP no da sitio para %u bytes (%s)", N, g_Can0[C].Nombre); return FALSE; }
     }
     return FALSE;
 }

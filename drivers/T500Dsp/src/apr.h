@@ -52,7 +52,7 @@ static BOOLEAN AprManda(ULONG Svc, ULONG Orden, USHORT De, USHORT A, ULONG Ficha
     h->DeSvc = h->ASvc = (UCHAR)Svc; h->DeDom = 5; h->ADom = 4; h->DePuerto = De; h->APuerto = A;
     h->Ficha = Ficha; h->Orden = Orden;
     if (N) RtlCopyMemory(b + sizeof(APR), D, N);
-    return CanalMandar(b, h->Tam);
+    return CanalMandar(C_APR, b, h->Tam);
 }
 
 /* Manda una orden y espera la respuesta, que queda en g_Res */

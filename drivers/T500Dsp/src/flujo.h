@@ -25,6 +25,22 @@
 #define CB(n)    (0x40000 + 0x1000 * (n))
 static PUCHAR g_Smmu; static ULONG g_Cb, g_SmEnt; static BOOLEAN g_SmSi;
 
+static BOOLEAN SmmuFlujo(ULONG Sid)     /* otro flujo por el mismo contexto */
+{
+    const ULONG n = R32(g_Smmu, 0x20) & 0xFF; ULONG libre = 0xFFFFFFFF;
+    if (!g_SmSi) return FALSE;
+    for (ULONG i = 0; i < n; i++) {
+        const ULONG smr = R32(g_Smmu, SMR(i));
+        if (!(smr & 0x80000000)) { libre = i; continue; }
+        if (((Sid ^ smr) & 0x7FFF & ~(smr >> 16)) == 0) { if ((R32(g_Smmu, S2CR(i)) & 0x300FF) == g_Cb) return TRUE; Log("SMMU: el flujo %X ya tiene entrada (%u)", Sid, i); return FALSE; }
+    }
+    if (libre == 0xFFFFFFFF) { Log("SMMU: no queda sitio"); return FALSE; }
+    W32(g_Smmu, S2CR(libre), g_Cb); Dsb();
+    W32(g_Smmu, SMR(libre), 0x80000000 | Sid); Dsb();
+    Log("SMMU: entrada %u = %08X -> contexto %u", libre, R32(g_Smmu, SMR(libre)), g_Cb);
+    return R32(g_Smmu, SMR(libre)) == (0x80000000 | Sid);
+}
+
 static BOOLEAN SmmuAbrir(VOID)
 {
     ULONG n, ncb, id1, libre = 0xFFFFFFFF; ULONG64 usados = 0;
