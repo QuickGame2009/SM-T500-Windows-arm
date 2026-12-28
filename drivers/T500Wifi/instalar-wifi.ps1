@@ -6,8 +6,9 @@ $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $inst = Join-Path (Split-Path $aqui) 'T500Instalar.exe'; $rpm = Join-Path (Split-Path $aqui) 'T500Rpm'
 $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services'; $par = "$srv\T500Wifi\Parameters"; $log = "$env:windir\T500Wifi.log"; $tarea = 'T500Wifi-terminar'
 function Di($t) { Write-Host $t }
-function Mi($s) { Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $s | Select-Object -First 1 }
-function Acaba($t, $c, $n) { Write-Host $t -ForegroundColor $c; if ($Sigue) { Read-Host 'Pulsa Intro para cerrar' | Out-Null }; exit $n }
+function Aparato($s) { Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $s | Select-Object -First 1 }
+function Acaba($t, $c, $n) { if ($n) { sc.exe config T500Wifi start= demand | Out-Null }       # si falla, que el que hubiera vuelva al reiniciar
+  Write-Host $t -ForegroundColor $c; if ($Sigue) { Read-Host 'Pulsa Intro para cerrar' | Out-Null }; exit $n }
 function DirDeFabrica { if ($script:mac -and (Test-Path $par)) { $m = $script:mac; Set-ItemProperty $par Mac1 ($m[0] + $m[1] * 256 + $m[2] * 65536) -Type DWord; Set-ItemProperty $par Mac2 ($m[3] + $m[4] * 256 + $m[5] * 65536) -Type DWord } }
 function Despues($porque) {       # dejar el Wi-Fi sin arrancar en el siguiente encendido y terminar entonces
   if ($Sigue) { sc.exe config T500Wifi start= demand | Out-Null; Acaba "No se ha podido: $porque  Reinicia y ejecuta otra vez instalar.cmd T500Wifi." Red 1 }
@@ -194,8 +195,8 @@ try { $ErrorActionPreference = 'Stop'; Ficheros } catch {
 if (Test-Path "$srv\T500Wifi\Sesion") { Despues 'El Wi-Fi esta en marcha y no se puede cambiar sin reiniciar.' }
 
 foreach ($c in Get-ChildItem "$rpm\*.cer", "$aqui\*.cer" -ErrorAction SilentlyContinue) { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
-if (-not (Mi T500Rpm)) { pnputil /add-driver "$rpm\T500Rpm.inf" /install | Out-Null; Start-Sleep 2 }
-if (-not (Mi T500Rpm)) { Acaba 'Falta T500Rpm (alimentacion).  Hace falta la UEFI del 22-12-2026 o posterior.' Red 1 }
+if (-not (Aparato T500Rpm)) { pnputil /add-driver "$rpm\T500Rpm.inf" /install | Out-Null; Start-Sleep 2 }
+if (-not (Aparato T500Rpm)) { Acaba 'Falta T500Rpm (alimentacion).  Hace falta la UEFI del 22-12-2026 o posterior.' Red 1 }
 
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (Test-Path $par) {
@@ -207,7 +208,7 @@ Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-
 Di '  instalando; la primera vez tarda uno o dos minutos'
 & $inst instalar "$aqui\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
 sc.exe config T500Wifi start= demand | Out-Null
-$v = Mi T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+$v = Aparato T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
 if (-not (Test-Path $par)) { Acaba 'El driver del Wi-Fi no se ha instalado.' Red 1 }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 DirDeFabrica       # la primera vez no habia donde apuntarla: vale desde el siguiente encendido
