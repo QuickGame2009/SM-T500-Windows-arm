@@ -340,8 +340,11 @@ static BOOLEAN Encender(VOID)
 }
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[3] = { &g_Fin, &g_Trabajo, NULL };
+    /* reloj fino solo para este hilo: salta a su hora sin poner a toda la tablet a 1000 avisos por segundo, ni esperar al siguiente (hasta 15 ms) */
+    PEX_TIMER reloj = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
     UNREFERENCED_PARAMETER(C);
+    que[2] = reloj;
     MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
     while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
@@ -375,15 +378,22 @@ static VOID Hilo(PVOID C)
         }
         if (intento == 1 && Ms() - t0 > 90000) { intento = 2; ParamPon(L"Fallos", 0); }         /* minuto y medio sin cuelgues: la proxima vez se arranca igual */
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
-        if (movida != fino) { ExSetTimerResolution(movida ? 10000 : 0, movida); fino = movida; }
+        { const BOOLEAN quiere = movida && (!reloj || !g_Ahorro); if (quiere != fino) { ExSetTimerResolution(quiere ? 10000 : 0, quiere); fino = quiere; } }
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
         if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); }
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);
-        if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
+        if (movida && !fino) {
+            ExSetTimer(reloj, d.QuadPart, 0, NULL);
+            LARGE_INTEGER tope; NTSTATUS st; static ULONG falla; tope.QuadPart = -500000;       /* por si no saltara */
+            st = KeWaitForMultipleObjects(3, que, WaitAny, Executive, KernelMode, FALSE, &tope, NULL);
+            if (st == STATUS_WAIT_0) break;
+            if (st == STATUS_TIMEOUT && ++falla == 20) { Log("el reloj fino no salta: se usa el de siempre"); ExDeleteTimer(reloj, TRUE, TRUE, NULL); reloj = NULL; }
+        } else if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
     }
+    if (reloj) ExDeleteTimer(reloj, TRUE, TRUE, NULL);
     if (g_AvisoPantalla) { PoUnregisterPowerSettingCallback(g_AvisoPantalla); g_AvisoPantalla = NULL; }
     if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }
     if (fino) ExSetTimerResolution(0, FALSE);

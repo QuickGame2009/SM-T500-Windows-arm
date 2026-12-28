@@ -49,6 +49,14 @@ static ULONG g_OyoAlgo;                         /* ultima vez que se oyo al punt
 static BOOLEAN g_Mfp;                           /* gestion protegida acordada */
 static VOID GestionResponder(const UCHAR *D, ULONG N);
 
+/* El canal que dice la propia red (0 si no lo dice): una que llega muy fuerte se oye tambien desde los canales de al lado */
+static ULONG CanalDicho(const UCHAR *Ies, ULONG N)
+{
+    ULONG k; const UCHAR *p = Ie(Ies, N, 61, &k);
+    if (p && k >= 1 && MhzDe(p[0])) return p[0];
+    p = Ie(Ies, N, 3, &k);
+    return p && k == 1 && MhzDe(p[0]) ? p[0] : 0;
+}
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
 {
     const UCHAR tipo = N ? D[0] & 0xFC : 0;
@@ -60,6 +68,13 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         if (g_Conectado && !memcmp(D + 16, g_Ap, 6)) g_OyoAlgo = Ms();
         for (i = 0; i < ARRAYSIZE(g_Red); i++) { if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, D + 16, 6)) break; if (!g_Red[i].Hay || (g_Red[viejo].Hay && g_Red[i].Cuando < g_Red[viejo].Cuando)) viejo = i; }
         r = &g_Red[i < ARRAYSIZE(g_Red) ? i : viejo];
+        {
+            const ULONG dice = CanalDicho(D + 36, N - 36);
+            if (dice && dice != Canal && (dice > 14) == (Canal > 14)) {
+                if (i < ARRAYSIZE(g_Red) && r->Canal == dice && Ms() - r->Cuando < 10000) return;       /* ya se la ha oido bien en el suyo */
+                Canal = dice;
+            }
+        }
         if (i < ARRAYSIZE(g_Red)) { ULONG k; const UCHAR *s = Ie(D + 36, N - 36, 0, &k); if (tipo == 0x80 && !r->Baliza && (!s || !k || !s[0])) { r->Cuando = Ms(); r->Dbm = Dbm; return; } }   /* red oculta: vale mas la respuesta, que lleva el nombre */
         if (i >= ARRAYSIZE(g_Red)) { static ULONG vistas; r->OtraN = 0; r->Wps = 0; if (vistas++ < 60) Log("802.11: aparece una red en el canal %u, %d dBm%s", Canal, Dbm, MhzDe(Canal) ? "" : " (canal desconocido)"); }
         else if (r->Baliza != (tipo == 0x80)) { RtlCopyMemory(r->Otra, r->T, r->N); r->OtraN = r->N; r->OtraCuando = r->Cuando; }

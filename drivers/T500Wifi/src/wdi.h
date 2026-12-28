@@ -497,7 +497,7 @@ static ULONG RedRitmo(BOOLEAN Movida)
 {
     if (Movida) return g_Denso ? 2 : 1;
     if (!g_Ahorro) return g_Conectado ? 5 : 20;
-    if (g_Conectado && Ms() - g_Meneo < 5000) return 10;
+    if (g_Conectado && Ms() - g_Meneo < 1000) return 10;
     return g_PantallaFuera ? 40 : 25;
 }
 /* Una vuelta.  Devuelve si hay movimiento */
@@ -532,5 +532,10 @@ static BOOLEAN RedVuelta(VOID)
         if (a - t0 >= 5000) { quieto = c - antes < 300 && t0; antes = c; t0 = a; MirarCinco(quieto); }
     }
     TraficoContar();
-    return g_Esc.Va || Ms() - g_Meneo < (g_Ahorro ? 400u : 1000u);
+    {   /* por un paquete suelto no hace falta correr mucho rato */
+        static ULONG64 ant; static ULONG tanda; const ULONG64 c = g_Cuenta[0] + g_Cuenta[1]; const ULONG va = Ms() - g_Meneo;
+        if (va > 400) tanda = 0; else tanda = min(tanda + (ULONG)(c - ant), 1000);
+        ant = c;
+        return g_Esc.Va || va < (!g_Ahorro ? 1000u : tanda >= 20 ? 400u : 150u);
+    }
 }

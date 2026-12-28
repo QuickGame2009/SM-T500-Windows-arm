@@ -266,8 +266,7 @@ Di "  direccion: $(if ($ip) { $ip.PrefixOrigin } else { 'ninguna' }); router: $(
 if ($ip -and $gw) {
     Di '######## INTERNET (solo por el Wi-Fi)'
     Apunta (ping -n 20 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
-    $url = 'https://speed.cloudflare.com/__down?bytes=30000000'
-    if ("$(curl.exe -s -o NUL --max-time 15 -w '%{http_code}' 'https://speed.cloudflare.com/__down?bytes=1000')" -ne '200') { $url = 'https://proof.ovh.net/files/100Mb.dat'; Di '  el servidor de siempre no deja mas descargas hoy: se usa otro' }
+    $url = 'https://proof.ovh.net/files/100Mb.dat'
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{size_download} %{speed_download} %{http_code}' $url; $x = "$k" -split ' '; Di "  bajar, 1 a la vez: $([Math]::Round([double]$x[1] * 8 / 1e6, 1)) Mbit/s ($($x[0]) bytes, $($x[2]))"
     $l = @(); foreach ($q in 1..6) { $l += '-o', 'NUL', $url }
     $t = [Diagnostics.Stopwatch]::StartNew(); $k = curl.exe -s -Z --parallel-immediate --interface $ip.IPAddress --max-time 40 -w '%{size_download} ' $l; $n = 0; "$k" -split ' ' | Where-Object { $_ } | ForEach-Object { $n += [double]$_ }
@@ -279,10 +278,29 @@ if ($ip -and $gw) {
 }
 if ($ip -and $gw) {
     Di '######## GASTO CON LA TABLET QUIETA (Ahorro 0 = como antes, 1 = nuevo)'
-    function Bat { Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    # la corriente, preguntada directamente al driver de la bateria
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class T500Bat {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string n, uint a, uint c, IntPtr s, uint m, uint f, IntPtr p);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle h, uint c, int[] e, int ne, int[] s, int ns, out int n, IntPtr o);
+  public static int[] Lee(string ruta) {
+    using (SafeFileHandle h = CreateFileW(ruta, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (h.IsInvalid) return new int[] { -1, Marshal.GetLastWin32Error() };
+      int n; int[] tag = new int[1], est = new int[4];
+      if (!DeviceIoControl(h, 0x294040, new int[] { 0 }, 4, tag, 4, out n, IntPtr.Zero)) return new int[] { -2, Marshal.GetLastWin32Error() };
+      if (!DeviceIoControl(h, 0x29404C, new int[] { tag[0], 0, 0, 0, 0 }, 20, est, 16, out n, IntPtr.Zero)) return new int[] { -3, Marshal.GetLastWin32Error() };
+      return est;
+    }
+  }
+}
+'@
+    $script:ruta = ''; $clase = '{72631e54-78a4-11d0-bcf7-00aa00b7b32a}'
+    foreach ($k in Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\$clase" -ErrorAction SilentlyContinue) { $q = $k.PSChildName -replace '^##\?#', '\\?\'; $e = [T500Bat]::Lee($q); Di "  bateria: $($e -join ' ')"; if ($e.Count -eq 4) { $script:ruta = $q } }
+    function Bat { $e = [T500Bat]::Lee($script:ruta); [pscustomobject]@{ PowerOnline = [bool]($e[0] -band 1); Voltage = $e[2]; DischargeRate = -$e[3] } }
     function Medio($l) { if (-not $l) { return 0 }; $o = @($l | Sort-Object); [Math]::Round($o[[int][Math]::Floor($o.Count / 2)]) }
     Write-Host ''; Write-Host 'Ahora se mide lo que gasta la bateria: 5 minutos.  Desenchufa el cargador, deja la tablet quieta con la pantalla encendida y no toques nada.' -ForegroundColor Yellow
-    $b = Read-Host '1 = empezar, 2 = saltar'; Di "medir el gasto: $b"
+    if ($script:ruta) { $b = Read-Host '1 = empezar, 2 = saltar' } else { $b = '2'; Write-Host 'No se puede leer la bateria: se salta.' }; Di "medir el gasto: $b"
     if ($b -eq '1') {
         $x = Bat; if ($x.PowerOnline) { Read-Host 'Sigue enchufada.  Desenchufa el cargador y pulsa Intro' | Out-Null; Start-Sleep 5; $x = Bat }
         Di "  bateria: enchufada $($x.PowerOnline), $($x.Voltage) mV"
@@ -293,7 +311,7 @@ if ($ip -and $gw) {
             Set-ItemProperty $par Ahorro $m -Type DWord; Write-Host "  midiendo ($m)..."; Start-Sleep 15
             $l = @(); $c = (Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"); for ($i = 0; $i -lt 25; $i++) { $l += [double](Bat).DischargeRate; Start-Sleep 2 }
             $d = (Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"); $cpu = [Math]::Round(100 * (1 - ($d.PercentProcessorTime - $c.PercentProcessorTime) / ($d.Timestamp_Sys100NS - $c.Timestamp_Sys100NS)), 1)
-            Di "  Ahorro $m`: $(Medio $l) mW en medio, media $([Math]::Round(($l | Measure-Object -Average).Average)); procesador $cpu %"; $todo[$m] += $l
+            Di "  Ahorro $m`: $(Medio $l) mW en medio, media $([Math]::Round(($l | Measure-Object -Average).Average)); procesador $cpu %; lecturas distintas $(@($l | Select-Object -Unique).Count)"; $todo[$m] += $l
         }
         [T500.Quieta]::SetThreadExecutionState([uint32]2147483648) | Out-Null
         Di "  EN TOTAL: antes $(Medio $todo[0]) mW, ahora $(Medio $todo[1]) mW"
@@ -301,14 +319,6 @@ if ($ip -and $gw) {
     }
     Set-ItemProperty $par Ahorro 1 -Type DWord
 
-    Di '######## APAGAR Y ENCENDER LA PANTALLA'
-    Write-Host ''; Write-Host 'Ultima prueba: apaga la pantalla con el boton de encendido (un toque), espera 2 minutos y vuelve a encenderla.' -ForegroundColor Yellow
-    $t0 = Get-Date; Read-Host 'Cuando la hayas encendido otra vez, pulsa Intro' | Out-Null; Di "  han pasado $([int]((Get-Date) - $t0).TotalSeconds) s"
-    Di "  al volver, conectada a una red: $(if (Red) { 'si' } else { 'no' })"; Apunta (ping -n 4 $gw | Select-Object -Last 4)
-    $i = 0; while (-not (Red) -and $i -lt 30) { Start-Sleep 1; $i++ }; Di "  conectada: $(if (Red) { "si, tras $i s mas" } else { 'no' })"; Apunta (ping -n 4 $gw | Select-Object -Last 4)
-    $b = Read-Host 'Como ha vuelto?  1 = bien, 2 = ha tardado o se ha perdido el Wi-Fi, 3 = no encendia'; Di "al volver: $b"
-    Apunta (powercfg /a)
-    Apunta (Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power', 'Microsoft-Windows-Power-Troubleshooter'; StartTime = $t0.AddSeconds(-5) } -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { $m = $_.Message -replace '\s+', ' '; "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($m.Substring(0, [Math]::Min(180, $m.Length)))" })
 }
 $b = Read-Host 'El Bluetooth y el sonido, van?  1 = si, 2 = algo ha dejado de ir, 3 = no lo he mirado'; Di "Bluetooth y sonido: $b"
 if ($ip -and $gw) { Fin 'HAY WI-FI.  Reinicia cuando quieras: tiene que conectarse solo, medio minuto despues de encender.' Green }

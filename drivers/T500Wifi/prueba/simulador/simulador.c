@@ -226,9 +226,11 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
  {int d=avn;for(int i=0;i<80;i++)if(g_Red[i].Hay&&!memcmp(g_Red[i].Dir,AP,6))g_Red[i].Wps=3;tn();ULONG c=WAbre(&tt,0x33),al=1,ci=0x101;UCHAR s[16]={0};WPon(&tt,0x3f,s,16);WPon(&tt,0x3b,"mi casa",7);WPon(&tt,0x3c,&al,4);WPon(&tt,0x3d,&ci,4);WPon(&tt,0x3e,&ci,4);WCierra(&tt,c);c=WAbre(&tt,0x34);WPon(&tt,2,AP,6);WCierra(&tt,c);Orden_(Q_CONECTAR,96,0,tr,tt.N);volt(3);
   assert(g_Conectado&&!av[busca(A_FIN,d)].st&&g_En.Wps&&!g_En.Akm);ULONG k,n,m;const UCHAR*q=ultaso+28;assert(!Ie(q,ultason-28,48,&k)&&EsWps(q,ultason-28));int i=busca(A_ASOCIADO,d);const UCHAR*p=WTlv(av[i].d,av[i].n,0x35,0,&n);p=WTlv(p,n,0x2d,0,&m);assert(L32(p)==0&&L32(p+9)==1&&L32(p+13)==0x101&&L32(p+17)==0x101);
   int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);puts("   WPS como Windows, bien");ciclo(100,7,0,0);}
+ // una red fuerte que se cuela en el canal de al lado
+ {UCHAR a5[6]={2,5,5,5,5,5},f[1200];ULONG k=Baliza(f,a5,"fuerte",0x80,100);fuerza=50;Gest(f,k,100);volt(1);fuerza=5;Gest(f,k,116);volt(1);int v=0;for(int i=0;i<80;i++)if(g_Red[i].Hay&&!memcmp(g_Red[i].Dir,a5,6)){v++;assert(g_Red[i].Canal==100&&g_Red[i].Mhz==5500);g_Red[i].Cuando-=20000;}assert(v==1);LONG z=0;Gest(f,k,116);volt(1);for(int i=0;i<80;i++)if(g_Red[i].Hay&&!memcmp(g_Red[i].Dir,a5,6)){assert(g_Red[i].Canal==100);g_Red[i].Hay=0;}fuerza=20;puts("   canal de al lado, bien");}
  // la siesta
  {assert(g_Conectado&&!g_En.Wps&&!duerme);g_En.Entrada=Ms()-9000;volt(1);assert(!duerme);g_En.Entrada=Ms()-11000;volt(1);assert(duerme&&inact==1&&g_SiestaVa);volt(1);assert(inact==1);
-  g_Meneo=Ms()-1000;assert(RedRitmo(FALSE)==10);g_Meneo=Ms()-6000;assert(RedRitmo(FALSE)==25);g_PantallaFuera=1;assert(RedRitmo(FALSE)==40);g_PantallaFuera=0;
+  g_Meneo=Ms()-900;assert(RedRitmo(FALSE)==10);g_Meneo=Ms()-6000;assert(RedRitmo(FALSE)==25);g_PantallaFuera=1;assert(RedRitmo(FALSE)==40);g_PantallaFuera=0;
   g_Prisa=2;volt(1);assert(!duerme);g_Prisa=1;volt(1);assert(duerme&&inact==2);g_Ahorro=0;volt(1);assert(!duerme&&RedRitmo(FALSE)==5);g_Ahorro=1;volt(1);assert(duerme);
   int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_SinBalizas=1;volt(1);assert(!duerme&&g_Conectado);volt(2);assert(!duerme);puts("   siesta, bien");}
  // en 2,4 GHz, avisar de que esta la de 5
