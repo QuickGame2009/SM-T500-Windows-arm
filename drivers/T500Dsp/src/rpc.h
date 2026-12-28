@@ -13,7 +13,7 @@
 #define RPC_SALE   0x12000u
 #define PD_SENSORES 2u
 
-typedef struct { const VOID *D; ULONG N; } RARG;
+typedef struct { const VOID *D; ULONG N; } RPCARG;
 static PUCHAR g_RpcB; static ULONG64 g_RpcF; static ULONG g_RpcOff[8], g_RpcCtx;
 static volatile BOOLEAN g_RpcHecho; static LONG g_RpcRet; static BOOLEAN g_RpcEspera;
 
@@ -26,7 +26,7 @@ static VOID RpcLlega(const UCHAR *D, ULONG N)
     g_RpcRet = r; g_RpcEspera = FALSE; g_RpcHecho = TRUE;
 }
 /* Manda una llamada.  A: primero los de entrada (D y N) y luego los de salida (solo N).  La respuesta se mira despues en g_RpcHecho */
-static BOOLEAN RpcManda(ULONG Handle, ULONG Metodo, const RARG *A, ULONG Entran, ULONG Salen, ULONG Cliente)
+static BOOLEAN RpcManda(ULONG Handle, ULONG Metodo, const RPCARG *A, ULONG Entran, ULONG Salen, ULONG Cliente)
 {
     const ULONG n = Entran + Salen, meta = n * 32 + 16 * 8 + 64 * 4 + 4; ULONG o = meta;
     struct { LONG Cliente, Hilo; ULONG64 Ctx; ULONG Handle, Sc; ULONG64 Dir, Tam; } m;
@@ -57,7 +57,7 @@ static BOOLEAN RpcManda(ULONG Handle, ULONG Metodo, const RARG *A, ULONG Entran,
     return FALSE;
 }
 /* Igual, y espera.  0 = bien */
-static LONG RpcHaz(ULONG Handle, ULONG Metodo, const RARG *A, ULONG Entran, ULONG Salen, ULONG Cliente, PCSTR Que)
+static LONG RpcHaz(ULONG Handle, ULONG Metodo, const RPCARG *A, ULONG Entran, ULONG Salen, ULONG Cliente, PCSTR Que)
 {
     if (!RpcManda(Handle, Metodo, A, Entran, Salen, Cliente)) { Log("RPC: %s: no se puede mandar", Que); return -1; }
     if (!Hasta(&g_RpcHecho, 10000)) { Log("RPC: %s: no contesta", Que); return -1; }
@@ -68,7 +68,7 @@ static LONG RpcHaz(ULONG Handle, ULONG Metodo, const RARG *A, ULONG Entran, ULON
 
 static BOOLEAN RpcAbrir(VOID)           /* memoria, SMMU, y entrar en el proceso de los sensores */
 {
-    PHYSICAL_ADDRESS alto, cero; ULONG id = 1, p[2], h; RARG a[4]; static const CHAR nombre[] = "adsp_default_listener";
+    PHYSICAL_ADDRESS alto, cero; ULONG id = 1, p[2], h; RPCARG a[4]; static const CHAR nombre[] = "adsp_default_listener";
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
     if (!g_RpcB) g_RpcB = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(RPC_TAM, cero, alto, cero, MmWriteCombined);
     if (!g_RpcB) { Log("RPC: sin memoria"); return FALSE; }
@@ -93,7 +93,7 @@ static BOOLEAN RpcAbrir(VOID)           /* memoria, SMMU, y entrar en el proceso
 /* Memoria que nos pide el ADSP para el: se le da y no se recupera */
 static LONG RpcMasMemoria(ULONG64 Tam, ULONG Marcas, ULONG64 *Donde)
 {
-    PHYSICAL_ADDRESS alto, cero; PUCHAR b; RARG a[3]; ULONG64 pag[2], v; LONG r; struct { LONG Cliente; ULONG Marcas; ULONG64 Vir; LONG Num; LONG Hueco; } q = { 0 };
+    PHYSICAL_ADDRESS alto, cero; PUCHAR b; RPCARG a[3]; ULONG64 pag[2], v; LONG r; struct { LONG Cliente; ULONG Marcas; ULONG64 Vir; LONG Num; LONG Hueco; } q = { 0 };
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
     if (!Tam || Tam > 0x400000) return 2;
     Tam = (Tam + 0xFFF) & ~0xFFFull;
@@ -168,13 +168,13 @@ static PUCHAR Sale(ULONG N)             /* un hueco de salida: largo, alineado a
     p = g_Sa.D + q; g_Sa.N = q + N;
     return p;
 }
-static BOOLEAN Texto(const RARG *A) { return A->N && !((const CHAR *)A->D)[A->N - 1]; }
+static BOOLEAN Texto(const RPCARG *A) { return A->N && !((const CHAR *)A->D)[A->N - 1]; }
 static BOOLEAN DelRegistro(PCSTR R) { return strstr(R, "/sensors/registry/") != NULL; }
 #define E_MAL 1
 #define E_PARM 14
 #define E_NO  20
 
-static LONG Archivos(ULONG Met, const RARG *A, ULONG N, const ULONG *P, ULONG Pn)       /* apps_std */
+static LONG Archivos(ULONG Met, const RPCARG *A, ULONG N, const ULONG *P, ULONG Pn)       /* apps_std */
 {
     FICH *f = Pn ? FiDe(P[0]) : NULL; PUCHAR s; ULONG v[2];
     switch (Met) {
@@ -253,7 +253,7 @@ static LONG Archivos(ULONG Met, const RARG *A, ULONG N, const ULONG *P, ULONG Pn
     { static ULONG dichos; if (dichos++ < 20) Log("sensores: funcion %u de ficheros sin hacer", Met); }
     return E_NO;
 }
-static LONG Llamada(ULONG Handle, ULONG Sc, const RARG *A, ULONG N)
+static LONG Llamada(ULONG Handle, ULONG Sc, const RPCARG *A, ULONG N)
 {
     ULONG p[16] = { 0 }, pn = 0, met = (Sc >> 24) & 31; PUCHAR s;
     if (N) { RtlCopyMemory(p, A[0].D, min(A[0].N, sizeof(p))); pn = min(A[0].N, sizeof(p)) / 4; }
@@ -289,7 +289,7 @@ static LONG Llamada(ULONG Handle, ULONG Sc, const RARG *A, ULONG N)
 static struct { ULONG Turno; LONG Fin; BOOLEAN Vivo; PUCHAR Entra; ULONG Hechas; } g_Es;       /* la pregunta en marcha */
 static BOOLEAN EscuchaSigue(VOID)       /* devolver el resultado anterior y preguntar por la siguiente */
 {
-    ULONG p[4]; RARG a[4];
+    ULONG p[4]; RPCARG a[4];
     p[0] = g_Es.Turno; p[1] = (ULONG)g_Es.Fin; p[2] = g_Sa.N; p[3] = RPC_ENTRA;
     a[0].D = p; a[0].N = 16; a[1].D = g_Sa.D; a[1].N = g_Sa.N; a[2].D = a[3].D = NULL; a[2].N = 16; a[3].N = RPC_ENTRA;
     return RpcManda(3, 4, a, 2, 2, 1);
@@ -305,7 +305,7 @@ static BOOLEAN EscuchaEmpieza(VOID)
 /* Una llamada, si ha llegado.  Devuelve si habia algo */
 static BOOLEAN EscuchaAtender(VOID)
 {
-    ULONG v[4], n, o = 0, k; RARG a[8]; LONG r = 0;
+    ULONG v[4], n, o = 0, k; RPCARG a[8]; LONG r = 0;
     if (!g_Es.Vivo || !g_RpcHecho) return FALSE;
     g_RpcHecho = FALSE; Dsb();
     if (g_RpcRet) { Log("RPC: el ADSP deja de llamar (%d, tras %u llamadas)", g_RpcRet, g_Es.Hechas); g_Es.Vivo = FALSE; return FALSE; }

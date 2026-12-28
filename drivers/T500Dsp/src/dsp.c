@@ -17,7 +17,7 @@
  * Parameters\Ejes: cuartos de vuelta entre la tablet de pie y la pantalla segun Windows (0 a 3), y 4 mas si va en espejo.
  * Registro: C:\Windows\T500Dsp.log
  */
-#include <ntddk.h>
+#include <ntifs.h>         /* incluye ntddk.h; hace falta para mirar carpetas */
 #include <wdf.h>
 #include <vhf.h>
 #include <ntstrsafe.h>
