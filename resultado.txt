@@ -1,0 +1,5 @@
+﻿PERFIL, 2026-12-28 10:29, 10.0.26200.0
+  en vivo 1; enchufada, 255 %, ahorro apagado
+  explorer: 31 tamanos por segundo (312 en 9.9 s moviendo), el paron mas largo 47 ms, 0 de mas de 100 ms
+  guardar: 0 Press Ctrl+C to cancel the stop operation. The trace was successfully saved. 
+  grabacion: 39 MB
