@@ -26,6 +26,7 @@ static ULONG WAbre(TIRA *T, ULONG Que) { const USHORT c[2] = { (USHORT)Que, 0 };
 static VOID WCierra(TIRA *T, ULONG Donde) { const USHORT n = (USHORT)(T->N - Donde); if (!T->Mal) RtlCopyMemory(T->B + Donde - 2, &n, 2); }
 static VOID WPon(TIRA *T, ULONG Que, const VOID *D, ULONG N) { const ULONG a = WAbre(T, Que); WMas(T, D, N); WCierra(T, a); }
 
+#define WDI_MEJOR 0x55
 static USHORT g_Puerto;                         /* el de Windows para esta tarjeta */
 static BOOLEAN g_Lista, g_Encendida = TRUE;     /* la radio ya anda; el usuario la tiene encendida */
 static struct { BOOLEAN Va, Lanzada, Siempre, Nuestra; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
@@ -56,18 +57,51 @@ static VOID RedesContar(VOID)
     }
     g_Esc.Conto = Ms();
 }
+/* ---- volver a 5 GHz ---- */
+static BOOLEAN Hermana(const RED *R)            /* la misma red que la nuestra, en 5 GHz */
+{
+    ULONG k; const UCHAR *s;
+    if (!R->Hay || R->Mhz < 5000 || !g_En.SsidN) return FALSE;
+    s = Ie(R->T + 36, R->N - 36, 0, &k);
+    return s && k == g_En.SsidN && !memcmp(s, g_En.Ssid, k);
+}
+static ULONG g_MejorCuando, g_MejorVeces;
+static VOID Mejor(VOID)                         /* hemos mirado los canales de 5 GHz: si esta y llega bien, que lo sepa Windows */
+{
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) if (Hermana(&g_Red[i]) && Ms() - g_Red[i].Cuando < 4000 && g_Red[i].Dbm >= -67 && g_Conectado && g_En.R && g_En.R->Mhz < 5000) {
+        TIRA t = WNueva(); const ULONG porque = 10;             /* hay un punto de acceso mejor */
+        Log("WDI: la red esta tambien en el canal %u, %d dBm: se lo decimos a Windows", g_Red[i].Canal, g_Red[i].Dbm);
+        WPon(&t, WDI_MEJOR, &porque, 4); Avisar(A_MEJOR, &t);
+        return;
+    }
+}
 static VOID BusquedaFin(LONG Estado)
 {
     if (!g_Esc.Va) return;
     if (g_Lista) { RedesContar(); if (g_Esc.Lanzada && !g_BuscaFin) BuscarParar(); }
     g_Esc.Va = FALSE;
     if (!g_Esc.Nuestra) Fin(Q_BUSCAR, g_Esc.Tx, g_Esc.Puerto, Estado);
+    else if (g_SoloN) Mejor();
+    g_SoloN = 0;
 }
 /* Nada mas estar lista la radio: que Windows sepa que redes hay sin tener que preguntar, y se conecte solo */
 static VOID BusquedaNuestra(VOID)
 {
     if (g_Esc.Va || !g_Encendida) return;
-    RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = g_Esc.Nuestra = TRUE; g_Esc.Puerto = g_Puerto; g_Esc.Desde = Ms(); g_LlamarN = g_LlamarIeN = 0;
+    RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = g_Esc.Nuestra = TRUE; g_Esc.Puerto = g_Puerto; g_Esc.Desde = Ms(); g_LlamarN = g_LlamarIeN = g_SoloN = 0;
+}
+/* Conectados en 2,4 GHz y sin apenas trafico: cada 1 a 10 minutos, un vistazo (medio segundo) a los canales donde se ha visto nuestra red de 5 GHz y a los primeros de cada tramo */
+static VOID MirarCinco(BOOLEAN Quieto)
+{
+    static const UCHAR fijos[] = { 36, 52, 100 }; const ULONG a = Ms(); ULONG n = 0; UCHAR c[12];
+    if (!g_En.R || g_En.R->Mhz > 5000 || g_En.Wps || g_En.Entrada + 30000 > a || g_Esc.Va) return;
+    if (!Quieto || (g_MejorCuando && a - g_MejorCuando < 60000 * min(g_MejorVeces, 10))) return;
+    for (ULONG i = 0; i < ARRAYSIZE(g_Red) && n < 8; i++) if (Hermana(&g_Red[i])) { ULONG j = 0; while (j < n && c[j] != g_Red[i].Canal) j++; if (j == n) c[n++] = (UCHAR)g_Red[i].Canal; }
+    g_MejorCuando = a; g_MejorVeces++;
+    if (!n) return;                             /* esta red no se ha visto nunca en 5 GHz */
+    for (ULONG i = 0; i < sizeof(fijos); i++) { ULONG j = 0; while (j < n && c[j] != fijos[i]) j++; if (j == n) c[n++] = fijos[i]; }
+    BusquedaNuestra();
+    if (g_Esc.Va) { RtlCopyMemory(g_Solo, c, n); g_SoloN = n; }
 }
 static VOID BusquedaMirar(VOID)
 {
@@ -147,8 +181,12 @@ static ULONG Elegir(ENLACE *E, const UCHAR *C, ULONG Cn, const UCHAR *P, ULONG P
         q = v == 0 ? WTlv(C, Cn, 0x40, 0, &n) : WTlv(P, Pn, 0x40, 0, &n);
         if (q && n <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, q, n); E->MasN += n; }
     }
-    if (EnLista(algos, na, 1) && EsWps(E->Mas, E->MasN)) {      /* boton WPS: se entra sin clave, aunque la red la tenga, y el router se la da a Windows */
-        E->Wps = TRUE; *Algo = 1; Log("WDI: entrar por WPS");
+    if (EnLista(algos, na, 1) && (EsWps(E->Mas, E->MasN) || (EnLista(parejas, np, 0x101) && E->R->Wps && RsnLeer(E->R)))) {      /* boton WPS: se entra sin clave, aunque la red la tenga, y el router se la da a Windows */
+        static const UCHAR pide[] = { 221, 14, 0x00, 0x50, 0xF2, 0x04, 0x10, 0x4A, 0, 1, 0x10, 0x10, 0x3A, 0, 1, 1 };      /* version 1.0, "quiero que me des la clave" */
+        const BOOLEAN lleva = EsWps(E->Mas, E->MasN);
+        if (!lleva && sizeof(pide) <= sizeof(E->Mas) - E->MasN) { RtlCopyMemory(E->Mas + E->MasN, pide, sizeof(pide)); E->MasN += sizeof(pide); }
+        E->Wps = TRUE; *Algo = 1; E->WpsPareja = Primero(parejas, np); E->WpsGrupo = Primero(grupos, ng);
+        Log("WDI: entrar por WPS (cifrado %X/%X, campo %s)", E->WpsPareja, E->WpsGrupo, lleva ? "de Windows" : "nuestro");
     } else if (RsnLeer(E->R)) {
         static const struct { UCHAR Algo, Akm; } a[] = { { 9, 8 }, { 7, 2 }, { 7, 6 }, { 11, 5 }, { 6, 1 }, { 6, 5 }, { 10, 18 } };
         ULONG i;
@@ -251,7 +289,7 @@ static VOID AsociadoContar(const ENLACE *E, ULONG Estado, ULONG Algo)
     TIRA t = WNueva(); const ULONG a = WAbre(&t, 0x35); ULONG b, fis = E->Modo >= 8 ? 8 : E->Modo >= 4 ? 7 : E->R && E->R->Mhz >= 5000 ? 4 : 6;
     WPon(&t, 0x2, E->Dir, 6);
     b = WAbre(&t, 0x2D);
-    W32b(&t, Estado); W32b(&t, Estado ? E->Estado : 0); W8b(&t, 0); W32b(&t, Algo); W32b(&t, E->Pareja); W32b(&t, E->Grupo); W32b(&t, E->Mfp ? 6 : 0);
+    W32b(&t, Estado); W32b(&t, Estado ? E->Estado : 0); W8b(&t, 0); W32b(&t, Algo); W32b(&t, E->Wps ? E->WpsPareja : E->Pareja); W32b(&t, E->Wps ? E->WpsGrupo : E->Grupo); W32b(&t, E->Mfp ? 6 : 0);
     W8b(&t, 0); W8b(&t, 0); W8b(&t, E->Wmm); W32b(&t, 3); W32b(&t, 0); W32b(&t, E->R && E->R->Mhz >= 5000 ? 2 : 1); W32b(&t, 0); W32b(&t, 0);
     WCierra(&t, b);
     if (E->PideN) WPon(&t, 0x2E, E->Pide, E->PideN);
@@ -318,7 +356,7 @@ static LONG Conectar(const ENCARGO *O)
         Log("WDI: red %u: %s (%u, %u)", k, ok ? "CONECTADOS" : "no", mal, e->Estado);
         if (e->Estado == 0xFFFF) e->Estado = 0;
         AsociadoContar(e, ok ? 0 : mal ? mal : 1, algo);
-        if (ok) { EnlaceContar(); return 0; }
+        if (ok) { e->Entrada = Ms(); if (e->R->Mhz > 5000) g_MejorVeces = g_MejorCuando = 0; EnlaceContar(); return 0; }
         if (mal == 5) break;
     }
     return MAL;
@@ -411,7 +449,7 @@ static VOID Atender(ENCARGO *O)
         BusquedaFin(0);
         RtlZeroMemory(&g_Esc, sizeof(g_Esc)); g_Esc.Va = TRUE; g_Esc.Tx = O->Tx; g_Esc.Puerto = O->Puerto; g_Esc.Desde = Ms();
         p = WTlv(O->D, O->N, 0x6, 0, &n); g_Esc.Siempre = p && n && p[0] == 0;
-        g_LlamarN = g_LlamarIeN = 0;
+        g_LlamarN = g_LlamarIeN = g_SoloN = 0;
         p = WTlv(O->D, O->N, 0x5, 0, &n); if (p && n <= sizeof(g_LlamarIe)) { RtlCopyMemory(g_LlamarIe, p, n); g_LlamarIeN = n; }
         { static ULONG dichos; if (EsWps(g_LlamarIe, g_LlamarIeN) && dichos++ < 60) Log("WDI: Windows busca con WPS"); }
         for (ULONG i = 0; g_LlamarN < ARRAYSIZE(g_Llamar) && (p = WTlv(O->D, O->N, 0x3B, i, &n)) != NULL; i++) if (n && n <= 32) { RtlZeroMemory(g_Llamar[g_LlamarN].S, 32); RtlCopyMemory(g_Llamar[g_LlamarN].S, p, n); g_Llamar[g_LlamarN++].N = n; }
@@ -469,6 +507,10 @@ static BOOLEAN RedVuelta(VOID)
         else if (a - g_CalidadCuando > 2000) { const LONG d = (LONG)Calidad(g_Dbm) - (LONG)g_CalidadDicha; if (d >= 5 || d <= -5) EnlaceContar(); else g_CalidadCuando = a; }
     }
     RedToca();
+    if (g_Conectado) {
+        static ULONG t0; static ULONG64 antes; static BOOLEAN quieto; const ULONG a = Ms(); const ULONG64 c = g_Cuenta[0] + g_Cuenta[1];
+        if (a - t0 >= 5000) { quieto = c - antes < 300 && t0; antes = c; t0 = a; MirarCinco(quieto); }
+    }
     TraficoContar();
     return g_Esc.Va || Ms() - g_Meneo < 1000;
 }

@@ -259,16 +259,26 @@ $red = $null; for ($i = 0; $i -lt 15 -and -not $red; $i++) { Start-Sleep 2; $red
 Di "se conecta solo: $(if ($red) { 'si' } else { 'no' })"
 Write-Host ''; $b = Read-Host 'Quieres probar el WPS?  Hace falta un router con boton WPS.  1 = si, 2 = no'; Di "probar WPS: $b"
 if ($b -eq '1') {
-    Write-Host 'Para probarlo, Windows tiene que olvidar tu red.  Ten a mano la contrasena por si el WPS no fuera.' -ForegroundColor Yellow
-    if ($red -and (Read-Host "Olvidar '$red' ahora?  1 = si, 2 = no") -eq '1') { netsh wlan delete profile name="$red" | Out-Null; $red = $null; Start-Sleep 5 }
-    if (-not $red) { $red = Red }; if ($red) { netsh wlan disconnect | Out-Null }
+    # se guarda la clave aparte, por si el WPS no fuera, y se graba lo que hace Windows
+    $tmpw = "$env:TEMP\t500wps"; Remove-Item $tmpw -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $tmpw | Out-Null; $copia = $null; $casa = $red
+    if ($casa) {
+        netsh wlan export profile name="$casa" key=clear folder="$tmpw" | Out-Null; $copia = Get-ChildItem "$tmpw\*.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($copia) { netsh wlan delete profile name="$casa" | Out-Null; Write-Host "Windows olvida '$casa' para la prueba.  La clave se guarda aqui y, si el WPS falla, se vuelve a poner sola." -ForegroundColor Yellow }
+        else { Write-Host 'No se ha podido guardar la clave: olvida tu red a mano si quieres probar.' -ForegroundColor Yellow; netsh wlan disconnect | Out-Null }
+    }
+    $gr = @(); foreach ($p in 'WCN-Config-Registrar', 'WLAN-AutoConfig', 'EapHost', 'OneX') { logman stop "T500W$p" -ets 2>$null | Out-Null; logman create trace "T500W$p" -p "Microsoft-Windows-$p" 0xffffffffffffffff 0xff -o "$tmpw\$p.etl" -ow -ets 2>&1 | Out-Null; if (-not $LASTEXITCODE) { $gr += "T500W$p" } }
     Write-Host '  1. Abre la lista de redes de Windows, elige la tuya y pulsa Conectar (con "Conectar automaticamente" marcado).'
     Write-Host '  2. Donde pide la clave tiene que poner que tambien puedes pulsar el boton del router.  No escribas nada.'
     Write-Host '  3. Con ese mensaje en pantalla, pulsa el boton WPS del router y espera hasta dos minutos sin tocar nada.'
-    $b = Read-Host 'Has pulsado el boton del router?  1 = si, 2 = no (contesta cuando termine)'; Di "boton pulsado: $b"
-    $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale pero no se conecta'; Di "WPS: $b"
-    Apunta (netsh wlan show networks mode=bssid | Select-String -Pattern 'WPS')
+    $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale un error (contesta cuando termine)'; Di "WPS: $b"
+    foreach ($g in $gr) { logman stop $g -ets | Out-Null }
+    Apunta (Get-ChildItem "$tmpw\*.etl" | ForEach-Object { Get-WinEvent -Path $_.FullName -Oldest -ErrorAction SilentlyContinue } | Where-Object { $_.Message -and $_.Id -notin 14054, 14008, 14040, 30001, 30004, 30006 } | Sort-Object TimeCreated | Select-Object -Last 120 | ForEach-Object { $m = $_.Message -replace '\s+', ' ' -replace '(?is)<keyMaterial>.*?(</keyMaterial>|$)', '(clave)'; "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.ProviderName -replace 'Microsoft-Windows-', '') $($_.Id) $($m.Substring(0, [Math]::Min(300, $m.Length)))" })
     Start-Sleep 3; $red = Red
+    if ($copia) {
+        if ($casa -in @(netsh wlan show profiles | Select-String ' : (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() })) { Di '  la red esta guardada: la ha puesto el WPS' }
+        else { netsh wlan add profile filename="$($copia.FullName)" user=all | Out-Null; Di '  se vuelve a poner la clave guardada'; if (-not $red) { netsh wlan connect name="$casa" | Out-Null; Start-Sleep 10; $red = Red } }
+    }
+    Remove-Item $tmpw -Recurse -Force -ErrorAction SilentlyContinue
 }
 if (-not $red) { Write-Host 'Conectate ahora a tu Wi-Fi con la contrasena, desde el icono de red.  Deja marcado "Conectar automaticamente".' -ForegroundColor Yellow; $b = Read-Host 'Que ha pasado?  1 = conectado, 2 = no se conecta, 3 = no salen las redes'; Di "conectarse: $b"; $red = Red }
 if ($red) { netsh wlan set profileparameter name="$red" connectionmode=auto | Out-Null; Di "  recordada: $(if (netsh wlan show profile name="$red" | Select-String 'autom') { 'si, y se conecta sola' } else { 'no' })" }
@@ -286,26 +296,6 @@ if ($ip -and $gw) {
     Di "  bajar, 6 a la vez: $([Math]::Round($n * 8 / 1e6 / $t.Elapsed.TotalSeconds, 1)) Mbit/s ($n bytes)"
     Di "  ajuste de Windows: $((netsh int tcp show global | Select-String -Pattern 'ventana|Window' | Out-String).Trim())"
     Apunta (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object ReceivedUnicastPackets, ReceivedDiscardedPackets, ReceivedPacketErrors, SentUnicastPackets, OutboundDiscardedPackets)
-    Di '######## CUANTO TRABAJA EL PROCESADOR'
-    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class T500Cpu { [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long i, out long k, out long u); public static long[] Mira() { long i, k, u; GetSystemTimes(out i, out k, out u); return new long[] { i, k + u }; } }'
-    function Trabajo($nombre) {      # baja durante 12 s y apunta que programas gastan
-        $l = @('-s', '-Z', '--parallel-immediate', '--interface', $ip.IPAddress, '--max-time', '12', '-w', '%{size_download},'); foreach ($q in 1..6) { $l += '-o', 'NUL', 'https://speed.cloudflare.com/__down?bytes=90000000' }
-        $r0 = (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue).RscStatistics; $p0 = @{}; Get-Process | ForEach-Object { if ($_.Id) { $p0[$_.Id] = $_.TotalProcessorTime.Ticks } }; $c0 = [T500Cpu]::Mira(); $t = [Diagnostics.Stopwatch]::StartNew()
-        $k = curl.exe $l; $s = $t.Elapsed.TotalSeconds; $c1 = [T500Cpu]::Mira(); $n = 0; "$k" -split '[, ]+' | Where-Object { $_ } | ForEach-Object { $n += [double]$_ }
-        $r1 = (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue).RscStatistics
-        $tot = [Math]::Max(1, $c1[1] - $c0[1]); $usa = 100 * (1 - ($c1[0] - $c0[0]) / $tot); $mb = $n * 8 / 1e6 / $s
-        Di "  ${nombre}: $([Math]::Round($mb, 1)) Mbit/s, procesador al $([Math]::Round($usa)) %$(if ($mb -gt 1) { ", $([Math]::Round($usa * 100 / $mb)) % por cada 100 Mbit/s" }); unidos $($r1.CoalescedPackets - $r0.CoalescedPackets) paquetes en $($r1.CoalescingEvents - $r0.CoalescingEvents)"
-        Apunta (Get-Process | Where-Object Id | ForEach-Object { [pscustomobject]@{ Programa = $_.ProcessName; Parte = [Math]::Round(100 * ($_.TotalProcessorTime.Ticks - $(if ($p0.ContainsKey($_.Id)) { $p0[$_.Id] } else { 0 })) / $tot, 1) } } | Where-Object Parte -ge 0.5 | Sort-Object Parte -Descending | Select-Object -First 8 | ForEach-Object { "$($_.Parte) % $($_.Programa)" })
-    }
-    Write-Host 'Midiendo el procesador mientras descarga (medio minuto).  No toques nada.' -ForegroundColor Yellow
-    Apunta (Get-NetAdapterRsc -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object IPv4Enabled, IPv4OperationalState, IPv4FailureReason, IPv6Enabled, IPv6OperationalState | Format-List)
-    Apunta (Get-NetAdapterChecksumOffload -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object IpIPv4Enabled, TcpIPv4Enabled, UdpIPv4Enabled | Format-List)
-    $global = (Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue).ReceiveSegmentCoalescing; Di "  unir paquetes, en Windows: $global"
-    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Enabled -ErrorAction SilentlyContinue; Start-Sleep 2
-    Trabajo 'uniendo paquetes'
-    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Disabled -ErrorAction SilentlyContinue; Start-Sleep 2
-    Trabajo 'de uno en uno'
-    Set-NetOffloadGlobalSetting -ReceiveSegmentCoalescing Enabled -ErrorAction SilentlyContinue
     $tmp = "$env:TEMP\t500sube.bin"; [IO.File]::WriteAllBytes($tmp, (New-Object byte[] 10000000))
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{speed_upload}' --data-binary "@$tmp" 'https://speed.cloudflare.com/__up'; Di "  subir: $([Math]::Round([double]$k * 8 / 1e6, 1)) Mbit/s"; Remove-Item $tmp -Force
 }

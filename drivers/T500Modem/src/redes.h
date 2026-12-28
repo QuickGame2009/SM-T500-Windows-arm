@@ -107,10 +107,15 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
 static UCHAR g_LlamarIe[256]; static ULONG g_LlamarIeN;       /* lo que Windows quiere anadir a la llamada (por ejemplo, el WPS) */
 static struct { ULONG N; UCHAR S[32]; } g_Llamar[4]; static ULONG g_LlamarN;         /* ademas de a todas, llamar a estas (para las ocultas) */
 /* Las redes se van apuntando en g_Red */
+static UCHAR g_Solo[12]; static ULONG g_SoloN;                    /* si hay, solo estos canales */
 static BOOLEAN BuscarEmpezar(BOOLEAN SoloEscuchar)
 {
     static ULONG num; ORDEN o = Nueva(); ULONG *p, n = 0, s = 1 + min(g_LlamarN, ARRAYSIZE(g_Llamar)), tubo[40];
-    for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) tubo[n++] = g_Canales[i].Mhz;
+    for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) {
+        BOOLEAN va = !g_SoloN;
+        for (ULONG j = 0; j < g_SoloN; j++) if (g_Solo[j] == g_Canales[i].Canal) va = TRUE;
+        if (va) tubo[n++] = g_Canales[i].Mhz;
+    }
     if (SoloEscuchar) s = 0;
     p = Tlv(&o, 0x4D, 100);
     p[0] = 0xA000 | (++num & 0xFFF); p[1] = 0xA001; p[2] = 0; p[3] = g_Conectado ? 1 : 3; p[4] = 0x11F; p[5] = 50; p[6] = 150; p[7] = 50; p[8] = 500; p[12] = 20000; p[13] = 5;
@@ -140,7 +145,7 @@ typedef struct {
     ULONG Grupo, Pareja;                        /* cifrados: 2 TKIP, 4 CCMP */
     BOOLEAN Mfp; UCHAR Pmkid[16]; BOOLEAN ConPmkid;
     UCHAR Mas[512]; ULONG MasN;                 /* lo que Windows quiera anadir a la peticion */
-    UCHAR Pide[1300], Contesta[1500]; ULONG PideN, ContestaN; ULONG Aid, Estado; ULONG Ancho, Centro, Modo; BOOLEAN Wmm, Wps;      /* Wps: sin clave todavia, solo para que el router nos la de */
+    UCHAR Pide[1300], Contesta[1500]; ULONG PideN, ContestaN; ULONG Aid, Estado; ULONG Ancho, Centro, Modo; BOOLEAN Wmm, Wps; ULONG WpsPareja, WpsGrupo, Entrada;      /* Wps: sin clave todavia, solo para que el router nos la de */
 } ENLACE;
 static ENLACE g_En;
 static BOOLEAN g_VdevVa, g_ApAlta;

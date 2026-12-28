@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 enum { Q_NADA, Q_BUSCAR, Q_CONECTAR, Q_CAMBIAR, Q_DESCONECTAR, Q_REINICIAR, Q_RADIO, Q_MODO, Q_CLAVES, Q_CLAVES_FUERA, Q_SAE };   /* ordenes de Windows */
-enum { A_FIN, A_REDES, A_ASOCIADO, A_DESASOCIADO, A_ENLACE, A_RADIO, A_SAE };                                                      /* avisos nuestros */
+enum { A_FIN, A_REDES, A_ASOCIADO, A_DESASOCIADO, A_ENLACE, A_RADIO, A_SAE, A_MEJOR = 8 };                                                      /* avisos nuestros */
 
 typedef struct _ENCARGO {
     LIST_ENTRY Lista;

@@ -335,7 +335,7 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5003: g_ClavePuesta = TRUE; break;
     case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizas = Ms() | 1; break;
     case 0x6001: Log("WMI: el punto de acceso no contesta"); SeCorto(1); break;
-    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x7006: case 0x7007: case 0x1D00A: break;
+    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7006: case 0x7007: case 0x1D00A: break;
     default: { static ULONG vistos; if (vistos++ < 30) Log("WMI: aviso %X, %u bytes", id, N); break; }
     }
 }

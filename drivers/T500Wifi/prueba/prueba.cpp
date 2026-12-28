@@ -29,6 +29,7 @@ extern "C" int Probar()
             MIRA(4, WDI_INDICATION_LINK_STATE_CHANGE_PARAMETERS, ParseWdiIndicationLinkStateChangeFromIhv, CleanupParsedWdiIndicationLinkStateChangeFromIhv)
             MIRA(5, WDI_INDICATION_RADIO_STATUS_PARAMETERS, ParseWdiIndicationRadioStatusFromIhv, CleanupParsedWdiIndicationRadioStatusFromIhv)
             MIRA(6, WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED_PARAMETERS, ParseWdiIndicationSaeAuthParamsNeededFromIhv, CleanupParsedWdiIndicationSaeAuthParamsNeededFromIhv)
+            MIRA(8, WDI_INDICATION_ROAMING_NEEDED_PARAMETERS, ParseWdiIndicationRoamingNeededFromIhv, CleanupParsedWdiIndicationRoamingNeededFromIhv)
             MIRA(7, WDI_GET_STATISTICS_PARAMETERS, ParseWdiGetStatisticsFromIhv, CleanupParsedWdiGetStatisticsFromIhv)
             }
             Di("aviso %lu, %lu bytes, version %lx: %08lx\n", h[0], n, v, (ULONG)nd);
@@ -51,6 +52,10 @@ extern "C" int Probar()
             e.Optional.PMKID_IsPresent = 1; e.PMKID.SimpleAssign(pmk, 16);
             p.PreferredBSSEntryList.SimpleAssign(&e, 1);
             nd = GenerateWdiTaskConnectToIhv(&p, 0, &c, &n, &o); if (nd) { Di("conectar: %x\n", nd); mal++; } else { Saca("conectar", n, o); FreeGenerated(o); }
+        }
+        {
+            WDI_INDICATION_ROAMING_NEEDED_PARAMETERS p{};
+            nd = GenerateWdiIndicationRoamingNeededFromIhv(&p, 0, &c, &n, &o); if (nd) { Di("mejor: %x\n", nd); mal++; } else { Saca("mejor", n, o); FreeGenerated(o); }
         }
         {
             WDI_SCAN_PARAMETERS p{}; WDI_SSID s1; s1.SimpleAssign(ssid, 7);
