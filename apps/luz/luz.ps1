@@ -76,7 +76,7 @@ while ($t.Elapsed.TotalSeconds -lt 45) {
   $n = "$w $((Dame LuzLux) / 10) $(Brillo)"; if ($n -ne $ult) { $ult = $n; Di ('  {0,4:0.0} s: Windows {1} lux, driver {2} lux, brillo {3} %' -f $t.Elapsed.TotalSeconds, $w, ((Dame LuzLux) / 10), (Brillo)) }
   Start-Sleep -Milliseconds 700
 }
-$r = Read-Host 'Ha cambiado solo el brillo de la pantalla?  1 = si, 2 = no, 3 = si, pero mal (parpadea o se queda muy oscura)'
+$r = "$(Read-Host 'Ha cambiado solo el brillo de la pantalla?  1 = si, 2 = no, 3 = si, pero mal (parpadea o se queda muy oscura)')".Trim()
 Di "  brillo automatico: $r"
 if ($r -eq '3') { foreach ($x in '/setacvalueindex', '/setdcvalueindex') { powercfg $x scheme_current 7516b95f-f776-4464-8c53-06167f40cc99 fbd9aa66-9553-4097-ba44-ed6e9d65eab8 0 2>&1 | Out-Null }; powercfg /setactive scheme_current 2>&1 | Out-Null; Di '  brillo automatico apagado' }
 Di "  sonido y giro: $(Read-Host 'Gira la pantalla y pon algo con sonido.  1 = las dos cosas van, 2 = falla el giro, 3 = falla el sonido')"
