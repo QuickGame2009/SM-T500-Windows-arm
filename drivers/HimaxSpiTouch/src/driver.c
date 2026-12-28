@@ -443,7 +443,7 @@ static VOID VigiaCalma(PDEVICE_CONTEXT c, VIGIA *v)
     const ULONGLONG t = KeQueryInterruptTime(); BOOLEAN dedo = FALSE;
     if (c->DisplayOff || c->SuspAplicado) return;
     for (ULONG i = 0; i < TOUCH_MAX_CONTACTS; i++) if (c->PrevDown[i]) dedo = TRUE;
-    if (dedo && t - c->LastReport > MS(v->Avisa ? 70 : 10000)) { static ULONG dichos; if (dichos++ < 30 || !v->Avisa) HxLog("dedo sin noticias en %u ms: se suelta", (ULONG)((t - c->LastReport) / 10000)); SoltarTodo(c); }
+    if (dedo && t - c->LastReport > MS(v->Avisa ? 100 : 10000)) { static ULONG dichos; if (dichos++ < 30 || !v->Avisa) HxLog("dedo sin noticias en %u ms: se suelta", (ULONG)((t - c->LastReport) / 10000)); SoltarTodo(c); }
     if (!dedo && t - v->Buena > MS(5000) && t - v->Salud > MS(10000)) {          /* sin tocar nada: sigue vivo el chip? */
         UCHAR d[4] = { 0 }; NTSTATUS s; ULONG x;
         v->Salud = t;

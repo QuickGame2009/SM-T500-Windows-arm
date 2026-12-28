@@ -88,7 +88,7 @@ VOID ReportBuildHid(PDEVICE_CONTEXT Ctx, const TOUCH_DATA *In, HID_TOUCH_REPORT 
         }
         /* Enviar los que están abajo y, una vez, los que acaban de levantarse. */
         if (down || Ctx->PrevDown[i]) {
-            Out->Contacts[reported].Status    = down ? 0x03 : 0x00;  /* Tip | Confidence */
+            Out->Contacts[reported].Status    = down ? 0x03 : 0x02;  /* Tip | Confidence.  Al levantar, Confidence sigue puesto: sin el, Windows lo toma por la palma y anula el toque */
             Out->Contacts[reported].ContactId = (UCHAR)i;
             USHORT hx, hy;
             Ejes(Ctx, (down && !held) ? In->Contacts[i].X : Ctx->PrevX[i], (down && !held) ? In->Contacts[i].Y : Ctx->PrevY[i], &hx, &hy);
