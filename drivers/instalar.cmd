@@ -5,11 +5,12 @@ rem   HimaxSpiTouch   tactil            T500Rpm   alimentacion (hace falta para 
 rem   T500Pmic        bateria, carga    T500Bt    Bluetooth: el firmware de tu tablet (6-bluetooth.cmd) va en "firmware"
 rem   T500Plataforma  CPU y brillo      T500Sd    ranura microSD
 rem   T500UsbC        conector USB-C    T500Wifi  Wi-Fi: el firmware lo saca de la propia tablet; al actualizar reinicia y termina solo
+rem   T500Dsp         sonido, giro y brillo automaticos (con T500Audio): saca lo que necesita de la propia tablet; al actualizar, igual que el Wi-Fi
 rem T500Pep no se instala aqui: es un servicio de arranque y lo pone windows\preparar-imagen.
 fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador. & pause & exit /b 1)
 cd /d "%~dp0"
 set "LISTA=%*"
-if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd T500Wifi"
+if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd T500Dsp T500Wifi"
 
 rem --- certificados de prueba
 for /r %%f in (*.cer) do (certutil -f -addstore Root "%%f" >nul & certutil -f -addstore TrustedPublisher "%%f" >nul)
@@ -24,6 +25,8 @@ exit /b 0
 :uno
 echo --- %1
 if /i "%1"=="T500Wifi" goto :wifi
+if /i "%1"=="T500Dsp" goto :sonido
+if /i "%1"=="T500Audio" goto :sonido
 if /i "%1"=="T500Bt" call :bluetooth
 if /i "%1"=="T500Sd" call :microsd
 pnputil /add-driver "%1\%1.inf" /install
@@ -35,6 +38,10 @@ exit /b 0
 
 :wifi
 powershell -NoProfile -ExecutionPolicy Bypass -File "T500Wifi\instalar-wifi.ps1"
+exit /b 0
+
+:sonido
+powershell -NoProfile -ExecutionPolicy Bypass -File "T500Dsp\instalar-sonido.ps1"
 exit /b 0
 
 :raiz
