@@ -1,0 +1,16 @@
+name: Perfil
+permissions: { contents: write }
+on: { push: { branches: [prueba-perfil] } }
+jobs:
+  p:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\perfil.ps1 -Auto
+          dir
+          git config user.name x; git config user.email x@x; git checkout -q --orphan prueba-perfil-sal; git rm -rfq --cached .; git add -f resultado.zip resultado.txt; git commit -qm sal; git push -qf origin HEAD:refs/heads/prueba-perfil-sal
+          exit 0
