@@ -54,7 +54,7 @@ static ULONG Smp2pEstado(void){return 2;}
 static void*MmAllocateContiguousMemorySpecifyCache(size_t n,PHYSICAL_ADDRESS a,PHYSICAL_ADDRESS b,PHYSICAL_ADDRESS c,int k){void*p=mmap(0,n,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);return p==MAP_FAILED?0:p;}
 static PHYSICAL_ADDRESS MmGetPhysicalAddress(void*p){PHYSICAL_ADDRESS r;r.QuadPart=(LONGLONG)p;return r;}
 #define CON_RADIO
-#define T500_RED 1
+
 typedef struct _LE{struct _LE*F,*B;}LIST_ENTRY;typedef int NTSTATUS;static ULONG akm=2;static int mudo,noasoc;int tkip;
 #include "qrtr.h"
 #include "ficheros.h"

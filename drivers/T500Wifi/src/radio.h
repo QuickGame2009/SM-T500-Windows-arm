@@ -219,11 +219,7 @@ static ULONG RadioMirar(BOOLEAN Todo)        /* lo que haya llegado; devuelve cu
     return tot;
 }
 /* Una vuelta de todo: modem y radio */
-#ifdef T500_RED
 static VOID RedSinRadio(VOID);              /* wdi.h: contestar a Windows mientras la radio arranca */
-#else
-#define RedSinRadio()
-#endif
 static VOID Vuelta(VOID) { RxTodo(); QrtrAtender(); RadioMirar(TRUE); RedSinRadio(); }
 static BOOLEAN RadioEspera(volatile BOOLEAN *Que, ULONG Tope)
 {
