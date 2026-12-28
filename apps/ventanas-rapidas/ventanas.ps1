@@ -23,7 +23,8 @@ $m = "$((Get-ItemProperty $marca -ErrorAction SilentlyContinue).Ventanas)" -spli
 if ($m[0] -eq $este -and $m[1] -eq $arranque.ToString('yyyyMMddHHmmss')) { Write-Host 'Falta reiniciar.  Guarda tus cosas.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
 if ($m[0] -ne $este) {
   Set-Content $sal "VENTANAS, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $($arranque.ToString('HH:mm'))" -Encoding UTF8; Di '######## INSTALAR'
-  if (-not (Test-Path $par) -or (Get-ItemProperty $par).Completa -ne 1) { Acaba 'Hace falta la pantalla con GPU (Completa = 1).  No se ha cambiado nada.' Red }
+  $com = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Completa; Di "  tarjeta entera: $com"
+  if (-not ($com -ge 1)) { Acaba 'Hace falta la pantalla con GPU.  No se ha cambiado nada.' Red }
   Write-Host 'Al acabar hay que reiniciar.  Guarda tus cosas y cierra los programas.  La pantalla puede parpadear.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para empezar' | Out-Null
   Set-ItemProperty $par GdiCache 0 -Type DWord
   foreach ($f in Get-ChildItem "$aqui\System32\*.dll", "$aqui\SysWOW64\*.dll") {
