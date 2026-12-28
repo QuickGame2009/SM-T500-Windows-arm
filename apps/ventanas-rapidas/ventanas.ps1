@@ -1,5 +1,6 @@
-﻿# Ventanas de Windows con cache: instala, reinicia, y compara cambiar una ventana de tamano sin y con ella.  Se queda como se elija.
-param([switch]$Sigue, [switch]$Guarda)
+﻿# Pone T500Display (y lo que haya en la carpeta), reinicia, mira que servicios gastan procesador recien encendida y mide cambiar una ventana de tamano.
+# Con -Compara, ademas, sin y con cache en las ventanas de Windows.
+param([switch]$Sigue, [switch]$Guarda, [switch]$Compara)
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $tarea = 'T500Ventanas-terminar'; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters'; $vale = "$env:TEMP\t500-ventanas-vale.txt"
 function Di($x) { Write-Host $x; Add-Content $sal $x -Encoding UTF8 }
@@ -26,8 +27,9 @@ if ($m[0] -ne $este) {
   $com = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Completa; Di "  tarjeta entera: $com"
   if (-not ($com -ge 1)) { Acaba 'Hace falta la pantalla con GPU.  No se ha cambiado nada.' Red }
   Write-Host 'Al acabar hay que reiniciar.  Guarda tus cosas y cierra los programas.  La pantalla puede parpadear.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para empezar' | Out-Null
-  Set-ItemProperty $par GdiCache 0 -Type DWord
-  foreach ($f in Get-ChildItem "$aqui\System32\*.dll", "$aqui\SysWOW64\*.dll") {
+  $gdi = (Get-ItemProperty $par).GdiCache; $hayDll = Test-Path "$aqui\System32"
+  if ($hayDll) { Set-ItemProperty $par GdiCache 0 -Type DWord }
+  foreach ($f in Get-ChildItem "$aqui\System32\*.dll", "$aqui\SysWOW64\*.dll" -ErrorAction SilentlyContinue) {
     $dll = "$env:windir\$($f.Directory.Name)\$($f.Name)"; $h = (Get-FileHash $f.FullName).Hash
     if ((Get-FileHash $dll -ErrorAction SilentlyContinue).Hash -eq $h) { Di "$($f.Directory.Name)\$($f.Name): ya estaba"; continue }
     Copy-Item $f.FullName "$dll.nuevo" -Force -ErrorAction SilentlyContinue
@@ -43,6 +45,7 @@ if ($m[0] -ne $este) {
   $nom = 'UserModeDriverName', 'UserModeDriverNameWow', 'InstalledDisplayDrivers', 'OpenGLDriverName', 'OpenGLVersion', 'OpenGLFlags', 'OpenGLDriverNameWow', 'OpenGLVersionWow', 'OpenGLFlagsWow'; $val = @{}
   foreach ($n in $nom) { $val[$n] = (Get-ItemProperty $c).$n }; $era = Get-ItemProperty $par
   foreach ($d in 'T500Gpu', 'T500Display') {
+    if (-not (Test-Path "$aqui\$d")) { continue }
     Di "$d $(Puesto $d)"
     foreach ($f in Get-ChildItem "$aqui\$d\*.cer") { certutil -f -addstore Root $f.FullName | Out-Null; certutil -f -addstore TrustedPublisher $f.FullName | Out-Null }
     pnputil /add-driver "$aqui\$d\$d.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }
@@ -50,7 +53,7 @@ if ($m[0] -ne $este) {
   }
   Start-Sleep 4; $c = & $clase
   foreach ($n in $nom) { if ($null -ne $val[$n] -and $null -eq (Get-ItemProperty $c).$n) { New-ItemProperty $c $n -PropertyType $(if ($val[$n] -is [int]) { 'DWord' } else { 'MultiString' }) -Value $val[$n] -Force | Out-Null; Di "repuesto $n" } }
-  foreach ($n in 'Completa', 'Arranque') { if ($null -ne $era.$n) { Set-ItemProperty $par $n $era.$n -Type DWord } }; Set-ItemProperty $par GdiCache 0 -Type DWord
+  foreach ($n in 'Completa', 'Arranque') { if ($null -ne $era.$n) { Set-ItemProperty $par $n $era.$n -Type DWord } }; if ($null -ne $gdi) { Set-ItemProperty $par GdiCache $gdi -Type DWord }
   if (-not (Test-Path $marca)) { New-Item $marca | Out-Null }; Set-ItemProperty $marca Ventanas "$este $($arranque.ToString('yyyyMMddHHmmss'))"
   $q = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sigue"
   $aj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -103,15 +106,24 @@ function Prueba($titulo) {
 Di "######## PROBAR, $(Get-Date -Format 'HH:mm'), encendida desde $($arranque.ToString('HH:mm')); T500Display $(Puesto T500Display), T500Gpu $(Puesto T500Gpu)"
 if ((Puesto T500Display) -notmatch ' OK ') { Write-Host 'Esperando a la pantalla (hasta 2 minutos)...'; for ($i = 0; $i -lt 120 -and (Puesto T500Display) -notmatch ' OK '; $i += 5) { Start-Sleep 5 }; Di "  T500Display $(Puesto T500Display)" }
 Di "  en vivo $([T500Red]::Vivo()); $([T500Red]::Luz())"
-Cache 0; Prueba '1 de 2, como antes:'
-Remove-Item $vale -Force -ErrorAction SilentlyContinue
-Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Guarda"
-Write-Host ''; Write-Host 'Ahora con cache.  Si se ve mal y no puedes seguir, NO toques nada: en 3 minutos vuelve solo.' -ForegroundColor Yellow
-Cache 1; Prueba '2 de 2, con cache:'
+Di "  GdiCache $((Get-ItemProperty $par).GdiCache)"
+# quien gasta recien encendida
+Write-Host 'Mirando que gasta procesador recien encendida.  NO toques nada durante 1 minuto...' -ForegroundColor Yellow
+$srv = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object ProcessId
+foreach ($v in 1..4) {
+  $a = Gasto; $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 15; $ms = $t.Elapsed.TotalMilliseconds; $b = Gasto
+  Di "  minuto $([int]((Get-Date) - $arranque).TotalSeconds) s: $(($b.Keys | ForEach-Object { $x = if ($a[$_]) { $a[$_][1] } else { 0 }; [pscustomobject]@{ I = $_; N = $b[$_][0]; P = 100 * ($b[$_][1] - $x) / $ms } } | Sort-Object P -Descending | Select-Object -First 5 | ForEach-Object { $id = $_.I; $q = @($srv | Where-Object ProcessId -eq $id | ForEach-Object Name) -join '+'; '{0} {1:0} {2}' -f $_.N, $_.P, $(if ($q) { "[$q]" }) }) -join ', ')"
+}
+if ($Compara) {
+  Cache 0; Prueba 'Sin cache:'
+  Remove-Item $vale -Force -ErrorAction SilentlyContinue
+  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Guarda"
+  Cache 1
+}
+Prueba 'Cambiar de tamano:'
 $r = Read-Host 'Como se ve?  1 = bien, 2 = con rayas, trozos viejos o parpadeos'
 Set-Content $vale 'si'
-$q = Read-Host 'Y como va?  1 = mejor, 2 = igual, 3 = peor'
-if ($r -ne '1' -or $q -eq '3') { Cache 0 }
+$q = Read-Host 'Y como va?  1 = mejor que antes, 2 = igual, 3 = peor'
+if ($r -ne '1') { Cache 0 }
 Di "  se ve: $r; va: $q; GdiCache queda en $((Get-ItemProperty $par).GdiCache)"
-Start-Sleep 12
 if ($r -eq '1') { Acaba 'LISTO.' Green } else { Acaba 'Lo he dejado como antes (cierra las ventanas que se vean mal).' Yellow }
