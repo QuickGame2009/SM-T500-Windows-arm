@@ -69,7 +69,7 @@ Di '######## 1. los servicios de Windows'
 foreach ($n in 'wcncsvc', 'WlanSvc', 'EapHost', 'fdPHost', 'FDResPub', 'upnphost', 'SSDPSRV', 'WFDSConMgrSvc', 'DeviceAssociationService', 'KeyIso') {
     $s = Get-Service $n -ErrorAction SilentlyContinue; Di "  $n $(if ($s) { "$($s.Status), $($s.StartType)" } else { 'NO ESTA' })"
 }
-foreach ($f in 'wcncsvc.dll', 'WcnApi.dll', 'WcnNetsh.dll', 'wcnwiz.dll', 'WcnEapAuthProxy.dll', 'WcnEapPeerProxy.dll', 'wlansvc.dll', 'wlanapi.dll') { $x = Get-Item "$env:windir\System32\$f" -ErrorAction SilentlyContinue; Di "  $f $(if ($x) { $x.VersionInfo.FileVersionRaw } else { 'NO ESTA' })" }
+foreach ($f in 'wcncsvc.dll', 'WcnApi.dll', 'WcnNetsh.dll', 'wcnwiz.dll', 'WcnEapAuthProxy.dll', 'WcnEapPeerProxy.dll', 'eapphost.dll', 'wlansvc.dll', 'wlanapi.dll') { $x = Get-Item "$env:windir\System32\$f" -ErrorAction SilentlyContinue; Di "  $f $(if ($x) { $x.VersionInfo.FileVersionRaw } else { 'NO ESTA' })" }
 Apunta (reg query 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WCN' /s 2>$null)
 Apunta (reg query 'HKLM\SOFTWARE\Microsoft\Wlansvc\AutoConfig' 2>$null)
 $w = Get-Service wcncsvc -ErrorAction SilentlyContinue
@@ -78,6 +78,8 @@ if ($w) {
     try { Start-Service wcncsvc -ErrorAction Stop; Di '  el servicio del WPS arranca bien' } catch { Di "  >> el servicio del WPS NO ARRANCA: $($_.Exception.Message)" }
 }
 
+try { Start-Service EapHost -ErrorAction Stop; Di '  EapHost arranca bien' } catch { Di "  >> EapHost NO ARRANCA: $($_.Exception.Message)" }
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\EapHost\Methods' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $d = "$($_.GetValue('PeerDllPath'))$($_.GetValue('AuthenticatorDllPath'))"; if ($d -match 'wcn') { Di "  metodo EAP del WPS: $($_.Name -replace '.*Methods\\', '') $d" } }
 Di '######## 2. las redes con WPS que ve Windows'
 $r = @(VerRedes); $script:nombres = @((@($r | ForEach-Object Nombre) + (Perfiles) + (Conectada)) | Where-Object { $_ } | Select-Object -Unique | Sort-Object Length -Descending)
 foreach ($x in $r) { Di "  $($x.Mhz) MHz, $($x.Dbm) dBm: $($x.Que)" }
@@ -93,11 +95,15 @@ if ($red -and (Perfiles) -contains $red) {
 netsh wlan disconnect | Out-Null
 
 Di '######## 3. la prueba'
-$prov = @(logman query providers | Select-String '^(Microsoft-Windows-\S*(WCN|WLAN|Wlan|EapHost|EapMethods|OneX|NWiFi|WiFi)\S*)\s+\{' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
-Di "  se graba: $($prov -join ', ')"
-$prov | ForEach-Object { "`"$_`" 0xffffffffffffffff 0xff" } | Set-Content "$tmp\prov.txt" -Encoding Ascii
-logman stop T500Wps -ets 2>$null | Out-Null
-$o = logman create trace T500Wps -pf "$tmp\prov.txt" -o "$tmp\wps.etl" -ow -ets 2>&1; if ($LASTEXITCODE) { Di "  no se puede grabar: $($o -join ' ')" }
+$prov = @(logman query providers | Select-String '^(Microsoft-Windows-(WCN|WLAN|EapHost|EapMethods|OneX|NWiFi|WiFiNetworkManager)\S*)\s+\{' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+# una grabacion por origen: si Windows no deja grabar alguno, los demas siguen
+$graba = @(); $n = 0
+foreach ($p in $prov) {
+    $n++; logman stop "T500Wps$n" -ets 2>$null | Out-Null
+    $o = logman create trace "T500Wps$n" -p $p 0xffffffffffffffff 0xff -o "$tmp\wps$n.etl" -ow -ets 2>&1
+    if ($LASTEXITCODE) { Di "  no se puede grabar ${p}: $(($o -join ' ').Trim())" } else { $graba += "T500Wps$n" }
+}
+Di "  se graban $($graba.Count) de $($prov.Count): $($prov -join ', ')"
 $ini = Get-Date
 Write-Host ''
 Write-Host '  1. Abre la lista de redes de Windows, elige tu red y pulsa Conectar.' -ForegroundColor Cyan
@@ -110,12 +116,13 @@ while ($t.Elapsed.TotalMinutes -lt 6) {
     if ([Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Enter') { break }
     $e = [uint32]0; $a = @([T500Wps]::Redes([ref]$e) | Where-Object Espera | Sort-Object Mhz | ForEach-Object { "$($_.Mhz) MHz $($_.Que)" }) -join ' | '
     if ($a -ne $antes) { Add-Content $sal "  $(Get-Date -Format 'HH:mm:ss') esperan: $(if ($a) { $a } else { 'ninguna' })" -Encoding UTF8; $antes = $a }
-    $c = (Get-Service wcncsvc -ErrorAction SilentlyContinue).Status; if ("$c" -ne "$cAntes") { Add-Content $sal "  $(Get-Date -Format 'HH:mm:ss') servicio del WPS: $c" -Encoding UTF8; $cAntes = $c }
+    $c = "$((Get-Service wcncsvc -ErrorAction SilentlyContinue).Status), EapHost $((Get-Service EapHost -ErrorAction SilentlyContinue).Status)"; if ("$c" -ne "$cAntes") { Add-Content $sal "  $(Get-Date -Format 'HH:mm:ss') servicio del WPS: $c" -Encoding UTF8; $cAntes = $c }
     Start-Sleep -Milliseconds 700
 }
 $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale un error, 4 = se queda esperando'; Di "resultado: $b"
 if ($b -eq '3') { $b = Read-Host 'Copia aqui lo que dice el error'; Di "error en pantalla: $b" }
-logman stop T500Wps -ets | Out-Null
+foreach ($g in $graba) { logman stop $g -ets | Out-Null }
+$fin = Get-Date
 $ahora = Conectada; Di "conectada: $(if ($ahora) { 'si' } else { 'no' })"
 if ($copia -and -not ((Perfiles) -contains $red)) { Get-ChildItem "$tmp\*.xml" | ForEach-Object { netsh wlan add profile filename="$($_.FullName)" user=all | Out-Null }; Di "  red puesta otra vez: $((Perfiles) -contains $red)"; if (-not $ahora) { netsh wlan connect name="$red" | Out-Null } }
 if (-not $copia -or (Perfiles) -contains $red) { Remove-Item "$tmp\*.xml" -Force -ErrorAction SilentlyContinue }
@@ -128,10 +135,12 @@ function Linea($x) { $m = "$($x.Message)"; if (-not $m) { $m = "datos: $(($x.Pro
 function Junta($l) { $u = ''; $n = 0; foreach ($x in $l) { $s = $x.Substring(13); if ($s -eq $u) { $n++; continue }; if ($n) { "      (repetido $n veces mas)" }; $n = 0; $u = $s; $x }; if ($n) { "      (repetido $n veces mas)" } }
 $wcn = @($ev | Where-Object { $_.ProviderName -match 'WCN' }); Di "  -- WPS ($($wcn.Count))"; Apunta (Junta ($wcn | Select-Object -Last 400 | ForEach-Object { Linea $_ }))
 $dem = @($ev | Where-Object { $_.ProviderName -notmatch 'WCN' } | ForEach-Object { Linea $_ } | Where-Object { $_ -match '(?i)wps|wcn|push|boton|bot.n|pbc|fail|error|reason|causa|0x8|connect|conex' }); Di "  -- lo demas ($($dem.Count))"; Apunta (Junta ($dem | Select-Object -Last 350))
+Di '  -- errores de Windows durante la prueba'
+foreach ($l in 'System', 'Application') { Apunta (Get-WinEvent -FilterHashtable @{ LogName = $l; StartTime = $ini; EndTime = $fin; Level = 1, 2, 3 } -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { Linea $_ }) }
 Di '  -- registros de Windows'
 foreach ($l in @(Get-WinEvent -ListLog '*WCN*', '*WLAN-AutoConfig*' -ErrorAction SilentlyContinue | Where-Object RecordCount)) { Apunta (Get-WinEvent -FilterHashtable @{ LogName = $l.LogName; StartTime = $ini } -MaxEvents 60 -ErrorAction SilentlyContinue | ForEach-Object { Linea $_ }) }
 Di '######## 5. registro del driver'
 Apunta (Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 120)
-Remove-Item "$tmp\*.etl", "$tmp\prov.txt" -Force -ErrorAction SilentlyContinue
+Remove-Item "$tmp\*.etl" -Force -ErrorAction SilentlyContinue
 if (Get-ChildItem "$tmp\*.xml" -ErrorAction SilentlyContinue) { Write-Host "OJO: no se ha podido volver a poner tu red.  Escribe la clave al conectarte." -ForegroundColor Yellow; Remove-Item "$tmp\*.xml" -Force }
 Write-Host ''; Write-Host 'Listo.  Mandame resultado.txt.' -ForegroundColor Green
