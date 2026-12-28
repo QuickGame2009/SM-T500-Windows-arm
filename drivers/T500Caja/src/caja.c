@@ -131,7 +131,7 @@ static VOID Modulos(VOID)
 {
     ULONG n = 0; SMODS *s;
     (VOID)ZwQuerySystemInformation(11, &n, 0, &n); n += 0x4000;
-    s = ExAllocatePoolWithTag(PagedPool, n, 'jaC5'); if (!s) return;
+    s = ExAllocatePool2(POOL_FLAG_PAGED, n, 'jaC5'); if (!s) return;
     if (NT_SUCCESS(ZwQuerySystemInformation(11, s, n, &n))) for (ULONG i = 0; i < s->N; i++) UnModulo((ULONG64)s->M[i].Base, s->M[i].Tam, (CHAR *)s->M[i].Ruta + min(s->M[i].Nom, 255));
     ExFreePoolWithTag(s, 'jaC5');
 }
@@ -202,7 +202,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
     PDEVICE_OBJECT d1, d2; NTSTATUS st; HANDLE h; LARGE_INTEGER t; OBJECT_ATTRIBUTES oa;
     UNREFERENCED_PARAMETER(Reg);
     Drv->MajorFunction[IRP_MJ_SHUTDOWN] = Apagado;
-    g_M = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(CAJA), 'jaC5'); g_Vieja = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(CAJA), 'jaC5');
+    g_M = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(CAJA), 'jaC5'); g_Vieja = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(CAJA), 'jaC5');
     if (!g_M || !g_Vieja) goto mal;
     RtlZeroMemory(g_M, sizeof(CAJA)); g_M->Marca = MARCA; g_M->NoMarca = ~MARCA; g_M->Version = VERSION; g_M->Tam = sizeof(CAJA);
     for (ULONG i = 0; i < 2; i++) {
