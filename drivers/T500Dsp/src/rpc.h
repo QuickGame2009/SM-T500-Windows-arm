@@ -116,6 +116,7 @@ typedef struct { UCHAR Que; PUCHAR D; ULONG N, Pos, Fecha; HANDLE H; BOOLEAN Emp
 static FICH g_Fi[FICHEROS]; static ULONG g_FiAbre, g_FiFalta, g_FiTira;
 
 /* De una ruta de Android a la nuestra, dentro de C:\Windows\T500Dsp\sensores */
+static BOOLEAN Raro(PCSTR R) { for (; *R; R++) if (*R < 32 || strchr("\\:*?\"<>|", *R)) return TRUE; return FALSE; }      /* letras que no valen en un nombre de Windows */
 static BOOLEAN Ruta(PCSTR R, PSTR Sale, ULONG Cabe)
 {
     static const struct { PCSTR De, A; } t[] = {
@@ -125,7 +126,7 @@ static BOOLEAN Ruta(PCSTR R, PSTR Sale, ULONG Cabe)
     for (ULONG i = 0; i < ARRAYSIZE(t); i++) {
         const ULONG n = (ULONG)strlen(t[i].De);
         if (strncmp(R, t[i].De, n)) continue;
-        if (strstr(R + n, "..") || strpbrk(R + n, "\\:*?\"<>|") || !NT_SUCCESS(RtlStringCbPrintfA(Sale, Cabe, "%s%s", t[i].A, R + n))) return FALSE;
+        if (strstr(R + n, "..") || Raro(R + n) || !NT_SUCCESS(RtlStringCbPrintfA(Sale, Cabe, "%s%s", t[i].A, R + n))) return FALSE;
         for (ULONG k = (ULONG)strlen(Sale); k && Sale[k - 1] == '/'; ) Sale[--k] = 0;
         return TRUE;
     }
