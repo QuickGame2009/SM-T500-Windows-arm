@@ -303,7 +303,25 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 #else   /* ---------------- T500Wifi ---------------- */
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
-volatile BOOLEAN g_Denso;
+volatile BOOLEAN g_Denso, g_PantallaFuera;
+volatile ULONG g_Prisa;
+static PVOID g_AvisoPantalla;
+static NTSTATUS PantallaCambia(LPCGUID G, PVOID V, ULONG N, PVOID C)
+{
+    UNREFERENCED_PARAMETER(G); UNREFERENCED_PARAMETER(C);
+    if (N >= 4) { const BOOLEAN fuera = *(ULONG *)V == 0; if (fuera != g_PantallaFuera) { g_PantallaFuera = fuera; Log("pantalla %s", fuera ? "apagada" : "encendida"); } }
+    return STATUS_SUCCESS;
+}
+/* Cada minuto, cuantas veces nos despertamos: es lo que gasta con la tablet quieta */
+static VOID ReposoContar(BOOLEAN Fino)
+{
+    static ULONG t0, v, f, dichos; const ULONG a = Ms();
+    v++; if (Fino) f++;
+    if (!t0) t0 = a;
+    if (a - t0 < 60000) return;
+    if (dichos++ < 90) Log("REPOSO: %u vueltas por segundo (%u con prisa), ahorro %u, la radio %s, pantalla %s", v * 1000 / (a - t0), f * 1000 / (a - t0), g_Ahorro, !g_Conectado ? "sin red" : g_SiestaVa ? "duerme" : "despierta", g_PantallaFuera ? "apagada" : "encendida");
+    t0 = a; v = f = 0;
+}
 static KEVENT g_Sabida;                         /* ya se sabe la direccion de la tarjeta (o que no va a haber) */
 static UCHAR g_MacVieja[6];
 static ULONG g_FallosVa;
@@ -322,7 +340,7 @@ static BOOLEAN Encender(VOID)
 }
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
     UNREFERENCED_PARAMETER(C);
     MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
@@ -335,6 +353,8 @@ static VOID Hilo(PVOID C)
     KeRevertToUserGroupAffinityThread(&antes);
     if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
     else { if (g_RmPedida) { MmFreeContiguousMemory(g_RmPedida); g_RmPedida = NULL; } Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
+    { static const GUID pantalla = { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } }; if (!NT_SUCCESS(PoRegisterPowerSettingCallback(NULL, &pantalla, PantallaCambia, NULL, &g_AvisoPantalla))) g_AvisoPantalla = NULL; }
+    g_Ahorro = ParamLee(L"Ahorro", 1);
     for (t0 = Ms(); ; vueltas++) {
         const BOOLEAN todo = !g_Denso || !(vueltas & 7);        /* con mucho trafico, lo que casi nunca cambia se mira una de cada ocho */
         const ULONG64 antes7 = g_Cuenta[0] + g_Cuenta[1]; const LONGLONG q0 = KeQueryPerformanceCounter(NULL).QuadPart;
@@ -359,9 +379,12 @@ static VOID Hilo(PVOID C)
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
-        d.QuadPart = -10000ll * (movida ? (g_Denso ? 2 : 1) : g_Conectado ? 5 : 20);
+        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); }
+        ReposoContar(movida);
+        d.QuadPart = -10000ll * RedRitmo(movida);
         if (KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL) == STATUS_WAIT_0) break;
     }
+    if (g_AvisoPantalla) { PoUnregisterPowerSettingCallback(g_AvisoPantalla); g_AvisoPantalla = NULL; }
     if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }
     if (fino) ExSetTimerResolution(0, FALSE);
     ParamPon(L"Paso", 0); ParamPon(L"Fallos", 0);       /* se para por las buenas */

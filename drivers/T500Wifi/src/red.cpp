@@ -294,10 +294,19 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
         if (sale < n) { WifiRequestSetBytesNeeded(Req, n); WifiRequestComplete(Req, STATUS_BUFFER_OVERFLOW, CABE); return; }
         WifiRequestComplete(Req, STATUS_SUCCESS, CABE + Cuentas(b + CABE));
         return;
+    case WDI_SET_CONNECTION_QUALITY: case WDI_SET_POWER_STATE:
+        for (UINT o = CABE; o + 4 <= entra; ) {
+            const UINT t = b[o] | (b[o + 1] << 8), l = b[o + 2] | (b[o + 3] << 8); ULONG v;
+            if (l > entra - o - 4) break;
+            if (l >= 4 && (t == 0xA3 || t == 0x44)) { RtlCopyMemory(&v, b + o + 4, 4); if (t == 0xA3) g_Prisa = v; else NucleoLog("WDI: Windows pone la tarjeta en D%u", v - 1, 0); }
+            o += 4 + l;
+        }
+        WifiRequestComplete(Req, STATUS_SUCCESS, CABE);
+        return;
     /* ajustes que no cambian nada en esta tarjeta */
-    case WDI_SET_ADAPTER_CONFIGURATION: case WDI_SET_CONNECTION_QUALITY: case WDI_SET_RECEIVE_PACKET_FILTER: case WDI_SET_MULTICAST_LIST:
+    case WDI_SET_ADAPTER_CONFIGURATION: case WDI_SET_RECEIVE_PACKET_FILTER: case WDI_SET_MULTICAST_LIST:
     case WDI_SET_PRIVACY_EXEMPTION_LIST: case WDI_SET_DEFAULT_KEY_ID: case WDI_SET_ASSOCIATION_PARAMETERS: case WDI_SET_FLUSH_BSS_ENTRY:
-    case WDI_SET_POWER_STATE: case WDI_SET_NEIGHBOR_REPORT_ENTRIES: case WDI_SET_NETWORK_LIST_OFFLOAD: case WDI_SET_END_DWELL_TIME:
+    case WDI_SET_NEIGHBOR_REPORT_ENTRIES: case WDI_SET_NETWORK_LIST_OFFLOAD: case WDI_SET_END_DWELL_TIME:
         WifiRequestComplete(Req, STATUS_SUCCESS, CABE);
         return;
     default:
@@ -430,14 +439,15 @@ static NTSTATUS EvtSoltar(WDFDEVICE, WDFCMRESLIST)
     while ((e = RedEncargo(FALSE)) != NULL || (e = RedEncargo(TRUE)) != NULL) RedSuelta(e, STATUS_DEVICE_NOT_READY);
     return STATUS_SUCCESS;
 }
-static NTSTATUS EvtApagar(WDFDEVICE, WDF_POWER_DEVICE_STATE) { NucleoApagar(); return STATUS_SUCCESS; }
+static NTSTATUS EvtApagar(WDFDEVICE, WDF_POWER_DEVICE_STATE A) { NucleoLog("red: Windows deja la tarjeta (%u)", A, 0); NucleoApagar(); return STATUS_SUCCESS; }
+static NTSTATUS EvtVolver(WDFDEVICE, WDF_POWER_DEVICE_STATE De) { if (De != WdfPowerDeviceD3Final) NucleoLog("red: Windows vuelve a la tarjeta (%u)", De, 0); return STATUS_SUCCESS; }
 
 static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pp; WDF_OBJECT_ATTRIBUTES a; WDFDEVICE d; NTSTATUS st; WIFI_DEVICE_CONFIG c;
     st = NetDeviceInitConfig(Init); if (!NT_SUCCESS(st)) return st;
     st = WifiDeviceInitConfig(Init); if (!NT_SUCCESS(st)) return st;
-    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDevicePrepareHardware = EvtPreparar; pp.EvtDeviceReleaseHardware = EvtSoltar; pp.EvtDeviceD0Exit = EvtApagar;
+    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDevicePrepareHardware = EvtPreparar; pp.EvtDeviceReleaseHardware = EvtSoltar; pp.EvtDeviceD0Exit = EvtApagar; pp.EvtDeviceD0Entry = EvtVolver;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA);
     st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) return st;

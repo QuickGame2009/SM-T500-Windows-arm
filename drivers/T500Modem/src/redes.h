@@ -90,6 +90,7 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
     o = Nueva(); p = Tlv(&o, 0x51, 24); p[1] = p[2] = p[3] = 0x37; p[4] = p[5] = 0x30;     /* ETSI */
     if (!WmiMandar(&o, 0x4001)) return FALSE;
     PdevPon(0x22, 1); PdevPon(0x0A, 1);         /* claves de gestion por calidad y ancho variable, como Linux */
+    PdevPon(0x2C, 1);                           /* sin red, que la radio duerma */
     PdevPon(0x30, 0); PdevPon(0x23, 0); PdevPon(0x25, 1);        /* sin rafagas, ARP sin prioridad propia, ajuste al ruido */
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) n++;
     o = Nueva(); p = Tlv(&o, 0x4F, 4); p[0] = n;
@@ -299,6 +300,15 @@ static VOID TurnosPoner(const UCHAR *Ies, ULONG N)
     for (ULONG i = 0; i < 4; i++) { ULONG *a = p + 1 + 7 * i; a[1] = t[i][1]; a[2] = t[i][2]; a[3] = t[i][0]; a[4] = t[i][3] * 32; }
     WmiMandar(&o, 0x500D);
 }
+/* La siesta: sin nada que mandar ni recibir durante SIESTA_MS, la radio se apaga entre baliza y baliza.  Lo hace ella sola: en cuanto sale algo se despierta,
+   y si llega algo, el punto de acceso lo guarda y lo dice en la siguiente baliza.  Los mismos dos avisos que da Linux */
+#define SIESTA_MS 200
+static BOOLEAN g_SiestaVa;
+static VOID SiestaPoner(BOOLEAN Si)
+{
+    if (Si) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6D, 12); p[0] = 0; p[1] = 3; p[2] = SIESTA_MS; if (!WmiMandar(&o, 0x9002)) return; }
+    { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6C, 8); p[0] = 0; p[1] = Si ? 1 : 0; if (WmiMandar(&o, 0x9001)) g_SiestaVa = Si; }
+}
 /* "Sigues ahi?": llamar a nuestro punto de acceso por su nombre.  Contesta con sus datos y eso cuenta como oirlo */
 static VOID Llamarlo(const ENLACE *E)
 {
@@ -414,7 +424,7 @@ static BOOLEAN Asociar(ENLACE *E)
         { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5C, 16); p[0] = 0; p[1] = E->Aid; PonMac(p + 2, E->Dir); if (!WmiMandar(&o, 0x5005)) return FALSE; }
         PuntoPon(0xFF, 1);
         if (E->Wmm) TurnosPoner(E->Contesta + 6, E->ContestaN - 6);
-        { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6C, 8); p[0] = 0; p[1] = 0; WmiMandar(&o, 0x9001); }      /* sin dormirse: primero que vaya */
+        SiestaPoner(FALSE);                     /* despierta hasta que la conexion este hecha del todo */
         g_Conectado = TRUE; g_Mfp = E->Mfp; g_OyoAlgo = Ms();
         Log("802.11: ASOCIADOS, numero %u", E->Aid);
         if (!E->Akm) PuntoPon(3, 1);

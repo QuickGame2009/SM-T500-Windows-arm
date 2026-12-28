@@ -33,6 +33,8 @@ VOID RedToca(VOID);                                                     /* despe
 extern KEVENT g_Trabajo;                                                /* hay algo que hacer */
 extern volatile ULONG64 g_Cuenta[6];                                    /* paquetes que salen, llegan, salen mal, llegan mal; bytes que salen, llegan */
 extern volatile BOOLEAN g_Denso;                                        /* mucho trafico: el hilo ya da vueltas solo, no hace falta despertarlo */
+extern volatile ULONG g_Prisa;                                          /* lo que pide Windows: 0 y 1 puede dormir; 2 que conteste rapido, 3 que corra, 4 sin dormir */
+extern volatile BOOLEAN g_PantallaFuera;
 NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */
 VOID NucleoParar(VOID);
 VOID NucleoApagar(VOID);

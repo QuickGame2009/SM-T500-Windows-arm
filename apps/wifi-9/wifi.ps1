@@ -257,29 +257,6 @@ function Red { ((netsh wlan show interfaces | Select-String '^\s+SSID\s+: (.+)$'
 Write-Host 'Mirando si se conecta solo (medio minuto)...'
 $red = $null; for ($i = 0; $i -lt 15 -and -not $red; $i++) { Start-Sleep 2; $red = Red }
 Di "se conecta solo: $(if ($red) { 'si' } else { 'no' })"
-Write-Host ''; $b = Read-Host 'Quieres probar el WPS?  Hace falta un router con boton WPS.  1 = si, 2 = no'; Di "probar WPS: $b"
-if ($b -eq '1') {
-    # se guarda la clave aparte, por si el WPS no fuera, y se graba lo que hace Windows
-    $tmpw = "$env:TEMP\t500wps"; Remove-Item $tmpw -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $tmpw | Out-Null; $copia = $null; $casa = $red
-    if ($casa) {
-        netsh wlan export profile name="$casa" key=clear folder="$tmpw" | Out-Null; $copia = Get-ChildItem "$tmpw\*.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($copia) { netsh wlan delete profile name="$casa" | Out-Null; Write-Host "Windows olvida '$casa' para la prueba.  La clave se guarda aqui y, si el WPS falla, se vuelve a poner sola." -ForegroundColor Yellow }
-        else { Write-Host 'No se ha podido guardar la clave: olvida tu red a mano si quieres probar.' -ForegroundColor Yellow; netsh wlan disconnect | Out-Null }
-    }
-    $gr = @(); foreach ($p in 'WCN-Config-Registrar', 'WLAN-AutoConfig', 'EapHost', 'OneX') { logman stop "T500W$p" -ets 2>$null | Out-Null; logman create trace "T500W$p" -p "Microsoft-Windows-$p" 0xffffffffffffffff 0xff -o "$tmpw\$p.etl" -ow -ets 2>&1 | Out-Null; if (-not $LASTEXITCODE) { $gr += "T500W$p" } }
-    Write-Host '  1. Abre la lista de redes de Windows, elige la tuya y pulsa Conectar (con "Conectar automaticamente" marcado).'
-    Write-Host '  2. Donde pide la clave tiene que poner que tambien puedes pulsar el boton del router.  No escribas nada.'
-    Write-Host '  3. Con ese mensaje en pantalla, pulsa el boton WPS del router y espera hasta dos minutos sin tocar nada.'
-    $b = Read-Host 'Que ha pasado?  1 = se ha conectado con el boton, 2 = no sale el mensaje del boton, 3 = sale un error (contesta cuando termine)'; Di "WPS: $b"
-    foreach ($g in $gr) { logman stop $g -ets | Out-Null }
-    Apunta (Get-ChildItem "$tmpw\*.etl" | ForEach-Object { Get-WinEvent -Path $_.FullName -Oldest -ErrorAction SilentlyContinue } | Where-Object { $_.Message -and $_.Id -notin 14054, 14008, 14040, 30001, 30004, 30006 } | Sort-Object TimeCreated | Select-Object -Last 120 | ForEach-Object { $m = $_.Message -replace '\s+', ' ' -replace '(?is)<keyMaterial>.*?(</keyMaterial>|$)', '(clave)'; "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.ProviderName -replace 'Microsoft-Windows-', '') $($_.Id) $($m.Substring(0, [Math]::Min(300, $m.Length)))" })
-    Start-Sleep 3; $red = Red
-    if ($copia) {
-        if ($casa -in @(netsh wlan show profiles | Select-String ' : (.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() })) { Di '  la red esta guardada: la ha puesto el WPS' }
-        else { netsh wlan add profile filename="$($copia.FullName)" user=all | Out-Null; Di '  se vuelve a poner la clave guardada'; if (-not $red) { netsh wlan connect name="$casa" | Out-Null; Start-Sleep 10; $red = Red } }
-    }
-    Remove-Item $tmpw -Recurse -Force -ErrorAction SilentlyContinue
-}
 if (-not $red) { Write-Host 'Conectate ahora a tu Wi-Fi con la contrasena, desde el icono de red.  Deja marcado "Conectar automaticamente".' -ForegroundColor Yellow; $b = Read-Host 'Que ha pasado?  1 = conectado, 2 = no se conecta, 3 = no salen las redes'; Di "conectarse: $b"; $red = Red }
 if ($red) { netsh wlan set profileparameter name="$red" connectionmode=auto | Out-Null; Di "  recordada: $(if (netsh wlan show profile name="$red" | Select-String 'autom') { 'si, y se conecta sola' } else { 'no' })" }
 Apunta (netsh wlan show interfaces)
@@ -290,6 +267,7 @@ if ($ip -and $gw) {
     Di '######## INTERNET (solo por el Wi-Fi)'
     Apunta (ping -n 20 -S $ip.IPAddress $gw | Select-Object -Last 4); Apunta (ping -n 5 -S $ip.IPAddress 1.1.1.1 | Select-Object -Last 4)
     $url = 'https://speed.cloudflare.com/__down?bytes=30000000'
+    if ("$(curl.exe -s -o NUL --max-time 15 -w '%{http_code}' 'https://speed.cloudflare.com/__down?bytes=1000')" -ne '200') { $url = 'https://proof.ovh.net/files/100Mb.dat'; Di '  el servidor de siempre no deja mas descargas hoy: se usa otro' }
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{size_download} %{speed_download} %{http_code}' $url; $x = "$k" -split ' '; Di "  bajar, 1 a la vez: $([Math]::Round([double]$x[1] * 8 / 1e6, 1)) Mbit/s ($($x[0]) bytes, $($x[2]))"
     $l = @(); foreach ($q in 1..6) { $l += '-o', 'NUL', $url }
     $t = [Diagnostics.Stopwatch]::StartNew(); $k = curl.exe -s -Z --parallel-immediate --interface $ip.IPAddress --max-time 40 -w '%{size_download} ' $l; $n = 0; "$k" -split ' ' | Where-Object { $_ } | ForEach-Object { $n += [double]$_ }
@@ -298,6 +276,39 @@ if ($ip -and $gw) {
     Apunta (Get-NetAdapterStatistics -Name $ad.Name -ErrorAction SilentlyContinue | Select-Object ReceivedUnicastPackets, ReceivedDiscardedPackets, ReceivedPacketErrors, SentUnicastPackets, OutboundDiscardedPackets)
     $tmp = "$env:TEMP\t500sube.bin"; [IO.File]::WriteAllBytes($tmp, (New-Object byte[] 10000000))
     $k = curl.exe -s -o NUL --interface $ip.IPAddress --max-time 30 -w '%{speed_upload}' --data-binary "@$tmp" 'https://speed.cloudflare.com/__up'; Di "  subir: $([Math]::Round([double]$k * 8 / 1e6, 1)) Mbit/s"; Remove-Item $tmp -Force
+}
+if ($ip -and $gw) {
+    Di '######## GASTO CON LA TABLET QUIETA (Ahorro 0 = como antes, 1 = nuevo)'
+    function Bat { Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    function Medio($l) { if (-not $l) { return 0 }; $o = @($l | Sort-Object); [Math]::Round($o[[int][Math]::Floor($o.Count / 2)]) }
+    Write-Host ''; Write-Host 'Ahora se mide lo que gasta la bateria: 5 minutos.  Desenchufa el cargador, deja la tablet quieta con la pantalla encendida y no toques nada.' -ForegroundColor Yellow
+    $b = Read-Host '1 = empezar, 2 = saltar'; Di "medir el gasto: $b"
+    if ($b -eq '1') {
+        $x = Bat; if ($x.PowerOnline) { Read-Host 'Sigue enchufada.  Desenchufa el cargador y pulsa Intro' | Out-Null; Start-Sleep 5; $x = Bat }
+        Di "  bateria: enchufada $($x.PowerOnline), $($x.Voltage) mV"
+        # que no se apague la pantalla en medio
+        Add-Type -Name Quieta -Namespace T500 -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint e);'; [T500.Quieta]::SetThreadExecutionState([uint32]2147483651) | Out-Null
+        $todo = @{ 0 = @(); 1 = @() }
+        foreach ($m in 0, 1, 0, 1) {
+            Set-ItemProperty $par Ahorro $m -Type DWord; Write-Host "  midiendo ($m)..."; Start-Sleep 15
+            $l = @(); $c = (Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"); for ($i = 0; $i -lt 25; $i++) { $l += [double](Bat).DischargeRate; Start-Sleep 2 }
+            $d = (Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"); $cpu = [Math]::Round(100 * (1 - ($d.PercentProcessorTime - $c.PercentProcessorTime) / ($d.Timestamp_Sys100NS - $c.Timestamp_Sys100NS)), 1)
+            Di "  Ahorro $m`: $(Medio $l) mW en medio, media $([Math]::Round(($l | Measure-Object -Average).Average)); procesador $cpu %"; $todo[$m] += $l
+        }
+        [T500.Quieta]::SetThreadExecutionState([uint32]2147483648) | Out-Null
+        Di "  EN TOTAL: antes $(Medio $todo[0]) mW, ahora $(Medio $todo[1]) mW"
+        foreach ($m in 0, 1) { Set-ItemProperty $par Ahorro $m -Type DWord; Start-Sleep 8; Di "  ping con Ahorro $m`:"; Apunta (ping -n 10 -S $ip.IPAddress $gw | Select-Object -Last 1) }
+    }
+    Set-ItemProperty $par Ahorro 1 -Type DWord
+
+    Di '######## APAGAR Y ENCENDER LA PANTALLA'
+    Write-Host ''; Write-Host 'Ultima prueba: apaga la pantalla con el boton de encendido (un toque), espera 2 minutos y vuelve a encenderla.' -ForegroundColor Yellow
+    $t0 = Get-Date; Read-Host 'Cuando la hayas encendido otra vez, pulsa Intro' | Out-Null; Di "  han pasado $([int]((Get-Date) - $t0).TotalSeconds) s"
+    Di "  al volver, conectada a una red: $(if (Red) { 'si' } else { 'no' })"; Apunta (ping -n 4 $gw | Select-Object -Last 4)
+    $i = 0; while (-not (Red) -and $i -lt 30) { Start-Sleep 1; $i++ }; Di "  conectada: $(if (Red) { "si, tras $i s mas" } else { 'no' })"; Apunta (ping -n 4 $gw | Select-Object -Last 4)
+    $b = Read-Host 'Como ha vuelto?  1 = bien, 2 = ha tardado o se ha perdido el Wi-Fi, 3 = no encendia'; Di "al volver: $b"
+    Apunta (powercfg /a)
+    Apunta (Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power', 'Microsoft-Windows-Power-Troubleshooter'; StartTime = $t0.AddSeconds(-5) } -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { $m = $_.Message -replace '\s+', ' '; "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($m.Substring(0, [Math]::Min(180, $m.Length)))" })
 }
 $b = Read-Host 'El Bluetooth y el sonido, van?  1 = si, 2 = algo ha dejado de ir, 3 = no lo he mirado'; Di "Bluetooth y sonido: $b"
 if ($ip -and $gw) { Fin 'HAY WI-FI.  Reinicia cuando quieras: tiene que conectarse solo, medio minuto despues de encender.' Green }

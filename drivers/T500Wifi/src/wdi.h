@@ -408,6 +408,7 @@ static ULONG Salir(VOID)                        /* de Windows a la radio; devuel
     }
     return van;
 }
+static ULONG g_Ahorro = 1;                      /* Parameters\\Ahorro: 0 = como antes, la radio siempre despierta y mirando mas a menudo */
 static ULONG g_Meneo;                           /* ultima vez que hubo paquetes */
 static ULONG g_VueltaMax, g_LibresMin = N_ENVIOS;
 static LONGLONG g_Ocupado; static ULONG g_Vueltas, g_Sumas;     /* cuanto trabaja el hilo; paquetes con la suma ya comprobada por la radio */
@@ -431,7 +432,7 @@ static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma)
 {
     UCHAR b[24]; const ULONG h = N && (D[0] & 0x80) ? 26 : 24;
     if (!g_Conectado || N < h + 8 || N > 2048 || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return;     /* solo datos, y con algo dentro */
-    g_OyoAlgo = g_Meneo = Ms();
+    g_OyoAlgo = Ms(); if (!(D[4] & 1) || !g_Ahorro) g_Meneo = Ms();        /* los avisos a todos, que no paran, no son motivo para correr */
     if (!memcmp(D + 16, g_Mac, 6)) return;      /* nuestro propio aviso a todos, que el punto de acceso repite */
     RtlCopyMemory(b, D, 24);
     b[0] &= 0x0F; b[1] &= ~0x40;                /* sin prioridad en la cabecera, y ya descifrado */
@@ -481,6 +482,24 @@ static VOID RedSinRadio(VOID)
     while ((e = RedEncargo(FALSE)) != NULL) Atender(e);
     BusquedaMirar();
 }
+/* Que la radio duerma cuando no hay nada: solo con la conexion hecha y si Windows no tiene prisa */
+static VOID SiestaMirar(VOID)
+{
+    static ULONG cuando, malas, dichos, prisa; static BOOLEAN castigo; const ULONG a = Ms(); BOOLEAN si;
+    if (prisa != g_Prisa) { prisa = g_Prisa; if (dichos++ < 60) Log("ahorro: Windows pide %u", prisa); }
+    if (g_SiestaVa && g_SinBalizas) { castigo = TRUE; cuando = a; malas++; Log("ahorro: se pierden balizas durmiendo (%u veces): despierta %s", malas, malas < 5 ? "un minuto" : "hasta reiniciar"); }
+    if (castigo && malas < 5 && a - cuando > 60000) castigo = FALSE;
+    si = g_Ahorro && !castigo && g_Prisa <= 1 && !g_En.Wps && (g_ClavePar || !g_En.Akm) && a - g_En.Entrada > 10000;
+    if (si != g_SiestaVa) { SiestaPoner(si); if (dichos++ < 60) Log("ahorro: la radio %s", g_SiestaVa ? "duerme cuando no hay nada" : "siempre despierta"); }
+}
+/* Cuanto esperar hasta la siguiente vuelta, en ms.  Lo que sale despierta al hilo en el acto; esto es lo que puede tardar en verse algo que llega sin haberlo pedido */
+static ULONG RedRitmo(BOOLEAN Movida)
+{
+    if (Movida) return g_Denso ? 2 : 1;
+    if (!g_Ahorro) return g_Conectado ? 5 : 20;
+    if (g_Conectado && Ms() - g_Meneo < 5000) return 10;
+    return g_PantallaFuera ? 40 : 25;
+}
 /* Una vuelta.  Devuelve si hay movimiento */
 static BOOLEAN RedVuelta(VOID)
 {
@@ -496,6 +515,7 @@ static BOOLEAN RedVuelta(VOID)
     BusquedaMirar();
     if (g_Conectado) {
         const ULONG a = Ms();
+        SiestaMirar();
         if (g_SinBalizas) {                     /* la radio dice que no lo oye: se le llama, y solo si calla 4 s se da por perdido */
             static ULONG desde, dichos;
             if (!g_Llamado) { desde = a; if (g_OyoAlgo == a) g_OyoAlgo = a - 1; }
@@ -512,5 +532,5 @@ static BOOLEAN RedVuelta(VOID)
         if (a - t0 >= 5000) { quieto = c - antes < 300 && t0; antes = c; t0 = a; MirarCinco(quieto); }
     }
     TraficoContar();
-    return g_Esc.Va || Ms() - g_Meneo < 1000;
+    return g_Esc.Va || Ms() - g_Meneo < (g_Ahorro ? 400u : 1000u);
 }

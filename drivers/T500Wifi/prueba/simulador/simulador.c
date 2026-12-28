@@ -25,6 +25,7 @@ typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
 #define ETIQ 0
 #define POOL_FLAG_PAGED 0
 static LONG vivos; static void *ExAllocatePool2(int a,size_t n,int t){vivos++;return calloc(1,n);} static void ExFreePoolWithTag(void*p,int t){vivos--;free(p);}
+static int duerme,inact;
 static LARGE_INTEGER KeQueryPerformanceCounter(LARGE_INTEGER*f){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);LARGE_INTEGER r;r.QuadPart=t.tv_sec*1000000LL+t.tv_nsec/1000;if(f)f->QuadPart=1000000;return r;}
 static ULONG g_Apcs_; 
 #define Dsb() __sync_synchronize()
@@ -137,7 +138,7 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
   {ULONG o=0;while(o<n){assert(o+4<=n);ULONG l=d[o]|d[o+1]<<8;assert(l%4==0);o+=4+l;}assert(o==n);}
   switch(id){
   case 1:p=(void*)Marca(d,n,0x4a,0,&t);assert(p&&t==28&&p[6]==2);p=(void*)Marca(d,n,0x4b,0,&t);assert(t==176&&p[28]==512&&p[43]==0x200&&p[13]==1&&p[2]==4);p=(void*)Marca(d,n,0x12,0,&t);assert(t==40&&p[3]==34*100&&p[8]==5*64);E0(2);p=T(0x23,36);memcpy((UCHAR*)p+24,YOM,6);E1();break;
-  case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x9001:case 0x3002:break;
+  case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x3002:break; case 0x9001:p=(void*)Marca(d,n,0x6c,0,&t);assert(t==8&&!p[0]);duerme=p[1];break; case 0x9002:p=(void*)Marca(d,n,0x6d,0,&t);assert(t==12&&!p[0]&&p[1]==3&&p[2]==200);inact++;break;
   case 0x3003:p=(void*)Marca(d,n,0x4f,0,&t);assert(p[0]==37);p=(void*)Marca(d,n,0x12,0,&t);assert(t==37*28&&p[1]==2412&&p[2]==2412&&p[4]==0x1801);break;
   case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);assert(t==20&&!memcmp(p+3,YOM,6));break;
   case 0x3001:{p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==(solo?3:37));p=(void*)Marca(d,n,0x10,0,&t);assert(solo?t==12&&p[0]==5180&&p[1]==5260&&p[2]==5500:t==148&&p[0]==2412&&p[32]==5745);UCHAR a2[6]={2,2,2,2,2,2},a3[6]={2,3,3,3,3,3};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,a3,"movil",0x80,149);Gest(f,k,149);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
@@ -188,7 +189,7 @@ ULONG RedSaca(UCHAR*B,ULONG C){if(txa==txb)return 0;if(txn[txa]<=C)memcpy(B,txq[
 VOID RedSacado(VOID){assert(txa!=txb);txa=(txa+1)%400;}
 BOOLEAN RedMete(const UCHAR*H,ULONG Nh,const UCHAR*D,ULONG N,ULONG Suma){rxc++;assert(Nh==24&&Suma==3);memcpy(rxu,H,Nh);memcpy(rxu+Nh,D,N);rxun=Nh+N;return 1;}
 VOID RedToca(VOID){}
-volatile ULONG64 g_Cuenta[6];volatile BOOLEAN g_Denso;
+volatile ULONG64 g_Cuenta[6];volatile BOOLEAN g_Denso,g_PantallaFuera;volatile ULONG g_Prisa;
 static void volt(int n){for(int i=0;i<n;i++){Modem();RxTodo();QrtrAtender();if(g_Lista)RadioMirar(i&1);RedVuelta();}}
 static int busca(ULONG a,int desde){for(int i=desde;i<avn;i++)if(av[i].a==a)return i;return -1;}
 static void conecta(ULONG tx,ULONG algo,int mfp,int pmk){tn();ULONG c=WAbre(&tt,0x33);UCHAR s[16]={0,0,0,mfp};WPon(&tt,0x3f,s,16);WPon(&tt,0x3b,"mi casa",7);WPon(&tt,0x3c,&algo,4);ULONG z=4;ULONG cc[2]={4,2};WPon(&tt,0x3d,cc,8);WPon(&tt,0x3e,&z,4);UCHAR ie[4]={127,2,0,8};WPon(&tt,0x40,ie,4);WCierra(&tt,c);
@@ -225,6 +226,11 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
  {int d=avn;for(int i=0;i<80;i++)if(g_Red[i].Hay&&!memcmp(g_Red[i].Dir,AP,6))g_Red[i].Wps=3;tn();ULONG c=WAbre(&tt,0x33),al=1,ci=0x101;UCHAR s[16]={0};WPon(&tt,0x3f,s,16);WPon(&tt,0x3b,"mi casa",7);WPon(&tt,0x3c,&al,4);WPon(&tt,0x3d,&ci,4);WPon(&tt,0x3e,&ci,4);WCierra(&tt,c);c=WAbre(&tt,0x34);WPon(&tt,2,AP,6);WCierra(&tt,c);Orden_(Q_CONECTAR,96,0,tr,tt.N);volt(3);
   assert(g_Conectado&&!av[busca(A_FIN,d)].st&&g_En.Wps&&!g_En.Akm);ULONG k,n,m;const UCHAR*q=ultaso+28;assert(!Ie(q,ultason-28,48,&k)&&EsWps(q,ultason-28));int i=busca(A_ASOCIADO,d);const UCHAR*p=WTlv(av[i].d,av[i].n,0x35,0,&n);p=WTlv(p,n,0x2d,0,&m);assert(L32(p)==0&&L32(p+9)==1&&L32(p+13)==0x101&&L32(p+17)==0x101);
   int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);puts("   WPS como Windows, bien");ciclo(100,7,0,0);}
+ // la siesta
+ {assert(g_Conectado&&!g_En.Wps&&!duerme);g_En.Entrada=Ms()-9000;volt(1);assert(!duerme);g_En.Entrada=Ms()-11000;volt(1);assert(duerme&&inact==1&&g_SiestaVa);volt(1);assert(inact==1);
+  g_Meneo=Ms()-1000;assert(RedRitmo(FALSE)==10);g_Meneo=Ms()-6000;assert(RedRitmo(FALSE)==25);g_PantallaFuera=1;assert(RedRitmo(FALSE)==40);g_PantallaFuera=0;
+  g_Prisa=2;volt(1);assert(!duerme);g_Prisa=1;volt(1);assert(duerme&&inact==2);g_Ahorro=0;volt(1);assert(!duerme&&RedRitmo(FALSE)==5);g_Ahorro=1;volt(1);assert(duerme);
+  int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_SinBalizas=1;volt(1);assert(!duerme&&g_Conectado);volt(2);assert(!duerme);puts("   siesta, bien");}
  // en 2,4 GHz, avisar de que esta la de 5
  {fuerza=45;int d=avn;ULONG z=g_En.R->Mhz;((RED*)g_En.R)->Mhz=2412;g_En.Entrada=0;g_En.Entrada=Ms()-31000;MirarCinco(FALSE);assert(!g_Esc.Va);MirarCinco(TRUE);assert(g_Esc.Va&&g_SoloN==3);solo=1;volt(4);solo=0;int i=busca(A_MEJOR,d);assert(i>0&&av[i].n==8&&L32(av[i].d+4)==10&&!g_Esc.Va&&!g_SoloN);((RED*)g_En.R)->Mhz=z;fuerza=20;puts("   aviso de 5 GHz, bien");}
  // la de 5 GHz con buena senal, la primera; las dos clases de trama a Windows
