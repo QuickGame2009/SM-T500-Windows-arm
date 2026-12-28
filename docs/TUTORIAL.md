@@ -93,7 +93,7 @@ Solo lee; deja `apbtfw11.tlv` y `apnv11.bin` en `bluetooth-microsd\firmware`, do
 ## 5. Preparar la imagen de Windows (en el PC)
 
 ```
-windows\preparar-imagen.cmd C:\ruta\de\la\ISO.iso Himax_firmware_lide_hsd.bin
+windows\preparar-imagen.cmd C:\ruta\de\la\ISO.iso Himax_firmware_lide_hsd.bin -BypassNRO
 ```
 
 Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le añade:
@@ -103,13 +103,9 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 - los drivers del táctil (con su firmware), batería/carga, CPU/brillo, USB-C, Bluetooth (con su firmware) y microSD, y el PEP (`T500Pep`). Con la UEFI del 22-12-2026 Windows los instala solo durante la instalación; con una anterior los instala `SetupComplete.cmd`;
 - `SetupComplete.cmd`, que Windows ejecuta al terminar la instalación, antes del asistente: certificados de los drivers, ajustes de energía (sin hibernación ni suspensión del USB) y activación del entorno de recuperación (WinRE);
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
-- el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (la tablet no tiene WiFi; también sirve compartir Internet desde el móvil por USB).
+- el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (con `-BypassNRO`).
 
-Si prefieres saltarte el asistente, abre antes **`windows\automatica.ini`** con el Bloc de notas y pon tus respuestas (usuario, contraseña, inicio de sesión automático, nombre del equipo, idioma, teclado, zona horaria). Por defecto: usuario **tablet**, contraseña **Cambiar123**, español de España. Después usa PowerShell como administrador con `-Automatica`:
-
-```
-powershell -ExecutionPolicy Bypass -File windows\preparar-imagen.ps1 -Origen C:\ruta\de\la\ISO.iso -Firmware Himax_firmware_lide_hsd.bin -Automatica
-```
+`-BypassNRO` quita la exigencia de Internet del asistente. Ponlo salvo que vayas a usar un adaptador USB → Ethernet o el móvil por USB: el Wi-Fi de la tablet no se instala hasta entrar en Windows.
 
 El registro queda en `imagen\preparar-imagen.log`.
 
@@ -161,12 +157,10 @@ Deja la ranura microSD **sin tarjeta** hasta llegar al escritorio.
    - `windows\arreglar-setup.cmd K` (la letra de Windows).
    - Reinicia la tablet.
 3. Aparece el asistente de Windows (región, teclado, nombre y contraseña). Cuando pida conexión a Internet, pulsa **«No tengo Internet»** y luego **«Continuar con la configuración limitada»** para crear una cuenta local. El teclado en pantalla sale solo al tocar un cuadro de texto; también vale un teclado USB enchufado antes de encender.
-   (Con `-Automatica` no hay asistente: entra directamente con el usuario de `windows\automatica.ini`.)
 4. Llega al escritorio con todo instalado. El registro de los ajustes queda en `C:\T500\primer-inicio.log` y el de WinRE en `C:\T500\activar-winre.log`.
 
 ## 10. Después de instalar
 
-- Si usaste `-Automatica`, **cambia la contraseña** del usuario `tablet`.
 - **Windows Update** funciona como en cualquier PC, con las actualizaciones automáticas. La versión 23H2 ya no recibe actualizaciones acumulativas (la de noviembre de 2026 fue la última), así que solo llegan las de **Microsoft Defender** y algún driver opcional (por ejemplo, el USB de Samsung si conectas un móvil, que no hace falta). Las versiones nuevas (24H2 y posteriores) no funcionan en este procesador.
   Si algún día una actualización cambiara `partmgr.sys`/`volmgr.sys`, Windows dejaría de arrancar (pantalla azul `INACCESSIBLE_BOOT_DEVICE`): ver *Problemas frecuentes*.
 - **Internet sin Wi-Fi:** un adaptador USB → Ethernet (los de chip Realtek RTL8153 o ASIX AX88179 funcionan sin instalar nada) o el móvil compartiendo Internet por USB (*Módem USB*). En algunos Samsung con One UI 8 el Módem USB se apaga solo: en el móvil marca `*#0808#`, elige **RNDIS + DM + MODEM**, reinicia y vuelve a conectarlo (después déjalo otra vez en MTP + ADB).
@@ -228,7 +222,7 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 3. Get the **22631.7714 arm64 Pro** ISO from uupdump.net (the patcher only knows this build and 22621.1).
 4. Touch firmware depends on the panel: `adb shell grep -o mdss_dsi_[a-z0-9_]* /proc/cmdline` gives e.g. `mdss_dsi_hx83102e_hlt_auo_video`; then `adb shell mount /vendor` (an error is fine) and `adb pull /vendor/firmware/Himax_firmware_hlt_auo.bin Himax_firmware_lide_hsd.bin` (always save it with the `lide_hsd` name). Panels `nt36523_*`/`ft8201ab_*` have a different touch chip and are not supported.
    Bluetooth firmware: `6-bluetooth.cmd` (read-only, tablet still in TWRP) saves it where the next step looks for it.
-5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin` → `imagen\install.wim` (patched partmgr/volmgr, Syspart fix, drivers, WinRE, normal OOBE with "I don't have Internet"; `-Automatica` skips OOBE using the answers in `windows\automatica.ini`; default user `tablet` / `Cambiar123`).
+5. `windows\preparar-imagen.cmd <ISO> Himax_firmware_lide_hsd.bin -BypassNRO` → `imagen\install.wim` (patched partmgr/volmgr, Syspart fix, drivers, WinRE; `-BypassNRO` removes the Internet requirement of the setup wizard).
 6. Flash the UEFI from `binarios\` to the `boot` partition with `adb push` + `dd`.
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.

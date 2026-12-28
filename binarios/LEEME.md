@@ -12,7 +12,7 @@ También están en la página de **Releases** del repositorio.
 
 SHA256:
 - `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` `0333ccffd26d59430d1ad228662934f89c31a10239a909a73c0534cdc77558d3`
-- `SM-T500-drivers-2026-12-28.zip` `c66ee68dd99e0dff274fb9b1576e3af6f39f8237d229321dcbd58c39c5c936f1`
+- `SM-T500-drivers-2026-12-28.zip` `f1aa097734952c5d3108f6d88ef97e7524265d8735d7f7c46d789690c63bea80`
 - `SM-T500-bluetooth-microsd-2026-12-22.zip` `6e6b6c3b119fd548c20b4e9537472f348252b8650354ed1f09927768cad06396`
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 

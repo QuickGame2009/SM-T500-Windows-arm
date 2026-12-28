@@ -61,7 +61,7 @@ reg add HKLM\OFFLINE\ControlSet001\Control\USB /v OsDefaultRoleSwitchMode /t REG
 reg unload HKLM\OFFLINE
 
 echo.
-echo [5/5] Asistente inicial: lo decide la imagen (preparar-imagen, con o sin -Automatica).
+echo [5/5] Asistente inicial: lo decide la imagen (preparar-imagen, con o sin -BypassNRO).
 
 echo.
 echo Comprobando el parche de partmgr/volmgr...

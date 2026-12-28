@@ -13,7 +13,7 @@
 #   5. Instala el PEP (T500Pep, Modo 11).
 #   6. Control\Syspart\SystemPartition = \Device\HarddiskVolume76 (si no, Windows no encuentra la ESP y el BCD
 #      no se abre: bcdedit, specialize y WinRE fallan con 0xC0000452).
-#   7. Asistente inicial normal con "No tengo Internet" (BypassNRO).  Windows Update se deja como viene.
+#   7. Con -BypassNRO, el asistente inicial no exige Internet.  Windows Update se deja como viene.
 #   8. SetupComplete.cmd: al terminar la instalacion, antes del asistente, ejecuta C:\T500\primer-inicio.cmd
 #      (certificados, drivers con UEFI antiguas, energia) y activar-winre.cmd.
 #   Tambien deja en C:\T500\drivers los que se instalan al entrar por primera vez en Windows (terminar-drivers.cmd):
@@ -25,8 +25,8 @@
 # Opciones: -FirmwareBt carpeta (por defecto bluetooth-microsd\firmware, donde lo deja 6-bluetooth.cmd)
 #           -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
 #           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
-#           -Automatica: sin asistente; las respuestas (usuario, contrasena, idioma, zona horaria...) se toman de
-#                        windows\automatica.ini
+#           -BypassNRO: quita la exigencia de Internet del asistente inicial ("No tengo Internet", cuenta local).  Conviene ponerla:
+#                       el Wi-Fi de la tablet no se instala hasta entrar en Windows
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
     [string]$Firmware = '',
@@ -36,7 +36,7 @@ param(
     [string]$Drivers = '',
     [switch]$SinPep,
     [switch]$SinWinRE,
-    [switch]$Automatica,
+    [switch]$BypassNRO,
     [switch]$QuitarSpecializeBcd
 )
 $ErrorActionPreference = 'Stop'
@@ -216,77 +216,22 @@ try {
         & reg.exe unload HKLM\T500IMG | Out-Null
     }
 
-    Paso 'Registro (asistente sin Internet)'
-    & reg.exe load HKLM\T500SW (Join-Path $W 'System32\config\SOFTWARE') | Out-Null
-    try {
-        & reg.exe add 'HKLM\T500SW\Microsoft\Windows\CurrentVersion\OOBE' /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
-        # Windows Update se deja como viene: la 23H2 ya no recibe actualizaciones acumulativas (solo Defender)
-        Write-Host 'BypassNRO = 1 ("No tengo Internet" en el asistente)'
-    } finally {
-        [gc]::Collect(); Start-Sleep 1
-        & reg.exe unload HKLM\T500SW | Out-Null
+    Paso 'Asistente inicial'
+    if ($BypassNRO) {
+        & reg.exe load HKLM\T500SW (Join-Path $W 'System32\config\SOFTWARE') | Out-Null
+        try {
+            & reg.exe add 'HKLM\T500SW\Microsoft\Windows\CurrentVersion\OOBE' /v BypassNRO /t REG_DWORD /d 1 /f | Out-Null
+            if ($LASTEXITCODE) { throw 'No se pudo poner BypassNRO' }
+            Write-Host 'BypassNRO: el asistente ofrece "No tengo Internet" y deja crear una cuenta local'
+        } finally {
+            [gc]::Collect(); Start-Sleep 1
+            & reg.exe unload HKLM\T500SW | Out-Null
+        }
+    } else {
+        Write-Host 'AVISO: sin -BypassNRO el asistente exige Internet, y el Wi-Fi de la tablet no se instala hasta despues: hara falta un adaptador USB a Ethernet o el movil por USB' -ForegroundColor Yellow
     }
 
-    # ---------- 6. Asistente o respuesta desatendida ----------
-    if ($Automatica) {
-        Paso 'unattend.xml (sin asistente, opciones de windows\automatica.ini)'
-        $ini = @{}
-        foreach ($l in Get-Content (Join-Path $PSScriptRoot 'automatica.ini')) {
-            if ($l -match '^\s*([A-Za-z]+)\s*=(.*)$') { $ini[$Matches[1]] = $Matches[2].Trim() }
-        }
-        foreach ($k in 'Usuario', 'NombreEquipo', 'Idioma', 'Region', 'Teclado', 'ZonaHoraria') { if (-not $ini[$k]) { throw "Falta $k en windows\automatica.ini" } }
-        if ($ini.NombreEquipo -notmatch '^[A-Za-z0-9-]{1,15}$') { throw 'NombreEquipo: maximo 15 letras, numeros o guiones' }
-        function X($s) { [Security.SecurityElement]::Escape("$s") }
-        $pw = X $ini.Contrasena; $us = X $ini.Usuario; $eq = X $ini.NombreEquipo
-        $auto = if ($ini.InicioAutomatico -match '^(s|si|y|yes|1)$') {
-            "      <AutoLogon><Enabled>true</Enabled><Username>$us</Username><Domain>$eq</Domain><LogonCount>999</LogonCount><Password><Value>$pw</Value><PlainText>true</PlainText></Password></AutoLogon>"
-        } else { '' }
-        $diag = if ($ini.Diagnostico -match '^(s|si|y|yes|1)$') { 1 } else { 3 }
-        $cmp = 'processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"'
-        $xml = @"
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Generado por preparar-imagen.ps1 -Automatica a partir de windows\automatica.ini -->
-<unattend xmlns="urn:schemas-microsoft-com:unattend">
-  <settings pass="specialize">
-    <component name="Microsoft-Windows-Shell-Setup" $cmp>
-      <ComputerName>$eq</ComputerName>
-    </component>
-  </settings>
-  <settings pass="oobeSystem">
-    <component name="Microsoft-Windows-International-Core" $cmp>
-      <InputLocale>$(X $ini.Teclado)</InputLocale>
-      <SystemLocale>$(X $ini.Region)</SystemLocale>
-      <UILanguage>$(X $ini.Idioma)</UILanguage>
-      <UserLocale>$(X $ini.Region)</UserLocale>
-    </component>
-    <component name="Microsoft-Windows-Shell-Setup" $cmp>
-      <OOBE>
-        <HideEULAPage>true</HideEULAPage>
-        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
-        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
-        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
-        <NetworkLocation>Home</NetworkLocation>
-        <ProtectYourPC>$diag</ProtectYourPC>
-        <SkipMachineOOBE>true</SkipMachineOOBE>
-        <SkipUserOOBE>true</SkipUserOOBE>
-      </OOBE>
-      <TimeZone>$(X $ini.ZonaHoraria)</TimeZone>
-      <UserAccounts><LocalAccounts><LocalAccount wcm:action="add">
-        <Name>$us</Name><Group>Administrators</Group>
-        <Password><Value>$pw</Value><PlainText>true</PlainText></Password>
-      </LocalAccount></LocalAccounts></UserAccounts>
-$auto
-    </component>
-  </settings>
-</unattend>
-"@
-        [xml]$xml | Out-Null   # comprueba que es XML valido
-        Escribible (Join-Path $W 'Panther')
-        [IO.File]::WriteAllText((Join-Path $W 'Panther\unattend.xml'), $xml, (New-Object Text.UTF8Encoding($false)))
-        Write-Host ("Usuario: {0}   Equipo: {1}   Idioma: {2}   Zona horaria: {3}   Inicio automatico: {4}" -f $ini.Usuario, $ini.NombreEquipo, $ini.Idioma, $ini.ZonaHoraria, [bool]$auto)
-    } else { Write-Host 'Asistente inicial normal (en la tablet se eligen idioma, teclado, usuario y contrasena)' }
-
-    # ---------- 7. WinRE ----------
+    # ---------- 6. WinRE ----------
     if (-not $SinWinRE) {
         Paso 'WinRE (tactil, USB y disco)'
         $global:LASTEXITCODE = 0

@@ -18,6 +18,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # preparar-imagen.cmd pasa bien sus opciones?  (con una copia que ensena la orden en vez de ejecutarla)
+      - name: Probar preparar-imagen.cmd
+        shell: pwsh
+        run: |
+          (Get-Content windows/preparar-imagen.cmd) -replace 'powershell -NoProfile', 'echo ps' -replace '^net session.*', 'rem' | Set-Content $env:RUNNER_TEMP/t.cmd -Encoding ascii
+          $casos = [ordered]@{ '"C:\a b\x.iso" fw.bin -BypassNRO -Edicion Pro' = '-Origen "C:\a b\x.iso" -Firmware "fw.bin" -BypassNRO -Edicion Pro'; 'x.iso -BypassNRO' = '-Origen "x.iso" -BypassNRO'; 'x.iso fw.bin' = '-Origen "x.iso" -Firmware "fw.bin"'; 'x.iso -BypassNRO -Salida "C:\con espacio"' = '-Origen "x.iso" -BypassNRO -Salida "C:\con espacio"' }
+          foreach ($c in $casos.Keys) {
+            Set-Content $env:RUNNER_TEMP/r.cmd "@call $env:RUNNER_TEMP\t.cmd $c" -Encoding ascii
+            $o = "$(cmd /c $env:RUNNER_TEMP\r.cmd)".Trim(); $o
+            if (-not $o.EndsWith($casos[$c]) -or $o -notmatch [regex]::Escape("$env:RUNNER_TEMP\preparar-imagen.ps1")) { throw "mal: $c -> $o" }
+          }
+
       # Caja de herramientas (compilador ARM64 de VS + WDK) guardada en caché
       - name: Restaurar caché de herramientas
         id: tc
