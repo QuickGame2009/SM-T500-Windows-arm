@@ -15,6 +15,8 @@ C_ASSERT(sizeof(QCAB) == 32);
 
 static ULONG g_Nodo; static BOOLEAN g_Saludo;
 static struct { BOOLEAN Hay, Si, Pedido, Va; ULONG Puerto, Van, Cada, Preguntas, Medidas, Ejes, Dichas; ULONG64 Id[2]; LONGLONG Cuando, Desde, Leido, Tarde; SHORT Ult[3]; } g_Se;
+/* el sensor de luz.  Orden: 514, avisa cuando cambia; 513, cada tanto.  No se sabe cual lleva el suyo: se prueba una y luego la otra */
+static struct { BOOLEAN Si, Va; ULONG Preguntas, Orden, Vueltas, Medidas, Lux; ULONG64 Id[2]; LONGLONG Cuando, Desde; } g_Lz;
 static BOOLEAN g_Sens;                  /* en marcha */
 static ULONG g_Arriba;                  /* que lado de la pantalla apaisada esta arriba: 0 el de siempre, 1 el derecho, 2 el de abajo, 3 el izquierdo.  Lo usan los altavoces (g_Giro) */
 
@@ -78,10 +80,10 @@ static BOOLEAN SnPide(ULONG64 Bajo, ULONG64 Alto, ULONG Orden, const PB *Carga)
     g_Se.Van++;
     return QMandar1(Q_DATOS, P_SENS, g_Nodo, g_Se.Puerto, q, 12 + m.N, g_Se.Van % 5 == 0);
 }
-static BOOLEAN SnBusca(PCSTR Tipo)
+static BOOLEAN SnBusca(PCSTR Tipo, BOOLEAN Todos)
 {
     PB p = { 0 };
-    PbTrozo(&p, 1, Tipo, (ULONG)strlen(Tipo)); PbNum(&p, 2, 1); PbNum(&p, 3, 1);
+    PbTrozo(&p, 1, Tipo, (ULONG)strlen(Tipo)); PbNum(&p, 2, 1); PbNum(&p, 3, !Todos);
     return SnPide(0xABABABABABABABABull, 0xABABABABABABABABull, 512, &p);
 }
 static ULONG Coma(ULONG N)              /* un entero pequeno, en coma flotante de 32 bits */
@@ -122,6 +124,22 @@ static VOID SnMedida(const UCHAR *D, ULONG N)
     if (g_Se.Medidas <= 3) Log("sensores: acelerometro: %d %d %d (milesimas de g)", a[0], a[1], a[2]);
     GiMedida(v);
 }
+static ULONG Decimas(ULONG F)           /* de lux en coma flotante a decimas */
+{
+    const LONG e = (LONG)((F >> 23) & 0xFF) - 150; const ULONG64 v = (ULONG64)((F & 0x7FFFFF) | 0x800000) * 10;
+    if ((F >> 31) || !(F & 0x7F800000) || e < -40) return 0;
+    if (e > 4) return 0x7FFFFFFF;
+    return (ULONG)min(e >= 0 ? v << e : v >> -e, 0x7FFFFFFF);
+}
+static VOID LzMedida(const UCHAR *D, ULONG N)
+{
+    PL l = PlDe(D, N); ULONG f = 0; BOOLEAN si = FALSE;
+    while (!si && PlSigue(&l)) if (l.C == 1) { if (l.T == 5) { f = (ULONG)l.V; si = TRUE; } else if (l.T == 2 && l.N >= 4) { f = L32(l.D); si = TRUE; } }
+    if (!si) return;
+    g_Lz.Lux = Decimas(f); g_Lz.Medidas++;
+    if (g_Lz.Medidas <= 4) Log("luz: %u,%u lux", g_Lz.Lux / 10, g_Lz.Lux % 10);
+    LuMedida(g_Lz.Lux);
+}
 static VOID SnSuceso(ULONG64 Bajo, ULONG64 Alto, ULONG Orden, const UCHAR *D, ULONG N)
 {
     if (Orden == 768 && Bajo == 0xABABABABABABABABull) {        /* donde esta cada sensor */
@@ -132,6 +150,12 @@ static VOID SnSuceso(ULONG64 Bajo, ULONG64 Alto, ULONG Orden, const UCHAR *D, UL
         }
         if (n || g_Se.Dichas < 12) { g_Se.Dichas++; Log("sensores: \"%s\": %u", t, n); }
         if (n && !strcmp(t, "accel") && !g_Se.Si) { g_Se.Id[0] = id[0]; g_Se.Id[1] = id[1]; g_Se.Si = TRUE; g_Se.Va = FALSE; }
+        if (n && !strcmp(t, "ambient_light") && !g_Lz.Si) { g_Lz.Id[0] = id[0]; g_Lz.Id[1] = id[1]; g_Lz.Si = TRUE; g_Lz.Va = FALSE; }
+    } else if (g_Lz.Si && Bajo == g_Lz.Id[0] && Alto == g_Lz.Id[1]) {
+        static ULONG dichos;
+        if (Orden == 1025) LzMedida(D, N);
+        else if (Orden == 130) { PL l = PlDe(D, N); PlSigue(&l); if (dichos++ < 10) Log("luz: el sensor dice error %u", (ULONG)l.V); }
+        else if (dichos++ < 10) Log("luz: aviso %u (%u bytes)", Orden, N);
     } else if (g_Se.Si && Bajo == g_Se.Id[0] && Alto == g_Se.Id[1]) {
         if (Orden == 1025) SnMedida(D, N);
         else if (Orden == 130) { PL l = PlDe(D, N); PlSigue(&l); Log("sensores: el acelerometro dice error %u", (ULONG)l.V); g_Se.Va = FALSE; g_Se.Cuando = Ahora(); }
@@ -214,9 +238,9 @@ static VOID QrtrAtender(VOID)
         case Q_SERVICIO:
             if (p->N < 20 || !L32(d + 4)) break;
             Log("QRTR: servicio %u (version %u, instancia %u) en %u:%X%s", L32(d + 4), L32(d + 8) & 0xFF, L32(d + 8) >> 8, L32(d + 12), L32(d + 16), L32(d + 4) == 400 ? "  LOS SENSORES" : "");
-            if (L32(d + 4) == 400) { g_Se.Hay = TRUE; g_Se.Puerto = L32(d + 16); g_Se.Si = g_Se.Va = FALSE; g_Se.Preguntas = 0; g_Se.Cuando = 0; }
+            if (L32(d + 4) == 400) { g_Se.Hay = TRUE; g_Se.Puerto = L32(d + 16); g_Se.Si = g_Se.Va = FALSE; g_Se.Preguntas = 0; g_Se.Cuando = 0; RtlZeroMemory(&g_Lz, sizeof(g_Lz)); }
             break;
-        case Q_SIN_SERVICIO: if (p->N >= 20 && L32(d + 4) == 400) { Log("QRTR: se van los sensores"); g_Se.Hay = g_Se.Si = g_Se.Va = FALSE; } break;
+        case Q_SIN_SERVICIO: if (p->N >= 20 && L32(d + 4) == 400) { Log("QRTR: se van los sensores"); g_Se.Hay = g_Se.Si = g_Se.Va = g_Lz.Si = g_Lz.Va = FALSE; } break;
         case Q_DATOS: if (p->APuerto == P_SENS) SnLlega(d, p->N); else if (p->APuerto == P_REG) RegLlega(p->DePuerto, d, p->N); break;
         }
         ExFreePoolWithTag(p, 'psDT');
@@ -231,17 +255,17 @@ static VOID SnMirar(VOID)
         g_Se.Leido = a; g_Se.Ejes = ParamLee(L"Ejes", 1);
         if (ParamLee(L"Medir", 0)) {    /* lo pide el instalador, para saber como esta puesta la tablet */
             ParamApunta(L"Medida", ((ULONG)(USHORT)(g_Se.Ult[0] / 4 + 0x200) & 0x3FF) | (((ULONG)(USHORT)(g_Se.Ult[1] / 4 + 0x200) & 0x3FF) << 10) | (((ULONG)(USHORT)(g_Se.Ult[2] / 4 + 0x200) & 0x3FF) << 20));
-            ParamApunta(L"Medidas", g_Se.Medidas);
+            ParamApunta(L"Medidas", g_Se.Medidas); ParamApunta(L"LuzLux", g_Lz.Lux); ParamApunta(L"LuzMedidas", g_Lz.Medidas);
         }
     }
     if (!g_Se.Hay) return;
     if (!g_Se.Si) {                     /* al principio aun no los ha encendido: se insiste */
-        static const PCSTR otros[] = { "gyro", "ambient_light", "mag", "hall", "device_orient" };
+        static const PCSTR otros[] = { "gyro", "mag", "hall", "device_orient" };
         if (a - g_Se.Cuando < 2 * g_Frec || g_Se.Preguntas > 60) return;
         g_Se.Cuando = a;
         if (++g_Se.Preguntas == 61) { Log("sensores: no aparece el acelerometro"); return; }
-        SnBusca("accel");
-        if (g_Se.Preguntas == 3) for (ULONG i = 0; i < ARRAYSIZE(otros); i++) SnBusca(otros[i]);
+        SnBusca("accel", FALSE);
+        if (g_Se.Preguntas == 3) for (ULONG i = 0; i < ARRAYSIZE(otros); i++) SnBusca(otros[i], FALSE);
         return;
     }
     quiere = GiQuiere(&cada); cada = max(20, min(cada, 200));
@@ -257,6 +281,33 @@ static VOID SnMirar(VOID)
         if (SnPide(g_Se.Id[0], g_Se.Id[1], 513, &p)) { static ULONG dichos; g_Se.Va = TRUE; g_Se.Cada = cada; if (dichos++ < 5) Log("sensores: medidas cada %u ms", cada); }
     } else if (g_Se.Va) { static ULONG dichos; if (SnPide(g_Se.Id[0], g_Se.Id[1], 10, NULL)) { g_Se.Va = FALSE; if (dichos++ < 5) Log("sensores: Windows no quiere medidas: se paran"); } }
 }
+static VOID LzMirar(VOID)               /* la luz: despues del acelerometro */
+{
+    const LONGLONG a = Ahora(); static ULONG dichos;
+    if (!g_Luz || !g_Se.Si) return;
+    if (!g_Lz.Si) {
+        if (a - g_Lz.Cuando < 2 * g_Frec || g_Lz.Preguntas > 20) return;
+        g_Lz.Cuando = a;
+        if (++g_Lz.Preguntas == 21) { Log("luz: no aparece el sensor"); return; }
+        SnBusca("ambient_light", g_Lz.Preguntas % 2 == 0);
+        return;
+    }
+    if (LuQuiere()) {
+        if (g_Lz.Va) {                  /* si no llega a dar ninguna, probar de la otra forma */
+            if (g_Lz.Medidas || a - g_Lz.Desde < 4 * g_Frec || g_Lz.Vueltas >= 6) return;
+            SnPide(g_Lz.Id[0], g_Lz.Id[1], 10, NULL);
+            if (g_Lz.Vueltas == 5) Log("luz: el sensor esta, pero no da medidas");
+        } else if (g_Lz.Desde && a - g_Lz.Desde < g_Frec) return;
+        if (!g_Lz.Medidas) g_Lz.Orden = g_Lz.Vueltas++ % 2 ? 513 : 514;
+        g_Lz.Desde = a;
+        {
+            PB p = { 0 };
+            if (g_Lz.Orden == 513) PbFijo(&p, 1, Coma(5), 4);
+            g_Lz.Va = SnPide(g_Lz.Id[0], g_Lz.Id[1], g_Lz.Orden, g_Lz.Orden == 513 ? &p : NULL);
+        }
+        if (dichos++ < 10) Log("luz: medidas, forma %u", g_Lz.Orden);
+    } else if (g_Lz.Va && SnPide(g_Lz.Id[0], g_Lz.Id[1], 10, NULL)) { g_Lz.Va = FALSE; if (dichos++ < 10) Log("luz: Windows no quiere medidas"); }
+}
 /* Devuelve si hay prisa: el ADSP esta leyendo sus ficheros */
 static BOOLEAN SensAtender(VOID)
 {
@@ -270,7 +321,7 @@ static BOOLEAN SensAtender(VOID)
         if (!RxTodo()) return FALSE;
     }
     if (!contado && g_Es.Hechas && Ahora() - ult > 3 * g_Frec) { contado = TRUE; Log("sensores: el ADSP ha acabado con sus ficheros: %u llamadas, %u leidos, %u que no estan, %u escritos y tirados", g_Es.Hechas, g_FiAbre, g_FiFalta, g_FiTira); }
-    SnMirar();
+    SnMirar(); LzMirar();
     return g_Es.Vivo && Ahora() - ult < g_Frec / 2;
 }
 static VOID SensEmpezar(VOID)

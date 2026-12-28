@@ -297,6 +297,7 @@ static const struct { ULONG Id, Min, Max; } g_Permitidos[] = {
     { 8, 400000, 728000 },      /* Wi-Fi: nucleo de la radio */
     { 16, 1700000, 1900000 },   /* Bluetooth: cristal */
     { 17, 1232000, 1304000 },   /* Bluetooth: nucleo */
+    { 21, 2400000, 2400000 },   /* sensor de luz: Android la lleva siempre encendida a su tension inicial */
     { 22, 2952000, 3304000 },   /* microSD: tarjeta */
     { 23, 3000000, 3400000 },   /* Bluetooth: radio */
 };

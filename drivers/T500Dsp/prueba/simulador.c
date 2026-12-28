@@ -47,6 +47,7 @@ static BOOLEAN CanalMandar(ULONG,const VOID*,ULONG);static BOOLEAN RxTodo();
 static BOOLEAN Hasta(volatile BOOLEAN*q,ULONG ms){for(int i=0;i<1000;i++){RxTodo();if(*q)return 1;}return 0;}
 /* giro.h: Windows fingido */
 static int medidas;static SHORT mv[3];static int quiero=1;static ULONG cadaw=100;static VOID GiMedida(const SHORT*v){medidas++;memcpy(mv,v,6);}static BOOLEAN GiQuiere(ULONG*c){*c=cadaw;return quiero;}
+static BOOLEAN g_Luz=1;static int lzq=1,lzn;static ULONG lzv;static VOID LuMedida(ULONG l){lzn++;lzv=l;}static BOOLEAN LuQuiere(VOID){return lzq;}
 #include "rpc.h"
 #include "sens.h"
 /* ---------------- el ADSP ---------------- */
@@ -82,11 +83,12 @@ static BOOLEAN CanalMandar(ULONG c,const VOID*d,ULONG n){
   if(q.Tipo==Q_HOLA)escribe|=1;if(q.Tipo==Q_SERVICIO){assert(L32(p+4)==64);escribe|=2;}if(q.Tipo==Q_SIGUE)escribe|=4;
   return 1;}
 static void qr(ULONG tipo,ULONG de,ULONG a,const void*d,ULONG n,int conf){UCHAR b[2000]={0};QCAB*c=(void*)b;*c=(QCAB){1,tipo,5,de,conf,n,1,a};memcpy(b+32,d,n);manda(C_QRTR,b,32+((n+3)&~3));}
-static int pedidos,buscas,para;static ULONG hz;static int calla=1;
+static int pedidos,buscas,para;static ULONG hz;static int calla=1,lzhay,lzpara,lzped;static ULONG lzo;
 static void evento(ULONG64 lo,ULONG64 hi,ULONG id,PB*c){PB e={0},s={0},m={0};PbFijo(&s,1,lo,8);PbFijo(&s,2,hi,8);PbTrozo(&m,1,s.B,s.N);PbFijo(&e,1,id,4);PbFijo(&e,2,123456,8);PbTrozo(&e,3,c->B,c->N);PbTrozo(&m,2,e.B,e.N);UCHAR q[600]={4,1,0,0x21,0};ULONG o=7;q[o]=1;q[o+1]=8;o+=11;q[o]=2;q[o+1]=m.N+2;q[o+2]=(m.N+2)>>8;q[o+3]=m.N;q[o+4]=m.N>>8;memcpy(q+o+5,m.B,m.N);o+=5+m.N;q[5]=o-7;q[6]=(o-7)>>8;qr(Q_DATOS,0x55,P_SENS,q,o,1);}
 void sens_req(const UCHAR*d,ULONG n){assert(d[0]==0&&L16(d+3)==0x20&&L16(d+5)==n-7&&d[7]==1&&L16(d+8)==L16(d+10)+2&&L16(d+8)==n-10);UCHAR r[14]={2,d[1],d[2],0x20,0,7,0,2,4,0,0,0,0,0};qr(Q_DATOS,0x55,P_SENS,r,14,0);
   PL l=PlDe(d+12,n-12);ULONG64 id[2]={0};ULONG orden=0;const UCHAR*c=0;ULONG cn=0;int susp=0;while(PlSigue(&l)){PL s=PlDe(l.D,l.N);if(l.C==1)while(PlSigue(&s))id[s.C-1]=s.V;if(l.C==2){assert(l.T==5);orden=l.V;}if(l.C==3){susp=1;}if(l.C==4)while(PlSigue(&s))if(s.C==2){c=s.D;cn=s.N;}}assert(susp&&l.P==l.Fin);
-  if(orden==512){assert(id[0]==0xABABABABABABABABull);l=PlDe(c,cn);PlSigue(&l);char t[40]={0};memcpy(t,l.D,l.N);buscas++;PB e={0};PbTrozo(&e,1,t,strlen(t));if(!strcmp(t,"accel")&&!calla){PB s={0};PbFijo(&s,1,0x1111,8);PbFijo(&s,2,0x2222,8);PbTrozo(&e,2,s.B,s.N);}evento(id[0],id[1],768,&e);}
+  if(orden==512){assert(id[0]==0xABABABABABABABABull);l=PlDe(c,cn);PlSigue(&l);char t[40]={0};memcpy(t,l.D,l.N);buscas++;PB e={0};PbTrozo(&e,1,t,strlen(t));if(!strcmp(t,"accel")&&!calla){PB s={0};PbFijo(&s,1,0x1111,8);PbFijo(&s,2,0x2222,8);PbTrozo(&e,2,s.B,s.N);}if(!strcmp(t,"ambient_light")&&lzhay){PB s={0};PbFijo(&s,1,0x3333,8);PbFijo(&s,2,0x4444,8);PbTrozo(&e,2,s.B,s.N);}evento(id[0],id[1],768,&e);}
+  else if(id[0]==0x3333){assert(id[1]==0x4444);if(orden==10)lzpara++;else{assert(orden==513||orden==514);lzped++;lzo=orden;if(orden==513){l=PlDe(c,cn);assert(PlSigue(&l)&&l.C==1);float f;ULONG u=l.V;memcpy(&f,&u,4);assert(f==5);}else assert(!cn);}}
   else if(orden==513){assert(id[0]==0x1111&&id[1]==0x2222);l=PlDe(c,cn);assert(PlSigue(&l)&&l.C==1&&l.T==5);hz=l.V;pedidos++;}
   else if(orden==10){para++;hz=0;}else assert(0);}
 static void medida(float x,float y,float z,int pegada){PB e={0};float v[3]={x,y,z};if(pegada)PbTrozo(&e,1,v,12);else for(int i=0;i<3;i++){ULONG u;memcpy(&u,&v[i],4);PbFijo(&e,1,u,4);}PbNum(&e,2,3);evento(0x1111,0x2222,1025,&e);}
@@ -111,10 +113,14 @@ int main(int c,char**v){setvbuf(stdout,0,_IONBF,0);raiz=v[1];char a[400];static 
  for(ULONG i=1;i<FICHEROS;i++)if(g_Fi[i].Que)FiCerrar(&g_Fi[i]);puts("llamadas, bien");
  // servicios
  {ULONG m[5]={2};qr(Q_HOLA,Q_CONTROL,Q_CONTROL,m,20,0);ULONG s[5]={4,400,1,5,0x55};qr(Q_SERVICIO,Q_CONTROL,Q_CONTROL,s,20,0);UCHAR q[40]={0,1,0,0x21,0,14,0,1,11,0};memcpy(q+10,"tms/servreg",11);qr(Q_DATOS,0x66,P_REG,q,21,0);}
- vueltas(20);assert((escribe&11)==11&&g_Se.Hay&&buscas==1);salto+=2100000;vueltas(10);assert(buscas==2&&!g_Se.Si);salto+=2100000;vueltas(5);assert(buscas==8);calla=0;salto+=2100000;vueltas(10);assert(g_Se.Si&&pedidos==1);{float f;memcpy(&f,&hz,4);assert(f==10);}
+ vueltas(20);assert((escribe&11)==11&&g_Se.Hay&&buscas==1);salto+=2100000;vueltas(10);assert(buscas==2&&!g_Se.Si);salto+=2100000;vueltas(5);assert(buscas==7);calla=0;salto+=2100000;vueltas(10);assert(g_Se.Si&&pedidos==1);{float f;memcpy(&f,&hz,4);assert(f==10);}
  ejes=0;salto+=3100000;vueltas(3);medida(0,9.80665f,0,0);vueltas(3);printf("%d %d %d\n",mv[0],mv[1],mv[2]);assert(medidas==1&&mv[0]==0&&mv[1]==-1000&&mv[2]==0&&(escribe&4));
  medida(0.5f,-0.25f,9.80665f,1);vueltas(3);printf("%d %d %d\n",mv[0],mv[1],mv[2]);assert(mv[0]==-51&&mv[1]==25&&mv[2]==-1000);
  ejes=1;salto+=3100000;vueltas(3);medida(9.80665f,0,0,0);vueltas(3);assert(mv[0]==0&&mv[1]==-1000);ejes=3;salto+=3100000;vueltas(3);medida(-9.80665f,0,0,0);vueltas(3);assert(mv[0]==0&&mv[1]==-1000);
  {ejes=0;salto+=3100000;vueltas(3);static const struct{float x,y;ULONG q;}t[]={{0,9.8,0},{9.8,1,1},{1,2,1},{6,6,1},{0,-9.8,2},{-9.8,0,3},{0,9.8,0}};for(int i=0;i<7;i++){ULONG a=g_Arriba;medida(t[i].x,t[i].y,1,0);vueltas(2);if(i)assert(g_Arriba==a);salto+=600000;medida(t[i].x,t[i].y,1,0);vueltas(2);medida(t[i].x,t[i].y,1,0);vueltas(2);assert(g_Arriba==t[i].q);}}quiero=0;vueltas(3);assert(para==1);quiero=1;cadaw=50;salto+=1100000;vueltas(3);{float f;memcpy(&f,&hz,4);assert(pedidos==2&&f==20);}salto+=5100000;vueltas(3);assert(pedidos==3);assert(apunta);
+ {int b=buscas;lzhay=0;quiero=1;salto+=2100000;vueltas(3);assert(!g_Lz.Si&&buscas>b);lzhay=1;salto+=2100000;vueltas(5);assert(g_Lz.Si&&lzped==1&&lzo==514);salto+=4100000;vueltas(5);assert(lzped==2&&lzo==513&&lzpara==1);
+  float v[2]={123.46f,7};PB e={0};PbTrozo(&e,1,v,8);PbNum(&e,2,3);evento(0x3333,0x4444,1025,&e);vueltas(3);printf("luz %u\n",lzv);assert(lzn==1&&lzv==1234);
+  struct{float f;ULONG q;}t[]={{0,0},{0.04f,0},{0.5f,5},{1,10},{65535,655350},{1e6,10000000},{1e9,0x7fffffff},{-3,0}};for(int i=0;i<8;i++){ULONG u;memcpy(&u,&t[i].f,4);assert(Decimas(u)==t[i].q);}
+  salto+=9000000;vueltas(5);assert(lzped==2);lzq=0;vueltas(3);assert(lzpara==2);lzq=1;salto+=1100000;vueltas(3);assert(lzped==3&&lzo==513);}
  for(int i=0;i<50000;i++){UCHAR q[300];ULONG n=rand()%300;for(ULONG k=0;k<n;k++)q[k]=rand()%3?rand()%12:rand();if(n>12&&rand()%2){q[0]=4;q[3]=0x21;q[4]=0;}SnLlega(q,n);RegLlega(0x70,q,n);if(rand()%2)QrtrLlega(q,n);while(g_PriPaq){PAQ*p=g_PriPaq;g_PriPaq=p->Sig;free(p);}g_UltPaq=0;g_Paqs=0;}
  puts("TODO BIEN");}

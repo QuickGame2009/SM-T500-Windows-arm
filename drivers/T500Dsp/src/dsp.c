@@ -5,7 +5,7 @@
  *   glink.h  canales de mensajes               apr.h    ordenes de sonido
  *   flujo.h  mandar sonido                     amp.h    amplificadores
  *   rpc.h    llamadas del ADSP a nosotros      disco.h  los ficheros que nos pide
- *   sens.h   los sensores                      giro.h   el acelerometro, para Windows
+ *   sens.h   los sensores                      giro.h   el acelerometro, para Windows (luz.h, el de luz)
  *
  * Al encender la tablet arranca el ADSP (una sola vez) y deja puestos los ajustes y las protecciones de los cuatro amplificadores, apagados.
  * La tarjeta de sonido de Windows es otro driver, T500Audio, que le da el sonido (common/t500dsp.h).  Altavoces, reloj y pines se encienden cuando
@@ -15,6 +15,7 @@
  * Parameters\Giro: con que lado arriba se empieza (0, el de siempre): que altavoces hacen de izquierda.  Luego sigue a la tablet, si el giro de
  * Windows no esta bloqueado.  Parameters\GiroFijo = 1: no seguirla.
  * Parameters\Sensores: 0 = sin sensores.  FallosSens, CaidasSens: con 2 cortes al arrancarlos, o 3 caidas del ADSP, no se vuelven a encender.
+ * Parameters\Luz: 0 = sin el sensor de luz.
  * Parameters\Ejes: cuartos de vuelta entre la tablet de pie y la pantalla segun Windows (0 a 3), y 4 mas si va en espejo.
  * Registro: C:\Windows\T500Dsp.log
  */
@@ -23,7 +24,8 @@
 #include <vhf.h>
 #include <ntstrsafe.h>
 #define T500_LOG L"\\SystemRoot\\T500Dsp.log"
-#define T500_LOG_OPC FILE_WRITE_THROUGH
+static volatile unsigned long g_LogOpc = 2;     /* FILE_WRITE_THROUGH mientras arranca el ADSP, por si se corta; luego 0: esperar al disco corta el sonido */
+#define T500_LOG_OPC g_LogOpc
 #include "../../common/t500log.h"
 #define T500RPM_CON_RECURSOS
 #define T500RPM_SIN_LDO
@@ -54,6 +56,8 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto);
 static VOID ParamApunta(PCWSTR Nombre, ULONG V);
 #include "giro.h"
+#include "luz.h"
+static BOOLEAN g_Luz;                   /* Parameters\Luz, y su alimentacion encendida */
 #include "disco.h"
 #include "rpc.h"
 #include "sens.h"
@@ -164,6 +168,11 @@ static BOOLEAN Preparar(VOID)
     g_Mutex = Mapa(MUTEX_FIS, 0x1000, PAGE_NOCACHE);
     if (!g_Apcs || !g_Smem || !g_Mutex || !SmemAbrir() || !Smp2pPreparar()) return FALSE;
     if (!Paso(2, "alimentacion") || !Rpm(LPI_CX) || !Rpm(LPI_MX)) return FALSE;
+    if (g_Quiero != (1u << C_APR) && ParamLee(L"Luz", 1)) {      /* antes que el ADSP, que lo busca al empezar */
+        T500RPM_LDO l = { 21, 1, 2400000, 0 }; const NTSTATUS st = RpmEnviar(IOCTL_T500RPM_LDO, &l, sizeof(l));
+        g_Luz = NT_SUCCESS(st); Log("luz: alimentacion del sensor (L21, 2,4 V): %08X", st);
+        if (g_Luz) Espera(20);
+    }
     if (!Paso(3, "arrancar el ADSP") || !FwEstreno() || !FwArrancar()) return FALSE;
     if (!Paso(4, "avisos") || !EsperaBit(B_LISTO, 10000)) return FALSE;
     if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
@@ -202,6 +211,7 @@ static VOID Hilo(PVOID C)
     ParamPon(L"Paso", 0);
     ParamPon(L"Hecho", listo ? 1 : 2);
     Log("==== %s", listo ? "LISTO" : "sin sonido");
+    g_LogOpc = 0;
     caido = g_Smem && (Smp2pEstado() & B_FATAL) != 0;
     if (caido) PorQueCayo();
     if (listo && !caido && g_Quiero != (1u << C_APR) && ParamPon(L"FallosSens", sensF + 1)) {
@@ -293,7 +303,7 @@ static NTSTATUS EvtRelease(WDFDEVICE D, WDFCMRESLIST A)
         ObDereferenceObject(g_Hilo);
         g_Hilo = NULL;
     }
-    GiQuitar();
+    GiQuitar(); LuQuitar();
     return STATUS_SUCCESS;
 }
 static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S); g_Dormir = FALSE; return STATUS_SUCCESS; }
@@ -323,7 +333,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (!NT_SUCCESS(st)) return st;
     st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
     if (!NT_SUCCESS(st)) return st;
-    GiCrear(dev);
+    GiCrear(dev); LuCrear(dev);
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
     qc.PowerManaged = WdfFalse;
     qc.EvtIoInternalDeviceControl = EvtInterna;
