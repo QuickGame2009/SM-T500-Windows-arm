@@ -44,6 +44,12 @@ if (-not $Auto) {
   Write-Host 'Al pulsar Intro se abre el Explorador.  Cuando PITE, cambiale el tamano con el DEDO desde una esquina, sin parar, 10 segundos, hasta el segundo pitido.' -ForegroundColor Green
   Read-Host 'Pulsa Intro' | Out-Null
 }
+# quien gasta procesador antes de empezar, con el nombre de sus servicios
+Write-Host 'Mirando quien gasta procesador (8 segundos)...'
+Di "  encendida desde hace $([int]((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalMinutes) minutos; GdiCache $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Display\Parameters' -ErrorAction SilentlyContinue).GdiCache)"
+$g0 = @{}; Get-Process | ForEach-Object { try { $g0[$_.Id] = $_.TotalProcessorTime.TotalMilliseconds } catch { } }; $t0 = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 8
+$srv = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object ProcessId; $ms = $t0.Elapsed.TotalMilliseconds
+Get-Process | ForEach-Object { try { if ($null -ne $g0[$_.Id]) { [pscustomobject]@{ I = $_.Id; N = $_.ProcessName; P = 100 * ($_.TotalProcessorTime.TotalMilliseconds - $g0[$_.Id]) / $ms } } } catch { } } | Sort-Object P -Descending | Select-Object -First 8 | ForEach-Object { $id = $_.I; Di ('    {0,5:0.0} %  {1} ({2}) {3}' -f $_.P, $_.N, $id, (@($srv | Where-Object ProcessId -eq $id | ForEach-Object Name) -join '+')) }
 wpr.exe -cancel 2>&1 | Out-Null
 Start-Process explorer "$env:windir"; Start-Sleep 5
 $o = wpr.exe -start "$aqui\t500.wprp!T500" -filemode 2>&1; $c = $LASTEXITCODE
