@@ -180,7 +180,7 @@ static BOOLEAN Preparar(VOID)
     if (!Hasta(&g_Ca[C_APR].Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Ca[C_APR].Suyo); return FALSE; }
     if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
     if (!Paso(7, "sonido en silencio")) return FALSE;
-    { const HANDLE t = SmmuTurno(); const BOOLEAN ok = SmmuAbrir(); SmmuFin(t); if (!ok) return FALSE; }
+    { const HANDLE t = SmmuTurno(); const BOOLEAN va = SmmuAbrir(); SmmuFin(t); if (!va) return FALSE; }
     ok = SonidoAbrir() && FlujoComprobar(300);
     if (!ok) Log("el sonido no va a su ritmo: los altavoces no se encienden");
     if (ok && Paso(8, "ajustes de los amplificadores") && AmpAbrir() && FsmAbrir()) for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;
