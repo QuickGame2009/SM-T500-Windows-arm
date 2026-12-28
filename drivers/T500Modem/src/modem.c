@@ -35,7 +35,7 @@ DRIVER_INITIALIZE DriverEntry;
 #define R32(b, o)     READ_REGISTER_ULONG((volatile ULONG *)((b) + (o)))
 #define W32(b, o, v)  WRITE_REGISTER_ULONG((volatile ULONG *)((b) + (o)), (v))
 #define Dsb()         __dsb(_ARM64_BARRIER_SY)
-#define CacheLinea(a) __sys(0x5BF1 /* dc civac */, (__int64)(a))
+#define CacheLinea(a) __sys(0x1BF1 /* dc civac */, (__int64)(a))
 static PUCHAR g_Apcs;                   /* avisos a los otros procesadores: 0x0F111000 + 8 */
 
 #define QUIEN         "modem"           /* para smem.h y fw.h */
