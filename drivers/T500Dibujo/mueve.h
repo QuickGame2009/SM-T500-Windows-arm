@@ -100,7 +100,7 @@ static VOID MemFuera(PVOID h)
 #ifdef T500_COMPLETA
     PantallaOlvida(d);
 #endif
-    if (!d->Nombre) DI("fuera la memoria estandar %u de %ux%u", d->Clase, d->Ancho, d->Alto);
+    if (!d->Nombre) DIM("fuera la memoria estandar %u de %ux%u", d->Clase, d->Ancho, d->Alto);
     if (d->Va) MmUnmapLockedPages(d->Va, d->K.Mdl);
     if (d->K.Mem) { const NTSTATUS s = KPide(IOCTL_T500GPU_K_SUELTA, &d->K, sizeof(d->K), NULL, 0); InterlockedDecrement(&g_ConNMira); if (!NT_SUCCESS(s)) DI("no se ha soltado la imagen %08X: %08X", d->Nombre, s); }
     CuentaVivas(d, -1);

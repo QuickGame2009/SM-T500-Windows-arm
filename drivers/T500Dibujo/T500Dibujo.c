@@ -74,6 +74,9 @@ static TARJETA g_T;
 #endif
 static LONG g_Lineas;
 #define DI(...) do { if (KeGetCurrentIrql() == PASSIVE_LEVEL && InterlockedIncrement(&g_Lineas) < 12000) Log(__VA_ARGS__); } while (0)
+/* una por cada imagen de Windows: solo las primeras.  Cada linea abre y escribe el archivo, y al cambiar una ventana de tamano salian tres cada vez, en el hilo del programa */
+static LONG g_LineasMem;
+#define DIM(...) do { if (g_LineasMem < 90 && InterlockedIncrement(&g_LineasMem) <= 90) DI(__VA_ARGS__); } while (0)
 static PVOID Pide(SIZE_T n) { PVOID p = ExAllocatePoolWithTag(NonPagedPoolNx, n, TAG); if (p) RtlZeroMemory(p, n); return p; }
 
 #include "mueve.h"
@@ -385,7 +388,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->hAllocation = d;
         ExAcquireFastMutex(&g_LlaveP); InsertTailList(&g_Vivas, &d->L); ExReleaseFastMutex(&g_LlaveP);
         CuentaVivas(d, 1);
-        DI("programa %u: memoria de %u bytes, %ux%u, formato %u, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Tam, d->Ancho, d->Alto, d->Dxgi, d->Nombre);
+        DIM("programa %u: memoria de %u bytes, %ux%u, formato %u, nombre %08X", HandleToULong(PsGetCurrentProcessId()), d->Tam, d->Ancho, d->Alto, d->Dxgi, d->Nombre);
         continue;
 mal:
         while (i--) MemFuera(c->pAllocationInfo[i].hAllocation);
@@ -435,7 +438,7 @@ static NTSTATUS APIENTRY Estandar(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_GETSTANDARD
     if (c->pAllocationPrivateDriverData) {
         if (c->AllocationPrivateDriverDataSize < sizeof(d)) return STATUS_BUFFER_TOO_SMALL;
         RtlCopyMemory(c->pAllocationPrivateDriverData, &d, sizeof(d));
-        DI("programa %u: memoria estandar %u: %ux%u, formato %u", HandleToULong(PsGetCurrentProcessId()), d.Clase, d.Ancho, d.Alto, d.Formato);
+        DIM("programa %u: memoria estandar %u: %ux%u, formato %u", HandleToULong(PsGetCurrentProcessId()), d.Clase, d.Ancho, d.Alto, d.Formato);
     } else c->AllocationPrivateDriverDataSize = sizeof(d);
     if (!c->pResourcePrivateDriverData) c->ResourcePrivateDriverDataSize = 0;
     return STATUS_SUCCESS;
