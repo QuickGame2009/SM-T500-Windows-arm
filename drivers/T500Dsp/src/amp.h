@@ -295,4 +295,17 @@ static BOOLEAN AmpSonar(AMP *A, UCHAR Vol)      /* necesita el reloj del sonido 
     if (!ok || !AmpEspera(A, 1) || !FlujoEspera(11) || !AmpCambia(d, 0xAF, 0x2008, 0x2008)) { AmpParar(A); return FALSE; }
     return TRUE;
 }
+static BOOLEAN AmpGira(VOID)            /* cambiar de lado sonando: callados 10 ms, como fsm_swap_channel */
+{
+    BOOLEAN ok = TRUE; UCHAR toca[4] = { 0 };
+    for (ULONG i = 0; i < 4; i++) {
+        USHORT v; AMP *a = &g_Amp[i];
+        if (!a->On || !AmpLee(a->Dir, 0x04, &v) || ((v >> 3) & 3) == AmpCanal(a->Dir)) continue;
+        toca[i] = 1;
+        ok = AmpCambia(a->Dir, 0xAE, 0x0100, 0x0100) && AmpPon(a->Dir, 0x04, (USHORT)((v & ~0x18) | (AmpCanal(a->Dir) << 3))) && ok;
+    }
+    ok = FlujoEspera(10) && ok;
+    for (ULONG i = 0; i < 4; i++) if (toca[i]) ok = AmpCambia(g_Amp[i].Dir, 0xAE, 0x0100, 0) && ok;
+    return ok;
+}
 static VOID AmpPararTodos(VOID) { for (ULONG i = 0; i < 4; i++) if (g_Amp[i].On) AmpParar(&g_Amp[i]); }

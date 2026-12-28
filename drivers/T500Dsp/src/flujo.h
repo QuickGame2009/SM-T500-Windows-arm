@@ -111,7 +111,7 @@ static VOID PinesCerrar(VOID)
 /* ---------------- flujo ---------------- */
 static PUCHAR g_Son; static ULONG g_SonFis, g_SonMapa; static USHORT g_Copp; static BOOLEAN g_FlujoSi, g_CoppSi, g_PcmV2;
 volatile LONG g_Gastados; volatile ULONG g_MalGastados;
-static LONG g_Dados; static ULONG g_Sig, g_Huecos; static BOOLEAN g_Suena;
+static LONG g_Dados; static ULONG g_Sig, g_Huecos, g_HuecoMs; static BOOLEAN g_Suena; static LONGLONG g_Desde;
 
 /* ---------------- quien pone el sonido (T500Audio) ---------------- */
 static struct { PUCHAR Base; ULONG Tam, Off, Cada, Falta; BOOLEAN Corre; ULONG64 Leido; LONGLONG T; T500DSP_AVISO *Aviso; PVOID Ctx; } g_Cli;
@@ -249,7 +249,7 @@ static BOOLEAN FlujoEmpezar(VOID)
     if (!AprHaz(SVC_ASM, 0x10D98, SESION, p, g_PcmV2 ? 24 : 52, "formato")) return FALSE;
     RtlZeroMemory(p, sizeof(p));
     if (!AprHaz(SVC_ASM, 0x10DAA, SESION, p, 12, "reproducir")) return FALSE;
-    g_Gastados = 0; g_MalGastados = 0; g_Dados = 0; g_Sig = 0; g_Huecos = 0; g_Suena = TRUE;
+    g_Gastados = 0; g_MalGastados = 0; g_Dados = 0; g_Sig = 0; g_Huecos = 0; g_Desde = KeQueryPerformanceCounter(NULL).QuadPart; g_Suena = TRUE;
     return TRUE;
 }
 
@@ -258,7 +258,7 @@ static BOOLEAN FlujoAtender(VOID)
 {
     if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE;
     if (!g_Suena) return TRUE;
-    if (g_Dados && g_Dados == g_Gastados) g_Huecos++;
+    if (g_Dados && g_Dados == g_Gastados) { LARGE_INTEGER f, t = KeQueryPerformanceCounter(&f); g_HuecoMs = (ULONG)((t.QuadPart - g_Desde) * 1000 / f.QuadPart); g_Huecos++; }
     while (g_Dados - g_Gastados < T500DSP_COLA) { if (!FlujoMandar(g_Sig)) return FALSE; g_Sig = (g_Sig + 1) % TROZOS; g_Dados++; }
     return TRUE;
 }

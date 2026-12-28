@@ -126,7 +126,9 @@ static BOOLEAN Ruta(PCSTR R, PSTR Sale, ULONG Cabe)
     for (ULONG i = 0; i < ARRAYSIZE(t); i++) {
         const ULONG n = (ULONG)strlen(t[i].De);
         if (strncmp(R, t[i].De, n)) continue;
-        if (strstr(R + n, "..") || Raro(R + n) || !NT_SUCCESS(RtlStringCbPrintfA(Sale, Cabe, "%s%s", t[i].A, R + n))) return FALSE;
+        PCSTR r = R + n; const CHAR *s;
+        while ((s = strstr(r, "/../")) != NULL && r[0] != '.' && strchr(r, '/') == s) r = s + 4;     /* pide "registry/../sns_reg_version" */
+        if (strstr(r, "..") || Raro(r) || !NT_SUCCESS(RtlStringCbPrintfA(Sale, Cabe, "%s%s", t[i].A, r))) return FALSE;
         for (ULONG k = (ULONG)strlen(Sale); k && Sale[k - 1] == '/'; ) Sale[--k] = 0;
         return TRUE;
     }

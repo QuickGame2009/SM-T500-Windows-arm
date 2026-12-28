@@ -1,5 +1,5 @@
 ﻿# Giro automatico: saca de la propia tablet los ajustes de los sensores (particiones persist y vendor de Android; solo se leen), pone el
-# T500Dsp nuevo y, despues de reiniciar, mide como esta puesta la tablet y prueba el giro.
+# T500Dsp nuevo y, despues de reiniciar, mide como esta puesta la tablet (solo la primera vez) y prueba el giro y los altavoces.
 param([switch]$Sigue, [string]$Disco = '', [string]$Destino = "$env:windir\T500Dsp\sensores", [switch]$SoloFicheros)
 $ErrorActionPreference = 'Continue'
 $aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp'; $par = "$srv\Parameters"; $log = "$env:windir\T500Dsp.log"; $tarea = 'T500Giro-terminar'
@@ -183,15 +183,17 @@ if ((Get-ItemProperty $marca -ErrorAction SilentlyContinue).Giro -ne $nueva) {
   Di '######## INSTALAR'
   if (-not (Aparato T500Dsp)) { Acaba 'Falta el sonido (T500Dsp): instalalo antes.' Red }
   Write-Host 'Al acabar hay que reiniciar una vez.  Guarda tus cosas y cierra lo que use sonido.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para empezar' | Out-Null
-  try { $ErrorActionPreference = 'Stop'; Ficheros } catch { $ErrorActionPreference = 'Continue'; Acaba "No se ha cambiado nada: $($_.Exception.Message)" Red } finally { $ErrorActionPreference = 'Continue' }
+  $m = Get-ItemProperty $marca -ErrorAction SilentlyContinue; $ya = $m.Giro -and $m.GiroMedido -ne 0 -and $null -ne (Dame Ejes)        # ya medida: se conserva
+  if (Test-Path "$Destino\persist\sns_reg_config") { Di '  los ajustes de los sensores ya estaban' }
+  else { try { $ErrorActionPreference = 'Stop'; Ficheros } catch { $ErrorActionPreference = 'Continue'; Acaba "No se ha cambiado nada: $($_.Exception.Message)" Red } finally { $ErrorActionPreference = 'Continue' } }
   foreach ($c in Get-ChildItem "$aqui\T500Dsp\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
   $au = Aparato T500Audio                                    # la tarjeta de sonido habla directamente con T500Dsp: apagada mientras se cambia
   if ($au) { Disable-PnpDevice -InstanceId $au.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
   & "$aqui\T500Instalar.exe" instalar "$aqui\T500Dsp\T500Dsp.inf" ROOT\T500Dsp | ForEach-Object { Di "  $_" }; $bien = $LASTEXITCODE -eq 0
   if ($au) { Enable-PnpDevice -InstanceId $au.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
-  foreach ($n in 'Paso', 'FallosSens', 'CaidasSens', 'Medir', 'Medidas') { Pon $n 0 }; Pon Sensores 1; Pon Ejes 1
+  foreach ($n in 'Paso', 'FallosSens', 'CaidasSens', 'Medir', 'Medidas') { Pon $n 0 }; Pon Sensores 1; if (-not $ya) { Pon Ejes 1 }
   if (-not $bien) { Acaba 'El driver no se ha instalado.  Reinicia: sigue el que habia.' Red }
-  if (-not (Test-Path $marca)) { New-Item $marca | Out-Null }; Set-ItemProperty $marca Giro $nueva
+  if (-not (Test-Path $marca)) { New-Item $marca | Out-Null }; Set-ItemProperty $marca Giro $nueva; Set-ItemProperty $marca GiroMedido $([int][bool]$ya)
   Remove-Item $log -Force -ErrorAction SilentlyContinue
   $q = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sigue"
   $aj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -203,7 +205,8 @@ if ((Get-ItemProperty $marca -ErrorAction SilentlyContinue).Giro -ne $nueva) {
 Di "######## PROBAR, $(Get-Date -Format 'HH:mm'), encendida desde las $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('HH:mm'))"
 if (-not (Test-Path "$Destino\persist\sns_reg_config")) { Remove-ItemProperty $marca Giro; Acaba 'Faltan los ajustes de los sensores: abre otra vez GIRO.cmd.' Red }
 Write-Host 'Esperando a los sensores (hasta 2 minutos)...  No hace falta tocar nada.'
-[void][T500Pant]::Giro($false)                                # que no gire hasta saber como va puesta
+$medido = (Get-ItemProperty $marca).GiroMedido -eq 1
+if (-not $medido) { [void][T500Pant]::Giro($false) }          # que no gire hasta saber como va puesta
 Pon Medir 1; Pon Medidas 0; $t = [Diagnostics.Stopwatch]::StartNew()
 while ($t.Elapsed.TotalSeconds -lt 180) {
   Start-Sleep 2
@@ -214,6 +217,8 @@ Di "  medidas: $(Dame Medidas) a los $([int]$t.Elapsed.TotalSeconds) s; ADSP $(D
 if ((Dame CaidasSens) -gt 0) { Pon Sensores 0; Acaba 'El ADSP se ha caido al encender los sensores.  Los he dejado apagados: REINICIA y vuelve el sonido como antes.' Red }
 if (-not (Dame Medidas)) { [void][T500Pant]::Giro($true); Acaba 'El acelerometro no ha dado medidas.' Red }
 
+$ejes = [int](Dame Ejes)
+if (-not $medido) {
 $r = [T500Pant]::Derecha(); if ($r) { Di "  poner la pantalla apaisada: $r" }; Start-Sleep 2
 Write-Host ''; Write-Host 'Coge la tablet APAISADA y DE PIE (como un cuadro), con la imagen DERECHA, y no la muevas hasta que avise.' -ForegroundColor Green
 $antes = -1; $veces = 0; $ejes = -1; $t.Restart()
@@ -229,6 +234,8 @@ while ($t.Elapsed.TotalSeconds -lt 150) {
 }
 if ($ejes -lt 0) { [void][T500Pant]::Giro($true); Acaba 'No he podido medir como esta puesta: abre otra vez GIRO.cmd.' Yellow }
 Pon Ejes $ejes; Pon Medir 0; Di "  Ejes = $ejes"; Start-Sleep 4
+}
+Pon Medir 0
 
 if (-not (Test-Path $auto)) { New-Item $auto -Force | Out-Null }; Set-ItemProperty $auto Enable 1 -Type DWord
 Set-Service SensorService -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service SensorService -ErrorAction SilentlyContinue
@@ -251,8 +258,46 @@ function Probar-Giro {
   $r = Read-Host 'Que ha pasado?  1 = gira y siempre queda derecha, 2 = gira pero en vertical queda del reves, 3 = no gira, 4 = otra cosa'
   Di "  giro: $r"; return $r
 }
-$r = @(Probar-Giro)[-1]
-if ($r -eq '2') { $ejes += 4; Pon Ejes $ejes; Di "  en espejo: Ejes = $ejes"; Start-Sleep 5; $r = @(Probar-Giro)[-1] }
-try { (New-Object Media.SoundPlayer "$env:windir\Media\Windows Notify System Generic.wav").PlaySync() } catch { Di "  sonido: $($_.Exception.Message)" }
-Di "  sonido: $(Read-Host 'Se ha oido un sonido?  1 = si, 2 = no')"
-if ($r -eq '1') { Acaba 'GIRO AUTOMATICO LISTO.' Green } else { Acaba 'Hecho.' Yellow }
+if (-not $medido) {
+  $r = @(Probar-Giro)[-1]
+  if ($r -eq '2') { $ejes += 4; Pon Ejes $ejes; Di "  en espejo: Ejes = $ejes"; Start-Sleep 5; $r = @(Probar-Giro)[-1] }
+  if ($r -ne '1') { Acaba 'Hecho.' Yellow }
+  Set-ItemProperty $marca GiroMedido 1
+}
+
+Di '######## ALTAVOCES'
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum { [PreserveSig] int Todas(int f, int e, out IntPtr c); [PreserveSig] int Defecto(int f, int r, out IDisp d); }
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDisp { [PreserveSig] int Activa(ref Guid i, int c, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IVol { [PreserveSig] int a(IntPtr p); [PreserveSig] int b(IntPtr p); [PreserveSig] int c(out uint n); [PreserveSig] int d(float f, ref Guid g); [PreserveSig] int Pon(float f, ref Guid g); [PreserveSig] int e(out float f); [PreserveSig] int Da(out float f);
+  [PreserveSig] int h(uint n, float f, ref Guid g); [PreserveSig] int i(uint n, float f, ref Guid g); [PreserveSig] int j(uint n, out float f); [PreserveSig] int k(uint n, out float f); [PreserveSig] int Calla([MarshalAs(UnmanagedType.Bool)] bool s, ref Guid g); [PreserveSig] int Callado([MarshalAs(UnmanagedType.Bool)] out bool s); }
+public static class T500Vol {
+  static IVol V() { var e = (IEnum)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))); IDisp d; if (e.Defecto(0, 0, out d) != 0) return null; Guid i = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A"); object o; return d.Activa(ref i, 23, IntPtr.Zero, out o) == 0 ? (IVol)o : null; }
+  public static float Da() { try { float f; bool c; var v = V(); v.Da(out f); v.Callado(out c); return c ? 0 : f; } catch { return -1; } }
+  public static void Pon(float f) { try { Guid g = Guid.Empty; var v = V(); v.Pon(f, ref g); v.Calla(false, ref g); } catch { } }
+}
+'@
+function Hacer-Wav($ruta) {        # cada 2 s: una nota grave por la izquierda y otra aguda por la derecha
+  $m = New-Object IO.MemoryStream; $b = New-Object IO.BinaryWriter $m
+  foreach ($n in @(330, 0, 38400), @(0, 0, 9600), @(0, 880, 38400), @(0, 0, 9600)) { for ($i = 0; $i -lt $n[2]; $i++) { $e = [Math]::Min(1, [Math]::Min($i, $n[2] - $i) / 2400.0) * 7000
+    foreach ($f in $n[0], $n[1]) { $b.Write([int16]$(if ($f) { $e * [Math]::Sin(6.283185307 * $f * $i / 48000) } else { 0 })) } } }
+  $d = $m.ToArray(); $w = New-Object IO.BinaryWriter ([IO.File]::Create($ruta)); $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $w.Write([int](36 + $d.Length)); $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $w.Write(16)
+  $w.Write([int16]1); $w.Write([int16]2); $w.Write(48000); $w.Write(192000); $w.Write([int16]4); $w.Write([int16]16); $w.Write([Text.Encoding]::ASCII.GetBytes('data')); $w.Write([int]$d.Length); $w.Write($d); $w.Close()
+}
+$w = "$env:TEMP\t500giro.wav"; Hacer-Wav $w; $vol = [T500Vol]::Da(); Di ('  volumen: {0:0.00}' -f $vol)
+if ($vol -lt 0.2) { [T500Vol]::Pon(0.25) }
+do {
+  Write-Host ''; Write-Host 'Va a sonar una nota GRAVE por la IZQUIERDA y otra AGUDA por la DERECHA, todo el rato (45 segundos).' -ForegroundColor Green
+  Write-Host 'Gira la tablet como quieras: la grave tiene que salir siempre por TU izquierda.' -ForegroundColor Green
+  Read-Host 'Pulsa Intro para empezar' | Out-Null
+  $so1 = New-Object Media.SoundPlayer $w
+  try { $so1.PlayLooping() } catch { Di "  no suena: $($_.Exception.Message)" }
+  $t.Restart(); $ult = -1; while ($t.Elapsed.TotalSeconds -lt 45) { $o = [T500Pant]::Orienta(); if ($o -ne $ult) { $ult = $o; Di ('  {0,4:0.0} s: pantalla {1}' -f $t.Elapsed.TotalSeconds, $o) }; Start-Sleep -Milliseconds 300 }
+  $so1.Stop()
+  $r = Read-Host 'Que has oido?  1 = la grave siempre a la izquierda, 2 = apaisada bien pero en vertical al reves, 3 = no cambia al girar, 4 = no se oye, 5 = repetir'
+} while ($r -eq '5')
+Di "  altavoces: $r"
+if ($vol -ge 0 -and $vol -lt 0.2) { [T500Vol]::Pon($vol) }
+Start-Sleep 10                      # que se apaguen los altavoces y quede apuntado
+if ($r -eq '1') { Acaba 'GIRO Y ALTAVOCES LISTOS.' Green } else { Acaba 'Hecho.' Yellow }

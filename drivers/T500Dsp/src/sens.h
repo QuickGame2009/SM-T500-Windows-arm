@@ -16,6 +16,7 @@ C_ASSERT(sizeof(QCAB) == 32);
 static ULONG g_Nodo; static BOOLEAN g_Saludo;
 static struct { BOOLEAN Hay, Si, Pedido, Va; ULONG Puerto, Van, Cada, Preguntas, Medidas, Ejes, Dichas; ULONG64 Id[2]; LONGLONG Cuando, Desde, Leido, Tarde; SHORT Ult[3]; } g_Se;
 static BOOLEAN g_Sens;                  /* en marcha */
+static ULONG g_Arriba;                  /* que lado de la pantalla apaisada esta arriba: 0 el de siempre, 1 el derecho, 2 el de abajo, 3 el izquierdo.  Lo usan los altavoces (g_Giro) */
 
 static ULONG L16(const UCHAR *P) { return P[0] | ((ULONG)P[1] << 8); }
 static ULONG L32(const UCHAR *P) { return L16(P) | (L16(P + 2) << 16); }
@@ -97,6 +98,14 @@ static LONG Milig(ULONG F)              /* de m/s2 en coma flotante a milesimas 
     v = -e > 60 ? 0 : v >> -e; v = min((v + 500) / 1000, 32000);
     return (F >> 31) ? -(LONG)v : (LONG)v;
 }
+static VOID SnArriba(LONG X, LONG Y)    /* tumbada o en diagonal, se queda como estaba; si no, tiene que durar un poco */
+{
+    static ULONG cand; static LONGLONG desde; const LONG ax = X < 0 ? -X : X, ay = Y < 0 ? -Y : Y; const LONGLONG t = Ahora();
+    ULONG k = g_Arriba;
+    if (max(ax, ay) > 500 && max(ax, ay) > 2 * min(ax, ay)) k = ax > ay ? (X > 0 ? 1 : 3) : Y > 0 ? 0 : 2;
+    if (k != cand) { cand = k; desde = t; }
+    else if (k != g_Arriba && t - desde > g_Frec / 2) g_Arriba = k;
+}
 static VOID SnMedida(const UCHAR *D, ULONG N)
 {
     PL l = PlDe(D, N); LONG a[3] = { 0 }; ULONG k = 0; SHORT v[3]; LONG x, y;
@@ -107,6 +116,7 @@ static VOID SnMedida(const UCHAR *D, ULONG N)
     x = a[0]; y = a[1];
     switch (g_Se.Ejes & 3) { case 1: x = -a[1]; y = a[0]; break; case 2: x = -a[0]; y = -a[1]; break; case 3: x = a[1]; y = -a[0]; break; }
     if (g_Se.Ejes & 4) x = -x;          /* y 4: en espejo */
+    SnArriba(x, y);
     for (ULONG i = 0; i < 3; i++) g_Se.Ult[i] = (SHORT)a[i];
     v[0] = (SHORT)-x; v[1] = (SHORT)-y; v[2] = (SHORT)-a[2];
     if (g_Se.Medidas <= 3) Log("sensores: acelerometro: %d %d %d (milesimas de g)", a[0], a[1], a[2]);
@@ -125,7 +135,7 @@ static VOID SnSuceso(ULONG64 Bajo, ULONG64 Alto, ULONG Orden, const UCHAR *D, UL
     } else if (g_Se.Si && Bajo == g_Se.Id[0] && Alto == g_Se.Id[1]) {
         if (Orden == 1025) SnMedida(D, N);
         else if (Orden == 130) { PL l = PlDe(D, N); PlSigue(&l); Log("sensores: el acelerometro dice error %u", (ULONG)l.V); g_Se.Va = FALSE; g_Se.Cuando = Ahora(); }
-        else if (g_Se.Dichas < 20) { g_Se.Dichas++; Log("sensores: aviso %u del acelerometro (%u bytes)", Orden, N); }
+        else if (g_Se.Dichas < 14) { g_Se.Dichas++; Log("sensores: aviso %u del acelerometro (%u bytes)", Orden, N); }
     }
 }
 static VOID SnAviso(const UCHAR *D, ULONG N)            /* sns_client_event_msg */
@@ -244,8 +254,8 @@ static VOID SnMirar(VOID)
         if (a - g_Se.Desde < g_Frec) return;
         PbFijo(&p, 1, Coma(1000 / cada), 4);
         g_Se.Desde = g_Se.Tarde = a;
-        if (SnPide(g_Se.Id[0], g_Se.Id[1], 513, &p)) { static ULONG dichos; g_Se.Va = TRUE; g_Se.Cada = cada; if (dichos++ < 20) Log("sensores: medidas cada %u ms", cada); }
-    } else if (g_Se.Va) { static ULONG dichos; if (SnPide(g_Se.Id[0], g_Se.Id[1], 10, NULL)) { g_Se.Va = FALSE; if (dichos++ < 20) Log("sensores: Windows no quiere medidas: se paran"); } }
+        if (SnPide(g_Se.Id[0], g_Se.Id[1], 513, &p)) { static ULONG dichos; g_Se.Va = TRUE; g_Se.Cada = cada; if (dichos++ < 5) Log("sensores: medidas cada %u ms", cada); }
+    } else if (g_Se.Va) { static ULONG dichos; if (SnPide(g_Se.Id[0], g_Se.Id[1], 10, NULL)) { g_Se.Va = FALSE; if (dichos++ < 5) Log("sensores: Windows no quiere medidas: se paran"); } }
 }
 /* Devuelve si hay prisa: el ADSP esta leyendo sus ficheros */
 static BOOLEAN SensAtender(VOID)

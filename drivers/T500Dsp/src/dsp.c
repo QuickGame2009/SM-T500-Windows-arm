@@ -12,7 +12,8 @@
  * algo suena, y se apagan a los 8 segundos de silencio.
  * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
  * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB (de serie, como Samsung), 0,375 dB por paso.
- * Parameters\Giro: 0 apaisada (de serie), 1, 2 y 3 cada cuarto de vuelta mas: que altavoces hacen de izquierda.
+ * Parameters\Giro: con que lado arriba se empieza (0, el de siempre): que altavoces hacen de izquierda.  Luego sigue a la tablet, si el giro de
+ * Windows no esta bloqueado.  Parameters\GiroFijo = 1: no seguirla.
  * Parameters\Sensores: 0 = sin sensores.  FallosSens, CaidasSens: con 2 cortes al arrancarlos, o 3 caidas del ADSP, no se vuelven a encender.
  * Parameters\Ejes: cuartos de vuelta entre la tablet de pie y la pantalla segun Windows (0 a 3), y 4 mas si va en espejo.
  * Registro: C:\Windows\T500Dsp.log
@@ -177,9 +178,17 @@ static BOOLEAN Preparar(VOID)
     return n != 0;
 }
 
+static BOOLEAN GiroLibre(VOID)          /* gira Windows la pantalla solo?  Bloqueado, los altavoces se quedan como esten */
+{
+    RTL_QUERY_REGISTRY_TABLE t[2] = { 0 }; ULONG v = 1;
+    t[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK; t[0].Name = L"Enable"; t[0].EntryContext = &v; t[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    (VOID)RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AutoRotation", t, NULL, NULL);
+    return v != 0;
+}
+
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0); PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -213,13 +222,17 @@ static VOID Hilo(PVOID C)
         }
         if (!sensOk && Ahora() - sensT > 60 * g_Frec) { sensOk = TRUE; ParamPon(L"FallosSens", 0); }     /* un minuto sin cortes */
         prisa = listo && !caido && !g_Can.Roto && SensAtender();
+        if (g_Arriba != g_Giro && Ahora() - giroT > g_Frec) {
+            giroT = Ahora();
+            if (giraN && GiroLibre()) { BOOLEAN ok = TRUE; static ULONG dichos; g_Giro = g_Arriba; if (g_Va && listo && !caido) ok = AmpGira(); if (dichos++ < 12 || !ok) Log("altavoces: arriba, el lado %u%s", g_Giro, ok ? "" : "  MAL"); }
+        }
         corre = g_Cli.Corre;
         if (!listo || caido || g_Can.Roto) { if (g_Va || g_Sonando) SonidoCerrar(); ClienteFinge(); if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; } continue; }
         if (g_Sonando) {
             if (!FlujoAtender()) { Log("el sonido se ha cortado"); SonidoCerrar(); fallos++; continue; }
             if (corre) ultimo = Ahora();
             if (g_Dormir || Ahora() - ultimo > 8 * g_Frec) {
-                if (g_Huecos) Log("cortes de sonido: %u", g_Huecos);
+                if (g_Huecos) Log("cortes de sonido: %u (el ultimo, a los %u ms de empezar)", g_Huecos, g_HuecoMs);
                 SonidoCerrar();
                 if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; }
             }
@@ -262,7 +275,7 @@ static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
     p = ParamLee(L"Paso", 0);
     if (p) { Log("la vez anterior se corto en el paso %u: no se arranca el ADSP (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
     g_Volumen = min(ParamLee(L"Volumen", 0xFF), 0xFF);
-    g_Giro = ParamLee(L"Giro", 0);
+    g_Giro = g_Arriba = ParamLee(L"Giro", 0) & 3;
     KeClearEvent(&g_Fin);
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {
