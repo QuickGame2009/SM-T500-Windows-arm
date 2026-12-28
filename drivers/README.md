@@ -11,11 +11,13 @@ Cada carpeta es un driver completo: su `.sln`, su `.inf` y su código en `src/`.
 | [T500Rpm](T500Rpm) | Alimentación: el único que habla con el RPM | `ACPI\SMTA0004` |
 | [T500Bt](T500Bt) | Bluetooth (WCN3988) | `ACPI\SMTA0005` |
 | [T500Sd](T500Sd) | Ranura microSD | `ACPI\SMTA0006` |
+| [T500Wifi](T500Wifi) | Wi-Fi (WCN3950): arranca el módem, donde vive la radio, y se presenta a Windows como tarjeta WiFiCx | — |
 | [T500Pep](T500Pep) | PEP: energía y reposo de la CPU (servicio de arranque) | — |
 
 ## Quién depende de quién
 
-- **T500Bt** y **T500Sd** piden la corriente a **T500Rpm** (`common/t500rpm.h`). Sin él no funcionan.
+- **T500Bt**, **T500Sd** y **T500Wifi** piden la corriente a **T500Rpm** (`common/t500rpm.h`). Sin él no funcionan.
+- **T500Wifi** comparte con **T500Dsp** el código para arrancar un procesador (`T500Dsp/src/fw.h`, `smem.h`), pero no lo necesita instalado.
 - **T500UsbC** recibe el estado del conector de **T500Pmic** (`common/t500typec.h`).
 - Los demás son independientes.
 
@@ -27,6 +29,8 @@ Cada carpeta es un driver completo: su `.sln`, su `.inf` y su código en `src/`.
 instalar.cmd                 todos
 instalar.cmd T500Bt T500Sd   solo esos
 ```
+
+**Wi-Fi:** `instalar.cmd T500Wifi` saca el firmware de las particiones de Android de la propia tablet (solo lee). El módem solo puede arrancar una vez por encendido: para actualizar pide reiniciar y termina solo al entrar en Windows, sin perder las contraseñas. Con `Ahorro` = 0 en `Parameters` la radio no duerme nunca. `T500Wifi/prueba` tiene un simulador para probarlo en Linux.
 
 En una instalación nueva, `windows\preparar-imagen` ya mete los básicos.
 

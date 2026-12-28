@@ -1,7 +1,7 @@
 /*
  * interfaz.h - T500Wifi: lo que une las dos mitades del driver.
  *   red.cpp    habla con Windows (WiFiCx, NetAdapterCx): recibe ordenes y paquetes, y los deja aqui
- *   nucleo.c   habla con la radio (es el codigo de T500Modem) y contesta.  Un solo hilo
+ *   nucleo.c   habla con la radio y contesta.  Un solo hilo
  */
 #pragma once
 #ifdef __cplusplus

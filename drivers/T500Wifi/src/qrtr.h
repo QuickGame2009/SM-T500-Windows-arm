@@ -1,5 +1,5 @@
 /*
- * qrtr.h - T500Modem: mensajes con el modem.  Lo incluye modem.c.
+ * qrtr.h - T500Wifi: mensajes con el modem.  Lo incluye nucleo.c.
  * Por debajo GLINK, como con el ADSP (T500Dsp/src/glink.h) pero con el canal IPCRTR; por encima QRTR: cada paquete lleva de que nodo y puerto sale y
  * a cual va, y cada lado anuncia que servicios ofrece.  Nodo 0 = modem, 1 = nosotros.
  * Todo desde un solo hilo.  Lo que llega se guarda en una lista y se atiende despues: atenderlo puede necesitar esperar mas mensajes.

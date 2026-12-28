@@ -1,5 +1,5 @@
 /*
- * ficheros.h - T500Modem: los tres servicios que el modem espera de nosotros.  Lo incluye modem.c.
+ * ficheros.h - T500Wifi: los tres servicios que el modem espera de nosotros.  Lo incluye nucleo.c.
  *   rmtfs (14):   sus particiones de ajustes (modemst1, modemst2, fsg, fsc).  Son unicas de cada tablet (IMEI, calibracion):
  *                 SE SIRVEN DE UNA COPIA EN RAM.  Lo que el modem escribe se queda en la RAM.  NUNCA SE ESCRIBE EN LA eMMC.
  *   TFTP (4096):  ficheros sueltos; de aqui saca el firmware del Wi-Fi.  De C:\Windows\T500Wifi; los que escribe, a la RAM.

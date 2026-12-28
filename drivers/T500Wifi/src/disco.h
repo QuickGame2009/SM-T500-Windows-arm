@@ -1,5 +1,5 @@
 /*
- * disco.h - T500Modem: leer ficheros de C:\Windows\T500Wifi y copiar a la RAM las particiones de ajustes del modem.  Lo incluye modem.c.
+ * disco.h - T500Wifi: leer ficheros de C:\Windows\T500Wifi y copiar a la RAM las particiones de ajustes del modem.  Lo incluye nucleo.c.
  * El disco se abre con permiso de lectura y nada mas: aqui no hay ni una sola orden de escribir.
  */
 #pragma once

@@ -1,5 +1,5 @@
 /*
- * wdi.h - T500Wifi: las ordenes de Windows (formato WDI: tipo, largo y valor, uno dentro de otro).  Lo incluye modem.c con T500_RED.
+ * wdi.h - T500Wifi: las ordenes de Windows (formato WDI: tipo, largo y valor, uno dentro de otro).  Lo incluye nucleo.c con T500_RED.
  * Lee cada orden, la hace con redes.h y escribe la respuesta.  No usa nada de Windows: se prueba entero en un PC.
  * Referencia: documentacion publica de Microsoft (WDI_TLV_*, WiFiCx)
  */

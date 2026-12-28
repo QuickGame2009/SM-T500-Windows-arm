@@ -37,8 +37,8 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Recuperación de Windows (WinRE) | ✅ | Con táctil y USB |
 | Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil. Se instala aparte |
 | Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha. Se instala con el Bluetooth |
-| Wi-Fi | ❌ | Alternativa: adaptador de red USB o Internet desde el móvil por USB o Bluetooth |
-| Sonido de la tablet | ❌ | Alternativa: altavoces o auriculares Bluetooth |
+| Wi-Fi | 🧪 | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona en la tablet donde se desarrolla; el instalador está en pruebas |
+| Sonido de la tablet | 🧪 | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. Sin instalador todavía |
 | Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
 | Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
 | Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
@@ -114,7 +114,7 @@ experimental/                    Pruebas aparcadas; nada de aquí se instala
 .github/workflows/               Compilación de los drivers y de la UEFI en GitHub Actions
 ```
 
-Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil y del Bluetooth tampoco se incluye: se copia de la propia tablet.
+Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil, del Bluetooth y del Wi-Fi tampoco se incluye: se copia de la propia tablet.
 
 ## Compilar
 
@@ -143,7 +143,7 @@ Si lo pruebas, cuéntalo en [Issues](../../issues), aunque funcione todo. Es út
 
 **No subas** la carpeta `backup\`, `efs`, `persist` ni los ficheros de firmware: contienen datos únicos de tu tablet o material de los fabricantes.
 
-Lo que más falta hace es Wi-Fi y sonido, y probar la GPU en otras tablets cuando haya instalador. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
+Lo que más falta hace es probar en otras tablets el Wi-Fi, el sonido y la GPU cuando tengan instalador. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
 
 ## Créditos y fuentes
 

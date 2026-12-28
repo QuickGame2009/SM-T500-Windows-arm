@@ -7,7 +7,7 @@
 #define SMEM_FIS      0x46000000ull
 #define SMEM_TAM      0x200000u
 #define MUTEX_FIS     0x00343000ull     /* tcsr_mutex 0x00340000, cerrojo 3 */
-#ifndef QUIEN                           /* T500Modem define los suyos antes de incluir este fichero */
+#ifndef QUIEN                           /* T500Wifi define los suyos antes de incluir este fichero */
 #define QUIEN         "ADSP"
 #define ADSP_HOST     2
 #define DE_ADSP       443               /* smp2p: lo que dice el ADSP */

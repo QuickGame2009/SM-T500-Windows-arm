@@ -1,5 +1,5 @@
 /*
- * wlfw.h - T500Modem, fase 3: despertar la radio.  El firmware del Wi-Fi, ya en marcha dentro del modem, atiende el servicio 69 (WLFW).
+ * wlfw.h - T500Wifi, fase 3: despertar la radio.  El firmware del Wi-Fi, ya en marcha dentro del modem, atiende el servicio 69 (WLFW).
  * Se le da su memoria (reservada en el DT), la calibracion de la placa (bdwlan.bin) y como son las colas; al final dice que esta listo.
  * Referencia (Linux, ISC): drivers/net/wireless/ath/ath10k/qmi.c, qmi_wlfw_v01.c, snoc.c
  */

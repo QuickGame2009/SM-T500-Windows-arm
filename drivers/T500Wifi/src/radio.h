@@ -1,5 +1,5 @@
 /*
- * radio.h - T500Modem, fase 4: hablar con el firmware del Wi-Fi.  Lo incluye modem.c.
+ * radio.h - T500Wifi, fase 4: hablar con el firmware del Wi-Fi.  Lo incluye nucleo.c.
  *   CE   doce colas de memoria (Copy Engine), unas de ida y otras de vuelta
  *   HTC  reparte los mensajes de las colas entre servicios
  *   WMI  ordenes y avisos: buscar redes, conectarse, claves

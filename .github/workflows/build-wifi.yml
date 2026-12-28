@@ -3,7 +3,7 @@ name: Driver de red del Wi-Fi
 # T500Wifi (WiFiCx), aparte de los demas drivers mientras se desarrolla
 on:
   push:
-    paths: ['drivers/T500Wifi/**', 'drivers/T500Modem/src/**', '.github/workflows/build-wifi.yml']
+    paths: ['drivers/T500Wifi/**', 'drivers/T500Dsp/src/**', 'drivers/common/**', '.github/workflows/build-wifi.yml']
   workflow_dispatch:
 
 permissions:

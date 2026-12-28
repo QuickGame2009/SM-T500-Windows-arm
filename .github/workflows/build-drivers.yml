@@ -2,7 +2,7 @@ name: Compilar drivers (ARM64)
 
 on:
   push:
-    paths: ["drivers/**", "!drivers/T500Wifi/**", "apps/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
+    paths: ["drivers/**", "apps/**", "tools/T500Instalar/**", "tools/T500Brillo/**", ".github/workflows/build-drivers.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -86,7 +86,7 @@ jobs:
         shell: pwsh
         run: |
           $mal = @()
-          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Modem', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
+          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
             Write-Host "== $d"
             msbuild "drivers/$d/$d.sln" /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
             if ($LASTEXITCODE) { $mal += $d }
@@ -146,7 +146,7 @@ jobs:
         run: |
           $p = "$env:RUNNER_TEMP\paq"; $d = "$p\drivers"; $pdb = "$env:RUNNER_TEMP\pdb"
           New-Item -ItemType Directory -Force $d, $pdb | Out-Null
-          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Modem', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
+          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
             New-Item -ItemType Directory -Force "$d\$n" | Out-Null
             $sal = Get-ChildItem "drivers/$n" -Recurse -File | Where-Object FullName -match '\\ARM64\\Debug\\'
             $sal | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object { Copy-Item $_.FullName "$d\$n\" -Force }
@@ -154,6 +154,7 @@ jobs:
             if (-not (Test-Path "$d\$n\$n.sys")) { throw "Falta $n.sys" }
           }
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
+          Copy-Item drivers/T500Wifi/instalar-wifi.ps1 "$d\T500Wifi\"
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
           New-Item -ItemType Directory -Force "$p\apps" | Out-Null

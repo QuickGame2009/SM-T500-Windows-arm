@@ -4,12 +4,12 @@ rem Clic derecho -> Ejecutar como administrador.  Con nombres instala solo esos:
 rem   HimaxSpiTouch   tactil            T500Rpm   alimentacion (hace falta para T500Bt y T500Sd)
 rem   T500Pmic        bateria, carga    T500Bt    Bluetooth: el firmware de tu tablet (6-bluetooth.cmd) va en "firmware"
 rem   T500Plataforma  CPU y brillo      T500Sd    ranura microSD
-rem   T500UsbC        conector USB-C
+rem   T500UsbC        conector USB-C    T500Wifi  Wi-Fi: el firmware lo saca de la propia tablet; al actualizar reinicia y termina solo
 rem T500Pep no se instala aqui: es un servicio de arranque y lo pone windows\preparar-imagen.
 fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador. & pause & exit /b 1)
 cd /d "%~dp0"
 set "LISTA=%*"
-if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd"
+if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd T500Wifi"
 
 rem --- certificados de prueba
 for /r %%f in (*.cer) do (certutil -f -addstore Root "%%f" >nul & certutil -f -addstore TrustedPublisher "%%f" >nul)
@@ -23,6 +23,7 @@ exit /b 0
 
 :uno
 echo --- %1
+if /i "%1"=="T500Wifi" goto :wifi
 if /i "%1"=="T500Bt" call :bluetooth
 if /i "%1"=="T500Sd" call :microsd
 pnputil /add-driver "%1\%1.inf" /install
@@ -30,6 +31,10 @@ rem UEFI anteriores al 20-12-2026: no tienen estos dispositivos y se crean como 
 if /i "%1"=="T500Pmic" call :raiz %1 SMTA0001
 if /i "%1"=="T500Plataforma" call :raiz %1 SMTA0002
 if /i "%1"=="T500UsbC" call :raiz %1 SMTA0003
+exit /b 0
+
+:wifi
+powershell -NoProfile -ExecutionPolicy Bypass -File "T500Wifi\instalar-wifi.ps1"
 exit /b 0
 
 :raiz

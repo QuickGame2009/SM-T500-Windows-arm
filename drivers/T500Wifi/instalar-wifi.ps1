@@ -1,14 +1,25 @@
-﻿# Primer arranque del modem, que lleva dentro el Wi-Fi.  Los ficheros salen de la propia tablet; del disco solo se lee.
-param([string]$Disco = '', [string]$Destino = "$env:windir\T500Wifi", [switch]$SoloFicheros)
+﻿# Instala o actualiza el Wi-Fi.  Lo llama instalar.cmd; tambien se puede abrir solo, como administrador.
+# El firmware sale de la propia tablet (particiones modem, vendor y efs de Android): del disco solo se lee.
+# Si ya habia uno en marcha hace falta reiniciar en medio, y entonces termina solo al entrar en Windows (-Sigue).
+param([switch]$Sigue, [string]$Disco = '', [string]$Destino = "$env:windir\T500Wifi")
 $ErrorActionPreference = 'Continue'
-$aqui = $PSScriptRoot; $sal = "$aqui\resultado.txt"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Modem\Parameters'; $log = "$env:windir\T500Modem.log"
-function Di($t) { Write-Host $t; Add-Content -Path $sal -Value $t -Encoding UTF8 }
-function Version($d) { $v = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $d | Select-Object -First 1; if ($v) { "$((Get-PnpDeviceProperty -InstanceId $v.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data) $($v.Status)" } else { 'no esta' } }
-function Fin($t, $color) {
-    Di '######## registro del modem'; Get-Content $log -ErrorAction SilentlyContinue | ForEach-Object { Add-Content $sal "  $_" -Encoding UTF8 }
-    Di '######## registro del RPM'; Get-Content "$env:windir\T500Rpm.log" -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { Add-Content $sal "  $_" -Encoding UTF8 }
-    Write-Host ''; Write-Host $t -ForegroundColor $color; Write-Host 'Mandame resultado.txt.' -ForegroundColor Green; exit
+$aqui = $PSScriptRoot; $inst = Join-Path (Split-Path $aqui) 'T500Instalar.exe'; $rpm = Join-Path (Split-Path $aqui) 'T500Rpm'
+$srv = 'HKLM:\SYSTEM\CurrentControlSet\Services'; $par = "$srv\T500Wifi\Parameters"; $log = "$env:windir\T500Wifi.log"; $tarea = 'T500Wifi-terminar'
+function Di($t) { Write-Host $t }
+function Mi($s) { Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $s | Select-Object -First 1 }
+function Acaba($t, $c, $n) { Write-Host $t -ForegroundColor $c; if ($Sigue) { Read-Host 'Pulsa Intro para cerrar' | Out-Null }; exit $n }
+function DirDeFabrica { if ($script:mac -and (Test-Path $par)) { $m = $script:mac; Set-ItemProperty $par Mac1 ($m[0] + $m[1] * 256 + $m[2] * 65536) -Type DWord; Set-ItemProperty $par Mac2 ($m[3] + $m[4] * 256 + $m[5] * 65536) -Type DWord } }
+function Despues($porque) {       # dejar el Wi-Fi sin arrancar en el siguiente encendido y terminar entonces
+  if ($Sigue) { sc.exe config T500Wifi start= demand | Out-Null; Acaba "No se ha podido: $porque  Reinicia y ejecuta otra vez instalar.cmd T500Wifi." Red 1 }
+  if (Test-Path "$srv\T500Wifi") { sc.exe config T500Wifi start= disabled | Out-Null }
+  $q = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sigue"
+  $aj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+  $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  Register-ScheduledTask $tarea -Action $q -Settings $aj -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $yo) -Principal (New-ScheduledTaskPrincipal -UserId $yo -LogonType Interactive -RunLevel Highest) -Force -ErrorAction SilentlyContinue | Out-Null
+  if (Get-ScheduledTask $tarea -ErrorAction SilentlyContinue) { Acaba "$porque  REINICIA la tablet: al entrar en Windows termina solo.  No borres esta carpeta hasta entonces." Yellow 0 }
+  Acaba "$porque  REINICIA la tablet y ejecuta otra vez instalar.cmd T500Wifi." Yellow 0
 }
+
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
 public static class T500Disco { [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern SafeFileHandle CreateFileW(string n, uint acceso, uint comparte, IntPtr seg, uint modo, uint marcas, IntPtr plantilla); }'
 function Abre($x) {       # 0x80000000 = solo leer
@@ -143,7 +154,7 @@ function Ficheros {
   $discos = if ($Disco) { @($Disco) } else { @(Get-Disk | Sort-Object Number | ForEach-Object { "\\.\PhysicalDrive$($_.Number)" }) }
   foreach ($x in $discos) {
     $mo = $null
-    try { $script:base = [long]0; $script:fs = Abre $x; $mo = Busca-Parte 'modem'; $su = Busca-Parte 'super' } catch { Di "  $x`: $($_.Exception.Message)" }
+    try { $script:base = [long]0; $script:fs = Abre $x; $mo = Busca-Parte 'modem'; $su = Busca-Parte 'super'; $ef = Busca-Parte 'efs' } catch { Di "  $x`: $($_.Exception.Message)" }
     if ($mo -and $su) { break }
     if ($script:fs) { $script:fs.Dispose(); $script:fs = $null }
   }
@@ -156,55 +167,50 @@ function Ficheros {
     foreach ($n in 'wlanmdsp_SM-T500.mbn', 'wlanmdsp.mbn') { $i = Ext4-Busca $f $n; if ($i) { $b = Get-Contenido $i; if ($b.Length -gt 1MB) { Di "  Wi-Fi: $n, $($b.Length) bytes"; break } } }
     if (-not $b -or $b.Length -le 1MB) { throw 'no encuentro el firmware del Wi-Fi' }
     [IO.File]::WriteAllBytes((Join-Path $Destino 'wlanmdsp.mbn'), $b)
+    $w = Ext4-Busca (Ext4-Busca $f 'wlan') 'qca_cld'; foreach ($n in 'bdwlan.bin', 'regdb.bin') { $i = Ext4-Busca $w $n; if (-not $i) { throw "no encuentro $n" }; $k = Get-Contenido $i; [IO.File]::WriteAllBytes((Join-Path $Destino $n), $k); Di "  calibracion: $n, $($k.Length) bytes" }
+    # la direccion de fabrica del Wi-Fi: esta en la particion efs de esta misma tablet.  Solo se lee, y no se escribe en el resultado
+    if ($ef) { try {
+      $script:base = $ef; Open-Ext4; $i = Ext4-Busca (Ext4-Busca 2 'wifi') '.mac.info'
+      if ($i) { $m = [Text.Encoding]::ASCII.GetString((Get-Contenido $i)).Trim(); if ($m -match '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$') { $m = @($m -split ':' | ForEach-Object { [Convert]::ToInt32($_, 16) }); if (-not ($m[0] -band 1) -and ($m | Measure-Object -Sum).Sum) { $script:mac = $m } } }
+    } catch { Di "  direccion de fabrica: $($_.Exception.Message)" } }
+    Di "  direccion de fabrica: $(if ($script:mac) { 'encontrada' } else { 'no esta; se usa la inventada' })"
   } finally { $script:fs.Dispose() }
   $tam = (Get-Item (Join-Path $Destino 'modem.mdt') -ErrorAction SilentlyContinue).Length
   if ($tam -lt 1000 -or (Get-Item (Join-Path $Destino 'wlanmdsp.mbn')).Length -ne $b.Length) { throw 'los archivos no se han copiado bien' }
 }
-if ($SoloFicheros) { $ErrorActionPreference = 'Stop'; Ficheros; exit }
 
-$paso = (Get-ItemProperty $par -ErrorAction SilentlyContinue).Paso
-if ($paso) { Di "######## $(Get-Date -Format 'HH:mm'): la vez anterior se corto en el paso $paso"; Set-ItemProperty $par Paso 0; Set-ItemProperty $par Probar 0; Fin "La prueba anterior se corto en el paso $paso.  No la repito." Yellow }
-if (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Modem\Sesion') {
-    Write-Host 'El modem ya se ha arrancado desde que encendiste la tablet, y solo se puede una vez.  Guarda tus cosas; despues de reiniciar abre OTRA VEZ este archivo.' -ForegroundColor Yellow
-    Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit
-}
-Remove-Item "$aqui\resultado.*" -Force -ErrorAction SilentlyContinue
-Di "MODEM, $(Get-Date -Format 'yyyy-MM-dd HH:mm'), encendida desde $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('HH:mm'))"
-Write-Host 'Guarda tus cosas y cierra los juegos: la tablet podria reiniciarse sola.  Si pasa, abre otra vez este archivo.' -ForegroundColor Yellow
-Read-Host 'Pulsa Intro para empezar' | Out-Null
+if ($Sigue) { Write-Host 'Terminando de instalar el Wi-Fi...  No cierres esta ventana.' -ForegroundColor Yellow }
+Unregister-ScheduledTask $tarea -Confirm:$false -ErrorAction SilentlyContinue
+if ([Environment]::OSVersion.Version.Build -lt 22000) { Acaba 'El Wi-Fi necesita Windows 11.' Red 1 }
 
-Di '######## velocidad de Direct3D 9 con y sin el hilo (se abren ventanas pequenas, no toques nada)'
-foreach ($vuelta in 1, 2) { foreach ($a in 'arm64', 'x64') { foreach ($h in 'con', 'sin') {
-    $env:T500_SINHILO9 = if ($h -eq 'sin') { '1' } else { $null }
-    $p = Start-Process "$aqui\T500Nueve-$a.exe" -ArgumentList '/sal vel' -WorkingDirectory $aqui -PassThru; $null = $p.Handle
-    if (-not $p.WaitForExit(60000)) { $p.Kill() }
-    Di "  $a, $h hilo: $(Get-Content "$aqui\vel.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match 'velocidad' })"; Remove-Item "$aqui\vel*" -Force -ErrorAction SilentlyContinue
-} } }
-$env:T500_SINHILO9 = $null
+# el firmware
+try { $ErrorActionPreference = 'Stop'; Ficheros } catch {
+  $f = $_.Exception.Message
+  if (-not (Test-Path "$Destino\modem.mdt") -or -not (Test-Path "$Destino\wlanmdsp.mbn")) { Acaba "No se ha podido sacar el firmware de la tablet: $f" Red 1 }
+  Di "  firmware: se usa el que ya estaba ($f)"
+} finally { $ErrorActionPreference = 'Continue' }
 
-Di '######## ficheros'
-$ErrorActionPreference = 'Stop'; try { Ficheros } catch { Di "  FALLO: $($_.Exception.Message)"; $ErrorActionPreference = 'Continue'; Fin 'No se han podido sacar los ficheros.' Red }; $ErrorActionPreference = 'Continue'
+# el modem solo se puede arrancar una vez por encendido, y Windows guarda las contrasenas por tarjeta: no se quita, se actualiza encima
+if (Test-Path "$srv\T500Wifi\Sesion") { Despues 'El Wi-Fi esta en marcha y no se puede cambiar sin reiniciar.' }
 
-Di "######## INSTALAR: T500Rpm $(Version T500Rpm)"
-foreach ($c in Get-ChildItem "$aqui\T500Rpm\*.cer", "$aqui\T500Modem\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
-pnputil /add-driver "$aqui\T500Rpm\T500Rpm.inf" /install | Where-Object { $_.Trim() } | ForEach-Object { Di "  $_" }; $r = $LASTEXITCODE
-Di "  T500Rpm $(Version T500Rpm) (salida $r)"
-if ($r -in 3010, 1641) { Write-Host 'Windows pide reiniciar.  Despues abre OTRA VEZ este archivo.' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para reiniciar' | Out-Null; shutdown /r /t 3; exit }
-if ($r -notin 0, 259) { Fin 'T500Rpm no se ha instalado.' Red }
+foreach ($c in Get-ChildItem "$rpm\*.cer", "$aqui\*.cer" -ErrorAction SilentlyContinue) { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
+if (-not (Mi T500Rpm)) { pnputil /add-driver "$rpm\T500Rpm.inf" /install | Out-Null; Start-Sleep 2 }
+if (-not (Mi T500Rpm)) { Acaba 'Falta T500Rpm (alimentacion).  Hace falta la UEFI del 22-12-2026 o posterior.' Red 1 }
+
 Remove-Item $log -Force -ErrorAction SilentlyContinue
-& "$aqui\T500Instalar.exe" quitar ROOT\T500Modem | Out-Null
-& "$aqui\T500Instalar.exe" instalar "$aqui\T500Modem\T500Modem.inf" ROOT\T500Modem | ForEach-Object { Di "  $_" }
-$id = (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'T500Modem' | Select-Object -First 1).InstanceId
-if (-not $id -or -not (Test-Path $par)) { Fin 'T500Modem no se ha instalado.' Red }
-
-Di '######## PROBAR'
-Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue; Set-ItemProperty $par Paso 0 -Type DWord; Set-ItemProperty $par Probar 1 -Type DWord
-Disable-PnpDevice -InstanceId $id -Confirm:$false; Enable-PnpDevice -InstanceId $id -Confirm:$false
-Write-Host 'Arrancando el modem.  Tarda de uno a dos minutos.' -ForegroundColor Yellow
-$t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 180) { Start-Sleep 1 }
-Di "resultado $h a los $([int]$t.Elapsed.TotalSeconds) s"
-Start-Sleep 5
-Di "despues: T500Modem $(Version T500Modem), T500Rpm $(Version T500Rpm), T500Bt $(Version T500Bt), T500Dsp $(Version T500Dsp), T500Sd $(Version T500Sd)"
-$b = Read-Host 'El Bluetooth y el sonido, van?  1 = si, 2 = algo ha dejado de ir, 3 = no lo he mirado'; Di "Bluetooth y sonido: $b"
-if ($h -eq 1) { Fin 'EL WI-FI HA ARRANCADO DENTRO DEL MODEM.  (Todavia no se ven redes: eso viene despues.)' Green }
-Fin $(if ($h -eq 3) { 'El modem va, pero el Wi-Fi no ha arrancado.' } else { 'No ha llegado al final; el registro dice hasta donde.' }) Yellow
+if (Test-Path $par) {
+  foreach ($n in 'Fallos', 'Paso') { Set-ItemProperty $par $n 0 -Type DWord }
+  Remove-ItemProperty $par Hecho -ErrorAction SilentlyContinue
+  DirDeFabrica
+}
+Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
+Di '  instalando; la primera vez tarda uno o dos minutos'
+& $inst instalar "$aqui\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
+sc.exe config T500Wifi start= demand | Out-Null
+$v = Mi T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
+if (-not (Test-Path $par)) { Acaba 'El driver del Wi-Fi no se ha instalado.' Red 1 }
+$t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
+DirDeFabrica       # la primera vez no habia donde apuntarla: vale desde el siguiente encendido
+if ($h -eq 4) { Acaba 'WI-FI INSTALADO.  Conectate desde el icono de red de Windows.' Green 0 }
+if (Get-Content $log -ErrorAction SilentlyContinue | Select-String 'sin memoria para compartir') { Despues 'Windows no tenia memoria seguida para la radio: hay que hacerlo recien encendida.' }
+Acaba "La radio no ha arrancado (resultado $h).  Mira $log" Red 1

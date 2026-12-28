@@ -1,5 +1,5 @@
 /*
- * redes.h - T500Modem: buscar redes y conectarse a una.  Lo incluye modem.c.
+ * redes.h - T500Wifi: buscar redes y conectarse a una.  Lo incluye nucleo.c.
  * Conectarse es: poner la radio en el canal, dar de alta el punto de acceso, autenticarse, asociarse, contarle a la radio lo acordado y poner las claves.
  * El saludo de cuatro pasos de WPA2 y las cuentas de WPA3 las hace Windows; aqui solo pasan sus mensajes.
  * Referencia (Linux, ISC): drivers/net/wireless/ath/ath10k/mac.c, wmi-tlv.c; IEEE 802.11
