@@ -85,6 +85,7 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 6. `3-massstorage.cmd` y `5-montar.cmd -Formatear`: ver la tablet como un disco en el PC y formatearla.
 7. `windows\apply-windows.cmd`: instalar Windows y reiniciar. El primer arranque tarda unos 10 minutos.
 8. Opcional, `6-bluetooth.cmd`: añadir el Bluetooth y la ranura microSD.
+9. Al entrar por primera vez en Windows se abre una ventana que instala el sonido, el giro y el brillo automáticos y el Wi-Fi, con el firmware de la propia tablet. Dura unos minutos. *(Aún sin probar en una instalación limpia.)*
 
 ## Uso diario
 

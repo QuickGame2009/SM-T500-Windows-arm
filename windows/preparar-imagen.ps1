@@ -14,6 +14,8 @@
 #   7. Asistente inicial normal con "No tengo Internet" (BypassNRO).  Windows Update se deja como viene.
 #   8. SetupComplete.cmd: al terminar la instalacion, antes del asistente, ejecuta C:\T500\primer-inicio.cmd
 #      (certificados, drivers con UEFI antiguas, energia) y activar-winre.cmd.
+#   Tambien deja en C:\T500\drivers los que se instalan al entrar por primera vez en Windows (terminar-drivers.cmd):
+#      Bluetooth, microSD, sonido con giro y brillo automaticos, y Wi-Fi.
 #   9. WinRE con tactil, USB y disco (preparar-winre.ps1 -Imagen).
 #
 # Uso (PowerShell como administrador, o con preparar-imagen.cmd):
@@ -146,6 +148,14 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'bcd-testsigning.cmd') $t500 -Force
+    # el resto se instala al entrar en Windows por primera vez: necesitan sacar su firmware de las particiones de Android de la tablet
+    if (Test-Path (Join-Path $Drivers 'android.ps1')) {
+        $mas = Join-Path $t500 'drivers'
+        New-Item -ItemType Directory -Force $mas | Out-Null
+        foreach ($d in 'T500Rpm', 'T500Bt', 'T500Sd', 'T500Dsp', 'T500Audio', 'T500Wifi') { if (Test-Path (Join-Path $Drivers $d)) { Copy-Item (Join-Path $Drivers $d) $mas -Recurse -Force; Write-Host "  $d (al entrar en Windows)" } }
+        foreach ($f in 'instalar.cmd', 'android.ps1', 'T500Instalar.exe') { Copy-Item (Join-Path $Drivers $f) $mas -Force }
+        Copy-Item (Join-Path $PSScriptRoot 'terminar-drivers.cmd') $t500 -Force
+    } else { Write-Host '  Paquete de drivers antiguo: sonido y Wi-Fi no van incluidos' }
     $sc = Join-Path $W 'Setup\Scripts'
     Escribible (Split-Path $sc)
     Escribible $sc
