@@ -76,7 +76,7 @@ static VOID AlCaer(PVOID B, ULONG N)
 {
     UNREFERENCED_PARAMETER(B); UNREFERENCED_PARAMETER(N);
     Guardar();
-    KeInitializeCrashDumpHeader(DUMP_TYPE_FULL, 0, g_Cab, sizeof(g_Cab), NULL);
+    KeInitializeCrashDumpHeader(1 /* volcado entero */, 0, g_Cab, sizeof(g_Cab), NULL);
     { const ULONG c = *(ULONG *)(g_Cab + 0x38); if (c && c != 0x45474150) Codigo(4, c, (ULONG64 *)(g_Cab + 0x40)); }
     TODAS(c) c->Cae = 2; Fijar();
 }
