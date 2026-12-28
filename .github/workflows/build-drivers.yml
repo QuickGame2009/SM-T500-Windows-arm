@@ -156,6 +156,7 @@ jobs:
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
           Copy-Item drivers/T500Wifi/instalar-wifi.ps1 "$d\T500Wifi\"
           Copy-Item drivers/T500Dsp/instalar-sonido.ps1 "$d\T500Dsp\"
+          Copy-Item drivers/T500Bt/instalar-bluetooth.ps1 "$d\T500Bt\"
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
           New-Item -ItemType Directory -Force "$p\apps" | Out-Null

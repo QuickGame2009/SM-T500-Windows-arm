@@ -637,7 +637,7 @@ static VOID WorkerThread(PVOID Context)
         }
         VigiaBuena(c, &vig, &td);
         ReportBuildHid(c, &td, &rep, FALSE);
-        if (TurnoPasa(c, &rep)) VhfDeviceSubmit(c, &rep);
+        VhfDeviceSubmit(c, &rep);
     }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -736,7 +736,6 @@ static VOID PintaCb(PVOID Ctx, PVOID A1, PVOID A2)
 static VOID EvtDeviceCleanup(WDFOBJECT Device)
 {
     PDEVICE_CONTEXT c = GetDeviceContext((WDFDEVICE)Device);
-    TurnoQuita(c);
     if (c->PintaReg) { ExUnregisterCallback(c->PintaReg); c->PintaReg = NULL; }
     if (c->PintaObj) { ObDereferenceObject(c->PintaObj); c->PintaObj = NULL; }
     if (c->DisplayCb) { PoUnregisterPowerSettingCallback(c->DisplayCb); c->DisplayCb = NULL; }
@@ -792,7 +791,6 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     HxLog("EvtDeviceAdd: antes de VhfCreate");
     status = VhfDeviceCreate(c);        /* crea el HID virtual (se inicia en D0Entry) */
     HxLog("EvtDeviceAdd: VhfCreate = %08X", status);
-    TurnoCrea(c);
     {
         PDEVICE_CONTEXT dc = GetDeviceContext(device);
         dc->DtEnabled = ReadParam(L"DobleToque", 1) != 0;

@@ -51,6 +51,7 @@ static PUCHAR Mapa(ULONG64 Fis, ULONG Tam, ULONG Cache)
     PHYSICAL_ADDRESS pa; pa.QuadPart = Fis;
     return (PUCHAR)MmMapIoSpaceEx(pa, Tam, PAGE_READWRITE | Cache);
 }
+#include "../../common/t500smmu.h"
 #include "flujo.h"
 #include "amp.h"
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto);
@@ -178,7 +179,8 @@ static BOOLEAN Preparar(VOID)
     if (!Paso(5, "canales") || !GlinkPreparar() || !TxOrden(G_VER, 1, g_Fun)) return FALSE;
     if (!Hasta(&g_Ca[C_APR].Abierto, 15000)) { Log("GLINK: no se abre el canal de sonido (version %u, ofrecido %u)", g_Can.Version, g_Ca[C_APR].Suyo); return FALSE; }
     if (!Paso(6, "servicios de sonido") || !AprPresentarse()) return FALSE;
-    if (!Paso(7, "sonido en silencio") || !SmmuAbrir()) return FALSE;
+    if (!Paso(7, "sonido en silencio")) return FALSE;
+    { const HANDLE t = SmmuTurno(); const BOOLEAN ok = SmmuAbrir(); SmmuFin(t); if (!ok) return FALSE; }
     ok = SonidoAbrir() && FlujoComprobar(300);
     if (!ok) Log("el sonido no va a su ritmo: los altavoces no se encienden");
     if (ok && Paso(8, "ajustes de los amplificadores") && AmpAbrir() && FsmAbrir()) for (ULONG i = 0; i < 4; i++) if (AmpPreparar(&g_Amp[i])) n++;

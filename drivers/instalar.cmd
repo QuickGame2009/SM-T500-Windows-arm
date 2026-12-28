@@ -2,7 +2,7 @@
 rem instalar.cmd - instala o actualiza en la tablet los drivers que haya junto a este fichero (una carpeta por driver).
 rem Clic derecho -> Ejecutar como administrador.  Con nombres instala solo esos:  instalar.cmd T500Bt T500Sd
 rem   HimaxSpiTouch   tactil            T500Rpm   alimentacion (hace falta para T500Bt y T500Sd)
-rem   T500Pmic        bateria, carga    T500Bt    Bluetooth: el firmware de tu tablet (6-bluetooth.cmd) va en "firmware"
+rem   T500Pmic        bateria, carga    T500Bt    Bluetooth: el firmware lo saca de la propia tablet
 rem   T500Plataforma  CPU y brillo      T500Sd    ranura microSD
 rem   T500UsbC        conector USB-C    T500Wifi  Wi-Fi: el firmware lo saca de la propia tablet; al actualizar reinicia y termina solo
 rem   T500Dsp         sonido, giro y brillo automaticos (con T500Audio): saca lo que necesita de la propia tablet; al actualizar, igual que el Wi-Fi
@@ -53,10 +53,7 @@ exit /b 0
 if not exist "%SystemRoot%\T500Bt" mkdir "%SystemRoot%\T500Bt"
 if exist "firmware\apbtfw11.tlv" copy /y "firmware\apbtfw11.tlv" "%SystemRoot%\T500Bt\" >nul
 if exist "firmware\apnv11.bin" copy /y "firmware\apnv11.bin" "%SystemRoot%\T500Bt\" >nul
-set "BT=si"
-if not exist "%SystemRoot%\T500Bt\apbtfw11.tlv" set "BT=no"
-if not exist "%SystemRoot%\T500Bt\apnv11.bin" set "BT=no"
-if "%BT%"=="no" echo AVISO: falta el firmware del Bluetooth (6-bluetooth.cmd en el PC): no funcionara hasta ponerlo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "T500Bt\instalar-bluetooth.ps1"
 rem restos de la version de un solo driver
 reg delete HKLM\SYSTEM\CurrentControlSet\Services\T500Bt\Parameters /v MicroSd /f >nul 2>&1
 if exist T500Instalar.exe T500Instalar.exe quitar ROOT\T500Bt >nul 2>&1

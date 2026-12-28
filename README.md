@@ -23,7 +23,7 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 
 ## Qué funciona
 
-✅ funciona y está en la guía · 🧪 funciona, pero en pruebas y aún fuera de la guía · ❌ no funciona
+✅ funciona y está en la guía · 🧪 funciona en la tablet donde se desarrolla, pero falta probarlo en una instalación limpia · ❌ no funciona
 
 | | Estado | Notas |
 |---|:---:|---|
@@ -35,28 +35,31 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | CPU | ✅ | 8 núcleos, con modos de ahorro a máximo |
 | Suspensión y apagado | ✅ | La hibernación está desactivada |
 | Recuperación de Windows (WinRE) | ✅ | Con táctil y USB |
-| Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil. Se instala aparte |
-| Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha. Se instala con el Bluetooth |
-| Wi-Fi | 🧪 | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona en la tablet donde se desarrolla; el instalador está en pruebas |
-| Sonido de la tablet | 🧪 | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. Sin instalador todavía |
-| Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
-| Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
-| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
+| Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil |
+| Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha |
+| Wi-Fi | 🧪 | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Se instala solo al entrar en Windows, con el firmware de la propia tablet |
+| Sonido de la tablet | 🧪 | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. Se instala solo, como el Wi-Fi |
+| Giro automático | 🧪 | Con el acelerómetro. Los altavoces izquierdo y derecho también giran |
+| Brillo automático | 🧪 | Con el sensor de luz |
+| Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL y DirectX 9. Aún sin instalador. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
+| Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube. Aún sin instalador |
+| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows. Aún sin instalador |
+| Micrófono y auriculares con cable | ❌ | |
 | Cámaras | ❌ | |
-| Giro automático | ❌ | Se gira a mano en *Configuración → Pantalla* |
 
 ## Gráfica y vídeo (en pruebas)
 
-La GPU y el descodificador de vídeo ya funcionan en la tablet donde se desarrolla, con drivers propios y [Mesa](https://mesa3d.org/) adaptado a Windows ARM64. **Todavía no hay un instalador ni forman parte de la guía:** el código está en la rama [`venus`](../../tree/venus).
+La GPU y el descodificador de vídeo ya funcionan en la tablet donde se desarrolla, con drivers propios y [Mesa](https://mesa3d.org/) adaptado a Windows ARM64. **Todavía no hay un instalador ni forman parte de la guía:** de momento está solo el código.
 
 | | Estado | Resultado en la SM-T500 |
 |---|:---:|---|
 | Escritorio de Windows dibujado por la GPU | Funciona | 60 imágenes por segundo al mover ventanas |
 | Direct3D 10 y 10.1 | Funciona | En programas ARM64, x64 y x86 |
 | Direct3D 11 | A medias | Lo que usan Edge y los programas de vídeo. Faltan, entre otras cosas, los sombreadores de cálculo y el teselado |
+| DirectX 9 | Funciona | Probado con dos juegos de 32 bits. Portal a 1280×768: de 40 a 50 imágenes por segundo. LIMBO a 480 líneas: unas 35 |
 | OpenGL | Funciona | Half-Life a 1280×768: de 40 a 60 imágenes por segundo, sin suavizado de bordes |
 | Vídeo H.264, HEVC y VP9 | Funciona | Hasta 1080p y 8 bits. En Edge, H.264 a 1080p gasta un 17 % de un núcleo; sin Venus, unos dos tercios |
-| DirectX 9, DirectX 12 y Vulkan | No | DirectX 9 es de lo siguiente en la lista. DirectX 12 no está previsto |
+| DirectX 12 y Vulkan | No | DirectX 12 no está previsto |
 | Vídeo AV1 y de 10 bits | No | El chip no descodifica AV1 |
 
 Los juegos y programas de PC (x86 y x64) los traduce Windows a ARM mientras se usan, así que en los juegos antiguos el límite suele ser el procesador, no la gráfica.
@@ -79,13 +82,12 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 
 1. Desbloquear el bootloader e instalar TWRP.
 2. `1-info.cmd` y `2-backup.cmd`: comprobar la tablet y hacer la **copia de seguridad**. Las particiones `efs` y `persist` son únicas de cada tablet: guárdalas bien y no las compartas.
-3. Descargar Windows y copiar el firmware del táctil de tu propia tablet.
+3. Descargar Windows y copiar el firmware del táctil y del Bluetooth de tu propia tablet.
 4. `windows\preparar-imagen.cmd`: crear la imagen de instalación a partir de tu ISO.
 5. Flashear la UEFI en la partición `boot`.
 6. `3-massstorage.cmd` y `5-montar.cmd -Formatear`: ver la tablet como un disco en el PC y formatearla.
 7. `windows\apply-windows.cmd`: instalar Windows y reiniciar. El primer arranque tarda unos 10 minutos.
-8. Opcional, `6-bluetooth.cmd`: añadir el Bluetooth y la ranura microSD.
-9. Al entrar por primera vez en Windows se abre una ventana que instala el sonido, el giro y el brillo automáticos y el Wi-Fi, con el firmware de la propia tablet. Dura unos minutos. *(Aún sin probar en una instalación limpia.)*
+8. Al entrar por primera vez en Windows se abre una ventana que instala el sonido, el giro y el brillo automáticos y el Wi-Fi, con el firmware de la propia tablet. Dura unos minutos. *(Aún sin probar en una instalación limpia.)*
 
 ## Uso diario
 
@@ -99,7 +101,7 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 1. **La UEFI** ocupa el sitio del arranque de Android (`boot`). Prepara la memoria y la pantalla, y describe el hardware a Windows con tablas ACPI.
 2. **El arranque de Windows** está en la partición `cache` y Windows en `userdata`. La tabla de particiones no se modifica.
 3. **Dos parches** en `partmgr.sys` y `volmgr.sys` hacen que Windows acepte esa tabla de particiones. Se aplican en tu PC, sobre tu propia imagen.
-4. **Los drivers** manejan directamente los chips de la tablet: táctil, batería, CPU, USB-C, alimentación, Bluetooth y microSD. Cada uno está explicado en [drivers/README.md](drivers/README.md).
+4. **Los drivers** manejan directamente los chips de la tablet: táctil, batería, CPU, USB-C, alimentación, Bluetooth, microSD, Wi-Fi y sonido. Cada uno está explicado en [drivers/README.md](drivers/README.md).
 
 ## Contenido
 
@@ -110,12 +112,13 @@ binarios/                        UEFI lista para flashear y paquetes de drivers
 windows/                         preparar-imagen (crea la imagen a partir de tu ISO), instalación y WinRE
 drivers/                         Código de los drivers, uno por carpeta (ver drivers/README.md)
 uefi/                            Lo propio del SM-T500 para Mu-Silicium: port, tablas ACPI y herramientas
+apps/                            Programas de prueba y de medida usados al desarrollar
 tools/                           Utilidades: brillo, prueba de la microSD, actualizar un driver
 experimental/                    Pruebas aparcadas; nada de aquí se instala
 .github/workflows/               Compilación de los drivers y de la UEFI en GitHub Actions
 ```
 
-Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil, del Bluetooth y del Wi-Fi tampoco se incluye: se copia de la propia tablet.
+Este repositorio **no distribuye Windows ni ficheros de Microsoft**: `windows\preparar-imagen.cmd` parchea la imagen que descarga cada uno, en su PC. El firmware del táctil, del Bluetooth, del Wi-Fi y del sonido tampoco se incluye: se copia de la propia tablet.
 
 ## Compilar
 
@@ -134,7 +137,7 @@ Los paquetes compilados quedan como artefactos de cada ejecución. Lo que se añ
 
 **¿Vale cualquier versión de Windows 11?** No. El parche solo reconoce la 22631.7714 y la 22621.1.
 
-**¿Por qué hace falta el firmware de mi tablet?** El del táctil y el del Bluetooth son de sus fabricantes y no se pueden publicar. Los scripts los copian de tu tablet, donde ya están.
+**¿Por qué hace falta el firmware de mi tablet?** El del táctil, el Bluetooth, el Wi-Fi y el sonido son de sus fabricantes y no se pueden publicar. Los scripts los copian de tu tablet, donde ya están.
 
 **El táctil no responde.** Mira qué panel tienes (paso 4 de la guía). Los Novatek (`nt36523`) y FocalTech (`ft8201ab`) no son compatibles.
 

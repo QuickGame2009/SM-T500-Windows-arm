@@ -52,6 +52,7 @@ static KEVENT g_Fin;
 #include "ficheros.h"
 #include "disco.h"
 #include "wlfw.h"
+#include "../../common/t500smmu.h"
 #include "radio.h"
 #include "redes.h"
 #include "interfaz.h"

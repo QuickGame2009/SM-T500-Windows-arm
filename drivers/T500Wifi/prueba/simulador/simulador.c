@@ -27,6 +27,7 @@ typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
 static LONG vivos; static void *ExAllocatePool2(int a,size_t n,int t){vivos++;return calloc(1,n);} static void ExFreePoolWithTag(void*p,int t){vivos--;free(p);}
 static int duerme,inact;
 static LARGE_INTEGER KeQueryPerformanceCounter(LARGE_INTEGER*f){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);LARGE_INTEGER r;r.QuadPart=t.tv_sec*1000000LL+t.tv_nsec/1000;if(f)f->QuadPart=1000000;return r;}
+typedef void *HANDLE; static HANDLE SmmuTurno(void) { return 0; } static void SmmuFin(HANDLE h) { }
 static ULONG g_Apcs_; 
 #define Dsb() __sync_synchronize()
 static ULONG R32(void*b,ULONG o);static VOID W32(void*b,ULONG o,ULONG v);

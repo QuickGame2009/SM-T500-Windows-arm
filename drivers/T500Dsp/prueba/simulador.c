@@ -41,6 +41,7 @@ static BOOLEAN DiscoSigue(HANDLE h,BOOLEAN p,PSTR n,ULONG c){struct dirent*e;if(
 #define MmWriteCombined 0
 static PVOID ultimo;static PVOID MmAllocateContiguousMemorySpecifyCache(SIZE_T n,PHYSICAL_ADDRESS a,PHYSICAL_ADDRESS b,PHYSICAL_ADDRESS c,int d){return ultimo=aligned_alloc(4096,n);}
 static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID p){PHYSICAL_ADDRESS a;a.QuadPart=0x80000000ll+((uintptr_t)p&0xfffffff);return a;}
+static void*SmmuTurno(void){return 0;}static void SmmuFin(void*h){}
 static int flujo;static BOOLEAN SmmuFlujo(ULONG s){assert(s==0x1C3);flujo=1;return 1;}
 enum{C_APR,C_RPC,C_QRTR,CANALES};static struct{BOOLEAN Abierto;}g_Ca[3]={{1},{1},{1}};
 static BOOLEAN CanalMandar(ULONG,const VOID*,ULONG);static BOOLEAN RxTodo();

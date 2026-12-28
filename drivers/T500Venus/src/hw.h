@@ -13,6 +13,7 @@
 #define VENUS_FIS     0x05A00000ull
 
 #include "../../common/t500scm.h"
+#include "../../common/t500smmu.h"
 
 /* ---------------- firmware ---------------- */
 static PUCHAR Leer(PCWSTR Nombre, ULONG *Tam)
@@ -638,7 +639,7 @@ static BOOLEAN VenusEncender(VOID)
     Espera(20);
     e = Scm4(SCM_FN(SVC_MP, 8), 4, 0, 0x70800000, 0x1000000, 0x24800000, &res);     /* zonas de memoria de video */
     if (e != 0 || res != 0) { Log("TZ: zonas de memoria: %d, %d", e, (LONG)res); goto mal; }
-    if (!AbrirSmmu()) goto mal;
+    { const HANDLE t = SmmuTurno(); const BOOLEAN ok = AbrirSmmu(); SmmuFin(t); if (!ok) goto mal; }
     W32(g_V, V_CS(0x20), 1);            /* VCICMD_ARP_OFF, solo AR50_LITE */
     W32(g_V, V_CS(0x64), g_ZonaFis);
     W32(g_V, V_CS(0x68), ZONA_TAM);

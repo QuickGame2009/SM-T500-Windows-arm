@@ -16,8 +16,8 @@ for /r "%~dp0" %%f in (*.cer) do (
   certutil -f -addstore Root "%%f"
   certutil -f -addstore TrustedPublisher "%%f"
 )
-echo --- Drivers de bateria/carga/botones/hora, CPU/brillo y USB-C
-for %%d in (T500Pmic T500Plataforma T500UsbC) do pnputil /add-driver "%~dp0%%d\%%d.inf" /install
+echo --- Drivers de bateria/carga/botones/hora, CPU/brillo, USB-C, Bluetooth y microSD
+for %%d in (T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd) do if exist "%~dp0%%d\%%d.inf" pnputil /add-driver "%~dp0%%d\%%d.inf" /install
 reg query HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\SMTA0001 >nul 2>&1 && (
   echo La UEFI tiene los dispositivos ACPI\SMTA000x: Windows los instala solo
 ) || (

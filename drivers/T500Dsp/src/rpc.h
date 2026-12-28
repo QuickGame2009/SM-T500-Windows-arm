@@ -73,7 +73,7 @@ static BOOLEAN RpcAbrir(VOID)           /* memoria, SMMU, y entrar en el proceso
     if (!g_RpcB) g_RpcB = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(RPC_TAM, cero, alto, cero, MmWriteCombined);
     if (!g_RpcB) { Log("RPC: sin memoria"); return FALSE; }
     g_RpcF = (ULONG64)MmGetPhysicalAddress(g_RpcB).QuadPart;
-    if (!SmmuFlujo(0x1C0 | RPC_SID)) return FALSE;
+    { const HANDLE t = SmmuTurno(); const BOOLEAN ok = SmmuFlujo(0x1C0 | RPC_SID); SmmuFin(t); if (!ok) return FALSE; }
     a[0].D = &id; a[0].N = 4;
     if (RpcHaz(1, 0, a, 1, 0, 0, "entrar en los sensores")) return FALSE;
     p[0] = sizeof(nombre); p[1] = 256;

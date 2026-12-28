@@ -98,15 +98,15 @@ function Lista([long]$Dir) {       # nombre, inodo y tipo (1 fichero, 2 carpeta,
   return ,$r
 }
 
-# ---- FAT16: la particion "modem" ----
+# ---- FAT16: las particiones "modem", "apnhlos" y "bluetooth" ----
 function Abre-Fat {
-  $b = Read-At 0 512
+  $b = Read-At 0 512; $ss = [int][BitConverter]::ToUInt16($b, 11)      # sectores de 512 (modem, apnhlos) o de 4096 (bluetooth)
   $script:spc = [int]$b[13]; $res = [int][BitConverter]::ToUInt16($b, 14); $nf = [int]$b[16]; $script:raiz = [int][BitConverter]::ToUInt16($b, 17); $tf = [int][BitConverter]::ToUInt16($b, 22)
-  if ([BitConverter]::ToUInt16($b, 11) -ne 512 -or [Text.Encoding]::ASCII.GetString($b, 54, 5) -ne 'FAT16' -or -not $script:spc) { throw 'la particion modem no es FAT16' }
-  $script:fat = Read-At ($res * 512) ($tf * 512); $script:dir0 = ($res + $nf * $tf) * 512; $script:datos = $script:dir0 + $script:raiz * 32
+  if ($ss -notin 512, 4096 -or [Text.Encoding]::ASCII.GetString($b, 54, 5) -ne 'FAT16' -or -not $script:spc) { throw 'la particion no es FAT16' }
+  $script:fat = Read-At ($res * $ss) ($tf * $ss); $script:trozo = $script:spc * $ss; $script:dir0 = ($res + $nf * $tf) * $ss; $script:datos = $script:dir0 + $script:raiz * 32
 }
 function Fat-Contenido([int]$C, [int]$Tam) {      # Tam -1: una carpeta, hasta el final de la cadena
-  $tr = $script:spc * 512; $cad = @(); while ($C -ge 2 -and $C -lt 0xFFF0) { $cad += $C; $C = [int][BitConverter]::ToUInt16($script:fat, $C * 2); if ($cad.Count -gt 20000) { throw 'cadena rota' } }
+  $tr = $script:trozo; $cad = @(); while ($C -ge 2 -and $C -lt 0xFFF0) { $cad += $C; $C = [int][BitConverter]::ToUInt16($script:fat, $C * 2); if ($cad.Count -gt 20000) { throw 'cadena rota' } }
   if ($Tam -lt 0) { $Tam = $cad.Count * $tr }
   $d = New-Object byte[] $Tam; $i = 0
   while ($i -lt $cad.Count) {                     # los trozos seguidos, de una vez

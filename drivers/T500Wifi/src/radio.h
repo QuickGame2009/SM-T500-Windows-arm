@@ -476,7 +476,7 @@ static BOOLEAN HttPreparar(VOID)
 static BOOLEAN RadioArrancar(VOID)
 {
     ULONG t0 = Ms();
-    if (!SmmuAbrir() || !CeReservar() || !HttReservar()) return FALSE;
+    { const HANDLE t = SmmuTurno(); const BOOLEAN ok = SmmuAbrir(); SmmuFin(t); if (!ok || !CeReservar() || !HttReservar()) return FALSE; }
     Log("RADIO: %u KB de memoria", g_CachoN * (CACHO >> 10));
     if (!RadioEncender()) return FALSE;
     g_CtlHay = g_ServListo = g_RadioVa = FALSE;

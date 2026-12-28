@@ -105,8 +105,9 @@ static VOID RotSmmuFuera(VOID)
     g_Rot.Smmu = NULL;
 }
 
+#include "../common/t500smmu.h"
 // Un contexto de traduccion libre para el flujo del rotador.  Igual que hw.h de T500Venus, donde ya esta probado.
-static BOOLEAN RotSmmu(VOID)
+static BOOLEAN RotSmmu1(VOID)
 {
     ULONG id0, id1, id2, n, ncb, ent = MAXULONG;
     ULONG64 usados = 0;
@@ -147,6 +148,8 @@ static BOOLEAN RotSmmu(VOID)
     T5Log("ROT: SMMU: contexto %u, entrada %u", g_Rot.Cb, ent);
     return TRUE;
 }
+
+static BOOLEAN RotSmmu(VOID) { const HANDLE t = SmmuTurno(); const BOOLEAN ok = RotSmmu1(); SmmuFin(t); return ok; }
 
 // El reloj del rotador puede salir de los mismos PLL que el de la DPU (768 o 600 MHz).  Se le pone la misma velocidad que lleva ella,
 // sin pasar de 307 MHz: las dos piden la misma tension a la misma velocidad, asi que no hay que pedir mas.
