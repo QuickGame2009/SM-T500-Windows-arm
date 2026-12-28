@@ -136,6 +136,17 @@ function Mismo-Driver([string]$S, [string]$Sys) {       # lo que usa Windows es 
   $r = "$((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$S" -ErrorAction SilentlyContinue).ImagePath)" -replace '^\\\?\?\\', '' -replace '^\\?SystemRoot', $env:windir -replace '^System32', "$env:windir\System32"
   return [bool]($r -and (Test-Path $r) -and (Test-Path $Sys) -and (Get-FileHash $r).Hash -eq (Get-FileHash $Sys).Hash)
 }
+function Fw-Entero([string]$A, [string]$Nom) {       # estan todos los trozos que dice la cabecera de un firmware de Qualcomm (.mdt y .bNN), y enteros?
+  $m = Join-Path $A "$Nom.mdt"; if (-not (Test-Path $m)) { return $false }
+  $b = [IO.File]::ReadAllBytes($m); if ($b.Length -lt 52 -or [BitConverter]::ToUInt32($b, 0) -ne 0x464C457F) { return $false }
+  $o = [int][BitConverter]::ToUInt32($b, 28); $n = [int][BitConverter]::ToUInt16($b, 44)
+  for ($i = 0; $i -lt $n; $i++) {
+    $p = $o + $i * 32; $t = [long][BitConverter]::ToUInt32($b, $p + 16)
+    if ([BitConverter]::ToUInt32($b, $p) -ne 1 -or (([BitConverter]::ToUInt32($b, $p + 24) -shr 24) -band 7) -eq 2 -or -not $t) { continue }
+    $f = Get-Item (Join-Path $A ("$Nom.b{0:00}" -f $i)) -ErrorAction SilentlyContinue; if (-not $f -or $f.Length -ne $t) { return $false }
+  }
+  return $true
+}
 # de uno en uno: tras reiniciar, el Wi-Fi y el sonido pueden querer terminar a la vez
 function Coge-Turno { $script:turno = New-Object Threading.Mutex $false, 'Global\T500Instalar'; try { [void]$script:turno.WaitOne() } catch { } }
 function Suelta-Turno { if ($script:turno) { try { $script:turno.ReleaseMutex() } catch { }; $script:turno = $null } }

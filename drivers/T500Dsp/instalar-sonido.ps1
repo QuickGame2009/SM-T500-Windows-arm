@@ -20,6 +20,7 @@ function Acaba($t, $c, $n) {
 }
 function Despues($porque) {
   if ($Sigue) { Acaba "No se ha podido: $porque  Reinicia y ejecuta otra vez instalar.cmd T500Dsp." Red 1 }
+  if ($env:T500_CALLADO) { Acaba "$porque  Se termina al entrar en Windows." Yellow 1 }       # durante la instalacion de Windows no hay nadie: lo hace terminar-drivers.cmd
   $q = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sigue"
   $aj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
   $yo = [Security.Principal.WindowsIdentity]::GetCurrent().Name

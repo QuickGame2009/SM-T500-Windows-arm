@@ -42,6 +42,16 @@ T500Display.sys=0
 [T500Disp_Inst]
 FeatureScore=F9
 CopyFiles = T500Disp.Files
+AddReg = T500Disp_OpenGL
+
+; el OpenGL de la tarjeta (T500GL.dll, de Mesa), para programas de 64 y de 32 bits.  Las de Direct3D las pone el driver segun como arranque
+[T500Disp_OpenGL]
+HKR,,OpenGLDriverName,%REG_MULTI_SZ%,"T500GL.dll"
+HKR,,OpenGLVersion,%REG_DWORD%,1
+HKR,,OpenGLFlags,%REG_DWORD%,1
+HKR,,OpenGLDriverNameWow,%REG_MULTI_SZ%,"T500GL.dll"
+HKR,,OpenGLVersionWow,%REG_DWORD%,1
+HKR,,OpenGLFlagsWow,%REG_DWORD%,1
 
 ;
 ;   Install driver service
@@ -60,7 +70,8 @@ AddReg = T500Disp_Params
 [T500Disp_Params]
 HKR,Parameters,"Paso",%REG_DWORD%,0
 HKR,Parameters,"Fallos",%REG_DWORD%,0
-HKR,Parameters,"EsperaMin",%REG_DWORD%,120
+; si ya tiene valor se respeta: el instalador lo usa para que no se encienda hasta reiniciar
+HKR,Parameters,"EsperaMin",0x00010003,120
 
 ;
 ;   Display Adapter Specific Settings

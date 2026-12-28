@@ -169,6 +169,11 @@ jobs:
           Copy-Item drivers/T500Wifi/instalar-wifi.ps1 "$d\T500Wifi\"
           Copy-Item drivers/T500Dsp/instalar-sonido.ps1 "$d\T500Dsp\"
           Copy-Item drivers/T500Bt/instalar-bluetooth.ps1 "$d\T500Bt\"
+          Copy-Item drivers/T500Display/instalar-gpu.ps1 "$d\T500Display\"
+          # las DLL de Direct3D y OpenGL, las ultimas de build-d3d10.yml
+          git fetch -q --depth 1 origin paquetes-mesa-venus; cmd /c "git show FETCH_HEAD:mesa.zip > $env:RUNNER_TEMP\mesa.zip"
+          Expand-Archive "$env:RUNNER_TEMP\mesa.zip" "$d\T500Display" -Force
+          if (@(Get-ChildItem "$d\T500Display\System32\*.dll", "$d\T500Display\SysWOW64\*.dll").Count -ne 8) { throw 'Faltan DLL de Mesa' }
           # T500Pep es un servicio de arranque: solo .sys y .cer
           Get-ChildItem "$d\T500Pep" -File | Where-Object { $_.Extension -in '.inf', '.cat' } | Remove-Item
           New-Item -ItemType Directory -Force "$p\apps" | Out-Null

@@ -12,6 +12,7 @@ function Acaba($t, $c, $n) { if ($n) { sc.exe config T500Wifi start= demand | Ou
 function DirDeFabrica { if ($script:mac -and (Test-Path $par)) { $m = $script:mac; Set-ItemProperty $par Mac1 ($m[0] + $m[1] * 256 + $m[2] * 65536) -Type DWord; Set-ItemProperty $par Mac2 ($m[3] + $m[4] * 256 + $m[5] * 65536) -Type DWord } }
 function Despues($porque) {       # dejar el Wi-Fi sin arrancar en el siguiente encendido y terminar entonces
   if ($Sigue) { sc.exe config T500Wifi start= demand | Out-Null; Acaba "No se ha podido: $porque  Reinicia y ejecuta otra vez instalar.cmd T500Wifi." Red 1 }
+  if ($env:T500_CALLADO) { Acaba "$porque  Se termina al entrar en Windows." Yellow 1 }       # durante la instalacion de Windows no hay nadie: lo hace terminar-drivers.cmd
   if (Test-Path "$srv\T500Wifi") { sc.exe config T500Wifi start= disabled | Out-Null }
   $q = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sigue"
   $aj = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable

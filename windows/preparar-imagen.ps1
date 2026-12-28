@@ -16,8 +16,8 @@
 #   7. Con -BypassNRO, el asistente inicial no exige Internet.  Windows Update se deja como viene.
 #   8. SetupComplete.cmd: al terminar la instalacion, antes del asistente, ejecuta C:\T500\primer-inicio.cmd
 #      (certificados, drivers con UEFI antiguas, energia) y activar-winre.cmd.
-#   Tambien deja en C:\T500\drivers los que se instalan al entrar por primera vez en Windows (terminar-drivers.cmd):
-#      Bluetooth, microSD, sonido con giro y brillo automaticos, y Wi-Fi.
+#   Tambien deja en C:\T500\drivers los que SetupComplete.cmd instala al final, antes del asistente: Wi-Fi, sonido con giro y brillo
+#      automaticos, grafica, pantalla y video.  Lo que no salga se reintenta al entrar en Windows (terminar-drivers.cmd).
 #   9. WinRE con tactil, USB y disco (preparar-winre.ps1 -Imagen).
 #
 # Uso (PowerShell como administrador, o con preparar-imagen.cmd):
@@ -26,7 +26,7 @@
 #           -Edicion Pro | -Salida carpeta | -Drivers carpeta (por defecto descomprime binarios\SM-T500-drivers-*.zip)
 #           -SinPep (no instala T500Pep) | -SinWinRE (no prepara WinRE)
 #           -BypassNRO: quita la exigencia de Internet del asistente inicial ("No tengo Internet", cuenta local).  Conviene ponerla:
-#                       el Wi-Fi de la tablet no se instala hasta entrar en Windows
+#                       si el Wi-Fi no se instalara a la primera, el asistente no dejaria seguir
 param(
     [Parameter(Mandatory = $true)][string]$Origen,
     [string]$Firmware = '',
@@ -166,12 +166,13 @@ try {
     Copy-Item (Join-Path $PSScriptRoot 'activar-winre.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'cpu-modo.cmd') $t500 -Force
     Copy-Item (Join-Path $PSScriptRoot 'bcd-testsigning.cmd') $t500 -Force
-    # el resto se instala al entrar en Windows por primera vez: necesitan sacar su firmware de las particiones de Android de la tablet
+    # el resto lo instala SetupComplete.cmd antes del asistente: saca su firmware de las particiones de Android de la propia tablet
     if (Test-Path (Join-Path $Drivers 'android.ps1')) {
         $mas = Join-Path $t500 'drivers'
         New-Item -ItemType Directory -Force $mas | Out-Null
-        foreach ($d in 'T500Rpm', 'T500Bt', 'T500Sd', 'T500Dsp', 'T500Audio', 'T500Wifi') { if (Test-Path (Join-Path $Drivers $d)) { Copy-Item (Join-Path $Drivers $d) $mas -Recurse -Force; Write-Host "  $d (al entrar en Windows)" } }
+        foreach ($d in 'T500Rpm', 'T500Bt', 'T500Sd', 'T500Dsp', 'T500Audio', 'T500Wifi', 'T500Gpu', 'T500Venus', 'T500Display') { if (Test-Path (Join-Path $Drivers $d)) { Copy-Item (Join-Path $Drivers $d) $mas -Recurse -Force; Write-Host "  $d (antes del asistente)" } }
         foreach ($f in 'instalar.cmd', 'android.ps1', 'T500Instalar.exe') { Copy-Item (Join-Path $Drivers $f) $mas -Force }
+        $rep = Join-Path (Split-Path $Drivers) 'apps\T500Video.exe'; if (Test-Path $rep) { Copy-Item $rep $mas -Force }
         Copy-Item (Join-Path $PSScriptRoot 'terminar-drivers.cmd') $t500 -Force
     } else { Write-Host '  Paquete de drivers antiguo: sonido y Wi-Fi no van incluidos' }
     $sc = Join-Path $W 'Setup\Scripts'
@@ -228,7 +229,7 @@ try {
             & reg.exe unload HKLM\T500SW | Out-Null
         }
     } else {
-        Write-Host 'AVISO: sin -BypassNRO el asistente exige Internet, y el Wi-Fi de la tablet no se instala hasta despues: hara falta un adaptador USB a Ethernet o el movil por USB' -ForegroundColor Yellow
+        Write-Host 'AVISO: sin -BypassNRO el asistente exige Internet.  El Wi-Fi se instala justo antes; si fallara, hara falta un adaptador USB a Ethernet o el movil por USB' -ForegroundColor Yellow
     }
 
     # ---------- 6. WinRE ----------

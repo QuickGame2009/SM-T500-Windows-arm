@@ -6,11 +6,16 @@ rem   T500Pmic        bateria, carga    T500Bt    Bluetooth: el firmware lo saca
 rem   T500Plataforma  CPU y brillo      T500Sd    ranura microSD
 rem   T500UsbC        conector USB-C    T500Wifi  Wi-Fi: el firmware lo saca de la propia tablet; al actualizar reinicia y termina solo
 rem   T500Dsp         sonido, giro y brillo automaticos (con T500Audio): saca lo que necesita de la propia tablet; al actualizar, igual que el Wi-Fi
+rem   T500Display     grafica, pantalla y video (con T500Gpu y T500Venus): el firmware lo saca de la propia tablet; se enciende al reiniciar
+rem Con T500_CALLADO=1 no se para a preguntar (instalacion de Windows).
 rem T500Pep no se instala aqui: es un servicio de arranque y lo pone windows\preparar-imagen.
 fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador. & pause & exit /b 1)
+set "PARA=pause"
+if defined T500_CALLADO set "PARA=cd ."
+if defined T500_SIN_PAUSA set "PARA=cd ."
 cd /d "%~dp0"
 set "LISTA=%*"
-if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd T500Dsp T500Wifi"
+if not defined LISTA set "LISTA=HimaxSpiTouch T500Pmic T500Plataforma T500UsbC T500Rpm T500Bt T500Sd T500Dsp T500Wifi T500Display"
 
 rem --- certificados de prueba
 for /r %%f in (*.cer) do (certutil -f -addstore Root "%%f" >nul & certutil -f -addstore TrustedPublisher "%%f" >nul)
@@ -19,7 +24,7 @@ for %%d in (%LISTA%) do if exist "%%d\%%d.inf" call :uno %%d
 echo.
 echo Listo.  REINICIA la tablet para que empiece a funcionar.
 echo Registros: %SystemRoot%\(nombre del driver).log
-pause
+%PARA%
 exit /b 0
 
 :uno
@@ -27,6 +32,9 @@ echo --- %1
 if /i "%1"=="T500Wifi" goto :wifi
 if /i "%1"=="T500Dsp" goto :sonido
 if /i "%1"=="T500Audio" goto :sonido
+if /i "%1"=="T500Display" goto :grafica
+if /i "%1"=="T500Gpu" goto :grafica
+if /i "%1"=="T500Venus" goto :grafica
 if /i "%1"=="T500Bt" call :bluetooth
 if /i "%1"=="T500Sd" call :microsd
 pnputil /add-driver "%1\%1.inf" /install
@@ -42,6 +50,10 @@ exit /b 0
 
 :sonido
 powershell -NoProfile -ExecutionPolicy Bypass -File "T500Dsp\instalar-sonido.ps1"
+exit /b 0
+
+:grafica
+powershell -NoProfile -ExecutionPolicy Bypass -File "T500Display\instalar-gpu.ps1"
 exit /b 0
 
 :raiz
