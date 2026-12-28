@@ -1,6 +1,7 @@
 ﻿# Expone la memoria interna de la tablet al PC como un disco USB (desde TWRP).
 # Úsalo solo en la fase de instalación, después de particionar y formatear.
 # Uso:  .\3-massstorage.cmd
+param([switch]$Si)       # -Si: sin preguntar (lo usa INSTALADOR.cmd, que ya ha preguntado)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Assert-Device
@@ -12,8 +13,9 @@ Write-Host 'Antes de seguir, en TWRP: Montar (Mount) y DESMARCA todas las partic
 Write-Host 'Esto expone TODA la memoria interna al PC con permiso de escritura.'
 Write-Host 'Windows puede ofrecer "inicializar" o "formatear" discos/particiones: cancela siempre,'
 Write-Host 'salvo cuando formatees a propósito win y esp.'
-$ans = Read-Host 'Escribe SI para continuar'
-if ($ans -ne 'SI') { Write-Host 'Cancelado.'; return }
+if (-not $Si) { $ans = Read-Host 'Escribe SI para continuar'; if ($ans -ne 'SI') { Write-Host 'Cancelado.'; return } }
+# por si alguna particion se quedo montada en TWRP: con ella montada, la tablet y el PC escribirian a la vez
+Invoke-DeviceScript 'cd /; sync; for m in $(grep "^/dev/block/" /proc/mounts | cut -d" " -f2 | sort -r); do umount $m; done; grep "^/dev/block/" /proc/mounts' 'desmontar.sh' 30 | ForEach-Object { if ($_.Out.Trim()) { Write-Host ('Siguen montadas: ' + $_.Out.Trim()) -ForegroundColor Yellow } }
 
 # Copia temporal con saltos de línea Unix (con CRLF el script falla en la tablet).
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'MassStorage-emmc.sh'

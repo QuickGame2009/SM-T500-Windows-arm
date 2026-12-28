@@ -9,3 +9,4 @@ bluetooth-microsd/
 firmware-bt/
 *.tlv
 apnv*.bin
+instalador-*.log

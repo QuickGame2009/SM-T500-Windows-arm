@@ -10,10 +10,11 @@
 # Uso (PowerShell como administrador, o 5-montar.cmd):
 #   .\montar-tablet.ps1               pone letras
 #   .\montar-tablet.ps1 -Formatear    formatea ESP (FAT32) y Windows (NTFS) y pone letras
+#     (con -Si no pregunta, y con -Letras fichero apunta ahi las letras: lo usa INSTALADOR.cmd)
 #   .\montar-tablet.ps1 -Cerrar       al terminar: devuelve a la 76 el tipo ESP (c12a7328-...), el de una particion de
 #                                     sistema UEFI.  El PC le quita la letra.  No hace falta para arrancar (el BCD usa
 #                                     Control\Syspart), es para dejar la tabla como estaba con diskpart "set id".
-param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear, [switch]$Cerrar)
+param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear, [switch]$Cerrar, [switch]$Si, [string]$Letras = '')
 $ErrorActionPreference = 'Stop'
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Ejecuta como administrador.' }
@@ -125,7 +126,7 @@ if ($pe.Size -gt 1GB -or $pw.Size -lt 30GB) { throw ("Tamanos inesperados: ESP {
 if ($Formatear) {
     Write-Host ''
     Write-Host ("Se van a BORRAR la particion {0} ({1:N0} MB, ESP) y la {2} ({3:N1} GB, Windows) de la TABLET." -f $Esp, ($pe.Size/1MB), $Win, ($pw.Size/1GB)) -ForegroundColor Yellow
-    if ((Read-Host 'Escribe BORRAR para continuar') -ne 'BORRAR') { Write-Host 'Cancelado.'; exit 1 }
+    if (-not $Si -and (Read-Host 'Escribe BORRAR para continuar') -ne 'BORRAR') { Write-Host 'Cancelado.'; exit 1 }
     $pe | Format-Volume -FileSystem FAT32 -NewFileSystemLabel ESP -Confirm:$false -Force | Out-Null
     $pw | Format-Volume -FileSystem NTFS -NewFileSystemLabel Windows -Confirm:$false -Force | Out-Null
     Write-Host 'Formateadas.'
@@ -153,6 +154,7 @@ if ($lw -and (Test-Path $hive)) {
     } else { Write-Host 'No se pudo abrir el registro de Windows (comprueba Control\Syspart a mano)' -ForegroundColor Yellow }
 }
 
+if ($Letras) { Set-Content $Letras "$lw $le" -Encoding ASCII }       # para INSTALADOR.cmd
 Write-Host ''
 Write-Host "ESP = ${le}:    Windows = ${lw}:" -ForegroundColor Green
 Write-Host "Para instalar:  windows\apply-windows.cmd imagen\install.wim $lw $le"

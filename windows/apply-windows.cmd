@@ -33,7 +33,7 @@ echo Unidad ESP (debe ser la particion "esp", FAT32):
 vol %ESPL%
 echo.
 echo Se va a BORRAR y escribir en %WINL% y %ESPL%. Comprueba que NO son discos de tu PC.
-pause
+if not defined T500_SI pause
 
 echo.
 if /i "%~5"=="continuar" (echo [1/5] Omitido: la imagen ya esta aplicada. & goto :bcd)
