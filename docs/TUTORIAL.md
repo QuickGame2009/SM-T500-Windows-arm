@@ -62,6 +62,8 @@ El parche de arranque solo reconoce esa compilación exacta (y la 22621.1). No u
    - Si una conversión anterior se canceló, antes limpia: `dism /Unmount-Image /MountDir:C:\MountUUP /Discard`, `dism /Cleanup-Mountpoints`, reinicia el PC y borra `C:\MountUUP`.
 4. **Comprueba la versión** antes de seguir: monta la ISO (doble clic) y ejecuta `dism /Get-WimInfo /WimFile:X:\sources\install.wim /Index:1` (X = letra de la ISO). Debe poner *Versión 10.0.22631* y *Compilación de Service Pack 7714*. El nombre del fichero ISO suele decir `22621.1…` aunque dentro esté la 7714: lo que cuenta es lo que dice `dism`. Si sale 22621.1, las actualizaciones no se integraron: repite la conversión.
 
+> **Con ventana.** Desde aquí puedes usar `INSTALADOR.cmd` en vez de los pasos 4 a 8: con la tablet en TWRP, elige la ISO, pulsa *Preparar* (no borra nada) y después *Instalar Windows* (pide escribir `BORRAR`). Luego sigue en el paso 9. *(Aún sin probar en una instalación limpia.)*
+
 ## 4. Copiar el firmware del táctil y del Bluetooth
 
 El táctil necesita un fichero de firmware de la propia tablet (no se puede publicar en el repositorio), y **depende de la pantalla que lleve tu tablet**: el SM-T500 se fabricó con varios paneles. Con la tablet en TWRP, mira cuál es el tuyo:
@@ -105,7 +107,7 @@ Tarda unos 10-20 minutos. Crea `imagen\install.wim` a partir de tu ISO y le aña
 - WinRE preparado: con táctil, USB y acceso al disco, para poder usar *Restablecer este equipo* o la reparación de inicio;
 - el asistente inicial normal de Windows, con la opción **«No tengo Internet»** para crear una cuenta local (con `-BypassNRO`).
 
-`-BypassNRO` quita la exigencia de Internet del asistente. Ponlo salvo que vayas a usar un adaptador USB → Ethernet o el móvil por USB: el Wi-Fi de la tablet no se instala hasta entrar en Windows.
+`-BypassNRO` quita la exigencia de Internet del asistente. Ponlo salvo que vayas a usar un adaptador USB → Ethernet o el móvil por USB: el Wi-Fi de la tablet se instala justo antes del asistente, pero si fallara no podrías continuar.
 
 El registro queda en `imagen\preparar-imagen.log`.
 
@@ -227,5 +229,6 @@ Windows 11 22631.7714 ARM64 on the Galaxy Tab A7 Wi-Fi (SM-T500). Erases Android
 7. TWRP → Mount → untick everything; `3-massstorage.cmd`; `5-montar.cmd -Formatear` (formats partitions 76 = ESP and 80 = Windows, prints the drive letters).
 8. `windows\apply-windows.cmd imagen\install.wim <win> <esp>`; reboot.
 9. First boot takes ~10 min. If "Windows could not update the boot configuration" appears (it should not), rebuild the image with `-QuitarSpecializeBcd`, or: TWRP, disk mode, `5-montar.cmd`, `windows\arreglar-setup.cmd <win>`, reboot. Drivers are installed during setup (`SetupComplete.cmd` → `C:\T500\primer-inicio.cmd`). Do not install Windows updates.
-10. Wi-Fi, speakers, auto-rotation and adaptive brightness (experimental): a window opens at your first sign-in and installs them, reading their firmware from the Android partitions of your own tablet. Let it finish, then reboot.
+10. Wi-Fi, speakers, auto-rotation, adaptive brightness, GPU and video (experimental) are installed before the setup wizard, reading their firmware from the Android partitions of your own tablet. At your first sign-in a window re-checks them and asks for the reboot that turns the GPU on.
+    `INSTALADOR.cmd` is a small window that does steps 4 to 8 (not yet tested on a clean install).
 11. Bluetooth and the microSD slot are part of the image. Keep the slot empty until you reach the desktop. To add them to an existing install, use `binarios\SM-T500-bluetooth-microsd-2026-12-22.zip` and its `README.txt`.

@@ -9,10 +9,10 @@ $f.Text = 'Windows en la Galaxy Tab A7 (SM-T500)'; $f.ClientSize = New-Object Dr
 $f.Font = New-Object Drawing.Font 'Segoe UI', 10
 function Pon($Tipo, $X, $Y, $An, $Al, $Texto) { $c = New-Object "Windows.Forms.$Tipo"; $c.SetBounds($X, $Y, $An, $Al); if ($Texto) { $c.Text = $Texto }; $f.Controls.Add($c); return $c }
 $tab = Pon Label 16 14 728 24 'Buscando la tablet...'; $tab.Font = New-Object Drawing.Font 'Segoe UI', 10, ([Drawing.FontStyle]::Bold)
-[void](Pon Label 16 52 200 22 'ISO de Windows 11 (22631.7714 ARM64):')
+[void](Pon Label 16 52 728 22 'ISO de Windows 11 (22631.7714 ARM64):')
 $iso = Pon TextBox 16 76 610 26 ''; $bIso = Pon Button 634 75 110 28 'Elegir...'
 $usa = Pon CheckBox 16 108 728 24 'Usar la imagen que ya esta preparada (no hace falta la ISO)'
-$cop = Pon CheckBox 16 142 250 24 'Copia de seguridad de la tablet en:'; $cop.Checked = $true
+$cop = Pon CheckBox 16 142 252 24 'Copia de seguridad de la tablet en:'; $cop.Checked = $true
 $dir = Pon TextBox 270 141 356 26 (Join-Path $kit 'backup'); $bDir = Pon Button 634 140 110 28 'Elegir...'
 $net = Pon CheckBox 16 174 728 24 'No exigir Internet en el asistente de Windows (recomendado)'; $net.Checked = $true
 $b1 = Pon Button 16 210 360 44 '1. Preparar  (no borra nada)'; $b2 = Pon Button 384 210 360 44 '2. Instalar Windows  (BORRA la tablet)'

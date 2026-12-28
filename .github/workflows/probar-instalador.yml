@@ -3,6 +3,8 @@ on:
   push:
     paths: ['scripts/**', 'tools/probar-instalador.ps1', '.github/workflows/probar-instalador.yml']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   ventana:
     runs-on: windows-latest
@@ -13,3 +15,9 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: ventana, path: 'ventana.*' }
+      - if: always() && github.ref_name == 'venus'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout -q --orphan paquetes-ventana; git rm -rq --cached .; git add -f ventana.png ventana.txt
+          git commit -qm "Ventana de $env:GITHUB_SHA"; git push -qf origin HEAD:refs/heads/paquetes-ventana

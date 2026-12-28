@@ -80,6 +80,10 @@ La versión 23H2 ya solo recibe las de Microsoft Defender, que se instalan con n
 
 Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que explica cada paso y qué hacer si algo falla.
 
+**Con ventana:** con la tablet en TWRP y conectada por USB, abre `INSTALADOR.cmd`, elige la ISO y pulsa *Preparar* y luego *Instalar Windows*. Hace los pasos 2 a 7 (necesita `platform-tools` en la carpeta del kit) y pide confirmación antes de borrar. *(Aún sin probar en una instalación limpia.)*
+
+**Paso a paso:**
+
 1. Desbloquear el bootloader e instalar TWRP.
 2. `1-info.cmd` y `2-backup.cmd`: comprobar la tablet y hacer la **copia de seguridad**. Las particiones `efs` y `persist` son únicas de cada tablet: guárdalas bien y no las compartas.
 3. Descargar Windows y copiar el firmware del táctil y del Bluetooth de tu propia tablet.
@@ -87,7 +91,7 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 5. Flashear la UEFI en la partición `boot`.
 6. `3-massstorage.cmd` y `5-montar.cmd -Formatear`: ver la tablet como un disco en el PC y formatearla.
 7. `windows\apply-windows.cmd`: instalar Windows y reiniciar. El primer arranque tarda unos 10 minutos.
-8. Al entrar por primera vez en Windows se abre una ventana que instala el sonido, el giro y el brillo automáticos y el Wi-Fi, con el firmware de la propia tablet. Dura unos minutos. *(Aún sin probar en una instalación limpia.)*
+8. El Wi-Fi, el sonido, el giro y el brillo automáticos, la gráfica y el vídeo se instalan solos antes del asistente, con el firmware de la propia tablet. Al entrar por primera vez en Windows, una ventana lo repasa y pide el reinicio que enciende la gráfica. *(Aún sin probar en una instalación limpia.)*
 
 ## Uso diario
 
