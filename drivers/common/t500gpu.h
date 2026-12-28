@@ -14,7 +14,7 @@
 /* solo para otros drivers */
 #define IOCTL_T500GPU_K_ABRE   T500GPU_IOCTL(9)     /* entra ULONG (nombre), sale T500GPU_K: las paginas, sujetas hasta K_SUELTA */
 #define IOCTL_T500GPU_K_SUELTA T500GPU_IOCTL(10)    /* entra T500GPU_K */
-#define IOCTL_T500GPU_K_ENVUELVE T500GPU_IOCTL(11)  /* entra T500GPU_K con Mdl (paginas sujetas, sin cache: si sale bien se las queda) y Tam, sale T500GPU_MEM en el programa que llama */
+#define IOCTL_T500GPU_K_ENVUELVE T500GPU_IOCTL(11)  /* entra T500GPU_K con Mdl (paginas sujetas: si sale bien se las queda), Tam y Cache, sale T500GPU_MEM en el programa que llama */
 #define IOCTL_T500GPU_K_ULTIMO T500GPU_IOCTL(12)    /* sale T500GPU_CUENTA */
 typedef struct { unsigned int Mandado, MHz; unsigned long long Us; } T500GPU_CUENTA;     /* ultimo trabajo mandado; cuanto lleva trabajado la GPU desde siempre */
 typedef struct { void *Mem, *Mdl; unsigned int Tam, Cache; } T500GPU_K;

@@ -39,7 +39,7 @@ C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM1_3);
 
 #define PRIVADO  32768                  /* lo que acompana a un paquete de memoria: las paginas que se ponen */
 #define PRIVADO_P 4096                  /* y a uno de presentar */
-typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; volatile ULONG Trabajo; BOOLEAN DeDwm; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
+typedef struct { T500D_MEM; LIST_ENTRY L; ULONG Pag, Puesta;      /* Pag, Puesta: donde esta en la apertura y cuantas paginas tiene puestas */ T500GPU_K K; PUCHAR Va; BOOLEAN Mirado; ULONG64 Dir; volatile ULONG Trabajo; BOOLEAN DeDwm, Cache; } DATOS;      /* K, Va: sus paginas, si las tiene T500Gpu */
 /* lo que se hace de verdad, en orden, cuando le toca al paquete */
 enum { O_COPIA = 1, O_COLOR, O_PAGINAS, O_FUERA };
 typedef struct {
@@ -339,6 +339,21 @@ static BOOLEAN EsDwm(VOID) { const PCSTR n = PsGetProcessImageFileName(PsGetCurr
 #ifdef T500_COMPLETA
 static BOOLEAN SuPantalla(VOID);          /* completa.h: lo que se ve ahora es de un programa que se ha quedado con la pantalla */
 #endif
+/* Las ventanas que pinta Windows (GDI), con cache: leerlas sin ella es lentisimo, y al cambiar una ventana de tamano se copian enteras.  Parameters\GdiCache = 1
+ * (0 si no esta: hace falta la DLL que las vacia).  Vale para las que se creen desde entonces */
+#ifdef T500_COMPLETA
+ULONG T5ParamC(PCWSTR Nombre, ULONG Defecto);
+#endif
+static BOOLEAN GdiConCache(VOID)
+{
+#ifdef T500_COMPLETA
+    static BOOLEAN si; static ULONG64 cuando; const ULONG64 t = KeQueryInterruptTime();
+    if (!cuando || t - cuando > 20000000) { const BOOLEAN v = T5ParamC(L"GdiCache", 0) != 0; if (v != si || !cuando) DI("ventanas de Windows con cache: %u", v); si = v; cuando = t; }
+    return si;
+#else
+    return FALSE;
+#endif
+}
 static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCATION c)
 {
     UNREFERENCED_PARAMETER(Ad);
@@ -351,6 +366,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         RtlCopyMemory(d, n->pPrivateDriverData, sizeof(T500D_MEM));
         if (d->Magia != MAGIA || !d->Tam || d->Tam > APERTURA / 2 || (ULONG64)d->Paso * d->Alto > d->Tam) { ExFreePoolWithTag(d, TAG); goto mal; }
         d->DeDwm = EsDwm();
+        d->Cache = !d->Nombre && d->Clase >= 16 && GdiConCache();
         n->Alignment = 0;
         n->Size = d->Nombre ? PAGE_SIZE : (d->Tam + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);     /* las de T500Gpu ya tienen las suyas */
         n->PitchAlignedSize = 0;
@@ -363,7 +379,7 @@ static NTSTATUS APIENTRY CreaMem(IN_CONST_HANDLE Ad, INOUT_PDXGKARG_CREATEALLOCA
         n->MaximumRenamingListLength = 0;
         n->Flags.Value = 0;
         n->Flags.CpuVisible = 1;
-        n->Flags.Cached = 0;                /* la GPU no ve la cache */
+        n->Flags.Cached = d->Cache;         /* la GPU no ve la cache: la DLL la vacia antes de usarlas (t500_limpia) */
         n->pAllocationUsageHint = NULL;
         n->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
         n->hAllocation = d;
@@ -633,7 +649,7 @@ static NTSTATUS EnvuelveImagen(TARJETA *t, D3DKMT_HANDLE h, ULONG *Sale)
     g.hObject = h; g.Type = DXGK_HANDLE_ALLOCATION;
     d = t->K.DxgkCbGetHandleData(&g);
     if (!d || !Viva(d) || d->Nombre) return STATUS_INVALID_HANDLE;
-    k.Tam = (d->Tam + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    k.Tam = (d->Tam + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1); k.Cache = d->Cache;
     if (d->Puesta < k.Tam >> 12 || !Ve(&v, d, (ULONG64)d->Pag << 12)) return STATUS_DEVICE_NOT_READY;       /* aun no esta puesta */
     s = STATUS_INSUFFICIENT_RESOURCES;
     k.Mdl = IoAllocateMdl(v.Va, k.Tam, FALSE, FALSE, NULL);
@@ -647,7 +663,7 @@ static NTSTATUS EnvuelveImagen(TARJETA *t, D3DKMT_HANDLE h, ULONG *Sale)
         if (!NT_SUCCESS(s)) { MmUnlockPages(k.Mdl); IoFreeMdl(k.Mdl); }
         else {
             s = Pasa(f, IOCTL_T500GPU_COMPARTE, &m.Id, sizeof(ULONG), &Sale[0], sizeof(ULONG), &hechos);
-            Sale[1] = m.Id;
+            Sale[1] = m.Id; Sale[2] = d->Cache;
         }
         if (f) ObDereferenceObject(f);
     }
@@ -670,7 +686,7 @@ static NTSTATUS APIENTRY Escapa(IN_CONST_HANDLE a, IN_CONST_PDXGKARG_ESCAPE e)
         return STATUS_SUCCESS;
     }
     if (d->Codigo == T500D_ENVUELVE) {
-        ULONG r[2] = { 0, 0 };
+        ULONG r[3] = { 0 };
         d->Estado = EnvuelveImagen(TJ(a), *(ULONG *)d->Datos, r);
         RtlCopyMemory(d->Datos, r, sizeof(r));
         d->Hechos = sizeof(r);

@@ -121,7 +121,7 @@ static BOOLEAN Ve(VISTA *v, DATOS *d, ULONG64 Dir)
     MmInitializeMdl(v->Mdl, NULL, (SIZE_T)n << 12);
     v->Mdl->MdlFlags |= MDL_PAGES_LOCKED;
     for (ULONG i = 0; i < n; i++) MmGetMdlPfnArray(v->Mdl)[i] = g_Pfn[p + i];
-    v->Va = MmMapLockedPagesSpecifyCache(v->Mdl, KernelMode, MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    v->Va = MmMapLockedPagesSpecifyCache(v->Mdl, KernelMode, d->Cache ? MmCached : MmWriteCombined, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
     if (v->Va) return TRUE;
     ExFreePoolWithTag(v->Mdl, TAG); v->Mdl = NULL;
     return FALSE;

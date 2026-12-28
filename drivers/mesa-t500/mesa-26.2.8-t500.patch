@@ -4742,10 +4742,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..3abf7ae
+index 0000000..d5d823c
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,414 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -4841,6 +4841,7 @@ index 0000000..3abf7ae
 +   k_escape(&x);
 +}
 +/* lo mismo que t500_envuelve, con una imagen de Windows que este puesta (h: D3DKMT_HANDLE).  Siempre por la tarjeta */
++static bool con_cache;
 +uint32_t
 +t500_envuelve_imagen(uint32_t h, uint32_t *id)
 +{
@@ -4851,6 +4852,7 @@ index 0000000..3abf7ae
 +   memcpy(d.Datos, &h, 4);
 +   if (k_escape(&x) < 0 || d.Estado < 0) return 0;
 +   memcpy(id, d.Datos + 4, 4);
++   if (d.Datos[8]) con_cache = true;    /* 0 en los drivers de antes */
 +   memcpy(&h, d.Datos, 4);
 +   return h;
 +}
@@ -4862,7 +4864,18 @@ index 0000000..3abf7ae
 +   memcpy(d.Datos, &id, 4);
 +   k_escape(&x);
 +}
++/* lo que Windows haya pintado en una imagen suya con cache, a la RAM, antes de que la GPU la use */
++void
++t500_limpia(uint32_t id)
++{
++   T500D_ESCAPE d = { T500D_MAGIA, IOCTL_T500GPU_CACHE, 4, 0 };
++   K_ESCAPE x = { .h = k_tarjeta, .datos = &d, .tam = sizeof(d) };
++   if (!con_cache) return;
++   memcpy(d.Datos, &id, 4);
++   k_escape(&x);
++}
 +#else
++void t500_limpia(uint32_t id) { }
 +uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id) { return 0; }
 +void t500_suelta_imagen(uint32_t id) { }
 +void t500_apunta(const char *t) { }
@@ -4925,8 +4938,6 @@ index 0000000..3abf7ae
 +   return n;
 +}
 +void t500_suelta(uint32_t id) { DWORD i = id; pide(IOCTL_T500GPU_SUELTA, &i, sizeof(i), NULL, 0); }
-+
-+void t500_limpia(uint32_t id) { }      /* las de Windows van sin cache (T500Dibujo.c, CreaMem).  Si algun dia la llevan: IOCTL_T500GPU_CACHE */
 +
 +int
 +drmOpenWithType(const char *name, const char *busid, int type)
@@ -8715,10 +8726,10 @@ index d36a070..286803e 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Nueve.cpp b/src/gallium/frontends/d3d10umd/Nueve.cpp
 new file mode 100644
-index 0000000..fa530f9
+index 0000000..1bab5d8
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Nueve.cpp
-@@ -0,0 +1,944 @@
+@@ -0,0 +1,948 @@
 +/*
 + * Nueve.cpp - SM-T500: Direct3D 9.  Lo que Windows (d3d9.dll) pide al driver, hecho con Nine (frontends/nine).
 + *
@@ -8746,6 +8757,7 @@ index 0000000..fa530f9
 +extern "C" void DebugPrintf(const char *format, ...);
 +extern "C" uint32_t t500_envuelve_imagen(uint32_t h, uint32_t *id);
 +extern "C" void t500_suelta_imagen(uint32_t id);
++extern "C" void t500_limpia(uint32_t id);
 +extern "C" void t500_limpia(uint32_t id);
 +extern "C" { extern int t500_mide, t500_modo, t500_modos; extern const char *t500_modo_nombre[4]; bool t500_mide_hay(void); void t500_fotograma(const uint64_t *c, double leer, double gdi, unsigned w, unsigned h); void t500_hilos(unsigned s, unsigned l, bool r); void t500_cuentas(struct pipe_context *p, uint64_t *v); }
 +#include "util/t500_nucleos.h"
@@ -9216,6 +9228,8 @@ index 0000000..fa530f9
 +   memset(&i, 0, sizeof i);
 +   i.dst.resource = Gpu(a, b->DstSubResourceIndex, &na, &ca); i.src.resource = Gpu(o, b->SrcSubResourceIndex, &no, &co);
 +   if (!i.dst.resource || !i.src.resource) return E_FAIL;
++   if (a->Envuelta) t500_limpia(a->Envuelta);     /* que lo que Windows pinto antes no caiga luego encima */
++   if (o->Envuelta) t500_limpia(o->Envuelta);
 +   i.dst.format = i.dst.resource->format; i.src.format = i.src.resource->format; i.dst.level = na; i.src.level = no;
 +   if (b->Flags.LinearToSrgb) { const enum pipe_format q = util_format_srgb(i.dst.format); if (q != PIPE_FORMAT_NONE) i.dst.format = q; }
 +   u_box_3d(s.left, s.top, co, s.right - s.left, s.bottom - s.top, 1, &i.src.box); u_box_3d(t.left, t.top, ca, t.right - t.left, t.bottom - t.top, 1, &i.dst.box);
@@ -9238,6 +9252,7 @@ index 0000000..fa530f9
 +      return S_OK;
 +   }
 +   IDirect3DSurface9 *s = Imagen(r, c->SubResourceIndex);
++   if (r->Envuelta) t500_limpia(r->Envuelta);
 +   return s ? d->D->ColorFill(s, &c->DstRect, c->Color) : E_FAIL;
 +}
 +static HRESULT APIENTRY Niveles(HANDLE h, CONST D3DDDIARG_GENERATEMIPSUBLEVELS *g) { DEV; Rec *r = REC(g->hResource); if (r->Tex) t9_niveles(d->D, t9_recurso(r->Tex), g->Filter != D3DDDITEXF_POINT); return S_OK; }

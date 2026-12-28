@@ -184,7 +184,7 @@ static NTSTATUS Entregar(MEM *M, WDFFILEOBJECT F, T500GPU_MEM *S)
     return STATUS_SUCCESS;
 }
 /* quien tiene la memoria de la GPU, al registro.  Con el candado */
-static ULONG g_NuevaN; static ULONG64 g_NuevaT, g_NuevaPeor;
+static ULONG g_NuevaN, g_VaciaN; static ULONG64 g_NuevaT, g_NuevaPeor, g_VaciaT, g_VaciaB;
 static VOID CuentaMem(PCSTR Motivo)
 {
     static struct { PEPROCESS P; ULONG Tam, N; } q[24]; static ULONG vuelta;
@@ -273,7 +273,7 @@ static NTSTATUS KEnvuelve(WDFFILEOBJECT F, const T500GPU_K *K, T500GPU_MEM *S)
 {
     MEM *m = (MEM *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*m), ETIQ); NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
     if (!m) return st;
-    m->Tam = K->Tam; m->Refs = 1; m->Ajena = TRUE; m->Mdl = (PMDL)K->Mdl;
+    m->Tam = K->Tam; m->Cache = K->Cache != 0; m->Refs = 1; m->Ajena = TRUE; m->Mdl = (PMDL)K->Mdl;
     WdfWaitLockAcquire(g_Candado, NULL);
     if (PonerEnGpu(m)) { g_Mem += m->Tam; st = Entregar(m, F, S); }
     if (NT_SUCCESS(st)) SueltaMem(m);
@@ -516,6 +516,14 @@ static VOID Vigila(PVOID C)
             Limpiar();
             {                           /* de vez en cuando, si ha cambiado mucho */
                 static ULONG antes; static ULONG64 cuando; const ULONG dif = g_Mem > antes ? g_Mem - antes : antes - g_Mem;
+                {
+                    static ULONG64 vaciaMs; LARGE_INTEGER f;
+                    if (g_VaciaN && Ahora() - vaciaMs > 10000) {
+                        KeQueryPerformanceCounter(&f);
+                        Log("cache vaciada %u veces en %u s, %u KB y %u us cada una", g_VaciaN, vaciaMs ? (ULONG)((Ahora() - vaciaMs) / 1000) : 0, (ULONG)(g_VaciaB / g_VaciaN >> 10), (ULONG)(g_VaciaT * 1000000 / f.QuadPart / g_VaciaN));
+                        g_VaciaN = 0; g_VaciaT = g_VaciaB = 0; vaciaMs = Ahora();
+                    }
+                }
                 if (Ahora() - cuando > 20000 && dif > (48u << 20)) { cuando = Ahora(); antes = g_Mem; CuentaMem("cada rato"); }
             }
             if (g_Encendida) {
@@ -649,7 +657,11 @@ static VOID EvtEnElPrograma(WDFDEVICE D, WDFREQUEST R)      /* se atiende aqui m
             const ULONG id = *(ULONG *)e;
             WdfWaitLockAcquire(g_Candado, NULL);
             if (!id || id >= MAX_BO || !g_Bo[id] || !g_Bo[id]->M->Cache || !g_Bo[id]->User || g_Bo[id]->Dueno != f || g_Bo[id]->Proc != PsGetCurrentProcess()) st = STATUS_INVALID_HANDLE;
-            else { __try { T500Olvidar(g_Bo[id]->User, g_Bo[id]->M->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); } }
+            else {
+                const ULONG64 t0 = KeQueryPerformanceCounter(NULL).QuadPart;
+                __try { T500Olvidar(g_Bo[id]->User, g_Bo[id]->M->Tam); } __except (EXCEPTION_EXECUTE_HANDLER) { st = GetExceptionCode(); }
+                g_VaciaN++; g_VaciaB += g_Bo[id]->M->Tam; g_VaciaT += KeQueryPerformanceCounter(NULL).QuadPart - t0;
+            }
             WdfWaitLockRelease(g_Candado);
         }
         break;

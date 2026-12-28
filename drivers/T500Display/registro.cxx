@@ -45,6 +45,7 @@ static ULONG Leer(HANDLE h, _In_ PCWSTR Nombre, _In_ ULONG Defecto)
 }
 
 ULONG T5Param(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ), Nombre, Defecto); }
+extern "C" ULONG T5ParamC(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return T5Param(Nombre, Defecto); }      // para completa.c
 
 // Para las pruebas: HKLM\SOFTWARE\T500Display, que la instalacion no toca.
 ULONG T5Prueba(_In_ PCWSTR Nombre, _In_ ULONG Defecto) { return Leer(Abrir(KEY_READ, L"\\Registry\\Machine\\SOFTWARE\\T500Display"), Nombre, Defecto); }
