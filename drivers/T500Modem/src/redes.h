@@ -9,13 +9,14 @@ typedef struct { UCHAR Dir[6]; BOOLEAN Hay, Baliza, Nueva; ULONG Mhz, Canal, Cua
 static RED g_Red[80];
 static const UCHAR g_Todos[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 
-/* 1 = se puede llamar; 2 = solo escuchar (radar o por si acaso); potencia en dBm.  Normas europeas (ETSI) */
+/* 1 = se puede llamar; 2 = solo escuchar (radar); 3 = solo escuchar al buscar, sin radar; potencia en dBm.  Normas europeas (ETSI) */
 static const struct { USHORT Mhz; UCHAR Canal, Modo, Dbm; } g_Canales[] = {
     { 2412, 1, 1, 20 }, { 2417, 2, 1, 20 }, { 2422, 3, 1, 20 }, { 2427, 4, 1, 20 }, { 2432, 5, 1, 20 }, { 2437, 6, 1, 20 }, { 2442, 7, 1, 20 }, { 2447, 8, 1, 20 }, { 2452, 9, 1, 20 },
     { 2457, 10, 1, 20 }, { 2462, 11, 1, 20 }, { 2467, 12, 1, 20 }, { 2472, 13, 1, 20 },
     { 5180, 36, 1, 20 }, { 5200, 40, 1, 20 }, { 5220, 44, 1, 20 }, { 5240, 48, 1, 20 }, { 5260, 52, 2, 20 }, { 5280, 56, 2, 20 }, { 5300, 60, 2, 20 }, { 5320, 64, 2, 20 },
     { 5500, 100, 2, 23 }, { 5520, 104, 2, 23 }, { 5540, 108, 2, 23 }, { 5560, 112, 2, 23 }, { 5580, 116, 2, 23 }, { 5600, 120, 2, 23 }, { 5620, 124, 2, 23 }, { 5640, 128, 2, 23 }, { 5660, 132, 2, 23 },
     { 5680, 136, 2, 23 }, { 5700, 140, 2, 23 },
+    { 5745, 149, 3, 14 }, { 5765, 153, 3, 14 }, { 5785, 157, 3, 14 }, { 5805, 161, 3, 14 }, { 5825, 165, 3, 14 },      /* 25 mW: los usan los moviles para compartir */
 };
 static ULONG MhzDe(ULONG Canal) { for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Canal == Canal) return g_Canales[i].Mhz; return 0; }
 
@@ -60,7 +61,7 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         for (i = 0; i < ARRAYSIZE(g_Red); i++) { if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, D + 16, 6)) break; if (!g_Red[i].Hay || (g_Red[viejo].Hay && g_Red[i].Cuando < g_Red[viejo].Cuando)) viejo = i; }
         r = &g_Red[i < ARRAYSIZE(g_Red) ? i : viejo];
         if (i < ARRAYSIZE(g_Red)) { ULONG k; const UCHAR *s = Ie(D + 36, N - 36, 0, &k); if (tipo == 0x80 && !r->Baliza && (!s || !k || !s[0])) { r->Cuando = Ms(); r->Dbm = Dbm; return; } }   /* red oculta: vale mas la respuesta, que lleva el nombre */
-        if (i >= ARRAYSIZE(g_Red)) { r->OtraN = 0; r->Wps = 0; }
+        if (i >= ARRAYSIZE(g_Red)) { static ULONG vistas; r->OtraN = 0; r->Wps = 0; if (vistas++ < 60) Log("802.11: aparece una red en el canal %u, %d dBm%s", Canal, Dbm, MhzDe(Canal) ? "" : " (canal desconocido)"); }
         else if (r->Baliza != (tipo == 0x80)) { RtlCopyMemory(r->Otra, r->T, r->N); r->OtraN = r->N; r->OtraCuando = r->Cuando; }
         RtlCopyMemory(r->Dir, D + 16, 6); r->Canal = Canal; r->Mhz = MhzDe(Canal); r->Dbm = Dbm; r->Cuando = Ms(); r->Baliza = tipo == 0x80;
         { ULONG o = 36; const ULONG t = min(N, sizeof(r->T)); while (o + 2 <= t && o + 2 + D[o + 1] <= t) o += 2 + D[o + 1]; r->N = o; }     /* sin dejar un campo a medias */
@@ -96,7 +97,7 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) {
         if (!(g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz)) continue;
         *p++ = 24 | (0x50u << 16);
-        CanalPon(p, g_Canales[i].Mhz, g_Canales[i].Mhz, g_Canales[i].Mhz < 5000 ? 1 : 0, 0x1800 | (g_Canales[i].Modo == 2 ? 0x480 : 0), g_Canales[i].Dbm); p += 6;
+        CanalPon(p, g_Canales[i].Mhz, g_Canales[i].Mhz, g_Canales[i].Mhz < 5000 ? 1 : 0, 0x1800 | (g_Canales[i].Modo == 2 ? 0x480 : g_Canales[i].Modo == 3 ? 0x80 : 0), g_Canales[i].Dbm); p += 6;
     }
     if (!WmiMandar(&o, 0x3003)) return FALSE;
     o = Nueva(); p = Tlv(&o, 0x56, 20); p[0] = 0; p[1] = 2; p[2] = 0; PonMac(p + 3, g_Mac);
@@ -240,7 +241,7 @@ static BOOLEAN AsocMandar(ENLACE *E)
     static UCHAR b[1300]; const UCHAR *ies = E->R->T + 36, *r; const ULONG n = E->R->N - 36; ULONG o, k, cap, t = 0; UCHAR vel[32];
     static const UCHAR todas[] = { 0x82, 0x84, 0x8B, 0x96, 0x0C, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6C }; const BOOLEAN dos = E->R->Mhz < 5000;
     o = Cabecera(b, 0x00, E->Dir);
-    cap = 0x0001 | (E->Akm || E->Wps ? 0x0010 : 0) | (dos ? 0x0420 & (L16(E->R->T + 34) | 0x0020) : 0) | (E->R->Canal >= 52 && !dos ? 0x0100 : 0);
+    cap = 0x0001 | (E->Akm || E->Wps ? 0x0010 : 0) | (dos ? 0x0420 & (L16(E->R->T + 34) | 0x0020) : 0) | (E->R->Canal >= 52 && E->R->Canal <= 144 && !dos ? 0x0100 : 0);
     b[o++] = (UCHAR)cap; b[o++] = (UCHAR)(cap >> 8); b[o++] = 10; b[o++] = 0;
     b[o++] = 0; b[o++] = (UCHAR)E->SsidN; RtlCopyMemory(b + o, E->Ssid, E->SsidN); o += E->SsidN;
     for (ULONG v = 0; v < 2; v++) {             /* las velocidades que tenemos los dos */

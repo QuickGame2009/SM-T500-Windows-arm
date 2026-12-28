@@ -325,7 +325,8 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     WDI_PHY_TYPE f2[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT }, f5[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT, WDI_PHY_TYPE_VHT };
     static WDI_CHANNEL_MAPPING_ENTRY c2[] = { { 1, 2412 }, { 2, 2417 }, { 3, 2422 }, { 4, 2427 }, { 5, 2432 }, { 6, 2437 }, { 7, 2442 }, { 8, 2447 }, { 9, 2452 }, { 10, 2457 }, { 11, 2462 }, { 12, 2467 }, { 13, 2472 } };
     static WDI_CHANNEL_MAPPING_ENTRY c5[] = { { 36, 5180 }, { 40, 5200 }, { 44, 5220 }, { 48, 5240 }, { 52, 5260 }, { 56, 5280 }, { 60, 5300 }, { 64, 5320 }, { 100, 5500 }, { 104, 5520 }, { 108, 5540 },
-        { 112, 5560 }, { 116, 5580 }, { 120, 5600 }, { 124, 5620 }, { 128, 5640 }, { 132, 5660 }, { 136, 5680 }, { 140, 5700 } };
+        { 112, 5560 }, { 116, 5580 }, { 120, 5600 }, { 124, 5620 }, { 128, 5640 }, { 132, 5660 }, { 136, 5680 }, { 140, 5700 },
+        { 149, 5745 }, { 153, 5765 }, { 157, 5785 }, { 161, 5805 }, { 165, 5825 } };
     UINT32 a2[] = { 20 }, a5[] = { 20, 40, 80 };
     WIFI_BAND_INFO bi[2] = {};
     bi[0].BandID = WDI_BAND_ID_2400; bi[0].BandState = TRUE; bi[0].NumValidPhyTypes = ARRAYSIZE(f2); bi[0].ValidPhyTypeList = f2; bi[0].NumValidChannelTypes = ARRAYSIZE(c2); bi[0].ValidChannelTypes = c2; bi[0].NumChannelWidths = ARRAYSIZE(a2); bi[0].ChannelWidthList = a2;

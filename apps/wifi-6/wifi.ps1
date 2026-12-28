@@ -241,6 +241,7 @@ if ((Version T500Wifi) -match 'DISABLED') { $v = Get-PnpDevice -PresentOnly | Wh
 if (-not (Test-Path $par)) { Fin 'T500Wifi no se ha instalado.' Red }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 Di "resultado $h; T500Wifi $(Version T500Wifi)"
+if ($h -ne 4 -and (Get-Content $log -ErrorAction SilentlyContinue | Select-String 'sin memoria para compartir')) { sc.exe config T500Wifi start= disabled | Out-Null; Reinicia 'Windows no tenia memoria libre para la radio.  Despues de reiniciar abre OTRA VEZ este archivo, lo primero.' }
 if ($h -ne 4) { Fin 'La radio no ha arrancado; el registro dice hasta donde ha llegado.' Yellow }
 if ((Version T500Wifi) -match 'FAILED') { $dr = (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'T500Wifi' | Get-PnpDeviceProperty -KeyName DEVPKEY_Device_Driver).Data; Apunta (reg query "HKLM\SYSTEM\CurrentControlSet\Control\Class\$dr" /s); Fin 'La radio va, pero Windows ha rechazado la tarjeta de red.' Yellow }
 $ad = $null; for ($i = 0; $i -lt 30 -and -not $ad; $i++) { Start-Sleep 1; $ad = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'SM-T500' -and $_.Status -and $_.Status -ne 'Not Present' } | Select-Object -First 1 }

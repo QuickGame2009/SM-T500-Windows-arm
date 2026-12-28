@@ -132,9 +132,9 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
   switch(id){
   case 1:p=(void*)Marca(d,n,0x4a,0,&t);assert(p&&t==28&&p[6]==2);p=(void*)Marca(d,n,0x4b,0,&t);assert(t==176&&p[28]==512&&p[43]==0x200&&p[13]==1&&p[2]==4);p=(void*)Marca(d,n,0x12,0,&t);assert(t==40&&p[3]==34*100&&p[8]==5*64);E0(2);p=T(0x23,36);memcpy((UCHAR*)p+24,YOM,6);E1();break;
   case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x9001:case 0x3002:break;
-  case 0x3003:p=(void*)Marca(d,n,0x4f,0,&t);assert(p[0]==32);p=(void*)Marca(d,n,0x12,0,&t);assert(t==32*28&&p[1]==2412&&p[2]==2412&&p[4]==0x1801);break;
+  case 0x3003:p=(void*)Marca(d,n,0x4f,0,&t);assert(p[0]==37);p=(void*)Marca(d,n,0x12,0,&t);assert(t==37*28&&p[1]==2412&&p[2]==2412&&p[4]==0x1801);break;
   case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);assert(t==20&&!memcmp(p+3,YOM,6));break;
-  case 0x3001:{p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==32);p=(void*)Marca(d,n,0x10,0,&t);assert(t==128&&p[0]==2412);UCHAR a2[6]={2,2,2,2,2,2};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
+  case 0x3001:{p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==37);p=(void*)Marca(d,n,0x10,0,&t);assert(t==148&&p[0]==2412&&p[32]==5745);UCHAR a2[6]={2,2,2,2,2,2},a3[6]={2,3,3,3,3,3};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,a3,"movil",0x80,149);Gest(f,k,149);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
   case 0x5003:{p=(void*)Marca(d,n,0x58,0,&t);assert(t==72);p=(void*)Marca(d,n,0x50,0,&t);assert(t==24);printf("   [radio] canal %u centro %u modo %u marcas %X\n",p[0],p[1],p[3]&255,p[3]);modoch=p[3]&63;E0(0x5001);p=T(0x28,16);E1();break;}
   case 0x6001:{UCHAR m[12]={3,0,0,1,0};memcpy(m+5,(UCHAR*)Marca(d,n,0x61,0,&t)+4,6);assert(t==16&&!memcmp(m+5,AP,6));Htc(1,1,m,12,0);break;}
   case 0x7008:{p=(void*)Marca(d,n,0x1a6,0,&t);assert(t==28);const UCHAR*g=(void*)(size_t)p[3];ULONG k=p[5];assert(!memcmp(g,(void*)Marca(d,n,0x11,0,&t2),p[6]>k?k:p[6]));
@@ -199,8 +199,8 @@ static UCHAR of_claves[]={0x52,0x00,0x2f,0x00,0x4c,0x00,0x06,0x00,0x10,0x20,0x30
 int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;assert(GlinkPreparar());TxOrden(G_VER,1,1);
  // antes de que la radio este
  {UCHAR on=1;tn();WPon(&tt,0xa0,&on,1);Orden_(Q_RADIO,5,0,tr,tt.N);Orden_(Q_REINICIAR,6,0,tr,0);conecta(7,7,0,0);RedSinRadio();assert(avn==3&&av[2].st&&!av[0].st);avn=0;}
- for(int i=0;i<200;i++){Modem();RxTodo();QrtrAtender();}assert(g_Wlfw);assert(RadioDespertar());assert(RadioArrancar());assert(RadioPreparar());g_Lista=TRUE;g_Puerto=3;BusquedaNuestra();volt(3);assert(avn==2&&av[0].a==A_REDES&&!g_Esc.Va);avn=0;
- {tn();UCHAR m[7]={1,3,0,0,0,1};WPon(&tt,6,m,7);WPon(&tt,0x3b,"",0);WPon(&tt,0x3b,"oculta",6);Orden_(Q_BUSCAR,77,0,tr,tt.N);volt(3);int f=busca(A_FIN,0);assert(f==2&&av[f].tx==77&&!av[f].st);for(int i=0;i<2;i++){ULONG n,m;assert(av[i].a==A_REDES);const UCHAR*p=WTlv(av[i].d,av[i].n,8,0,&n);assert(p);assert(WTlv(p,n,2,0,&m)&&WTlv(p,n,0xb,0,&m)&&WTlv(p,n,0x3a,0,&m));}assert(g_LlamarN==1);}
+ for(int i=0;i<200;i++){Modem();RxTodo();QrtrAtender();}assert(g_Wlfw);assert(RadioDespertar());assert(RadioArrancar());assert(RadioPreparar());g_Lista=TRUE;g_Puerto=3;BusquedaNuestra();volt(3);assert(avn==3&&av[0].a==A_REDES&&!g_Esc.Va);avn=0;
+ {tn();UCHAR m[7]={1,3,0,0,0,1};WPon(&tt,6,m,7);WPon(&tt,0x3b,"",0);WPon(&tt,0x3b,"oculta",6);Orden_(Q_BUSCAR,77,0,tr,tt.N);volt(3);int f=busca(A_FIN,0);assert(f==3&&av[f].tx==77&&!av[f].st);for(int i=0;i<2;i++){ULONG n,m;assert(av[i].a==A_REDES);const UCHAR*p=WTlv(av[i].d,av[i].n,8,0,&n);assert(p);assert(WTlv(p,n,2,0,&m)&&WTlv(p,n,0xb,0,&m)&&WTlv(p,n,0x3a,0,&m));}assert(g_LlamarN==1);}
  ciclo(100,7,0,0);
  // busqueda con conexion
  {int d=avn;tn();Orden_(Q_BUSCAR,78,0,tr,0);volt(3);assert(busca(A_FIN,d)>0&&g_Conectado);}

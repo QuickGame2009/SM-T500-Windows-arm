@@ -104,13 +104,21 @@ static BOOLEAN Paso(ULONG N, PCSTR Que)
 
 /* La memoria que se comparte con el modem para sus ajustes: 2 MB, mas 4 KB libres a cada lado.  Se le pide a TrustZone que deje entrar al modem.
  * No se devuelve nunca a Windows: el modem puede seguir usandola hasta que se apague la tablet. */
+static PUCHAR g_RmPedida;
+static VOID MemoriaPedir(VOID)                  /* cuanto antes: con la tablet encendida un rato, a Windows le cuesta encontrar 2 MB seguidos */
+{
+    PHYSICAL_ADDRESS cero, alto;
+    cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
+    if (!g_RmPedida && !g_Rm) g_RmPedida = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(RM_TAM + 0x2000, cero, alto, cero, MmWriteCombined);
+}
 static BOOLEAN MemoriaCompartida(VOID)
 {
     typedef struct { ULONG64 Dir, Tam; } ZONA; typedef struct { ULONG Vm, Perm; ULONG64 Ctx; ULONG CtxTam, Res; } QUIEN_ENTRA;
     PHYSICAL_ADDRESS cero, alto; PUCHAR m, a; ULONG64 res = 0, af; LONG e = -1;
     if (g_Rm) return TRUE;
     cero.QuadPart = 0; alto.QuadPart = 0xFFFFFFFF;
-    m = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(RM_TAM + 0x2000, cero, alto, cero, MmWriteCombined);
+    for (ULONG v = 0; MemoriaPedir(), !g_RmPedida && v < 20 && !KeReadStateEvent(&g_Fin); v++) { if (!v) Log("todavia no hay 2 MB seguidos: se reintenta"); Espera(250); }
+    m = g_RmPedida; g_RmPedida = NULL;
     a = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(0x1000, cero, alto, cero, MmWriteCombined);
     if (!m || !a) { Log("sin memoria para compartir con el modem"); if (m) MmFreeContiguousMemory(m); if (a) MmFreeContiguousMemory(a); return FALSE; }
     RtlZeroMemory(m, RM_TAM + 0x2000);
@@ -314,6 +322,7 @@ static VOID Hilo(PVOID C)
 {
     GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, seguidas = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[2] = { &g_Fin, &g_Trabajo };
     UNREFERENCED_PARAMETER(C);
+    MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
     while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
     /* al encender, durante un rato Windows no deja guardar en el registro: sin poder apuntar el intento no se arranca, asi que se espera */
@@ -323,7 +332,7 @@ static VOID Hilo(PVOID C)
     bien = bien && Preparar();
     KeRevertToUserGroupAffinityThread(&antes);
     if (bien) { ExSetTimerResolution(10000, TRUE); fino = TRUE; KeSetPriorityThread(KeGetCurrentThread(), 20); }
-    else { Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
+    else { if (g_RmPedida) { MmFreeContiguousMemory(g_RmPedida); g_RmPedida = NULL; } Log("==== no se ha llegado a arrancar"); ParamPon(L"Paso", 0); ParamPon(L"Hecho", 2); KeSetEvent(&g_Sabida, 0, FALSE); }
     for (t0 = Ms(); ; ) {
         const ULONG va = Ms() - t0, e = bien ? Smp2pEstado() : 0; BOOLEAN movida = TRUE; ULONG lleg = 0;
         if (e != estado) { Log("SMP2P: estado %X a los %u ms", e, va); estado = e; if ((e & B_FATAL) && !caido) { caido = TRUE; PorQueCayo(); } }
