@@ -70,7 +70,7 @@ $r = Start-Process regsvr32.exe "/s `"$env:windir\System32\T500VenusMft.dll`"" -
 
 foreach ($d in 'T500Gpu', 'T500Venus') {
   if (Mismo-Driver $d "$raiz\$d\$d.sys") { Di "  $d`: ya estaba"; continue }
-  & $inst instalar "$raiz\$d\$d.inf" "ROOT\$d" | ForEach-Object { Di "  $d`: $_" }
+  Instala-Driver $d "$raiz\$d\$d.inf" $inst | ForEach-Object { Di "  $d`: $_" }
   if ($LASTEXITCODE) { Acaba "$d no se ha instalado." Red 1 }
 }
 if (-not (Mismo-Driver T500Display "$aqui\T500Display.sys")) {

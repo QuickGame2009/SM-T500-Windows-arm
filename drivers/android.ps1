@@ -132,6 +132,16 @@ function Fat-Recorre($D, [string]$A, [string]$Solo, [string]$Patron = '') {     
 function Ext4-Busca([long]$Dir, [string]$N) { foreach ($e in (Lista $Dir)) { if ($e.N -ceq $N) { return $e.I } }; return 0 }
 
 # ---- drivers ----
+# Instala un driver en su dispositivo ACPI si la UEFI lo tiene (29-dic en adelante) y quita el dispositivo raiz antiguo; si no, lo crea como raiz.
+# Deja $LASTEXITCODE a 0 si ha ido bien.
+$script:acpi = @{ T500Dsp = 'SMTA0008'; T500Audio = 'SMTA0009'; T500Wifi = 'SMTA0010'; T500Venus = 'SMTA0011'; T500Gpu = 'T5000610' }
+function En-Acpi([string]$N) { return [bool]($script:acpi[$N] -and @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object InstanceId -like "ACPI\$($script:acpi[$N])\*").Count) }
+function Instala-Driver([string]$N, [string]$Inf, [string]$Inst) {
+  if (-not (En-Acpi $N)) { & $Inst instalar $Inf "ROOT\$N"; return }
+  if (@(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object InstanceId -like "ROOT\*" | Where-Object { @($_.HardwareID) -contains "ROOT\$N" }).Count) { & $Inst quitar "ROOT\$N" | Out-Null; "se quita el dispositivo raiz antiguo" }
+  pnputil.exe /add-driver $Inf /install | Where-Object { $_ -match 'ACPI|rror|instalad' } | ForEach-Object { $_.Trim() }
+  if ($LASTEXITCODE -in 0, 259, 3010, 1641) { $global:LASTEXITCODE = 0 }
+}
 function Mismo-Driver([string]$S, [string]$Sys) {       # lo que usa Windows es justo este fichero?
   $r = "$((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$S" -ErrorAction SilentlyContinue).ImagePath)" -replace '^\\\?\?\\', '' -replace '^\\?SystemRoot', $env:windir -replace '^System32', "$env:windir\System32"
   return [bool]($r -and (Test-Path $r) -and (Test-Path $Sys) -and (Get-FileHash $r).Hash -eq (Get-FileHash $Sys).Hash)

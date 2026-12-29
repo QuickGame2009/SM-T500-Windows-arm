@@ -22,7 +22,8 @@ T500Venus.sys = 1
 %Prov% = Std, NTarm64
 
 [Std.NTarm64]
-%DevDesc% = Venus_Inst, ROOT\T500Venus
+%DevDesc% = Venus_Inst, ACPI\SMTA0011    ; UEFI del 29-dic en adelante
+%DevDesc% = Venus_Inst, ROOT\T500Venus    ; UEFI anteriores: lo crea T500Instalar
 
 [Venus_Inst.NT]
 CopyFiles = Venus_Files

@@ -105,7 +105,7 @@ jobs:
           }
           if ($mal) { throw "No compilan: $($mal -join ', ')" }
 
-      - name: Refirmar T500Pep con certificado antedatado (2020)
+      - name: Refirmar los drivers con un certificado antedatado (2020)
         shell: pwsh
         run: |
           # winload comprueba la fecha "NotBefore" del certificado contra el reloj del firmware
@@ -116,10 +116,16 @@ jobs:
           $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=SM-T500 Test (2020)" -NotBefore (Get-Date "2020-01-01") -NotAfter (Get-Date "2040-01-01") -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256
           $pw = ConvertTo-SecureString -String "t500" -Force -AsPlainText
           Export-PfxCertificate -Cert $c -FilePath "$env:RUNNER_TEMP\t500.pfx" -Password $pw | Out-Null
-          Get-ChildItem drivers/T500Pep -Recurse -Filter T500Pep.sys | ForEach-Object {
-            & $st.FullName sign /fd sha256 /f "$env:RUNNER_TEMP\t500.pfx" /p t500 $_.FullName
-            if ($LASTEXITCODE) { throw "signtool fallo" }
+          Export-Certificate -Cert $c -FilePath "$env:RUNNER_TEMP\t500.cer" -Type CERT | Out-Null
+          # Tambien los demas (29-dic): la tablet arranca con la fecha de la UEFI y Windows no aceptaba los .cat de drivers mas nuevos.
+          # La huella Authenticode de un .sys no incluye su firma, asi que los .cat siguen valiendo.
+          $n = 0
+          Get-ChildItem drivers -Recurse -File | Where-Object { $_.FullName -match '\\ARM64\\Debug\\' -and $_.Extension -in '.sys', '.cat' } | ForEach-Object {
+            & $st.FullName sign /q /fd sha256 /f "$env:RUNNER_TEMP\t500.pfx" /p t500 $_.FullName
+            if ($LASTEXITCODE) { throw "signtool fallo en $($_.Name)" }
+            $n++
           }
+          Write-Host "$n ficheros firmados"
 
       - name: Compilar T500Instalar.exe y T500Brillo.exe
         shell: pwsh
@@ -164,6 +170,12 @@ jobs:
             $sal | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object { Copy-Item $_.FullName "$d\$n\" -Force }
             $sal | Where-Object { $_.Name -eq "$n.pdb" } | ForEach-Object { Copy-Item $_.FullName $pdb -Force }
             if (-not (Test-Path "$d\$n\$n.sys")) { throw "Falta $n.sys" }
+            Remove-Item "$d\$n\*.cer"; Copy-Item "$env:RUNNER_TEMP\t500.cer" "$d\$n\$n.cer"
+            $f = Get-AuthenticodeSignature "$d\$n\$n.sys"; if ($f.SignerCertificate.NotBefore.Year -ne 2020) { throw "$n.sys no lleva la firma de 2020" }
+            if (Test-Path "$d\$n\$n.cat") {
+              $r = Test-FileCatalog -CatalogFilePath "$d\$n\$n.cat" -Path "$d\$n\$n.sys", "$d\$n\$n.inf" -Detailed -ErrorAction SilentlyContinue
+              Write-Host "$n`: catalogo $($r.Status), firmado por $((Get-AuthenticodeSignature "$d\$n\$n.cat").SignerCertificate.Subject)"
+            }
           }
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
           Copy-Item drivers/T500Wifi/instalar-wifi.ps1 "$d\T500Wifi\"

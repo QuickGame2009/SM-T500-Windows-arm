@@ -82,7 +82,7 @@ if (Test-Path $par) {
 }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
 Di '  instalando; la primera vez tarda uno o dos minutos'
-& $inst instalar "$aqui\T500Wifi.inf" ROOT\T500Wifi | ForEach-Object { Di "  $_" }
+Instala-Driver T500Wifi "$aqui\T500Wifi.inf" $inst | ForEach-Object { Di "  $_" }
 sc.exe config T500Wifi start= demand | Out-Null
 $v = Aparato T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
 if (-not (Test-Path $par)) { Acaba 'El driver del Wi-Fi no se ha instalado.' Red 1 }

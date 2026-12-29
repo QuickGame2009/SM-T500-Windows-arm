@@ -22,7 +22,8 @@ T500Dsp.sys = 1
 %Prov% = Std, NTarm64
 
 [Std.NTarm64]
-%DevDesc% = Dsp_Inst, ROOT\T500Dsp
+%DevDesc% = Dsp_Inst, ACPI\SMTA0008    ; UEFI del 29-dic en adelante
+%DevDesc% = Dsp_Inst, ROOT\T500Dsp    ; UEFI anteriores: lo crea T500Instalar
 
 [Dsp_Inst.NT]
 CopyFiles = Dsp_Files

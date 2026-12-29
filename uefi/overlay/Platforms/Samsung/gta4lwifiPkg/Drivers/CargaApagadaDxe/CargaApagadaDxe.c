@@ -165,8 +165,8 @@ CargaRapida (VOID)
   if (mCrActivo || mPerif[P_TYPEC].Apid == 0xFFFF) {
     return;
   }
-  UINT8   Snk = Leer1 (P_TYPEC, 0x06, 0);       /* TYPE_C_SNK_STATUS: bit1 Rp 3 A, bit2 Rp 1,5 A */
-  UINT32  Icl = (Snk & 0x02) ? 3000 : (Snk & 0x04) ? 1500 : 0;
+  UINT8   Snk = Leer1 (P_TYPEC, 0x06, 0);       /* TYPE_C_SNK_STATUS: bit1 Rp 3 A, bit2 Rp 1,5 A.  Como T500Pmic: nunca mas de 2 A a 5 V */
+  UINT32  Icl = (Snk & 0x02) ? 2000 : (Snk & 0x04) ? 1500 : 0;
   if (Icl == 0) {
     return;                                       /* cargador sin anuncio de corriente: se deja como está */
   }

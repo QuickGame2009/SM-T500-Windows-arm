@@ -22,7 +22,8 @@ T500Audio.sys = 1
 %Prov% = Std, NTarm64.10.0...22000
 
 [Std.NTarm64.10.0...22000]
-%DevDesc% = Audio_Inst, ROOT\T500Audio
+%DevDesc% = Audio_Inst, ACPI\SMTA0009    ; UEFI del 29-dic en adelante
+%DevDesc% = Audio_Inst, ROOT\T500Audio    ; UEFI anteriores: lo crea T500Instalar
 
 [Audio_Inst.NT]
 Include   = ks.inf, wdmaudio.inf

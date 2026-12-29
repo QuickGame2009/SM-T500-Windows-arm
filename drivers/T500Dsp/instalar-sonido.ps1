@@ -125,7 +125,7 @@ $estreno = -not (Test-Path $par)
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 if (-not $estreno) { foreach ($n in 'Paso', 'FallosSens', 'CaidasSens', 'Medir', 'Medidas', 'LuzMedidas', 'Hecho') { Pon $n 0 } }
 foreach ($d in @('T500Dsp', $aqui), @('T500Audio', $aud)) {
-  & $inst instalar "$($d[1])\$($d[0]).inf" "ROOT\$($d[0])" | ForEach-Object { Di "  $($d[0]): $_" }
+  Instala-Driver $d[0] "$($d[1])\$($d[0]).inf" $inst | ForEach-Object { Di "  $($d[0]): $_" }
   sc.exe config $d[0] start= demand | Out-Null
   $v = Aparato $d[0]
   if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }

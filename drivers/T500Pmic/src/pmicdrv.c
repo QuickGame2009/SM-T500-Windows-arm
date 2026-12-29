@@ -104,10 +104,14 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     return STATUS_SUCCESS;
 }
 
+/* Sin esto el registro se quedaba abierto y, al actualizar sin reiniciar, el driver nuevo no podia escribir en el */
+static VOID EvtUnload(WDFDRIVER Driver) { UNREFERENCED_PARAMETER(Driver); HxLogClose(); }
+
 NTSTATUS DriverEntry(PDRIVER_OBJECT Drv, PUNICODE_STRING Reg)
 {
     WDF_DRIVER_CONFIG cfg;
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
+    cfg.EvtDriverUnload = EvtUnload;
     HxLogInit(Reg);
     NTSTATUS s = WdfDriverCreate(Drv, Reg, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
     HxLog("T500Pmic: DriverEntry = %08X", s);

@@ -22,7 +22,8 @@ T500Wifi.sys = 1
 %Prov% = Std, NTarm64.10.0...22000
 
 [Std.NTarm64.10.0...22000]
-%DevDesc% = Wifi_Inst, ROOT\T500Wifi
+%DevDesc% = Wifi_Inst, ACPI\SMTA0010    ; UEFI del 29-dic en adelante
+%DevDesc% = Wifi_Inst, ROOT\T500Wifi    ; UEFI anteriores: lo crea T500Instalar
 
 [Wifi_Inst.NT]
 CopyFiles           = Wifi_Files

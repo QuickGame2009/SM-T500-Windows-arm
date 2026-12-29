@@ -442,6 +442,9 @@ static NTSTATUS EvtSoltar(WDFDEVICE, WDFCMRESLIST)
 static NTSTATUS EvtApagar(WDFDEVICE, WDF_POWER_DEVICE_STATE A) { NucleoLog("red: Windows deja la tarjeta (%u)", A, 0); NucleoApagar(); return STATUS_SUCCESS; }
 static NTSTATUS EvtVolver(WDFDEVICE, WDF_POWER_DEVICE_STATE De) { if (De != WdfPowerDeviceD3Final) NucleoLog("red: Windows vuelve a la tarjeta (%u)", De, 0); return STATUS_SUCCESS; }
 
+/* Con una UEFI nueva y una instalacion antigua podrian estar a la vez el dispositivo ACPI y el ROOT: solo vale uno */
+static volatile LONG g_Una;
+static VOID EvtFuera(WDFOBJECT) { InterlockedExchange(&g_Una, 0); }
 static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pp; WDF_OBJECT_ATTRIBUTES a; WDFDEVICE d; NTSTATUS st; WIFI_DEVICE_CONFIG c;
@@ -449,8 +452,9 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
     st = WifiDeviceInitConfig(Init); if (!NT_SUCCESS(st)) return st;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDevicePrepareHardware = EvtPreparar; pp.EvtDeviceReleaseHardware = EvtSoltar; pp.EvtDeviceD0Exit = EvtApagar; pp.EvtDeviceD0Entry = EvtVolver;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA);
-    st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) return st;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA); a.EvtCleanupCallback = EvtFuera;
+    if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora"); return STATUS_DEVICE_ALREADY_ATTACHED; }
+    st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) { InterlockedExchange(&g_Una, 0); return st; }
     LaTarjeta(d)->Triage = WdfGetTriageInfo(); LaTarjeta(d)->Dev = d; g_Dev = d;
     WIFI_DEVICE_CONFIG_INIT(&c, WDI_VERSION_LATEST, EvtOrden, EvtCrearTarjeta, EvtCrearDirecto);
     st = WifiDeviceInitialize(d, &c);
