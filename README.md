@@ -7,7 +7,7 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 
 > ⚠️ Se borra Android y todos los datos de la tablet. Desbloquear el bootloader activa Knox para siempre. Proyecto experimental: lo haces bajo tu responsabilidad.
 
-**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Gráfica y vídeo](#gráfica-y-vídeo-en-pruebas) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos y fuentes](#créditos-y-fuentes)
+**Índice:** [La tablet](#la-tablet) · [Qué funciona](#qué-funciona) · [Gráfica y vídeo](#gráfica-y-vídeo) · [Qué necesitas](#qué-necesitas) · [Instalación](#instalación-en-resumen) · [Uso diario](#uso-diario) · [Cómo funciona](#cómo-funciona) · [Contenido](#contenido) · [Compilar](#compilar) · [Preguntas frecuentes](#preguntas-frecuentes) · [Ayudar](#ayudar) · [Créditos y fuentes](#créditos-y-fuentes)
 
 ## La tablet
 
@@ -16,14 +16,14 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 | Modelo | Samsung Galaxy Tab A7 Wi-Fi, SM-T500 (nombre en clave `gta4lwifi`) |
 | Procesador | Snapdragon 662 (SM6115, "bengal"), 8 núcleos |
 | Pantalla | 1200×2000, panel con táctil Himax HX83102E |
-| Gráfica | Adreno 610 (con aceleración en Windows, [en pruebas](#gráfica-y-vídeo-en-pruebas)) |
+| Gráfica | Adreno 610 (con [aceleración en Windows](#gráfica-y-vídeo)) |
 | Disco | eMMC; Windows ocupa la partición de datos de Android, unos 52 GB |
 
 Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm-t500.md).
 
 ## Qué funciona
 
-✅ funciona y está en la guía · 🧪 funciona en la tablet donde se desarrolla, pero falta probarlo en una instalación limpia · ❌ no funciona
+✅ funciona en una instalación limpia hecha con la guía (29-12-2026, en una sola tablet) · ❌ no funciona
 
 | | Estado | Notas |
 |---|:---:|---|
@@ -37,19 +37,19 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Recuperación de Windows (WinRE) | ✅ | Con táctil y USB |
 | Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil |
 | Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha |
-| Wi-Fi | 🧪 | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Se instala solo al entrar en Windows, con el firmware de la propia tablet |
-| Sonido de la tablet | 🧪 | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. Se instala solo, como el Wi-Fi |
-| Giro automático | 🧪 | Con el acelerómetro. Los altavoces izquierdo y derecho también giran |
-| Brillo automático | 🧪 | Con el sensor de luz |
-| Aceleración gráfica (GPU) | 🧪 | Escritorio, Edge, Steam y juegos de OpenGL y DirectX 9. Aún sin instalador. Ver [abajo](#gráfica-y-vídeo-en-pruebas) |
-| Vídeo por hardware (Venus) | 🧪 | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube. Aún sin instalador |
-| Pantalla a 60 Hz sin cortes | 🧪 | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows. Aún sin instalador |
+| Wi-Fi | ✅ | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona desde el asistente de Windows |
+| Sonido de la tablet | ✅ | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. |
+| Giro automático | ✅ | Con el acelerómetro. Los altavoces izquierdo y derecho también giran |
+| Brillo automático | ✅ | Con el sensor de luz |
+| Aceleración gráfica (GPU) | ✅ | Escritorio, Edge, Steam y juegos de OpenGL y DirectX 9, ya desde el asistente de Windows. Ver [abajo](#gráfica-y-vídeo) |
+| Vídeo por hardware (Venus) | ✅ | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
+| Pantalla a 60 Hz sin cortes | ✅ | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
 | Micrófono y auriculares con cable | ❌ | |
 | Cámaras | ❌ | |
 
-## Gráfica y vídeo (en pruebas)
+## Gráfica y vídeo
 
-La GPU y el descodificador de vídeo ya funcionan en la tablet donde se desarrolla, con drivers propios y [Mesa](https://mesa3d.org/) adaptado a Windows ARM64. **Todavía no hay un instalador ni forman parte de la guía:** de momento está solo el código.
+La GPU y el descodificador de vídeo funcionan con drivers propios y [Mesa](https://mesa3d.org/) adaptado a Windows ARM64. Se instalan solos con Windows. Si la gráfica falla al encender, Windows vuelve a su pantalla básica.
 
 | | Estado | Resultado en la SM-T500 |
 |---|:---:|---|
@@ -80,18 +80,15 @@ La versión 23H2 ya solo recibe las de Microsoft Defender, que se instalan con n
 
 Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que explica cada paso y qué hacer si algo falla.
 
-**Con ventana:** con la tablet en TWRP y conectada por USB, abre `INSTALADOR.cmd`, elige la ISO y pulsa *Preparar* y luego *Instalar Windows*. Hace los pasos 2 a 7 (necesita `platform-tools` en la carpeta del kit) y pide confirmación antes de borrar. *(Aún sin probar en una instalación limpia.)*
-
-**Paso a paso:**
-
 1. Desbloquear el bootloader e instalar TWRP.
 2. `1-info.cmd` y `2-backup.cmd`: comprobar la tablet y hacer la **copia de seguridad**. Las particiones `efs` y `persist` son únicas de cada tablet: guárdalas bien y no las compartas.
-3. Descargar Windows y copiar el firmware del táctil y del Bluetooth de tu propia tablet.
-4. `windows\preparar-imagen.cmd`: crear la imagen de instalación a partir de tu ISO.
-5. Flashear la UEFI en la partición `boot`.
-6. `3-massstorage.cmd` y `5-montar.cmd -Formatear`: ver la tablet como un disco en el PC y formatearla.
-7. `windows\apply-windows.cmd`: instalar Windows y reiniciar. El primer arranque tarda unos 10 minutos.
-8. El Wi-Fi, el sonido, el giro y el brillo automáticos, la gráfica y el vídeo se instalan solos antes del asistente, con el firmware de la propia tablet. Al entrar por primera vez en Windows, una ventana lo repasa y pide el reinicio que enciende la gráfica. *(Aún sin probar en una instalación limpia.)*
+3. Crear la ISO de Windows con uupdump.net y dejar `platform-tools` en la carpeta del kit.
+4. Con la tablet en TWRP y conectada, abrir **`INSTALADOR.cmd`**: elegir la ISO, **Preparar** (no borra nada) y **Instalar Windows** (pide escribir `BORRAR`).
+5. Reiniciar la tablet. En unos 20-30 minutos se instala todo, se reinicia sola una vez más y sale el asistente de Windows, ya con gráfica, Wi-Fi y sonido.
+
+La guía explica también cómo hacerlo sin el instalador, con los scripts de uno en uno.
+
+**Sin probar todavía:** partir de una tablet que nunca ha tenido Windows, otros PC, la vuelta a Android y paneles distintos de `lide_hsd` con el instalador nuevo.
 
 ## Uso diario
 
@@ -103,14 +100,17 @@ Esto es solo una vista general. Sigue la [guía completa](docs/TUTORIAL.md), que
 ## Cómo funciona
 
 1. **La UEFI** ocupa el sitio del arranque de Android (`boot`). Prepara la memoria y la pantalla, y describe el hardware a Windows con tablas ACPI.
-2. **El arranque de Windows** está en la partición `cache` y Windows en `userdata`. La tabla de particiones no se modifica.
+2. **El arranque de Windows** está en la partición `cache` y Windows en `userdata`. No se mueve ni se cambia de tamaño ninguna partición: en la tabla solo se corrigen los identificadores repetidos y el tipo de esas dos.
 3. **Dos parches** en `partmgr.sys` y `volmgr.sys` hacen que Windows acepte esa tabla de particiones. Se aplican en tu PC, sobre tu propia imagen.
 4. **Los drivers** manejan directamente los chips de la tablet: táctil, batería, CPU, USB-C, alimentación, Bluetooth, microSD, Wi-Fi y sonido. Cada uno está explicado en [drivers/README.md](drivers/README.md).
 
 ## Contenido
 
 ```
-1-info.cmd ... 6-bluetooth.cmd   Los pasos que se ejecutan en el PC (su código está en scripts/)
+INSTALADOR.cmd                   La ventana que prepara la imagen e instala Windows
+CORREGIR-IMAGEN.cmd              Pone los scripts del kit en una imagen ya preparada
+LEER-REGISTROS.cmd               Copia al PC los registros de una instalación, con la tablet en TWRP
+1-info.cmd ... 6-bluetooth.cmd   Los mismos pasos de uno en uno (su código está en scripts/)
 docs/                            Guía de instalación, mapa del hardware, lo que falta y diario del proyecto
 binarios/                        UEFI lista para flashear y paquetes de drivers
 windows/                         preparar-imagen (crea la imagen a partir de tu ISO), instalación y WinRE
@@ -151,7 +151,7 @@ Si lo pruebas, cuéntalo en [Issues](../../issues), aunque funcione todo. Es út
 
 **No subas** la carpeta `backup\`, `efs`, `persist` ni los ficheros de firmware: contienen datos únicos de tu tablet o material de los fabricantes.
 
-Lo que más falta hace es probar en otras tablets el Wi-Fi, el sonido y la GPU cuando tengan instalador. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
+Lo que más falta hace es probar la instalación completa en otras tablets, sobre todo en una que venga de Android. Qué hace falta para cada cosa, con datos y orden recomendado: [docs/lo-que-falta.md](docs/lo-que-falta.md).
 
 ## Créditos y fuentes
 
