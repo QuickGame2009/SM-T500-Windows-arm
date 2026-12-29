@@ -5,7 +5,7 @@ También están en la página de **Releases** del repositorio.
 
 | Fichero | Qué es |
 |---|---|
-| `Mu-gta4lwifi-SM-T500-2026-12-29b.img` | **En pruebas**: la del 29-dic con la carga apagada corregida (la tablet se reiniciaba al rato de cargar) y un diagnóstico en esa pantalla. Se pone con `PONER-UEFI.cmd`, sin reinstalar Windows. |
+| `Mu-gta4lwifi-SM-T500-2026-12-29c.img` | **En pruebas**: la del 29-dic con la carga apagada corregida (la tablet se reiniciaba al rato de cargar) y un diagnóstico en esa pantalla. Se pone con `PONER-UEFI.cmd`, sin reinstalar Windows. |
 | `Mu-gta4lwifi-SM-T500-2026-12-29.img` | **UEFI actual**, la de la instalación limpia del 29-dic (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo): como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. |
 | `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | **UEFI anterior**, por si la nueva diera problemas. Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
 | `SM-T500-drivers-2026-12-29c.zip` | **Drivers actuales**, todos (ARM64, firma de prueba), con `instalar.cmd`. Incluye Direct3D y OpenGL de [Mesa](https://docs.mesa3d.org/license.html) (licencia MIT) adaptados; código en `drivers/mesa-t500`. `preparar-imagen` los usa solo. Qué hace cada uno: [../drivers/README.md](../drivers/README.md). |
@@ -13,7 +13,7 @@ También están en la página de **Releases** del repositorio.
 | `Mu-gta4lwifi-SM-T500-2026-12-20.img` | UEFI anterior, sin Bluetooth ni microSD. Por si hiciera falta volver a ella. |
 
 SHA256:
-- `Mu-gta4lwifi-SM-T500-2026-12-29b.img` `d6fd9650858e2cdb5c4f1da442cd944aa0ba9d5c3952452ebf4f57c3b7d5ab7d`
+- `Mu-gta4lwifi-SM-T500-2026-12-29c.img` `144645e3b16845dd2a0147f435b6b400adb66182d1127d7ade25bf24136f539a`
 - `Mu-gta4lwifi-SM-T500-2026-12-29.img` `612ae0d8853efbef53910c7a3682abb82f540c7bc36f5ac8d4714f64e466fdd4`
 - `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` `0333ccffd26d59430d1ad228662934f89c31a10239a909a73c0534cdc77558d3`
 - `SM-T500-drivers-2026-12-29c.zip` `0ff03194fcf998550703a5c716ea5a4e41e88bdad5c1ba9a938e17add6cc0630`
