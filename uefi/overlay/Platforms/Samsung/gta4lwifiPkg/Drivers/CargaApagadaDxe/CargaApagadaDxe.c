@@ -26,7 +26,6 @@
 #include <Library/DebugLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
-#include <Library/BaseLib.h>
 #include <Library/TimerLib.h>
 
 #define SPMI_CORE      0x01C40000UL
@@ -191,7 +190,7 @@ Esperar100ms (VOID)
   UINT64  Hz = GetPerformanceCounterProperties (NULL, NULL);
   UINT64  T0 = GetPerformanceCounter ();
   while (GetPerformanceCounter () - T0 < Hz / 10) {
-    CpuSleep ();
+    __asm__ volatile ("dsb sy\n\twfi");
   }
 }
 
