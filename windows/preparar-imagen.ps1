@@ -174,6 +174,8 @@ try {
         foreach ($f in 'instalar.cmd', 'android.ps1', 'T500Instalar.exe') { Copy-Item (Join-Path $Drivers $f) $mas -Force }
         $rep = Join-Path (Split-Path $Drivers) 'apps\T500Video.exe'; if (Test-Path $rep) { Copy-Item $rep $mas -Force }
         Copy-Item (Join-Path $PSScriptRoot 'terminar-drivers.cmd') $t500 -Force
+        Copy-Item (Join-Path $PSScriptRoot 'instalar-antes.ps1') $t500 -Force
+        Set-Content (Join-Path $t500 'fecha.txt') ([DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) -Encoding ASCII       # la tablet arranca con la fecha de la UEFI
     } else { Write-Host '  Paquete de drivers antiguo: sonido y Wi-Fi no van incluidos' }
     $sc = Join-Path $W 'Setup\Scripts'
     Escribible (Split-Path $sc)
