@@ -27,6 +27,9 @@
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/TimerLib.h>
+#include <Library/BaseLib.h>
+#include <Protocol/SimpleFileSystem.h>
+#include <Protocol/BlockIo.h>
 
 #define SPMI_CORE      0x01C40000UL
 #define SPMI_CORE_LEN  0x1100
@@ -504,6 +507,138 @@ Medir (UINTN Tick)
   }
 }
 
+/* ---------- Registro en la particion de arranque (29-dic) ----------
+   \\T500-carga.txt en la ESP: 32 lineas de 128 letras, una por cada vez que se carga con la tablet apagada.  La de ahora se
+   vuelve a escribir en su sitio cada minuto y cuando pasa algo, asi que si la tablet se apaga sola queda como iba.  La linea
+   de la vez anterior sale en la pantalla.  Solo se usa la particion que tiene el arranque de Windows. */
+#define REG_LARGO   128
+#define REG_LINEAS  32
+STATIC EFI_FILE_PROTOCOL  *mReg;
+STATIC UINTN               mRegLinea, mRegNumero;
+STATIC CHAR8               mAntes[REG_LARGO + 1];
+STATIC UINTN               mCortes, mCorteMax, mCorteAhora, mReconexiones;   /* veces sin cable, la mas larga y la de ahora (decimas) */
+STATIC UINT8               mCorteEstado[4];                                  /* al empezar el ultimo corte: 1310, 1308, 150B, 1006 */
+
+STATIC
+EFI_FILE_PROTOCOL *
+RegBuscar (VOID)
+{
+  EFI_HANDLE  *H = NULL;
+  UINTN       N  = 0;
+  EFI_FILE_PROTOCOL  *Bien = NULL;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &N, &H))) {
+    return NULL;
+  }
+  for (UINTN i = 0; i < N && Bien == NULL; i++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+    EFI_FILE_PROTOCOL                *Raiz, *F;
+    if (EFI_ERROR (gBS->HandleProtocol (H[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || EFI_ERROR (Fs->OpenVolume (Fs, &Raiz))) {
+      continue;
+    }
+    if (!EFI_ERROR (Raiz->Open (Raiz, &F, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", EFI_FILE_MODE_READ, 0))) {
+      F->Close (F);
+      if (EFI_ERROR (Raiz->Open (Raiz, &Bien, L"\\T500-carga.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+        Bien = NULL;
+      }
+    }
+    Raiz->Close (Raiz);
+  }
+  gBS->FreePool (H);
+  return Bien;
+}
+
+STATIC
+VOID
+RegAbrir (VOID)
+{
+  STATIC CHAR8  Todo[REG_LARGO * REG_LINEAS];
+  mReg = RegBuscar ();
+  if (mReg == NULL) {                       /* los discos pueden no estar conectados todavia */
+    EFI_HANDLE  *H = NULL;
+    UINTN       N  = 0;
+    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &N, &H))) {
+      for (UINTN i = 0; i < N; i++) {
+        gBS->ConnectController (H[i], NULL, NULL, TRUE);
+      }
+      gBS->FreePool (H);
+    }
+    mReg = RegBuscar ();
+  }
+  if (mReg == NULL) {
+    return;
+  }
+  UINTN  Tam = sizeof (Todo);
+  SetMem (Todo, sizeof (Todo), ' ');
+  if (EFI_ERROR (mReg->SetPosition (mReg, 0)) || EFI_ERROR (mReg->Read (mReg, &Tam, Todo))) {
+    Tam = 0;
+  }
+  if (Tam < sizeof (Todo)) {
+    SetMem (Todo + Tam, sizeof (Todo) - Tam, ' ');
+  }
+  UINTN  Ult = REG_LINEAS;
+  for (UINTN i = 0; i < REG_LINEAS; i++) {
+    CHAR8  *L = Todo + i * REG_LARGO;
+    UINTN  n  = 0;
+    if (L[0] != '#') {
+      SetMem (L, REG_LARGO, ' ');
+    }
+    L[REG_LARGO - 2] = '\r'; L[REG_LARGO - 1] = '\n';
+    if (L[0] != '#') {
+      continue;
+    }
+    for (UINTN k = 1; k < 6 && L[k] >= '0' && L[k] <= '9'; k++) {
+      n = n * 10 + (UINTN)(L[k] - '0');
+    }
+    if (n >= mRegNumero) {
+      mRegNumero = n; Ult = i;
+    }
+  }
+  if (Ult < REG_LINEAS) {
+    CopyMem (mAntes, Todo + Ult * REG_LARGO, REG_LARGO - 2);
+  }
+  mRegLinea  = Ult < REG_LINEAS ? (Ult + 1) % REG_LINEAS : 0;
+  mRegNumero = (mRegNumero + 1) % 100000;
+  Tam = sizeof (Todo);
+  if (EFI_ERROR (mReg->SetPosition (mReg, 0)) || EFI_ERROR (mReg->Write (mReg, &Tam, Todo)) || EFI_ERROR (mReg->Flush (mReg))) {
+    mReg->Close (mReg);
+    mReg = NULL;
+  }
+}
+
+/* Fin: SIGUE mientras carga; SINCABLE, la apagamos nosotros; WINDOWS, se ha arrancado */
+STATIC
+VOID
+RegEscribir (CONST CHAR8 *Fin, UINTN Tick)
+{
+  CHAR8  L[REG_LARGO + 1];
+  if (mReg == NULL) {
+    return;
+  }
+  SetMem (L, sizeof (L), ' ');
+  UINTN  n = AsciiSPrint (L, sizeof (L), "#%05d %a %d,%d min %d,%d%% %dmV %dmA e%d icl%d cortes %d max %d ahora %d (%02x %02x %02x %02x) recon %d pon %02x",
+                          (INT32)mRegNumero, Fin, (INT32)(Tick / 600), (INT32)(Tick % 600 / 60), (INT32)(mM.Pct256 / 256), (INT32)(mM.Pct256 * 10 / 256 % 10),
+                          (INT32)mM.mV, (INT32)mM.mA, (INT32)mM.Estado, (INT32)mM.IclmA, (INT32)mCortes, (INT32)mCorteMax, (INT32)mCorteAhora,
+                          mCorteEstado[0], mCorteEstado[1], mCorteEstado[2], mCorteEstado[3], (INT32)mReconexiones, mMotivo[0]);
+  if (n < REG_LARGO - 2) {
+    SetMem (L + n, REG_LARGO - 2 - n, ' ');
+  }
+  L[REG_LARGO - 2] = '\r'; L[REG_LARGO - 1] = '\n';
+  UINTN  Tam = REG_LARGO;
+  if (!EFI_ERROR (mReg->SetPosition (mReg, mRegLinea * REG_LARGO)) && !EFI_ERROR (mReg->Write (mReg, &Tam, L))) {
+    mReg->Flush (mReg);
+  }
+}
+
+STATIC
+VOID
+RegCerrar (VOID)
+{
+  if (mReg != NULL) {
+    mReg->Close (mReg);
+    mReg = NULL;
+  }
+}
+
 STATIC CONST CHAR16 *
 NombreEstado (UINT8 e)
 {
@@ -605,10 +740,19 @@ Pantalla (BOOLEAN Visible)
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
-  Linea (19, L"Cargando desde hace %d min", (INT32)(mM.T / 600));
-  Linea (20, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
+  Linea (18, L"Cargando desde hace %d min", (INT32)(mM.T / 600));
+  Linea (19, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
          mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
-  Linea (21, L"WD %02x %02x %02x %02x  %x %x  %d", mPmicWd[0], mPmicWd[1], mPmicWd[2], mPmicWd[3], mWdtEn, mWdtSts, (INT32)mPuedeParar);
+  Linea (20, L"WD %02x %02x %02x %02x  %x %x  %d", mPmicWd[0], mPmicWd[1], mPmicWd[2], mPmicWd[3], mWdtEn, mWdtSts, (INT32)mPuedeParar);
+  Linea (21, L"Cortes %d, el mas largo %d s; reconexiones %d; registro %s", (INT32)mCortes, (INT32)(mCorteMax / 10), (INT32)mReconexiones,
+         mReg != NULL ? L"si" : L"NO");
+  if (mAntes[0] == '#') {
+    CHAR8  A[65];
+    CopyMem (A, mAntes, 64); A[64] = 0;
+    Linea (22, L"Vez anterior: %a", A);
+    CopyMem (A, mAntes + 64, 62); A[62] = 0;
+    Linea (23, L"              %a", A);
+  }
 }
 
 /*
@@ -732,14 +876,23 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   VigilanteFuera ();
+  {
+    UINT8  Fv;                    /* tension maxima: 4,40 V, como Android y T500Pmic (3,6 V + 10 mV por paso) */
+    if (SpmiLeer (P_CHGR, 0x70, &Fv, 1) && Fv > 80 && Fv < 100) {
+      (VOID)SpmiEscribir (P_CHGR, 0x70, 80);
+    }
+  }
   PrepararEspera ();
   CargaRapida ();
   Medir (1);
+  RegAbrir ();
+  RegEscribir ("SIGUE", 0);
   Pantalla (TRUE);
 
   UINTN  Visible = 200;   /* décimas de segundo que queda encendida la pantalla */
   UINTN  Pulsado = 0;
   UINTN  SinCable = 0;
+  BOOLEAN SinRapida = FALSE;   /* ha habido un corte: ya no se sube la corriente */
   UINTN  Margen = 0;       /* decimas de segundo que quedan sin hacer caso al cable, tras reconectar */
   UINTN  Tick = 0;
   for (;;) {
@@ -750,6 +903,8 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
 
     if (Tecla) {
       if (++Pulsado >= 10) {      /* 1 s mantenido: arrancar */
+        RegEscribir ("WINDOWS", Tick);
+        RegCerrar ();
         CargaRapidaFin ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
@@ -768,8 +923,10 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
 
     if (VigilarCarga (Cable)) {
+      mReconexiones++;
+      RegEscribir ("SIGUE", Tick);
       Margen = 150;               /* 15 s: hay cargadores que cortan al reconectar */
-      CargaRapida ();
+      if (!SinRapida) CargaRapida ();
       Medir (Tick);
       if (Visible > 0) {
         Pantalla (TRUE);
@@ -779,9 +936,36 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     if (Margen > 0) {
       Margen--;
     }
+    if (Cable) {
+      mCorteAhora = 0;
+    } else {
+      if (++mCorteAhora == 1) {   /* empieza un corte: apuntar como estaba el conector */
+        mCortes++;
+        mCorteEstado[0] = Leer1 (P_USBIN, 0x10, 0xEE);
+        mCorteEstado[1] = Leer1 (P_USBIN, 0x08, 0xEE);
+        mCorteEstado[2] = mPerif[P_TYPEC].Apid == 0xFFFF ? 0xEE : Leer1 (P_TYPEC, 0x0B, 0xEE);
+        mCorteEstado[3] = Leer1 (P_CHGR, 0x06, 0xEE);
+        RegEscribir ("SIGUE", Tick);
+      }
+      if (mCorteAhora > mCorteMax) {
+        mCorteMax = mCorteAhora;
+      }
+      if (mCorteAhora == 20) {    /* 2 s: volver a la carga normal, por si el cargador se ha protegido */
+        CargaRapidaFin ();
+        SinRapida = TRUE;
+      }
+    }
     SinCable = (Cable || Margen > 0) ? 0 : SinCable + 1;
-    if (SinCable >= 60) {         /* 6 s seguidos sin cable */
+    /* 20 s seguidos.  Si el conector dice que sigue habiendo algo enchufado (150B bit 0), dos minutos */
+    if (SinCable >= 200 && (SinCable >= 1200 || mPerif[P_TYPEC].Apid == 0xFFFF || !(Leer1 (P_TYPEC, 0x0B, 0) & 0x01))) {
+      Medir (Tick);
+      RegEscribir ((Razon & 0x01) ? "WINDOWS" : "SINCABLE", Tick);
+      if (!(Razon & 0x01)) {
+        RegCerrar ();
+      }
       if (Razon & 0x01) {         /* venia de un reinicio (se queria arrancar): seguir con Windows en vez de apagar */
+        RegEscribir ("WINDOWS", Tick);
+        RegCerrar ();
         CargaRapidaFin ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
@@ -793,8 +977,11 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
 
     if ((Tick % 50) == 0) {
-      CargaRapida ();             /* por si el anuncio de corriente del cargador aun no estaba al entrar */
+      if (!SinRapida) CargaRapida ();             /* por si el anuncio de corriente del cargador aun no estaba al entrar */
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
+    }
+    if ((Tick % 600) == 0) {
+      RegEscribir ("SIGUE", Tick);   /* cada minuto */
     }
     if (Visible > 0) {
       if (--Visible == 0) {
