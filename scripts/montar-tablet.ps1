@@ -123,12 +123,30 @@ $pe = Get-Partition -DiskNumber $d -PartitionNumber $Esp
 $pw = Get-Partition -DiskNumber $d -PartitionNumber $Win
 if ($pe.Size -gt 1GB -or $pw.Size -lt 30GB) { throw ("Tamanos inesperados: ESP {0:N0} MB, Windows {1:N0} MB" -f ($pe.Size/1MB), ($pw.Size/1MB)) }
 
+# A veces el PC ve la particion pero tarda en crear su volumen, y Format-Volume falla con "MSFT_Volume ... no encontro objetos" (29-dic):
+# se espera, y si no aparece se quita y se vuelve a poner el disco.
+function Formatea([int]$N, [string]$Sistema, [string]$Nombre) {
+    for ($i = 1; ; $i++) {
+        try {
+            $v = $null; for ($j = 0; $j -lt 10 -and -not $v; $j++) { $v = Get-Partition -DiskNumber $d -PartitionNumber $N | Get-Volume -ErrorAction SilentlyContinue; if (-not $v) { Start-Sleep 1 } }
+            if (-not $v) { throw "el PC no ha creado el volumen de la particion $N" }
+            $f = Get-Partition -DiskNumber $d -PartitionNumber $N | Format-Volume -FileSystem $Sistema -NewFileSystemLabel $Nombre -Confirm:$false -Force
+            if (-not $f) { throw "la particion $N no se ha formateado" }
+            return
+        } catch {
+            if ($i -ge 5) { throw "No se ha podido formatear la particion $N`: $($_.Exception.Message)" }
+            Write-Host "  particion $N, intento $i`: $($_.Exception.Message)  Se repite." -ForegroundColor Yellow
+            Set-Disk -Number $d -IsOffline $true -ErrorAction SilentlyContinue; Start-Sleep 3
+            Set-Disk -Number $d -IsOffline $false -ErrorAction SilentlyContinue; Update-Disk -Number $d -ErrorAction SilentlyContinue; Start-Sleep 3
+        }
+    }
+}
 if ($Formatear) {
     Write-Host ''
     Write-Host ("Se van a BORRAR la particion {0} ({1:N0} MB, ESP) y la {2} ({3:N1} GB, Windows) de la TABLET." -f $Esp, ($pe.Size/1MB), $Win, ($pw.Size/1GB)) -ForegroundColor Yellow
     if (-not $Si -and (Read-Host 'Escribe BORRAR para continuar') -ne 'BORRAR') { Write-Host 'Cancelado.'; exit 1 }
-    $pe | Format-Volume -FileSystem FAT32 -NewFileSystemLabel ESP -Confirm:$false -Force | Out-Null
-    $pw | Format-Volume -FileSystem NTFS -NewFileSystemLabel Windows -Confirm:$false -Force | Out-Null
+    Formatea $Esp 'FAT32' 'ESP'
+    Formatea $Win 'NTFS' 'Windows'
     Write-Host 'Formateadas.'
 }
 foreach ($p in $pe, $pw) {
