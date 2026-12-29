@@ -35,7 +35,7 @@ function Ficheros {
   }
   if (-not $mo -or -not $su) { throw 'no encuentro las particiones de Android' }
   try {
-    $script:base = $mo; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:raiz * 32)) $Destino 'image'
+    $script:base = $mo; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:fatRaiz * 32)) $Destino 'image'
     Di "  modem: $($script:nFat) archivos, $([int]($script:bFat / 1MB)) MB"
     $script:base = $su; $v = Get-VendorExtent (Read-At 0 262144); $script:base = $su + $v.Inicio * 512; Open-Ext4
     $f = Ext4-Busca 2 'firmware'; $b = $null

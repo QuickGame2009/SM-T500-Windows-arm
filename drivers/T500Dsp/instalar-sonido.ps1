@@ -80,7 +80,7 @@ function Ficheros {
   $tmp = "$Destino\nuevo"; if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }; New-Item -ItemType Directory $tmp -Force | Out-Null
   try {
     if (-not $son) {
-      $script:base = $ap; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:raiz * 32)) $tmp 'image' '^adsp\.(mdt|b\d\d)$'
+      $script:base = $ap; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:fatRaiz * 32)) $tmp 'image' '^adsp\.(mdt|b\d\d)$'
       if (-not (Adsp-Entero $tmp)) { throw 'el firmware del ADSP no esta entero' }
       Di "  ADSP: $($script:nFat) archivos, $([int]($script:bFat / 1MB)) MB"
     }

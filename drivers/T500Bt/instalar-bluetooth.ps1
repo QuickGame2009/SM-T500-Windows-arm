@@ -17,7 +17,7 @@ try {
   }
   if (-not $bt) { throw 'no encuentro la particion bluetooth de Android' }
   if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }; New-Item -ItemType Directory $tmp -Force | Out-Null
-  $script:base = $bt; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:raiz * 32)) $tmp 'image' '^(apbtfw11\.tlv|apnv11\.bin)$'
+  $script:base = $bt; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:fatRaiz * 32)) $tmp 'image' '^(apbtfw11\.tlv|apnv11\.bin)$'
   if (Faltan $tmp) { throw 'la particion no tiene los ficheros' }
   New-Item -ItemType Directory $Destino -Force | Out-Null
   foreach ($f in $que) { Copy-Item (Join-Path $tmp $f) $Destino -Force }

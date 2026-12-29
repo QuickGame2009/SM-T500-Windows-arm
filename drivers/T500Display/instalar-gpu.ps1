@@ -26,7 +26,7 @@ function Ficheros {
   if (-not $ap -or -not $su) { throw 'no encuentro las particiones de Android' }
   $tmp = Join-Path $Destino 'T500Gpu.nuevo'; if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }; New-Item -ItemType Directory $tmp, $gpu, $ven -Force | Out-Null
   try {
-    $script:base = $ap; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:raiz * 32)) $tmp 'image' '^(a610_zap|venus)\.(mdt|b\d\d)$'
+    $script:base = $ap; Abre-Fat; Fat-Recorre (Read-At $script:dir0 ($script:fatRaiz * 32)) $tmp 'image' '^(a610_zap|venus)\.(mdt|b\d\d)$'
     if (-not (Fw-Entero $tmp 'a610_zap') -or -not (Fw-Entero $tmp 'venus')) { throw 'el firmware no esta entero' }
     $script:base = $su; $v = Get-VendorExtent (Read-At 0 262144); $script:base = $su + $v.Inicio * 512; Open-Ext4
     $f = Ext4-Busca 2 'firmware'; $i = if ($f) { Ext4-Busca $f 'a630_sqe.fw' }; if (-not $i) { throw 'no encuentro a630_sqe.fw' }

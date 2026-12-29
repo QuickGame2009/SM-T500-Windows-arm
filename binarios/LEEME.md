@@ -7,14 +7,14 @@ También están en la página de **Releases** del repositorio.
 |---|---|
 | `Mu-gta4lwifi-SM-T500-2026-12-29.img` | **UEFI actual**, recién hecha: como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. *(En pruebas.)* |
 | `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | **UEFI anterior, la más probada** (se flashea en la partición `boot`). Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
-| `SM-T500-drivers-2026-12-29b.zip` | **Drivers actuales**, todos (ARM64, firma de prueba), con `instalar.cmd`. `preparar-imagen` los usa solo. Qué hace cada uno: [../drivers/README.md](../drivers/README.md). |
+| `SM-T500-drivers-2026-12-29c.zip` | **Drivers actuales**, todos (ARM64, firma de prueba), con `instalar.cmd`. `preparar-imagen` los usa solo. Qué hace cada uno: [../drivers/README.md](../drivers/README.md). |
 | `SM-T500-bluetooth-microsd-2026-12-22.zip` | Para añadir el Bluetooth y la microSD a un Windows **ya instalado**: la UEFI del 22-dic (sin el dispositivo de pantalla), sus tres drivers y el instalador. Sin el firmware del Bluetooth, que se saca de cada tablet. |
 | `Mu-gta4lwifi-SM-T500-2026-12-20.img` | UEFI anterior, sin Bluetooth ni microSD. Por si hiciera falta volver a ella. |
 
 SHA256:
 - `Mu-gta4lwifi-SM-T500-2026-12-29.img` `612ae0d8853efbef53910c7a3682abb82f540c7bc36f5ac8d4714f64e466fdd4`
 - `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` `0333ccffd26d59430d1ad228662934f89c31a10239a909a73c0534cdc77558d3`
-- `SM-T500-drivers-2026-12-29b.zip` `60ca93b1998ad5f4c1055f8488149fdac9a22d50e60f4461a9466e2fb33d05be`
+- `SM-T500-drivers-2026-12-29c.zip` `0ff03194fcf998550703a5c716ea5a4e41e88bdad5c1ba9a938e17add6cc0630`
 - `SM-T500-bluetooth-microsd-2026-12-22.zip` `6e6b6c3b119fd548c20b4e9537472f348252b8650354ed1f09927768cad06396`
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 

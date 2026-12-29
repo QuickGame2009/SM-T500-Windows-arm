@@ -13,6 +13,15 @@ try {
   if (-not (Test-Path "$m\T500\drivers")) { throw 'Esta imagen no la ha hecho el kit nuevo.' }
   Copy-Item "$w\SetupComplete.cmd" $sc -Force
   foreach ($n in 'instalar-antes.ps1', 'terminar-drivers.cmd', 'primer-inicio.cmd', 'activar-winre.cmd') { Copy-Item "$w\$n" "$m\T500\" -Force }
+  # los scripts de los drivers, del paquete mas reciente (los .sys no se tocan)
+  $zip = Get-ChildItem "$kit\binarios\SM-T500-drivers-*.zip" | Sort-Object Name | Select-Object -Last 1; if (-not $zip) { throw 'Falta binarios\SM-T500-drivers-*.zip' }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead($zip.FullName); $cu = 0
+  try { foreach ($e in $z.Entries) {
+    $n = $e.FullName -replace '\\', '/'; if ($n -notmatch '^drivers/(.+\.(ps1|cmd))$') { continue }
+    $a = Join-Path "$m\T500\drivers" ($Matches[1] -replace '/', '\'); if (-not (Test-Path (Split-Path $a))) { continue }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $a, $true); $cu++ } } finally { $z.Dispose() }
+  if ($cu -lt 6 -or -not (Select-String -Path "$m\T500\drivers\android.ps1" -SimpleMatch 'fatRaiz' -Quiet)) { throw "Los scripts de los drivers no se han puesto bien ($cu)" }
+  Di "Scripts de los drivers: $cu, de $($zip.Name)"
   Set-Content "$m\T500\fecha.txt" ([DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")) -Encoding ASCII
   foreach ($n in 'instalar-antes.ps1', 'terminar-drivers.cmd') { if ((Get-FileHash "$w\$n").Hash -ne (Get-FileHash "$m\T500\$n").Hash) { throw "No se ha copiado $n" } }
   if ((Get-FileHash "$w\SetupComplete.cmd").Hash -ne (Get-FileHash $sc).Hash) { throw 'No se ha copiado SetupComplete.cmd' }
