@@ -6,7 +6,7 @@ Class       = Net
 ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %Prov%
 CatalogFile = T500Wifi.cat
-DriverVer   = 12/27/2026,1.0.0.0
+DriverVer   = 12/29/2026,1.0.1.0
 PnpLockdown = 1
 
 [DestinationDirs]

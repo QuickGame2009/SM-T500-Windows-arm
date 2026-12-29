@@ -203,7 +203,7 @@ static BOOLEAN Encender(VOID)
 }
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[3] = { &g_Fin, &g_Trabajo, NULL };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, lista = 0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[3] = { &g_Fin, &g_Trabajo, NULL };
     /* reloj fino solo para este hilo: salta a su hora sin poner a toda la tablet a 1000 avisos por segundo, ni esperar al siguiente (hasta 15 ms) */
     PEX_TIMER reloj = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
     UNREFERENCED_PARAMETER(C);
@@ -239,7 +239,10 @@ static VOID Hilo(PVOID C)
             ParamPon(L"Paso", 0);
             KeSetEvent(&g_Sabida, 0, FALSE);
         }
-        if (intento == 1 && Ms() - t0 > 90000) { intento = 2; ParamPon(L"Fallos", 0); }         /* minuto y medio sin cuelgues: la proxima vez se arranca igual */
+        /* La radio lleva 10 s bien (o minuto y medio sin ella): la proxima vez se arranca igual.  Antes, siempre minuto y medio, y dos encendidos cortos
+           seguidos la dejaban apagada: al apagar, Windows no llama a NucleoApagar (29-dic) */
+        if (g_Lista && !lista) lista = Ms();
+        if (intento == 1 && ((g_Lista && !caido && Ms() - lista > 10000) || Ms() - t0 > 90000)) { intento = 2; ParamPon(L"Fallos", 0); }
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
         { const BOOLEAN quiere = movida && (!reloj || !g_Ahorro); if (quiere != fino) { ExSetTimerResolution(quiere ? 10000 : 0, quiere); fino = quiere; } }
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */

@@ -48,7 +48,7 @@
    opcional, TYPEC (0x15) para la carga rápida. */
 typedef struct { UINT8 Sid; UINT8 Periph; UINT16 Apid; } PERIF;
 STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF }, { 2, 0x11, 0xFFFF },
-                          { 2, 0x15, 0xFFFF } };
+                          { 2, 0x15, 0xFFFF }, { 2, 0x16, 0xFFFF } };
 #define N_OBLIG 5   /* los 5 primeros son imprescindibles */
 #define P_PON   0
 #define P_CHGR  1
@@ -56,6 +56,7 @@ STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0
 #define P_QG    3
 #define P_DCDC  4
 #define P_TYPEC 5
+#define P_MISC  6
 
 STATIC BOOLEAN mHecho;
 
@@ -403,69 +404,98 @@ PorTension (UINTN mV)
   return 100;
 }
 
-/* ---------- Cargador puesto pero sin cargar (21-dic, lo mismo que T500Pmic en Windows) ----------
-   A veces el PMIC deja de cargar con el cargador puesto (0 mA y el % bajando) y vuelve al desenchufar y
-   enchufar.  Si la carga esta parada (estado 0 o 7) con entrada: reconectar (quitar la proteccion 0x1572 bit4 y
-   Type-C apagado 0,5 s) a los 2 s, luego a los 5 s y a los 10 s.  Si sigue igual, no se fuerza mas: aviso en
-   pantalla hasta desenchufar. */
-STATIC UINTN  mSinCargaN, mSinCargaIntento;
-STATIC BOOLEAN mLlena;          /* 95 % o mas (lo pone Medir) */
-STATIC UINT8  mSinCargaAviso;   /* 1 = sigue sin cargar tras 3 reconexiones, 2 = con aviso de humedad */
+/* ---------- Cargador puesto pero sin cargar ----------
+   En la carga final el PMI632 pasa a veces de "taper" a "desactivada" (1006 = 47) con el cargador puesto (causa sin saber).
+   Hasta el 29-dic se apagaba el Type-C 0,5 s y se dejaba en "solo recibir" (0x1544 = 02), el modo que pone el cargador de arranque:
+   asi no volvia a ver el cargador y a los 35 s la tablet se apagaba (y el cable la encendia otra vez).  Ahora:
+   1) apagar y encender solo la carga (0x1042 bit 0), hasta 3 veces;  2) reconectar el Type-C, dejandolo en 0x00 como T500Pmic en
+   Windows, donde vuelve, hasta 3 veces;  3) si sigue igual, aviso en pantalla hasta desenchufar.  Con el 90 % o mas no se
+   toca el conector. */
+STATIC UINTN    mSinCargaN, mSinCargaIntento, mParadas, mBlandos;
+STATIC BOOLEAN  mLlena, mAlta;  /* 95 % o mas; 90 % o mas (lo pone Medir) */
+STATIC UINT8    mSinCargaAviso; /* 1 = sigue sin cargar, 2 = con aviso de humedad */
+STATIC UINT8    mParadaEstado[8];
 
 STATIC
 VOID
 Reconectar (VOID)
 {
-  UINT8 Wp = 0, Modo = 0;
-  if (!SpmiLeer (P_TYPEC, 0x44, &Modo, 1)) {
-    return;
-  }
+  UINT8 Wp = 0;
   if (SpmiLeer (P_TYPEC, 0x72, &Wp, 1) && (Wp & 0x10)) {
     (VOID)SpmiEscribir (P_TYPEC, 0x72, (UINT8)(Wp & ~0x10));
   }
   (VOID)SpmiEscribir (P_TYPEC, 0x44, 0x01);                 /* TYPEC_DISABLE_CMD */
   gBS->Stall (500 * 1000);
-  (VOID)SpmiEscribir (P_TYPEC, 0x44, (Modo == 0xEE || (Modo & 0x01)) ? 0x00 : Modo);
+  (VOID)SpmiEscribir (P_TYPEC, 0x44, 0x00);
 }
 
-/* Cada 100 ms.  Devuelve TRUE si acaba de reconectar (para volver a poner la carga rapida). */
 STATIC
-BOOLEAN
+VOID
+CargaOtraVez (VOID)
+{
+  UINT8 v;
+  if (!SpmiLeer (P_CHGR, 0x42, &v, 1)) {
+    return;
+  }
+  (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v ^ 0x01));
+  gBS->Stall (200 * 1000);
+  (VOID)SpmiEscribir (P_CHGR, 0x42, v);
+}
+
+/* Cada 100 ms.  0 = nada; 1 = ha apagado y encendido la carga; 2 = ha reconectado (el cable desaparece un momento) */
+STATIC
+UINTN
 VigilarCarga (BOOLEAN Cable)
 {
-  STATIC CONST UINTN Espera[3] = { 20, 50, 100 };   /* decimas de segundo */
+  STATIC CONST UINTN Espera[6] = { 20, 50, 100, 100, 100, 200 };   /* decimas de segundo */
   STATIC UINTN       Descon;
+  STATIC BOOLEAN     Antes;
   if (mPerif[P_TYPEC].Apid == 0xFFFF) {
-    return FALSE;
+    return 0;
   }
-  UINT8   Cs     = Leer1 (P_CHGR, 0x06, 0) & 7;
-  /* con la bateria casi llena es normal que no cargue (estado "inhibida"): no reconectar.  El corte del cargador
-     al reconectar podia tomarse por un cable quitado y apagar la tablet, que se volvia a encender */
-  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7) && !(mLlena);
+  UINT8   Cs     = Leer1 (P_CHGR, 0x06, 4) & 7;
+  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7);
+  if (Parada && !Antes) {
+    mParadas++;
+    mParadaEstado[0] = Leer1 (P_CHGR, 0x07, 0xEE);  mParadaEstado[1] = Leer1 (P_CHGR, 0x0D, 0xEE);
+    mParadaEstado[2] = Leer1 (P_CHGR, 0x10, 0xEE);  mParadaEstado[3] = Leer1 (P_CHGR, 0x42, 0xEE);
+    mParadaEstado[4] = Leer1 (P_CHGR, 0x51, 0xEE);
+    if (mPerif[P_MISC].Apid != 0xFFFF) {
+      mParadaEstado[5] = Leer1 (P_MISC, 0x10, 0xEE); mParadaEstado[6] = Leer1 (P_MISC, 0x51, 0xEE); mParadaEstado[7] = Leer1 (P_MISC, 0x53, 0xEE);
+    }
+  }
+  Antes  = Parada;
   Descon = Cable ? 0 : Descon + 1;
-  if (Descon >= 30) {                         /* desenchufado de verdad (3 s): empezar de cero */
+  if (Descon >= 200) {                        /* desenchufado de verdad: empezar de cero */
     mSinCargaIntento = 0; mSinCargaAviso = 0; mSinCargaN = 0;
   }
-  if (!Parada) {
-    if (!mSinCargaAviso) {
+  if (!Parada || mLlena) {                    /* con la bateria llena es normal que no cargue */
+    STATIC UINTN Bien;
+    Bien = Parada ? 0 : Bien + 1;
+    if (Bien >= 600 && !mSinCargaAviso) {     /* un minuto cargando: los intentos, a cero */
       mSinCargaIntento = 0;
     }
     mSinCargaN = 0;
-    return FALSE;
+    return 0;
   }
-  if (mSinCargaAviso || ++mSinCargaN < Espera[mSinCargaIntento < 3 ? mSinCargaIntento : 2]) {
-    return FALSE;
+  if (mSinCargaAviso || ++mSinCargaN < Espera[mSinCargaIntento < 6 ? mSinCargaIntento : 5]) {
+    return 0;
   }
   mSinCargaN = 0;
   if (mSinCargaIntento < 3) {
     mSinCargaIntento++;
-    DEBUG ((DEBUG_WARN, "CargaApagada: sin cargar (estado %u); reconexion %u/3\n", Cs, mSinCargaIntento));
+    mBlandos++;
+    CargaOtraVez ();
+    return 1;
+  }
+  if (mSinCargaIntento < 6 && !mAlta) {
+    mSinCargaIntento++;
     Reconectar ();
     mCrActivo = FALSE;                        /* volver a poner la carga rapida (los originales ya estan guardados) */
-    return TRUE;
+    return 2;
   }
   mSinCargaAviso = (Leer1 (P_TYPEC, 0x0B, 0) & 0x80) ? 2 : 1;
-  return FALSE;
+  return 0;
 }
 
 /* ---------- Medidas de la carga (cada 5 s, también con la pantalla en negro) ---------- */
@@ -502,6 +532,7 @@ Medir (UINTN Tick)
   mM.Apsd   = Leer1 (P_USBIN, 0x08, 0);                /* APSD_RESULT_STATUS */
   mM.IclmA  = (UINTN)Leer1 (P_DCDC, 0x07, 0) * 50;     /* ICL_STATUS, 50 mA por paso */
   mLlena = mM.Ok && mM.Pct256 >= 95 * 256;
+  mAlta  = mM.Ok && mM.Pct256 >= 90 * 256;
   if (mM.Ok && mM.DelMedidor && mM.T0 == 0) {
     mM.T0 = Tick; mM.Pct0 = mM.Pct256;
   }
@@ -615,10 +646,12 @@ RegEscribir (CONST CHAR8 *Fin, UINTN Tick)
     return;
   }
   SetMem (L, sizeof (L), ' ');
-  UINTN  n = AsciiSPrint (L, sizeof (L), "#%05d %a %d,%d min %d,%d%% %dmV %dmA e%d icl%d cortes %d max %d ahora %d (%02x %02x %02x %02x) recon %d pon %02x",
+  UINTN  n = AsciiSPrint (L, sizeof (L), "#%05d %a %d,%d min %d,%d%% %dmV %dmA e%d cortes %d/%d/%d %02x%02x%02x%02x par %d %02x%02x%02x%02x%02x%02x%02x%02x int %d/%d pon %02x",
                           (INT32)mRegNumero, Fin, (INT32)(Tick / 600), (INT32)(Tick % 600 / 60), (INT32)(mM.Pct256 / 256), (INT32)(mM.Pct256 * 10 / 256 % 10),
-                          (INT32)mM.mV, (INT32)mM.mA, (INT32)mM.Estado, (INT32)mM.IclmA, (INT32)mCortes, (INT32)mCorteMax, (INT32)mCorteAhora,
-                          mCorteEstado[0], mCorteEstado[1], mCorteEstado[2], mCorteEstado[3], (INT32)mReconexiones, mMotivo[0]);
+                          (INT32)mM.mV, (INT32)mM.mA, (INT32)mM.Estado, (INT32)mCortes, (INT32)mCorteMax, (INT32)mCorteAhora,
+                          mCorteEstado[0], mCorteEstado[1], mCorteEstado[2], mCorteEstado[3], (INT32)mParadas, mParadaEstado[0], mParadaEstado[1],
+                          mParadaEstado[2], mParadaEstado[3], mParadaEstado[4], mParadaEstado[5], mParadaEstado[6], mParadaEstado[7],
+                          (INT32)mBlandos, (INT32)mReconexiones, mMotivo[0]);
   if (n < REG_LARGO - 2) {
     SetMem (L + n, REG_LARGO - 2 - n, ' ');
   }
@@ -730,11 +763,11 @@ Pantalla (BOOLEAN Visible)
   }
   if (mSinCargaAviso) {
     Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_YELLOW, EFI_BLACK));
-    Linea (14, L"AVISO: el cargador esta puesto pero no carga (3 reconexiones sin exito).");
+    Linea (14, L"AVISO: el cargador esta puesto pero la carga se ha parado.");
     Linea (15, mSinCargaAviso == 2 ? L"Posible humedad o suciedad en el conector: secalo y vuelve a enchufar."
                                    : L"Desenchufa y vuelve a enchufar el cargador.");
   } else if (mSinCargaIntento) {
-    Linea (14, L"Carga parada: reconectando el cargador (%d/3)...", (INT32)mSinCargaIntento);
+    Linea (14, L"La carga se ha parado: intento %d de volver a cargar...", (INT32)mSinCargaIntento);
   }
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
@@ -744,7 +777,9 @@ Pantalla (BOOLEAN Visible)
   Linea (19, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
          mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
   Linea (20, L"WD %02x %02x %02x %02x  %x %x  %d", mPmicWd[0], mPmicWd[1], mPmicWd[2], mPmicWd[3], mWdtEn, mWdtSts, (INT32)mPuedeParar);
-  Linea (21, L"Cortes %d, el mas largo %d s; reconexiones %d; registro %s", (INT32)mCortes, (INT32)(mCorteMax / 10), (INT32)mReconexiones,
+  Linea (21, L"Cortes %d (%d s); paradas %d (%d/%d) %02x%02x%02x%02x%02x%02x%02x%02x; registro %s", (INT32)mCortes, (INT32)(mCorteMax / 10),
+         (INT32)mParadas, (INT32)mBlandos, (INT32)mReconexiones, mParadaEstado[0], mParadaEstado[1], mParadaEstado[2], mParadaEstado[3],
+         mParadaEstado[4], mParadaEstado[5], mParadaEstado[6], mParadaEstado[7],
          mReg != NULL ? L"si" : L"NO");
   if (mAntes[0] == '#') {
     CHAR8  A[65];
@@ -922,10 +957,13 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
       Pulsado = 0;
     }
 
-    if (VigilarCarga (Cable)) {
+    UINTN  Hecho = VigilarCarga (Cable);
+    if (Hecho == 1) {
+      RegEscribir ("SIGUE", Tick);
+    } else if (Hecho == 2) {
       mReconexiones++;
       RegEscribir ("SIGUE", Tick);
-      Margen = 150;               /* 15 s: hay cargadores que cortan al reconectar */
+      Margen = 300;               /* 30 s: hay cargadores que cortan al reconectar */
       if (!SinRapida) CargaRapida ();
       Medir (Tick);
       if (Visible > 0) {
