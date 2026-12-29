@@ -10,3 +10,5 @@ firmware-bt/
 *.tlv
 apnv*.bin
 instalador-*.log
+registros-*/
+letras-registros.txt
