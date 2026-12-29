@@ -26,6 +26,8 @@
   DebugLib
   PrintLib
   BaseMemoryLib
+  BaseLib
+  TimerLib
 
 [Guids]
   gEfiEventReadyToBootGuid

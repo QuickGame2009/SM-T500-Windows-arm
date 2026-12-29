@@ -26,6 +26,8 @@
 #include <Library/DebugLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/BaseLib.h>
+#include <Library/TimerLib.h>
 
 #define SPMI_CORE      0x01C40000UL
 #define SPMI_CORE_LEN  0x1100
@@ -121,6 +123,77 @@ Leer1 (UINTN P, UINT8 Reg, UINT8 Defecto)
   return SpmiLeer (P, Reg, &v, 1) ? v : Defecto;
 }
 
+
+/* ---------- Por que se reiniciaba al rato de cargar (29-dic) ----------
+   Diagnostico en la pantalla: motivos de encendido y apagado del PM6125 (PON gen2: C0 encendido, C2 reinicio en
+   caliente, C5 apagado, C7 clase de apagado, C8-C9 fallo, CA S3, CB por software), su vigilante (54-57) y el del
+   procesador (APSS WDT, 0x0F017000), que se para mientras se carga: aqui nadie lo atiende. */
+#define WDT_EN   0x0F017008UL
+#define WDT_STS  0x0F01700CUL
+STATIC UINT8   mMotivo[12], mPmicWd[4];
+STATIC UINT32  mWdtEn, mWdtSts;
+
+STATIC
+VOID
+VigilanteFuera (VOID)
+{
+  for (UINTN i = 0; i < 12; i += 4) {
+    (VOID)SpmiLeer (P_PON, (UINT8)(0xC0 + i), mMotivo + i, 4);
+  }
+  (VOID)SpmiLeer (P_PON, 0x54, mPmicWd, 4);
+  mWdtEn  = MmioRead32 (WDT_EN);
+  mWdtSts = MmioRead32 (WDT_STS);
+  if (mWdtEn & 1) {
+    MmioWrite32 (WDT_EN, mWdtEn & ~1u);
+  }
+}
+
+STATIC
+VOID
+VigilanteComoEstaba (VOID)
+{
+  if (mWdtEn & 1) {
+    MmioWrite32 (WDT_EN - 4, 1);       /* RST: empezar la cuenta de cero */
+    MmioWrite32 (WDT_EN, mWdtEn);
+  }
+}
+
+/* Esperar con el procesador parado (WFI) en vez de dar vueltas: calienta y gasta menos.  Solo si llegan las
+   interrupciones del temporizador de la UEFI, que son las que lo despiertan; si no, la espera de siempre. */
+STATIC volatile UINT32  mLatidos;
+STATIC BOOLEAN          mPuedeParar;
+
+STATIC VOID EFIAPI Latido (IN EFI_EVENT Event, IN VOID *Context) { mLatidos++; }
+
+STATIC
+VOID
+PrepararEspera (VOID)
+{
+  EFI_EVENT  Ev;
+  if (EFI_ERROR (gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_NOTIFY, Latido, NULL, &Ev))) {
+    return;
+  }
+  if (!EFI_ERROR (gBS->SetTimer (Ev, TimerPeriodic, 100000))) {       /* 10 ms */
+    gBS->Stall (200 * 1000);
+    mPuedeParar = mLatidos >= 5;
+  }
+  gBS->CloseEvent (Ev);
+}
+
+STATIC
+VOID
+Esperar100ms (VOID)
+{
+  if (!mPuedeParar) {
+    gBS->Stall (100 * 1000);
+    return;
+  }
+  UINT64  Hz = GetPerformanceCounterProperties (NULL, NULL);
+  UINT64  T0 = GetPerformanceCounter ();
+  while (GetPerformanceCounter () - T0 < Hz / 10) {
+    CpuSleep ();
+  }
+}
 
 /* ---------- Escritura en el PMIC y carga rápida (20-dic) ----------
    Canal de escritura del APID (0x01E00000 + 0x10000 * apid), solo si es del EE 0 (como T500Pmic). */
@@ -334,6 +407,7 @@ PorTension (UINTN mV)
    Type-C apagado 0,5 s) a los 2 s, luego a los 5 s y a los 10 s.  Si sigue igual, no se fuerza mas: aviso en
    pantalla hasta desenchufar. */
 STATIC UINTN  mSinCargaN, mSinCargaIntento;
+STATIC BOOLEAN mLlena;          /* 95 % o mas (lo pone Medir) */
 STATIC UINT8  mSinCargaAviso;   /* 1 = sigue sin cargar tras 3 reconexiones, 2 = con aviso de humedad */
 
 STATIC
@@ -363,7 +437,9 @@ VigilarCarga (BOOLEAN Cable)
     return FALSE;
   }
   UINT8   Cs     = Leer1 (P_CHGR, 0x06, 0) & 7;
-  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7);
+  /* con la bateria casi llena es normal que no cargue (estado "inhibida"): no reconectar.  El corte del cargador
+     al reconectar podia tomarse por un cable quitado y apagar la tablet, que se volvia a encender */
+  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7) && !(mLlena);
   Descon = Cable ? 0 : Descon + 1;
   if (Descon >= 30) {                         /* desenchufado de verdad (3 s): empezar de cero */
     mSinCargaIntento = 0; mSinCargaAviso = 0; mSinCargaN = 0;
@@ -423,6 +499,7 @@ Medir (UINTN Tick)
   mM.Estado = Leer1 (P_CHGR, 0x06, 0xFF) & 7;          /* BATTERY_CHARGER_STATUS_1 */
   mM.Apsd   = Leer1 (P_USBIN, 0x08, 0);                /* APSD_RESULT_STATUS */
   mM.IclmA  = (UINTN)Leer1 (P_DCDC, 0x07, 0) * 50;     /* ICL_STATUS, 50 mA por paso */
+  mLlena = mM.Ok && mM.Pct256 >= 95 * 256;
   if (mM.Ok && mM.DelMedidor && mM.T0 == 0) {
     mM.T0 = Tick; mM.Pct0 = mM.Pct256;
   }
@@ -528,6 +605,11 @@ Pantalla (BOOLEAN Visible)
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
+  Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
+  Linea (19, L"Cargando desde hace %d min", (INT32)(mM.T / 600));
+  Linea (20, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
+         mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
+  Linea (21, L"WD %02x %02x %02x %02x  %x %x  %d", mPmicWd[0], mPmicWd[1], mPmicWd[2], mPmicWd[3], mWdtEn, mWdtSts, (INT32)mPuedeParar);
 }
 
 /*
@@ -650,6 +732,8 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   }
 
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
+  VigilanteFuera ();
+  PrepararEspera ();
   CargaRapida ();
   Medir (1);
   Pantalla (TRUE);
@@ -657,9 +741,10 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   UINTN  Visible = 200;   /* décimas de segundo que queda encendida la pantalla */
   UINTN  Pulsado = 0;
   UINTN  SinCable = 0;
+  UINTN  Margen = 0;       /* decimas de segundo que quedan sin hacer caso al cable, tras reconectar */
   UINTN  Tick = 0;
   for (;;) {
-    gBS->Stall (100 * 1000);
+    Esperar100ms ();
     Tick++;
     BOOLEAN Tecla = (Leer1 (P_PON, 0x10, 0) & 0x01) != 0;     /* PON INT_RT_STS bit0 = KPDPWR */
     BOOLEAN Cable = (Leer1 (P_USBIN, 0x10, 0x10) & 0x10) != 0;   /* USBIN INT_RT_STS bit4 = enchufado */
@@ -667,6 +752,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     if (Tecla) {
       if (++Pulsado >= 10) {      /* 1 s mantenido: arrancar */
         CargaRapidaFin ();
+        VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
         gST->ConOut->ClearScreen (gST->ConOut);
@@ -683,6 +769,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
 
     if (VigilarCarga (Cable)) {
+      Margen = 150;               /* 15 s: hay cargadores que cortan al reconectar */
       CargaRapida ();
       Medir (Tick);
       if (Visible > 0) {
@@ -690,10 +777,14 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
       }
     }
 
-    SinCable = Cable ? 0 : SinCable + 1;
-    if (SinCable >= 20) {         /* 2 s sin cable */
+    if (Margen > 0) {
+      Margen--;
+    }
+    SinCable = (Cable || Margen > 0) ? 0 : SinCable + 1;
+    if (SinCable >= 60) {         /* 6 s seguidos sin cable */
       if (Razon & 0x01) {         /* venia de un reinicio (se queria arrancar): seguir con Windows en vez de apagar */
         CargaRapidaFin ();
+        VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
         gST->ConOut->ClearScreen (gST->ConOut);
