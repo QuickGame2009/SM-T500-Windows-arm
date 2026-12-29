@@ -9,12 +9,13 @@ set P=pause
 rem (con /auto, P es un comando que no hace nada: "rem" dentro de un parentesis rompia el script)
 if /i "%~1"=="/auto" set P=cd .
 fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador & %P% & exit /b 1)
+rem Lo primero, desactivarlo: Windows ya lo activa al instalarse, y al desactivarlo se lleva Winre.wim a System32\Recovery
+reagentc /disable >nul 2>&1
 if not exist C:\Recovery\WindowsRE\Winre.wim (
   if not exist C:\Windows\System32\Recovery\Winre.wim (echo No hay Winre.wim & %P% & exit /b 1)
   mkdir C:\Recovery\WindowsRE 2>nul
   xcopy /h /y C:\Windows\System32\Recovery\Winre.wim C:\Recovery\WindowsRE\
 )
-reagentc /disable >nul 2>&1
 reagentc /setreimage /path C:\Recovery\WindowsRE /target C:\Windows || (%P% & exit /b 1)
 reagentc /enable || (%P% & exit /b 1)
 echo.
