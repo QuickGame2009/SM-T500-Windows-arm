@@ -46,6 +46,7 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Pantalla a 60 Hz sin cortes | ✅ | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
 | Micrófono y auriculares con cable | ❌ | |
 | Cámaras | ❌ | |
+| Juegos con antitrampas | ❌ | Roblox no abre («Critical system files are missing or damaged»): lo más probable es que rechace el modo de prueba de Windows, que nuestros drivers necesitan. **No lo desactives:** la tablet podría no arrancar |
 
 ## Gráfica y vídeo
 
