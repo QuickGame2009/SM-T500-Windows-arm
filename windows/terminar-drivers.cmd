@@ -15,6 +15,14 @@ rem el entorno de recuperacion, si no se pudo activar antes del asistente
 reagentc /info | findstr /i "harddisk" >nul || call C:\T500\activar-winre.cmd /auto > C:\T500\activar-winre.log 2>&1
 echo.
 echo ------------------------------------------------------------
+reg query HKLM\SYSTEM\CurrentControlSet\Services\T500Display\FaltaReiniciar >nul 2>&1 && goto :reinicio
+findstr /c:"al REINICIAR" C:\T500\drivers\instalar-gpu.txt >nul 2>&1 && goto :reinicio
+echo TODO LISTO: no hace falta reiniciar.
+echo Si algo de arriba sale en rojo, repite despues este archivo: C:\T500\terminar-drivers.cmd
+echo ------------------------------------------------------------
+pause
+exit /b 0
+:reinicio
 echo Falta un REINICIO para encender la grafica.
 echo Si algo de arriba sale en rojo, repite despues este archivo: C:\T500\terminar-drivers.cmd
 echo ------------------------------------------------------------

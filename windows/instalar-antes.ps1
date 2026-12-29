@@ -19,4 +19,12 @@ foreach ($x in @('T500Bt', 4), @('T500Dsp', 7), @('T500Wifi', 8), @('T500Display
   "$(Get-Date -Format 'HH:mm:ss')  $($x[0]): $(if ($bien) { 'terminado' } else { 'CORTADO, no acababa' }) a los $([int]$t.Elapsed.TotalSeconds) s"
   Get-Content $log -ErrorAction SilentlyContinue
 }
+# La grafica se enciende al reiniciar.  Se reinicia ya, para que el asistente salga con ella (29-dic).  Si fallara al encender dos veces,
+# T500Display vuelve solo a la pantalla de Windows.  La clave desaparece al reiniciar: asi terminar-drivers.cmd sabe si todavia hace falta.
+$s = 'SYSTEM\CurrentControlSet\Services\T500Display'; $v = Get-ItemProperty "HKLM:\$s\Parameters" -ErrorAction SilentlyContinue
+if ($v.Completa -eq 2 -and $v.Arranque -eq 2 -and (Test-Path "$env:windir\System32\T500D3D.dll")) {
+  try { [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$s\FaltaReiniciar", [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile).Close() } catch { "clave: $($_.Exception.Message)" }
+  "$(Get-Date -Format 'HH:mm:ss')  Grafica lista: se reinicia antes del asistente"
+  & shutdown.exe /r /t 10 /d p:4:1 2>&1
+} else { "$(Get-Date -Format 'HH:mm:ss')  La grafica no ha quedado lista (Completa $($v.Completa), Arranque $($v.Arranque)): se sigue sin ella" }
 exit 0
