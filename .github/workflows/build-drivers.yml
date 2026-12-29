@@ -164,6 +164,8 @@ jobs:
         run: |
           $p = "$env:RUNNER_TEMP\paq"; $d = "$p\drivers"; $pdb = "$env:RUNNER_TEMP\pdb"
           New-Item -ItemType Directory -Force $d, $pdb | Out-Null
+          $st = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin","C:\toolchain-cache" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1).FullName
+          certutil -f -addstore Root "$env:RUNNER_TEMP\t500.cer" | Out-Null       # solo en esta maquina, para comprobar los .cat
           foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
             New-Item -ItemType Directory -Force "$d\$n" | Out-Null
             $sal = Get-ChildItem "drivers/$n" -Recurse -File | Where-Object FullName -match '\\ARM64\\Debug\\'
@@ -173,8 +175,11 @@ jobs:
             Remove-Item "$d\$n\*.cer"; Copy-Item "$env:RUNNER_TEMP\t500.cer" "$d\$n\$n.cer"
             $f = Get-AuthenticodeSignature "$d\$n\$n.sys"; if ($f.SignerCertificate.NotBefore.Year -ne 2020) { throw "$n.sys no lleva la firma de 2020" }
             if (Test-Path "$d\$n\$n.cat") {
-              $r = Test-FileCatalog -CatalogFilePath "$d\$n\$n.cat" -Path "$d\$n\$n.sys", "$d\$n\$n.inf" -Detailed -ErrorAction SilentlyContinue
-              Write-Host "$n`: catalogo $($r.Status), firmado por $((Get-AuthenticodeSignature "$d\$n\$n.cat").SignerCertificate.Subject)"
+              foreach ($x in "$n.sys", "$n.inf") {
+                & $st verify /q /pa /c "$d\$n\$n.cat" "$d\$n\$x"
+                if ($LASTEXITCODE) { throw "el catalogo de $n no vale para $x" }
+              }
+              Write-Host "$n`: catalogo bien"
             }
           }
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
