@@ -7,7 +7,7 @@ Class       = Battery
 ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider    = %Prov%
 CatalogFile = T500Pmic.cat
-DriverVer   = 12/14/2026,0.0.1.0
+DriverVer   = 12/29/2026,0.0.2.0
 PnpLockdown = 1
 
 [DestinationDirs]

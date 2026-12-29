@@ -266,13 +266,14 @@ static BOOLEAN SpmiWriteTypec(PMIC_STATE *p, UCHAR Reg, UCHAR Val)
 }
 #define SpmiWriteTypecMode(p, v) SpmiWriteTypec((p), 0x44, (v))
 
-/* Escribe un registro de la carga.  Lista blanca: 0x1061 (FCC), 0x1342 (ICL override),
+/* Escribe un registro de la carga.  Lista blanca: 0x1061 (FCC, hasta 3 A), 0x1070 (tensión de flotación, hasta 4,40 V), 0x1342 (ICL override),
  * 0x1343 (petición HVDCP/QC), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
 static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
 {
     PUCHAR ch = NULL;
     switch (Addr) {
-    case 0x1061: ch = p->ChgrRw; break;
+    case 0x1061: if (Val > 60) return FALSE; ch = p->ChgrRw; break;
+    case 0x1070: if (Val < 40 || Val > 80) return FALSE; ch = p->ChgrRw; break;      /* 3,6 V + 10 mV por paso */
     case 0x1342: case 0x1343: case 0x1362: case 0x1366: case 0x1370: ch = p->UsbinRw; break;
     default: return FALSE;
     }
@@ -585,23 +586,93 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
  * ICL baja a IclQcMa (15 W).  La corriente de carga de la batería (FCC) sube a FccMa mientras haya
  * cargador.  El AICL del PMIC baja la corriente solo si el cargador no aguanta, y JEITA y la regulación
  * térmica del chip siguen activas.  Al desconectar se restauran los valores que había.
- * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (3000), QuickCharge (1), IclQcMa (1650). */
+ * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (2000; Android no pasa de 1,55 A a 5 V),
+ * QuickCharge (1), IclQcMa (1650).  La corriente final la decide CargaCuidar. */
 static ULONG g_CrOn, g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc;
 static ULONG g_SinCargaAviso;   /* 1 = cargador puesto y sin cargar tras 3 reconexiones (2 = con aviso de humedad) */
+
+/* ---------- Cuidado de la batería ----------
+ * Como Android (nodo qcom,qpnp-smb5 y baterías de 7040 mAh del dtbo de la tablet), algo más prudente: según la
+ * temperatura del CW2017 se limita la corriente y, con frío o calor, la tensión; nunca más de FvMaxMv (4400, que es
+ * el máximo de esta batería).  Vale para cualquier cargador.  El JEITA del propio chip sigue activo y corta en los
+ * extremos.  Solo se BAJAN los valores que había.  Se deja apuntado en Parameters: CargaNivel, CargaTemp, FvLeida. */
+static BOOLEAN g_CrActivo;      /* carga rápida puesta */
+static ULONG g_Cuidar, g_FccBase, g_FvMax, g_Nivel;
+static UCHAR g_Fcc0 = 0xEE, g_Fv0 = 0xEE, g_FccPuesto, g_FvPuesto;
+static const struct { LONG Desde; USHORT FccMa, FvMv; } g_Zonas[] = {     /* décimas de °C */
+    { -400,  100, 4100 }, {   0, 1000, 4100 }, { 100, 1500, 4400 }, { 120, 3000, 4400 },
+    {  420, 1500, 4400 }, { 450, 1000, 4100 }, { 500,  500, 4100 }, { 550,  100, 4100 },
+};
+#define ZONA_NORMAL 3u
+#define ZONA_SIN_DATO 100u
+
+static ULONG ZonaDe(LONG t)
+{
+    ULONG z = 0;
+    for (ULONG i = 1; i < sizeof(g_Zonas) / sizeof(g_Zonas[0]); i++) if (t >= g_Zonas[i].Desde) z = i;
+    return z;
+}
+
+static VOID CargaCuidar(PMIC_STATE *p, BOOLEAN Cargador)
+{
+    if (!g_Cuidar || g_Fcc0 == 0xEE) return;
+    LONG t = p->TempDc;
+    ULONG z = ZONA_SIN_DATO;
+    if (t > -400 && t < 1000) {
+        z = ZonaDe(t);
+        /* para volver hacia lo normal hay que pasarse 2 °C: así no va y viene */
+        if (g_Nivel != ZONA_SIN_DATO && g_Nivel > ZONA_NORMAL && z < g_Nivel) { z = ZonaDe(t + 20); if (z > g_Nivel) z = g_Nivel; }
+        else if (g_Nivel < ZONA_NORMAL && z > g_Nivel) { z = ZonaDe(t - 20); if (z < g_Nivel) z = g_Nivel; }
+    }
+    ULONG fcc = z == ZONA_SIN_DATO ? 1500 : g_Zonas[z].FccMa, fv = z == ZONA_SIN_DATO ? 4400 : g_Zonas[z].FvMv;
+    if (!Cargador) { fcc = 3000; fv = 4400; }        /* sin cargador se dejan los valores normales */
+    if (fcc > g_FccBase) fcc = g_FccBase;
+    if (fv > g_FvMax) fv = g_FvMax;
+    UCHAR rf = (UCHAR)(fcc / 50), rv = (UCHAR)((fv - 3600) / 10);
+    if (rf != g_FccPuesto && SpmiWriteCarga(p, 0x1061, rf)) g_FccPuesto = rf;
+    if (g_Fv0 != 0xEE && rv != g_FvPuesto && SpmiWriteCarga(p, 0x1070, rv)) g_FvPuesto = rv;
+    if (z != g_Nivel) {
+        HxLog("CARGA: bateria a %ld decimas de grado (zona %u): hasta %u mA y %u mV", t, z, fcc, fv);
+        g_Nivel = z;
+        ParamSet(L"CargaNivel", z, FALSE); ParamSet(L"CargaTemp", (ULONG)t, FALSE);
+    }
+}
+
+/* Lo que dejó el arranque.  Se guarda: si Windows se cortó con los límites puestos, no hay que tomarlos por normales. */
+static VOID CargaCuidarInit(PMIC_STATE *p)
+{
+    UCHAR f = 0xEE, v = 0xEE;
+    g_Cuidar = ParamGet(L"CuidarBateria", 1); g_Nivel = ZONA_SIN_DATO;
+    g_FvMax = ParamGet(L"FvMaxMv", 4400); if (g_FvMax < 4100) g_FvMax = 4100; if (g_FvMax > 4400) g_FvMax = 4400;
+    if (!SpmiRead(p, 0x1061, &f, 1) || !SpmiRead(p, 0x1070, &v, 1) || f > 60) { g_Cuidar = 0; HxLog("CARGA: FCC=%02X FV=%02X no se entienden; sin limites propios", f, v); return; }
+    ParamSet(L"FvLeida", 3600 + v * 10u, FALSE);
+    g_FccPuesto = f; g_FvPuesto = v;
+    ULONG fo = ParamGet(L"FccArranque", 0);
+    if (f * 50u > fo) ParamSet(L"FccArranque", f * 50u, FALSE); else if (fo <= 3000) f = (UCHAR)(fo / 50);
+    g_Fcc0 = f; g_FccBase = g_CrActivo ? g_CrFcc : f * 50u;
+    if (v >= 40 && v <= 100) {                       /* 4,0-4,6 V: lo creible */
+        ULONG vo = ParamGet(L"FvArranque", 0), va = 3600 + v * 10u;
+        if (va > vo) { ParamSet(L"FvArranque", va, FALSE); vo = va; }
+        if (vo < g_FvMax) g_FvMax = vo;              /* nunca por encima de lo que ponia el arranque */
+        g_Fv0 = v;
+    }
+    HxLog("CARGA: el arranque deja %u mA y %u mV; tope %u mV; cuidado de la bateria %s", f * 50u, 3600 + v * 10u, g_FvMax, g_Cuidar ? "activo" : "quitado");
+}
 
 static VOID CargaInit(PMIC_STATE *p)
 {
     g_CrOn = ParamGet(L"CargaRapida", 1);
     g_CrFcc = ParamGet(L"FccMa", 2500);   if (g_CrFcc < 500) g_CrFcc = 500;   if (g_CrFcc > 3000) g_CrFcc = 3000;
-    g_CrIcl = ParamGet(L"IclMaxMa", 3000); if (g_CrIcl < 500) g_CrIcl = 500;  if (g_CrIcl > 3000) g_CrIcl = 3000;
+    g_CrIcl = ParamGet(L"IclMaxMa", 2000); if (g_CrIcl < 500) g_CrIcl = 500;  if (g_CrIcl > 3000) g_CrIcl = 3000;
     g_CrQc = ParamGet(L"QuickCharge", 1);
     g_CrIclQc = ParamGet(L"IclQcMa", 1650); if (g_CrIclQc > 2000) g_CrIclQc = 2000;
-    if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
     p->ChgrRw = MapCanal(p, 0x1061);
     p->UsbinRw = MapCanal(p, 0x1370);
     HxLog("CARGA: carga rápida FCC=%u mA ICL=%u mA QC=%u (ICL a 9 V %u mA); canales %p %p",
           g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc, p->ChgrRw, p->UsbinRw);
-    if (!p->ChgrRw || !p->UsbinRw) { g_CrOn = 0; HxLog("CARGA: sin canales de escritura; no se cambia nada"); return; }
+    if (!p->ChgrRw || !p->UsbinRw) { g_CrOn = 0; g_Cuidar = 0; HxLog("CARGA: sin canales de escritura; no se cambia nada"); return; }
+    CargaCuidarInit(p);
+    if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
     UCHAR o = 0;
     if (g_CrQc && SpmiRead(p, 0x1362, &o, 1) && !(o & 0x40))
         (VOID)SpmiWriteCarga(p, 0x1362, (UCHAR)(o | 0x40 | 0x04));   /* HVDCP_AUTH_ALG_EN + HVDCP_EN */
@@ -609,17 +680,17 @@ static VOID CargaInit(PMIC_STATE *p)
 
 static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
 {
-    static BOOLEAN activo; static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto;
+    static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto;
     if (!g_CrOn) return;
     if (t->Rol != T500_TC_CARGADOR) {
-        if (activo) {
+        if (g_CrActivo) {
             (VOID)SpmiWriteCarga(p, 0x1342, 0x00);
             (VOID)SpmiWriteCarga(p, 0x1370, icl0);
             (VOID)SpmiWriteCarga(p, 0x1366, opt0);
-            (VOID)SpmiWriteCarga(p, 0x1061, fcc0);
+            if (g_Cuidar) g_FccBase = g_Fcc0 * 50u; else (VOID)SpmiWriteCarga(p, 0x1061, fcc0);
             HxLog("CARGA: cargador quitado; restaurados FCC=%02X ICL=%02X opciones=%02X", fcc0, icl0, opt0);
         }
-        activo = FALSE; modo = 0; iclPuesto = 0;
+        g_CrActivo = FALSE; modo = 0; iclPuesto = 0;
         return;
     }
     ULONG quiero = 0, icl = 0;
@@ -627,10 +698,10 @@ static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
     else if (t->Corriente == T500_TC_I_3000) { quiero = 1; icl = g_CrIcl; }
     else if (t->Corriente == T500_TC_I_1500) { quiero = 1; icl = g_CrIcl < 1500 ? g_CrIcl : 1500; }
     if (!quiero || (quiero == modo && icl == iclPuesto)) return;
-    if (!activo) {
+    if (!g_CrActivo) {
         if (!SpmiRead(p, 0x1061, &fcc0, 1) || !SpmiRead(p, 0x1370, &icl0, 1) || !SpmiRead(p, 0x1366, &opt0, 1)) return;
-        activo = TRUE;
-        (VOID)SpmiWriteCarga(p, 0x1061, (UCHAR)(g_CrFcc / 50));
+        g_CrActivo = TRUE;
+        if (g_Cuidar) g_FccBase = g_CrFcc; else (VOID)SpmiWriteCarga(p, 0x1061, (UCHAR)(g_CrFcc / 50));
     }
     if (quiero == 2 && modo != 2) {
         HxLog("CARGA: cargador Quick Charge (APSD %02X): se piden 9 V", t->Apsd);
@@ -1019,7 +1090,8 @@ static VOID PmicThread(PVOID Context)
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
             BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
             ULONG cs = cur[W_CHG1] & 7;
-            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7);
+            BOOLEAN limite = g_Cuidar && g_Nivel != ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv < 4400;   /* parada a propósito por frío o calor */
+            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7) && !limite;
             desconN = conectado ? 0 : desconN + 1;
             if (desconN >= 3000 / ms + 1 && (intento || g_SinCargaAviso)) {      /* desenchufado de verdad */
                 if (g_SinCargaAviso) { HxLog("PMIC: desenchufado; se quita el aviso de no carga"); ParamSet(L"SinCargaAviso", 0, FALSE); }
@@ -1049,6 +1121,7 @@ static VOID PmicThread(PVOID Context)
             }
         }
         if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
+        if (rdOk) CargaCuidar(p, state == ST_CHARGER);
         BOOLEAN battChanged = p->Pct != oldPct || p->Online != oldOn || p->Charging != oldCh || p->BattValid != oldValid;
         if (battChanged || (++notifyEvery % (30000 / ms + 1)) == 0) BattNotify(c);
         { static ULONG sdTick; if ((++sdTick % (30000 / ms + 1)) == 0) { if (ParamGet(L"SdDiag", 0)) SdDiag(p); if (ParamGet(L"BtDiag", 0)) BtDiag(p); } }
@@ -1069,6 +1142,7 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    if (g_Cuidar && g_Fcc0 != 0xEE && p->ChgrRw) { p->TempDc = 250; g_Nivel = ZONA_NORMAL; g_FccBase = g_Fcc0 * 50u; CargaCuidar(p, FALSE); }        /* al parar, los valores normales */
     TcClose();
     BtnHidDelete(c);
     if (p->RescanHandle) { ZwClose(p->RescanHandle); p->RescanHandle = NULL; p->RescanEvent = NULL; }
