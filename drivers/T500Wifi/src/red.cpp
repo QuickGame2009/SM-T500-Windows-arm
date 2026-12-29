@@ -453,7 +453,7 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDevicePrepareHardware = EvtPreparar; pp.EvtDeviceReleaseHardware = EvtSoltar; pp.EvtDeviceD0Exit = EvtApagar; pp.EvtDeviceD0Entry = EvtVolver;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &pp);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA); a.EvtCleanupCallback = EvtFuera;
-    if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora"); return STATUS_DEVICE_ALREADY_ATTACHED; }
+    if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora (%u)", 1u); return STATUS_DEVICE_ALREADY_ATTACHED; }
     st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) { InterlockedExchange(&g_Una, 0); return st; }
     LaTarjeta(d)->Triage = WdfGetTriageInfo(); LaTarjeta(d)->Dev = d; g_Dev = d;
     WIFI_DEVICE_CONFIG_INIT(&c, WDI_VERSION_LATEST, EvtOrden, EvtCrearTarjeta, EvtCrearDirecto);
