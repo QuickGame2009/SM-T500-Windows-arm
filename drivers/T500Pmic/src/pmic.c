@@ -586,8 +586,8 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
  * ICL baja a IclQcMa (15 W).  La corriente de carga de la batería (FCC) sube a FccMa mientras haya
  * cargador.  El AICL del PMIC baja la corriente solo si el cargador no aguanta, y JEITA y la regulación
  * térmica del chip siguen activas.  Al desconectar se restauran los valores que había.
- * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (2000; Android no pasa de 1,55 A a 5 V),
- * QuickCharge (1), IclQcMa (1650).  La corriente final la decide CargaCuidar. */
+ * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (1550, a 5 V, como Android),
+ * QuickCharge (1), IclQcMa (1650, a 9 V, como Android; solo si el chip dice que ha pasado a 9 V).  La corriente final la decide CargaCuidar. */
 static ULONG g_CrOn, g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc;
 static ULONG g_SinCargaAviso;   /* 1 = cargador puesto y sin cargar tras 3 reconexiones (2 = con aviso de humedad) */
 
@@ -663,7 +663,7 @@ static VOID CargaInit(PMIC_STATE *p)
 {
     g_CrOn = ParamGet(L"CargaRapida", 1);
     g_CrFcc = ParamGet(L"FccMa", 2500);   if (g_CrFcc < 500) g_CrFcc = 500;   if (g_CrFcc > 3000) g_CrFcc = 3000;
-    g_CrIcl = ParamGet(L"IclMaxMa", 2000); if (g_CrIcl < 500) g_CrIcl = 500;  if (g_CrIcl > 3000) g_CrIcl = 3000;
+    g_CrIcl = ParamGet(L"IclMaxMa", 1550); if (g_CrIcl < 500) g_CrIcl = 500;  if (g_CrIcl > 3000) g_CrIcl = 3000;
     g_CrQc = ParamGet(L"QuickCharge", 1);
     g_CrIclQc = ParamGet(L"IclQcMa", 1650); if (g_CrIclQc > 2000) g_CrIclQc = 2000;
     p->ChgrRw = MapCanal(p, 0x1061);
@@ -694,7 +694,7 @@ static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
         return;
     }
     ULONG quiero = 0, icl = 0;
-    if (g_CrQc && (t->Apsd & 0x60)) { quiero = 2; icl = g_CrIclQc; }
+    if (g_CrQc && (t->Apsd & 0x60)) { UCHAR qc = 0; quiero = 2; icl = modo == 2 && SpmiRead(p, 0x1309, &qc, 1) && (qc & 0x02) ? g_CrIclQc : g_CrIcl; }
     else if (t->Corriente == T500_TC_I_3000) { quiero = 1; icl = g_CrIcl; }
     else if (t->Corriente == T500_TC_I_1500) { quiero = 1; icl = g_CrIcl < 1500 ? g_CrIcl : 1500; }
     if (!quiero || (quiero == modo && icl == iclPuesto)) return;
@@ -703,15 +703,15 @@ static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
         g_CrActivo = TRUE;
         if (g_Cuidar) g_FccBase = g_CrFcc; else (VOID)SpmiWriteCarga(p, 0x1061, (UCHAR)(g_CrFcc / 50));
     }
-    if (quiero == 2 && modo != 2) {
-        HxLog("CARGA: cargador Quick Charge (APSD %02X): se piden 9 V", t->Apsd);
-        (VOID)SpmiWriteCarga(p, 0x1343, 0x10);          /* FORCE_9V */
-    }
     (VOID)SpmiWriteCarga(p, 0x1370, (UCHAR)(icl / 50));
     (VOID)SpmiWriteCarga(p, 0x1366, (UCHAR)((opt0 & ~0x03) | 0x01));   /* modo HC */
     (VOID)SpmiWriteCarga(p, 0x1342, 0x01);                             /* ICL override */
+    if (quiero == 2 && modo != 2) {
+        HxLog("CARGA: cargador Quick Charge (APSD %02X): se piden 9 V", t->Apsd);
+        (VOID)SpmiWriteCarga(p, 0x1343, 0x10);          /* FORCE_9V, con la corriente de 5 V ya puesta */
+    }
     HxLog("CARGA: %s, límite de entrada %u mA, carga de la batería %u mA",
-          quiero == 2 ? "Quick Charge a 9 V" : "USB-C a 5 V", icl, g_CrFcc);
+          quiero != 2 ? "USB-C a 5 V" : icl == g_CrIclQc ? "Quick Charge a 9 V" : "Quick Charge, todavia a 5 V", icl, g_CrFcc);
     modo = quiero; iclPuesto = icl;
 }
 

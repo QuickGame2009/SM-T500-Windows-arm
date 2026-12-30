@@ -48,7 +48,7 @@
    opcional, TYPEC (0x15) para la carga rápida. */
 typedef struct { UINT8 Sid; UINT8 Periph; UINT16 Apid; } PERIF;
 STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0xFFFF }, { 2, 0x48, 0xFFFF }, { 2, 0x11, 0xFFFF },
-                          { 2, 0x15, 0xFFFF }, { 2, 0x16, 0xFFFF } };
+                          { 2, 0x15, 0xFFFF }, { 2, 0x16, 0xFFFF }, { 2, 0x31, 0xFFFF }, { 2, 0x12, 0xFFFF } };
 #define N_OBLIG 5   /* los 5 primeros son imprescindibles */
 #define P_PON   0
 #define P_CHGR  1
@@ -57,6 +57,8 @@ STATIC PERIF mPerif[] = { { 0, 0x08, 0xFFFF }, { 2, 0x10, 0xFFFF }, { 2, 0x13, 0
 #define P_DCDC  4
 #define P_TYPEC 5
 #define P_MISC  6
+#define P_ADC   7
+#define P_BATIF 8
 
 STATIC BOOLEAN mHecho;
 
@@ -226,44 +228,97 @@ SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val)
   return (St & 1) && !(St & 0xE);
 }
 
-/* Lo mismo que hace T500Pmic en Windows: con un cargador USB-C que anuncia 3 A (o 1,5 A) por el Rp se sube el
-   límite de entrada (ICL, USBIN 0x70) a eso y la carga de la batería (FCC, CHGR 0x61) a 2,5 A.  El AICL del PMIC
-   baja la corriente si el cargador no aguanta; JEITA y la regulación térmica del chip siguen activas.
+/* Tension que llega del cargador, en mV (0 = no se sabe): conversor del PMI632 (adc5-lite, 0x3100), canal 8, entre 16.
+   El DT de la tablet: vadc@3100, usb_in_v_div_16, referencia de 1875 mV; fondo de escala 0x70E4. */
+STATIC
+UINTN
+TensionEntrada (VOID)
+{
+  UINT8  D[2] = { 0 }, St = 0;
+  if (mPerif[P_ADC].Apid == 0xFFFF || !SpmiEscribir (P_ADC, 0x42, 0x28) || !SpmiEscribir (P_ADC, 0x43, 0) ||
+      !SpmiEscribir (P_ADC, 0x44, 0x08) || !SpmiEscribir (P_ADC, 0x45, 0) || !SpmiEscribir (P_ADC, 0x46, 0x80) ||
+      !SpmiEscribir (P_ADC, 0x47, 0x80)) {
+    return 0;
+  }
+  for (UINTN i = 0; i < 10; i++) {
+    gBS->Stall (1000);
+    if (SpmiLeer (P_ADC, 0x08, &St, 1) && (St & 0x03) == 0x01) {      /* acabada, y ninguna pendiente */
+      if (!SpmiLeer (P_ADC, 0x50, D, 2)) {
+        return 0;
+      }
+      UINTN  Mv = (UINTN)(D[0] | (D[1] << 8)) * 1875 * 16 / 0x70E4;
+      return Mv < 16000 ? Mv : 0;
+    }
+  }
+  return 0;
+}
+
+/* Lo mismo que hace T500Pmic en Windows, con los limites de Android para esta tablet (30-dic, pedido por el usuario):
+     a 5 V, 1550 mA (1500 si el cargador anuncia 1,5 A por el Rp);  a 9 V (Quick Charge), 1650 mA.
+   Limite de entrada = ICL (USBIN 0x70); carga de la bateria = FCC (CHGR 0x61), 2,5 A como mucho y menos segun la temperatura.
+   El AICL del PMIC baja la corriente si el cargador no aguanta; JEITA y la regulación térmica del chip siguen activas.
    Antes de arrancar Windows se dejan los valores que había (T500Pmic hace lo suyo). */
-STATIC BOOLEAN  mCrActivo;
-STATIC UINT8    mCrFcc0, mCrIcl0, mCrOpt0, mCrOvr0;
+#define ICL_5V   1550
+#define ICL_9V   1650
+#define FCC_MA   2500
+STATIC BOOLEAN  mCrActivo, mCr9;      /* mCr9: se han pedido los 9 V */
+STATIC UINT8    mCrFcc0 = 0xEE, mCrIcl0, mCrOpt0, mCrOvr0;
 STATIC UINT32   mCrIclMa;
+STATIC UINTN    mVin, mVinMin;        /* tension del cargador: ahora y la mas baja (mV) */
+
+/* Al empezar: que el chip compruebe si el cargador es Quick Charge.  Si no lo tenia activado, se repite la deteccion */
+STATIC
+VOID
+BuscarQuickCharge (VOID)
+{
+  UINT8  o;
+  if (!SpmiLeer (P_USBIN, 0x62, &o, 1) || (o & 0x44) == 0x44) {
+    return;
+  }
+  if (SpmiEscribir (P_USBIN, 0x62, (UINT8)(o | 0x44)) && (Leer1 (P_USBIN, 0x08, 0) & 0x68) == 0x08) {   /* HVDCP_AUTH_ALG_EN + HVDCP_EN */
+    (VOID)SpmiEscribir (P_USBIN, 0x41, 0x01);                                                           /* APSD_RERUN */
+  }
+}
 
 STATIC
 VOID
 CargaRapida (VOID)
 {
-  if (mCrActivo || mPerif[P_TYPEC].Apid == 0xFFFF) {
+  if (mPerif[P_TYPEC].Apid == 0xFFFF) {
     return;
   }
-  UINT8   Snk = Leer1 (P_TYPEC, 0x06, 0);       /* TYPE_C_SNK_STATUS: bit1 Rp 3 A, bit2 Rp 1,5 A.  Como T500Pmic: nunca mas de 2 A a 5 V */
-  UINT32  Icl = (Snk & 0x02) ? 2000 : (Snk & 0x04) ? 1500 : 0;
-  if (Icl == 0) {
+  UINT8    Snk = Leer1 (P_TYPEC, 0x06, 0);       /* TYPE_C_SNK_STATUS: bit1 Rp 3 A, bit2 Rp 1,5 A */
+  BOOLEAN  Qc  = (Leer1 (P_USBIN, 0x08, 0) & 0x60) != 0;
+  UINT32   Icl = (Snk & 0x02) ? ICL_5V : (Snk & 0x04) ? 1500 : 0;
+  if (Qc) {
+    Icl = (mCr9 && mVin > 7500) ? ICL_9V : ICL_5V;                          /* los 1650 mA, solo si de verdad han llegado los 9 V */
+  }
+  if (Icl == 0 || (mCrActivo && Icl == mCrIclMa && (!Qc || mCr9))) {
     return;                                       /* cargador sin anuncio de corriente: se deja como está */
   }
-  STATIC BOOLEAN Guardado;                       /* los valores originales se guardan solo la primera vez */
-  if (!Guardado) {
-    if (!SpmiLeer (P_CHGR, 0x61, &mCrFcc0, 1) || !SpmiLeer (P_USBIN, 0x70, &mCrIcl0, 1) ||
+  if (mCrFcc0 == 0xEE) {                          /* los valores originales se guardan solo la primera vez */
+    UINT8  f;
+    if (!SpmiLeer (P_CHGR, 0x61, &f, 1) || !SpmiLeer (P_USBIN, 0x70, &mCrIcl0, 1) ||
         !SpmiLeer (P_USBIN, 0x66, &mCrOpt0, 1) || !SpmiLeer (P_USBIN, 0x42, &mCrOvr0, 1)) {
       return;
     }
-    Guardado = TRUE;
+    mCrFcc0 = f;
   }
-  if (!SpmiEscribir (P_CHGR, 0x61, 2500 / 50)) {
-    DEBUG ((DEBUG_WARN, "CargaApagada: sin permiso de escritura en el PMIC; carga normal\n"));
-    return;
+  if (!mCrActivo) {
+    if (!SpmiEscribir (P_CHGR, 0x61, FCC_MA / 50)) {
+      DEBUG ((DEBUG_WARN, "CargaApagada: sin permiso de escritura en el PMIC; carga normal\n"));
+      return;
+    }
+    mCrActivo = TRUE;
   }
-  mCrActivo = TRUE;
-  mCrIclMa  = Icl;
+  mCrIclMa = Icl;
   (VOID)SpmiEscribir (P_USBIN, 0x70, (UINT8)(Icl / 50));
   (VOID)SpmiEscribir (P_USBIN, 0x66, (UINT8)((mCrOpt0 & ~0x03) | 0x01));   /* modo HC */
   (VOID)SpmiEscribir (P_USBIN, 0x42, 0x01);                                  /* ICL override */
-  DEBUG ((DEBUG_WARN, "CargaApagada: carga rapida ICL %u mA, FCC 2500 mA (antes FCC %02x ICL %02x)\n", Icl, mCrFcc0, mCrIcl0));
+  if (Qc && !mCr9) {
+    mCr9 = SpmiEscribir (P_USBIN, 0x43, 0x10);                              /* FORCE_9V, con la corriente ya limitada */
+  }
+  DEBUG ((DEBUG_WARN, "CargaApagada: ICL %u mA, FCC %u mA (antes FCC %02x ICL %02x)\n", Icl, FCC_MA, mCrFcc0, mCrIcl0));
 }
 
 STATIC
@@ -273,12 +328,87 @@ CargaRapidaFin (VOID)
   if (!mCrActivo) {
     return;
   }
-
+  if (mCr9) {
+    (VOID)SpmiEscribir (P_USBIN, 0x43, 0x08);                               /* FORCE_5V; Windows los vuelve a pedir */
+    gBS->Stall (300 * 1000);
+    mCr9 = FALSE;
+  }
   (VOID)SpmiEscribir (P_USBIN, 0x42, mCrOvr0);
   (VOID)SpmiEscribir (P_USBIN, 0x70, mCrIcl0);
   (VOID)SpmiEscribir (P_USBIN, 0x66, mCrOpt0);
   (VOID)SpmiEscribir (P_CHGR, 0x61, mCrFcc0);
   mCrActivo = FALSE;
+}
+
+/* Las mismas zonas que T500Pmic (CargaCuidar): con frio o calor, menos corriente y menos tension.  Decimas de grado */
+STATIC CONST struct { INT16 Desde; UINT16 FccMa, FvMv; } mZonas[] = {
+  { -400, 100, 4100 }, { 0, 1000, 4100 }, { 100, 1500, 4400 }, { 120, 3000, 4400 },
+  { 420, 1500, 4400 }, { 450, 1000, 4100 }, { 500, 500, 4100 }, { 550, 100, 4100 }
+};
+#define ZONA_NORMAL    3
+#define ZONA_SIN_DATO  100
+STATIC UINTN    mZona = ZONA_SIN_DATO;
+STATIC UINT8    mFccSinRapida = 0xEE;
+STATIC BOOLEAN  mLimiteTemp;          /* tension rebajada a proposito: si se para, es normal */
+STATIC UINT8    mFvBase;              /* 0x70 de la tension maxima normal; 0 = no se toca */
+
+STATIC
+UINTN
+ZonaDe (INTN t)
+{
+  UINTN  z = 0;
+  for (UINTN i = 1; i < ARRAY_SIZE (mZonas); i++) {
+    if (t >= mZonas[i].Desde) {
+      z = i;
+    }
+  }
+  return z;
+}
+
+STATIC
+VOID
+CuidarBateria (INTN t)                /* t = -9999: sin lectura */
+{
+  UINTN  z = ZONA_SIN_DATO, Fcc = 1500, Fv = 4400;
+  UINT8  Base = mCrActivo ? FCC_MA / 50 : mCrFcc0, v;
+  if (t > -400 && t < 1000) {
+    z = ZonaDe (t);                   /* para volver hacia lo normal hay que pasarse 2 grados */
+    if (mZona != ZONA_SIN_DATO && mZona > ZONA_NORMAL && z < mZona) {
+      z = ZonaDe (t + 20); if (z > mZona) z = mZona;
+    } else if (mZona < ZONA_NORMAL && z > mZona) {
+      z = ZonaDe (t - 20); if (z < mZona) z = mZona;
+    }
+    Fcc = mZonas[z].FccMa; Fv = mZonas[z].FvMv;
+  }
+  mZona = z;
+  mLimiteTemp = Fv < 4400;
+  if (Base == 0xEE) {                 /* sin carga rapida: lo que habia, que se guarda al necesitarlo */
+    if (!SpmiLeer (P_CHGR, 0x61, &Base, 1)) {
+      return;
+    }
+    mFccSinRapida = mFccSinRapida == 0xEE ? Base : mFccSinRapida;
+    Base = mFccSinRapida;
+  }
+  UINT8  Rf = (UINT8)MIN (Fcc / 50, Base);
+  if (SpmiLeer (P_CHGR, 0x61, &v, 1) && v != Rf) {
+    (VOID)SpmiEscribir (P_CHGR, 0x61, Rf);
+  }
+  UINT8  Rv = (UINT8)MIN ((Fv - 3600) / 10, mFvBase);
+  if (mFvBase != 0 && SpmiLeer (P_CHGR, 0x70, &v, 1) && v != Rv) {
+    (VOID)SpmiEscribir (P_CHGR, 0x70, Rv);
+  }
+}
+
+STATIC
+VOID
+CuidarFin (VOID)                      /* antes de Windows: sin rebajas por temperatura (T500Pmic pone las suyas) */
+{
+  if (mFccSinRapida != 0xEE && mCrFcc0 == 0xEE) {
+    (VOID)SpmiEscribir (P_CHGR, 0x61, mFccSinRapida);
+  }
+  if (mFvBase != 0) {
+    (VOID)SpmiEscribir (P_CHGR, 0x70, mFvBase);
+  }
 }
 
 /* ---------- Medidor de batería CW2017 (I2C 0x63) por I2C por software en GPIO6 (SDA) / GPIO7 (SCL) ----------
@@ -414,7 +544,8 @@ PorTension (UINTN mV)
 STATIC UINTN    mSinCargaN, mSinCargaIntento, mParadas, mBlandos;
 STATIC BOOLEAN  mLlena, mAlta;  /* 95 % o mas; 90 % o mas (lo pone Medir) */
 STATIC UINT8    mSinCargaAviso; /* 1 = sigue sin cargar, 2 = con aviso de humedad */
-STATIC UINT8    mParadaEstado[8];
+STATIC UINT8    mParadaEstado[8];     /* al pararse: 1007 100D 1010 (CHGR), 1210 (BATIF), 1310 (USBIN), 1107 110A 1110 (DCDC) */
+STATIC UINTN    mParadaVin;           /* y la tension del cargador en ese momento */
 
 STATIC
 VOID
@@ -458,18 +589,17 @@ VigilarCarga (BOOLEAN Cable)
   if (Parada && !Antes) {
     mParadas++;
     mParadaEstado[0] = Leer1 (P_CHGR, 0x07, 0xEE);  mParadaEstado[1] = Leer1 (P_CHGR, 0x0D, 0xEE);
-    mParadaEstado[2] = Leer1 (P_CHGR, 0x10, 0xEE);  mParadaEstado[3] = Leer1 (P_CHGR, 0x42, 0xEE);
-    mParadaEstado[4] = Leer1 (P_CHGR, 0x51, 0xEE);
-    if (mPerif[P_MISC].Apid != 0xFFFF) {
-      mParadaEstado[5] = Leer1 (P_MISC, 0x10, 0xEE); mParadaEstado[6] = Leer1 (P_MISC, 0x51, 0xEE); mParadaEstado[7] = Leer1 (P_MISC, 0x53, 0xEE);
-    }
+    mParadaEstado[2] = Leer1 (P_CHGR, 0x10, 0xEE);  mParadaEstado[3] = mPerif[P_BATIF].Apid == 0xFFFF ? 0xEE : Leer1 (P_BATIF, 0x10, 0xEE);
+    mParadaEstado[4] = Leer1 (P_USBIN, 0x10, 0xEE); mParadaEstado[5] = Leer1 (P_DCDC, 0x07, 0xEE);
+    mParadaEstado[6] = Leer1 (P_DCDC, 0x0A, 0xEE);  mParadaEstado[7] = Leer1 (P_DCDC, 0x10, 0xEE);
+    mParadaVin       = TensionEntrada ();
   }
   Antes  = Parada;
   Descon = Cable ? 0 : Descon + 1;
   if (Descon >= 200) {                        /* desenchufado de verdad: empezar de cero */
     mSinCargaIntento = 0; mSinCargaAviso = 0; mSinCargaN = 0;
   }
-  if (!Parada || mLlena) {                    /* con la bateria llena es normal que no cargue */
+  if (!Parada || mLlena || mLimiteTemp) {                    /* con la bateria llena es normal que no cargue */
     STATIC UINTN Bien;
     Bien = Parada ? 0 : Bien + 1;
     if (Bien >= 600 && !mSinCargaAviso) {     /* un minuto cargando: los intentos, a cero */
@@ -491,7 +621,7 @@ VigilarCarga (BOOLEAN Cable)
   if (mSinCargaIntento < 6 && !mAlta) {
     mSinCargaIntento++;
     Reconectar ();
-    mCrActivo = FALSE;                        /* volver a poner la carga rapida (los originales ya estan guardados) */
+    mCrActivo = FALSE; mCr9 = FALSE;          /* volver a poner la carga rapida (los originales ya estan guardados) */
     return 2;
   }
   mSinCargaAviso = (Leer1 (P_TYPEC, 0x0B, 0) & 0x80) ? 2 : 1;
@@ -531,6 +661,10 @@ Medir (UINTN Tick)
   mM.Estado = Leer1 (P_CHGR, 0x06, 0xFF) & 7;          /* BATTERY_CHARGER_STATUS_1 */
   mM.Apsd   = Leer1 (P_USBIN, 0x08, 0);                /* APSD_RESULT_STATUS */
   mM.IclmA  = (UINTN)Leer1 (P_DCDC, 0x07, 0) * 50;     /* ICL_STATUS, 50 mA por paso */
+  mVin = TensionEntrada ();
+  if (mVin > 3000 && (mVinMin == 0 || mVin < mVinMin)) {
+    mVinMin = mVin;
+  }
   mLlena = mM.Ok && mM.Pct256 >= 95 * 256;
   mAlta  = mM.Ok && mM.Pct256 >= 90 * 256;
   if (mM.Ok && mM.DelMedidor && mM.T0 == 0) {
@@ -646,12 +780,12 @@ RegEscribir (CONST CHAR8 *Fin, UINTN Tick)
     return;
   }
   SetMem (L, sizeof (L), ' ');
-  UINTN  n = AsciiSPrint (L, sizeof (L), "#%05d %a %d,%d min %d,%d%% %dmV %dmA e%d cortes %d/%d/%d %02x%02x%02x%02x par %d %02x%02x%02x%02x%02x%02x%02x%02x int %d/%d pon %02x",
+  UINTN  n = AsciiSPrint (L, sizeof (L), "#%05d %a %d,%d min %d,%d%% %dmV %dmA e%d cortes %d/%d/%d %02x%02x%02x%02x par %d %02x%02x%02x%02x%02x%02x%02x%02x int %d/%d v%d/%d/%d",
                           (INT32)mRegNumero, Fin, (INT32)(Tick / 600), (INT32)(Tick % 600 / 60), (INT32)(mM.Pct256 / 256), (INT32)(mM.Pct256 * 10 / 256 % 10),
                           (INT32)mM.mV, (INT32)mM.mA, (INT32)mM.Estado, (INT32)mCortes, (INT32)mCorteMax, (INT32)mCorteAhora,
                           mCorteEstado[0], mCorteEstado[1], mCorteEstado[2], mCorteEstado[3], (INT32)mParadas, mParadaEstado[0], mParadaEstado[1],
                           mParadaEstado[2], mParadaEstado[3], mParadaEstado[4], mParadaEstado[5], mParadaEstado[6], mParadaEstado[7],
-                          (INT32)mBlandos, (INT32)mReconexiones, mMotivo[0]);
+                          (INT32)mBlandos, (INT32)mReconexiones, (INT32)mVin, (INT32)mVinMin, (INT32)mParadaVin);
   if (n < REG_LARGO - 2) {
     SetMem (L + n, REG_LARGO - 2 - n, ' ');
   }
@@ -738,7 +872,7 @@ Pantalla (BOOLEAN Visible)
       Linea (8, L"Temperatura:  %s%d,%d C", mM.TempDc < 0 ? L"-" : L"", (INT32)(t / 10), (INT32)(t % 10));
     }
     Linea (9,  L"Estado:       %s", NombreEstado (mM.Estado));
-    Linea (10, L"Cargador:     %s, limite de entrada %d mA", NombreCargador (mM.Apsd), (INT32)mM.IclmA);
+    Linea (10, L"Cargador:     %s, %d mV, limite de entrada %d mA", NombreCargador (mM.Apsd), (INT32)mVin, (INT32)mM.IclmA);
 
     /* Velocidad de carga: con el % del medidor, a partir de 1 minuto de medidas. */
     UINTN Dt = mM.T - mM.T0;                                /* décimas de segundo */
@@ -913,13 +1047,18 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   VigilanteFuera ();
   {
     UINT8  Fv;                    /* tension maxima: 4,40 V, como Android y T500Pmic (3,6 V + 10 mV por paso) */
-    if (SpmiLeer (P_CHGR, 0x70, &Fv, 1) && Fv > 80 && Fv < 100) {
-      (VOID)SpmiEscribir (P_CHGR, 0x70, 80);
+    if (SpmiLeer (P_CHGR, 0x70, &Fv, 1) && Fv >= 40 && Fv < 100) {
+      mFvBase = MIN (Fv, 80);
+      if (Fv > 80) {
+        (VOID)SpmiEscribir (P_CHGR, 0x70, 80);
+      }
     }
   }
   PrepararEspera ();
+  BuscarQuickCharge ();
   CargaRapida ();
   Medir (1);
+  CuidarBateria (mM.TempDc);
   RegAbrir ();
   RegEscribir ("SIGUE", 0);
   Pantalla (TRUE);
@@ -941,6 +1080,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         RegEscribir ("WINDOWS", Tick);
         RegCerrar ();
         CargaRapidaFin ();
+        CuidarFin ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
@@ -1005,6 +1145,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         RegEscribir ("WINDOWS", Tick);
         RegCerrar ();
         CargaRapidaFin ();
+        CuidarFin ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
@@ -1017,6 +1158,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     if ((Tick % 50) == 0) {
       if (!SinRapida) CargaRapida ();             /* por si el anuncio de corriente del cargador aun no estaba al entrar */
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
+      CuidarBateria (mM.TempDc);
     }
     if ((Tick % 600) == 0) {
       RegEscribir ("SIGUE", Tick);   /* cada minuto */
