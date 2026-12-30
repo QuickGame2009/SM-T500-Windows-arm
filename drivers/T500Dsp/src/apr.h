@@ -13,9 +13,11 @@ C_ASSERT(sizeof(APR) == 20);
 
 static struct { volatile BOOLEAN Hay; ULONG Orden, N; ULONG D[124]; } g_Res;
 static ULONG g_Ficha; static BOOLEAN g_Callado;      /* al tercer sonido ya solo se apunta lo que va mal */
+#define FICHA_MIC   0x40000000u          /* ademas de la otra: trozos de los microfonos (micro.h) */
 #define FICHA_TROZO 0x80000000u          /* fichas de los trozos de sonido (flujo.h) */
 extern volatile LONG g_Gastados; extern volatile ULONG g_MalGastados;
 
+static VOID MicLlega(const APR *H, const ULONG *D);
 static VOID Llega(const UCHAR *D, ULONG N)
 {
     APR h; ULONG c, n;
@@ -27,6 +29,7 @@ static VOID Llega(const UCHAR *D, ULONG N)
     if (h.Ficha & FICHA_TROZO) {        /* un trozo gastado, o devuelto al cerrar */
         ULONG d[4] = { 0 };
         RtlCopyMemory(d, D + c, min(n, 16u));
+        if (h.Ficha & FICHA_MIC) { MicLlega(&h, d); return; }
         if (h.Orden == 0x10D99) { g_Gastados++; if (d[3]) { if (!g_MalGastados++) Log("ASM: trozo %u con error %08X %08X %08X %08X", h.Ficha & 0xFF, d[0], d[1], d[2], d[3]); } }
         else if (!g_MalGastados++) Log("ASM: trozo %u devuelto: %08X (%08X %08X)", h.Ficha & 0xFF, h.Orden, d[0], d[1]);
         return;

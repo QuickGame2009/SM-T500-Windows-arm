@@ -62,6 +62,7 @@ static BOOLEAN g_Luz;                   /* Parameters\Luz, y su alimentacion enc
 #include "disco.h"
 #include "rpc.h"
 #include "sens.h"
+#include "micro.h"
 
 static PKTHREAD g_Hilo; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
 
@@ -199,7 +200,7 @@ static BOOLEAN GiroLibre(VOID)          /* gira Windows la pantalla solo?  Bloqu
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0); PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0), pruebas = ParamLee(L"Pruebas", 0) != 0; LONGLONG pruT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -251,6 +252,12 @@ static VOID Hilo(PVOID C)
             }
         } else {
             if (g_Can.Version) RxTodo();
+            if (pruebas && sensOk && !corre && !g_Dormir && Ahora() - pruT > 2 * g_Frec) {
+                pruT = Ahora();
+                if (ParamLee(L"Micro", 0) && ParamPon(L"Micro", 0) && ParamPon(L"MicroHecho", 0)) {
+                    const BOOLEAN c = g_Callado; g_Callado = FALSE; g_LogOpc = 2; ParamPon(L"MicroHecho", MicPrueba()); g_LogOpc = 0; g_Callado = c;
+                }
+            }
             if (corre && !g_Dormir && fallos < 3) {
                 const LONGLONG t0 = Ahora();
                 if (!fino) { ExSetTimerResolution(10000, TRUE); fino = TRUE; }
