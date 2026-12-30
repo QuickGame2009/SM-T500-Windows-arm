@@ -266,7 +266,6 @@ static VOID Hilo(PVOID C)
             }
         } else {
             if (g_Can.Version) RxTodo();
-            }
             if (corre && !g_Dormir && fallos < 3) {
                 const LONGLONG t0 = Ahora();
                 if (!fino) { ExSetTimerResolution(10000, TRUE); fino = TRUE; }
