@@ -1,32 +1,40 @@
-# micro.ps1 - prueba de los microfonos (T500Dsp, fase 1).  Lo abre PROBAR.cmd
-$ErrorActionPreference = 'SilentlyContinue'; $aqui = $PSScriptRoot; $d = 'C:\T500\drivers'; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Parameters'
-$bueno = (Get-FileHash "$aqui\drivers\T500Dsp\T500Dsp.sys").Hash
-function Puesto { $i = (Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp).ImagePath -replace '^\\SystemRoot', $env:windir -replace '^\\\?\?\\', '' -replace '^system32', "$env:windir\system32"; return (Get-FileHash $i).Hash -eq $bueno }
-if (-not (Puesto)) {
+# micro.ps1 - el microfono en Windows (T500Audio y T500Dsp).  Lo abre PROBAR.cmd
+$ErrorActionPreference = 'SilentlyContinue'; $aqui = $PSScriptRoot; $d = 'C:\T500\drivers'; $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services'; $par = "$srv\T500Dsp\Parameters"
+function Puesto($n) { $i = (Get-ItemProperty "$srv\$n").ImagePath -replace '^\\SystemRoot', $env:windir -replace '^\\\?\?\\', '' -replace '^system32', "$env:windir\system32"; return (Get-FileHash $i).Hash -eq (Get-FileHash "$aqui\drivers\$n\$n.sys").Hash }
+if (-not ((Puesto T500Dsp) -and (Puesto T500Audio))) {
   Write-Host 'PRIMERA PARTE: instalar los drivers' -ForegroundColor Yellow
   New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item "$aqui\drivers\*" $d -Recurse -Force
-  Set-ItemProperty $par Pruebas 1 -Type DWord
+  Set-ItemProperty $par Pruebas 0 -Type DWord; Set-ItemProperty $par Micro 0 -Type DWord
   $env:T500_SIN_PAUSA = '1'
   & cmd.exe /c "`"$d\instalar.cmd`" T500Rpm T500Dsp" | Out-Host
   Write-Host ''; Write-Host 'REINICIA la tablet.  Al entrar, deja que termine la ventana que sale sola, y abre otra vez PROBAR.cmd.' -ForegroundColor Green
   return
 }
 if ((Get-ItemProperty $par).Hecho -ne 1) { Write-Host 'El sonido todavia no esta en marcha.  Espera un minuto y vuelve a abrir PROBAR.cmd (si acabas de instalar, reinicia antes).' -ForegroundColor Yellow; return }
-if ((Get-ItemProperty $par).Pruebas -ne 1) { Set-ItemProperty $par Pruebas 1 -Type DWord; Write-Host 'Preparado.  REINICIA la tablet y abre otra vez PROBAR.cmd.' -ForegroundColor Green; return }
-$enc = ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($enc -lt 60) { Write-Host 'Esperando a que acabe de arrancar...'; Start-Sleep ([int](60 - $enc)) }
-Write-Host 'SEGUNDA PARTE: grabar' -ForegroundColor Yellow
-Write-Host 'Si suena algo, se callara un momento.  Al pulsar Intro, HABLA SIN PARAR (cuenta en voz alta) hasta que diga BASTA.  La tablet se quedara parada un momento.'
-[void](Read-Host 'Pulsa Intro')
-$wav = "$env:windir\T500Dsp-micro.wav"; Remove-Item $wav -Force
-Set-ItemProperty $par MicroHecho 0 -Type DWord; Set-ItemProperty $par Micro 1 -Type DWord
-for ($i = 0; $i -lt 15 -and -not ($h = (Get-ItemProperty $par).MicroHecho); $i++) { Write-Host -NoNewline '.'; Start-Sleep 1 }
-Write-Host ''; Write-Host 'BASTA.' -ForegroundColor Green
-$z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'micro.zip'; $t = "$env:TEMP\micro-t500"; Remove-Item $z, $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
-"Resultado $h, $(Get-Date)", (Get-ItemProperty $par | Select-Object * -Exclude PS* | Format-List | Out-String), (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'SensorsHIDClassDriver' | Format-Table Status, Problem, InstanceId -AutoSize | Out-String -Width 200) | Set-Content "$t\resultado.txt" -Encoding UTF8
-foreach ($f in "$env:windir\T500Dsp.log", "$env:windir\T500Rpm.log", "$env:windir\T500Audio.log", "$d\instalar-sonido.txt", $wav) { if (Test-Path $f) { if ($f -like '*.log') { Get-Content $f -Tail 3000 | Set-Content "$t\$(Split-Path $f -Leaf)" -Encoding UTF8 } else { Copy-Item $f $t } } }
+Add-Type -Namespace T500 -Name Mci -MemberDefinition '[DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern int mciSendStringW(string c, System.Text.StringBuilder r, int n, IntPtr h); [DllImport("winmm.dll")] public static extern int waveInGetNumDevs();'
+$script:sale = @()
+function Mci($c) { $b = New-Object Text.StringBuilder 256; $e = [T500.Mci]::mciSendStringW($c, $b, 256, [IntPtr]::Zero); if ($e) { $script:sale += "MCI: $c -> error $e" }; return $e }
+function Empieza { [void](Mci 'open new type waveaudio alias m'); [void](Mci 'set m time format ms bitspersample 16 channels 2 samplespersec 48000 bytespersec 192000 alignment 4'); return (Mci 'record m') }
+function Acaba($f) { [void](Mci 'stop m'); [void](Mci "save m `"$f`""); [void](Mci 'close m') }
+function Nivel($f) {
+  if (-not (Test-Path $f)) { return -1 }
+  $b = [IO.File]::ReadAllBytes($f); $max = 0; $n = 0; for ($i = 44; $i + 1 -lt $b.Length; $i += 16) { $v = [Math]::Abs([int][BitConverter]::ToInt16($b, $i)); if ($v -gt $max) { $max = $v }; if ($v) { $n++ } }
+  $script:sale += "$(Split-Path $f -Leaf): $($b.Length) bytes, pico $max, $n muestras con sonido"; return $max
+}
+$t = "$env:TEMP\micro-t500"; Remove-Item $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
+$hay = [T500.Mci]::waveInGetNumDevs(); $script:sale += "Microfonos que ve Windows: $hay"; $p1 = $p2 = -1
+if ($hay) {
+  Write-Host 'SEGUNDA PARTE: grabar con Windows' -ForegroundColor Yellow
+  [void](Read-Host 'Pulsa Intro y habla 3 segundos'); [void](Empieza); Start-Sleep 3; Acaba "$t\1.wav"; Write-Host 'BASTA.  Ahora te oyes; mientras tanto se graba otra vez, no hables.' -ForegroundColor Green
+  $p1 = Nivel "$t\1.wav"
+  [void](Empieza); (New-Object Media.SoundPlayer "$t\1.wav").PlaySync(); Acaba "$t\2.wav"
+  $p2 = Nivel "$t\2.wav"
+}
+$z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'micro.zip'; Remove-Item $z -Force
+$per = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' | ForEach-Object { "permiso: $((Get-ItemProperty $_).Value)" }
+"$(Get-Date)", $script:sale, $per, (Get-ItemProperty $par | Select-Object * -Exclude PS* | Format-List | Out-String), (Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'AudioEndpoint', 'MEDIA' -or $_.Service -eq 'SensorsHIDClassDriver' } | Format-Table Status, Problem, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 250) | Set-Content "$t\resultado.txt" -Encoding UTF8
+foreach ($f in "$env:windir\T500Dsp.log", "$env:windir\T500Audio.log", "$env:windir\T500Rpm.log") { if (Test-Path $f) { Get-Content $f -Tail 3000 | Set-Content "$t\$(Split-Path $f -Leaf)" -Encoding UTF8 } }
+if (Test-Path "$d\instalar-sonido.txt") { Copy-Item "$d\instalar-sonido.txt" $t }
 Compress-Archive "$t\*" $z -Force; Remove-Item $t -Recurse -Force
-if ($h -eq 1) {
-  Write-Host 'HA GRABADO.  Vas a oirlo (izquierda, el microfono principal; derecha, el segundo):' -ForegroundColor Green
-  Start-Sleep 1; (New-Object Media.SoundPlayer $wav).PlaySync()
-} else { Write-Host "No ha grabado (se ha quedado en el paso $h)." -ForegroundColor Red }
+if ($p1 -gt 300) { Write-Host "El microfono graba en Windows (nivel $p1; mientras suena, $p2)." -ForegroundColor Green } elseif ($hay) { Write-Host "Windows ve el microfono, pero no graba bien (nivel $p1)." -ForegroundColor Red } else { Write-Host 'Windows no ve ningun microfono.' -ForegroundColor Red }
 Write-Host 'Manda micro.zip, que esta en el Escritorio.  Lleva tu voz grabada: no lo publiques.'
