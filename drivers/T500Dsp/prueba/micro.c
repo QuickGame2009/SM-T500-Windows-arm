@@ -20,7 +20,10 @@ typedef union{LONGLONG QuadPart;}PHYSICAL_ADDRESS;typedef struct{int a;}UNICODE_
 #define B_FATAL 1
 #define PAGE_NOCACHE 0
 typedef struct{USHORT Campo,Tam;UCHAR a,b;USHORT c;UCHAR d,e;USHORT f;ULONG Ficha,Orden;}APR;
-ULONG R32(PUCHAR,ULONG);void W32(PUCHAR,ULONG,ULONG);void Dsb(void);void Log(PCSTR,...)__attribute__((format(printf,1,2)));LONGLONG Ahora(void);LONGLONG g_Frec;BOOLEAN RxTodo(void);ULONG Smp2pEstado(void);BOOLEAN SensAtender(void);void Espera(ULONG);void ClienteFinge(void){}void KeStallExecutionProcessor(ULONG);
+ULONG R32(PUCHAR,ULONG);void W32(PUCHAR,ULONG,ULONG);void Dsb(void);void Log(PCSTR,...)__attribute__((format(printf,1,2)));LONGLONG Ahora(void);LONGLONG g_Frec;BOOLEAN RxTodo(void);ULONG Smp2pEstado(void);BOOLEAN SensAtender(void);void Espera(ULONG);static LONG g_Entre;static long nGra;static int picoG;void MicEntre(void);static void Entretanto(void){MicEntre();}static void ClienteGraba(const UCHAR*d){const SHORT*s=(const void*)d;nGra++;for(int i=0;i<480;i++){assert(s[2*i]==s[2*i+1]);if(s[2*i]>picoG)picoG=s[2*i];}}static ULONG ParamLee(const void*n,ULONG d){return d;}static BOOLEAN g_Callado;static volatile BOOLEAN g_MicVa;typedef unsigned char UC;
+#define VOTA_MICRO 2
+#define TRUE 1
+void ClienteFinge(void){}void KeStallExecutionProcessor(ULONG);
 struct{ULONG Orden,N;ULONG D[124];}g_Res;BOOLEAN AprManda(ULONG,ULONG,USHORT,USHORT,ULONG,const void*,ULONG);BOOLEAN AprPide(ULONG,ULONG,USHORT,const void*,ULONG,PCSTR);BOOLEAN AprHaz(ULONG,ULONG,USHORT,const void*,ULONG,PCSTR);BOOLEAN AprHaz2(ULONG,ULONG,USHORT,USHORT,const void*,ULONG,PCSTR);
 void*MmAllocateContiguousMemorySpecifyCache(size_t,PHYSICAL_ADDRESS,PHYSICAL_ADDRESS,PHYSICAL_ADDRESS,int);PHYSICAL_ADDRESS MmGetPhysicalAddress(void*);
 #define MmNonCached 0
@@ -36,7 +39,7 @@ static int guardado;
 void*ExAllocatePool2(int,size_t,ULONG);void ExFreePoolWithTag(void*,ULONG);
 #define POOL_FLAG_NON_PAGED 0
 #define IOCTL_T500RPM_LDO 0
-NTSTATUS RpmEnviar(ULONG,void*,ULONG);BOOLEAN Voto(void);void VotoFuera(void);PUCHAR Mapa(ULONG64,ULONG,ULONG);
+NTSTATUS RpmEnviar(ULONG,void*,ULONG);BOOLEAN Voto(ULONG);void VotoFuera(ULONG);PUCHAR Mapa(ULONG64,ULONG,ULONG);
 #include "../src/micro.h"
 
 
@@ -57,7 +60,8 @@ void W32(PUCHAR b,ULONG r,ULONG v){int k=cual(b);mira(k);us++;
  mem[k][r/4]=v;}
 void Dsb(void){} void Log(PCSTR f,...){va_list a;va_start(a,f);printf("  ");vprintf(f,a);puts("");va_end(a);}
 LONGLONG Ahora(void){return us;} void Espera(ULONG m){us+=m*1000;} void KeStallExecutionProcessor(ULONG u){us+=u;} ULONG Smp2pEstado(void){return 0;} BOOLEAN SensAtender(void){return 0;}
-BOOLEAN Voto(void){voto=1;return 1;} void VotoFuera(void){assert(!relojes);voto=0;}
+void MicEntre(void){}
+BOOLEAN Voto(ULONG q){voto=1;return 1;} void VotoFuera(ULONG q){assert(!relojes);voto=0;}
 NTSTATUS RpmEnviar(ULONG c,void*p,ULONG n){T500RPM_LDO*l=p;ldo|=l->Id==9?1:2;return 0;}
 static struct{int id;LONGLONG t;}col[16];static int nc,corre,abierto,puerto,ruta;static LONGLONG sig;static double fase;
 BOOLEAN AprHaz(ULONG s,ULONG o,USHORT p,const void*d,ULONG n,PCSTR q){const ULONG*x=d;us+=300;
@@ -73,4 +77,6 @@ BOOLEAN RxTodo(void){while(corre&&nc&&us>=sig){APR h={0};ULONG d[4]={0};int i=co
 void*MmAllocateContiguousMemorySpecifyCache(size_t n,PHYSICAL_ADDRESS a,PHYSICAL_ADDRESS b,PHYSICAL_ADDRESS c,int t){return calloc(1,n);}PHYSICAL_ADDRESS MmGetPhysicalAddress(void*p){PHYSICAL_ADDRESS a={0x90000000};return a;}
 void*ExAllocatePool2(int f,size_t n,ULONG t){return calloc(1,n);}void ExFreePoolWithTag(void*p,ULONG t){free(p);}
 int main(){g_Frec=1000000;cod[0x34CD]=5;ULONG r=MicPrueba();printf("resultado %u, %d ordenes, %lld ms, guardado %d\n",r,cmds,us/1000,guardado);assert(r==1&&!relojes&&!voto&&!puerto&&!abierto&&!ruta);
- ULONG f[]={0x100EF,0x100E5,0x10DB4,0x10DAA};for(int i=0;i<4;i++){fallo=f[i];r=MicPrueba();assert(r==18&&!relojes&&!voto&&!puerto&&!abierto&&!ruta);}fallo=0;r=MicPrueba();assert(r==1);puts("TODO BIEN");}
+ ULONG f[]={0x100EF,0x100E5,0x10DB4,0x10DAA};for(int i=0;i<4;i++){fallo=f[i];r=MicPrueba();assert(r==18&&!g_MicSi&&!relojes&&!voto&&!puerto&&!abierto&&!ruta);}fallo=0;r=MicPrueba();assert(r==1);
+ for(int v=0;v<3;v++){g_Callado=v>0;nGra=0;picoG=0;LONGLONG t=us;assert(MicAbrir()==1);printf("abierto en %lld ms\n",(us-t)/1000);g_MicVa=1;t=us;while(us-t<1000000){Espera(2);RxTodo();assert(MicAtender());}printf("%ld trozos en 1 s, pico %d\n",nGra,picoG);assert(nGra>=98&&nGra<=108&&picoG>900&&picoG<1100);MicCerrar();assert(!relojes&&!voto&&!puerto&&!abierto&&!ruta&&!g_MicSi);}
+ g_Callado=0;assert(MicAbrir()==1);corre=0;nc=0;{LONGLONG t=us;while(MicAtender())Espera(2);assert(us-t>900000&&us-t<1200000);}MicCerrar();assert(!relojes&&!voto);puts("TODO BIEN");}

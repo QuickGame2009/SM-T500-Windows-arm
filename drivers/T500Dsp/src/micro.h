@@ -5,7 +5,8 @@
  *   TX, VA   los "macros" del ADSP: TX filtra y baja a 48 kHz; VA da el ritmo comun
  *   AFE 0xB037 -> ADM -> ASM, sesion 2: de ahi a nuestra memoria
  * Datos de esta tablet: AMIC3 es el microfono principal (ADC2, polarizacion 3) y AMIC1 el segundo (ADC1, polarizacion 1); AMIC2, el de los auriculares.
- * FASE 1, de prueba: solo si Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 2 s en C:\Windows\T500Dsp-micro.wav y lo apaga todo.
+ * Se encienden cuando un programa graba y se apagan a los 2 s de dejarlo.  Parameters\MicUsa: 1 o 3 (que microfono); MicDb: ganancia, 0 a 30.
+ * Prueba, sin Windows de por medio: Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 2 s de los dos en C:\Windows\T500Dsp-micro.wav.
  * Referencias (Linux): drivers/soundwire/qcom.c, sound/soc/codecs/wcd937x.c, lpass-tx-macro.c, lpass-va-macro.c.  De ahi solo registros y orden.
  */
 #pragma once
@@ -13,6 +14,7 @@
 #define MIC_SESION  0x0201
 #define MIC_TROZO   1920u               /* 10 ms, 48 kHz, 16 bits, 2 canales */
 #define MIC_TROZOS  8u
+#define MIC_COLA    7                   /* pedidos por delante */
 #define MIC_TAM     16384u
 static PUCHAR g_MTx, g_MVa, g_MSw, g_MCc, g_MLp, g_MSl, g_MRe;
 static PUCHAR g_Mic; static ULONG g_MicFis, g_MicMapa, g_MicSig, g_SwDev, g_SwHondo, g_SwBanco; static UCHAR g_SwNum;
@@ -28,9 +30,12 @@ static VOID Cambia(PUCHAR B, ULONG R, ULONG Masc, ULONG V) { W32(B, R, (R32(B, R
 static BOOLEAN MicEspera(ULONG Ms)      /* sin dejar solo al ADSP */
 {
     const LONGLONG t = Ahora() + (LONGLONG)Ms * g_Frec / 1000;
-    do { if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE; (VOID)SensAtender(); ClienteFinge(); Espera(1); } while (Ahora() < t);
+    do { if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE; (VOID)SensAtender(); Entretanto(); Espera(1); } while (Ahora() < t);
     return TRUE;
 }
+
+static VOID MicPausa(ULONG Ms) { while (Ms--) { Entretanto(); Espera(1); } }           /* sin que se corte lo que suena */
+#define MLog(...) do { if (!g_Callado) Log(__VA_ARGS__); } while (0)       /* las primeras veces, con detalle */
 
 /* ---------------- SoundWire ---------------- */
 static BOOLEAN SwHueco(ULONG Tope)      /* ordenes en cola */
@@ -70,8 +75,8 @@ static BOOLEAN SwCambiaBanco(VOID)      /* lo preparado en el otro banco entra a
     W32(g_MSw, 0x208, 1u << 10);
     if (!SwPon(15, n ? 0x70 : 0x60, 0x0F)) return FALSE;
     for (i = 0; i < 200 && !(R32(g_MSw, 0x200) & (1u << 10)); i++) KeStallExecutionProcessor(50);
-    Espera(1);
-    Log("SWR: banco %u: orden %s, el controlador va por el %u", n, i < 200 ? "cumplida" : "sin confirmar", R32(g_MSw, 0x104C) & 1);
+    MicPausa(1);
+    MLog("SWR: banco %u: orden %s, el controlador va por el %u", n, i < 200 ? "cumplida" : "sin confirmar", R32(g_MSw, 0x104C) & 1);
     g_SwBanco = n;
     return TRUE;
 }
@@ -93,7 +98,7 @@ static BOOLEAN SwAbrir(VOID)
 {
     ULONG v, i, est = 0;
     Cambia(g_MCc, 0x100, 2, 2); KeStallExecutionProcessor(500); Cambia(g_MCc, 0x100, 2, 0); KeStallExecutionProcessor(500);
-    v = R32(g_MSw, 0); Log("SWR: version %08X, partes %08X", v, R32(g_MSw, 0x100));
+    v = R32(g_MSw, 0); MLog("SWR: version %08X, partes %08X", v, R32(g_MSw, 0x100));
     if ((v >> 24) != 1) { Log("SWR: no es el que se esperaba"); return FALSE; }
     g_SwHondo = (R32(g_MSw, 0x100) >> 10) & 31; if (!g_SwHondo) g_SwHondo = 8;
     W32(g_MSw, 0x101C, 0x0F); W32(g_MSw, 0x500, 1); W32(g_MSw, 0x204, 0x1FFFF);
@@ -101,13 +106,13 @@ static BOOLEAN SwAbrir(VOID)
     W32(g_MSw, 0x1044, 2); W32(g_MSw, 0x314, 0x80000007);
     W32(g_MSw, 0x04, 1); W32(g_MSw, 0x04, 2); W32(g_MSw, 0x208, 0xFFFFFFFF); W32(g_MSw, 0x210, 0); W32(g_MSw, 0x04, 3);
     for (i = 0; i < 100 && !(R32(g_MSw, 0x14) & 1); i++) KeStallExecutionProcessor(500);
-    Log("SWR: tramas %s (%08X)", i < 100 ? "en marcha" : "PARADAS", R32(g_MSw, 0x14));
+    if (!g_Callado || i == 100) Log("SWR: tramas %s (%08X)", i < 100 ? "en marcha" : "PARADAS", R32(g_MSw, 0x14));
     if (i == 100) return FALSE;
-    for (i = 0; i < 200; i++) { est = R32(g_MSw, 0x1090); if (est & 0xFFFFFC) break; Espera(1); }
-    Log("SWR: presentes %08X a los %u ms, avisos %08X", est, i, R32(g_MSw, 0x200));
+    for (i = 0; i < 200; i++) { est = R32(g_MSw, 0x1090); if (est & 0xFFFFFC) break; MicPausa(1); }
+    MLog("SWR: presentes %08X a los %u ms, avisos %08X", est, i, R32(g_MSw, 0x200));
     g_SwDev = 0; g_SwBanco = R32(g_MSw, 0x104C) & 1;
     for (i = 1; i <= 11; i++) if ((est >> (2 * i)) & 3) {
-        Log("SWR: aparato %u: %08X %08X", i, R32(g_MSw, 0x530 + 8 * i), R32(g_MSw, 0x534 + 8 * i));
+        MLog("SWR: aparato %u: %08X %08X", i, R32(g_MSw, 0x530 + 8 * i), R32(g_MSw, 0x534 + 8 * i));
         if (!g_SwDev) g_SwDev = i;
     }
     return g_SwDev != 0;
@@ -119,14 +124,14 @@ static BOOLEAN WcdAbrir(VOID)
     LONG id[4], e16, e17, e29;
     for (ULONG i = 0; i < 4; i++) id[i] = SwLee(g_SwDev, 0x3401 + i);
     e16 = SwLee(g_SwDev, 0x34C0); e17 = SwLee(g_SwDev, 0x34C1); e29 = SwLee(g_SwDev, 0x34CD);
-    Log("WCD: identificacion %02X %02X %02X %02X, fabrica %02X %02X %02X", (UCHAR)id[0], (UCHAR)id[1], (UCHAR)id[2], (UCHAR)id[3], (UCHAR)e16, (UCHAR)e17, (UCHAR)e29);
+    MLog("WCD: identificacion %02X %02X %02X %02X, fabrica %02X %02X %02X", (UCHAR)id[0], (UCHAR)id[1], (UCHAR)id[2], (UCHAR)id[3], (UCHAR)e16, (UCHAR)e17, (UCHAR)e29);
     if (id[0] < 0 || e29 < 0) return FALSE;
     /* despertarlo */
     if (!Cod(0x3103, 0x0E, (UCHAR)(e16 == 2 || e17 > 9 ? e29 & 15 : 0x0E)) || !Cod(0x3103, 0x80, 0x80)) return FALSE;
-    Espera(1); if (!Cod(0x3103, 0x40, 0x40)) return FALSE;
-    Espera(1);
+    MicPausa(1); if (!Cod(0x3103, 0x40, 0x40)) return FALSE;
+    MicPausa(1);
     if (!Cod(0x312A, 0x10, 0) || !Cod(0x3029, 0xF0, 0x80) || !Cod(0x3001, 0x80, 0x80) || !Cod(0x3001, 0x40, 0x40)) return FALSE;
-    Espera(10);
+    MicPausa(10);
     if (!Cod(0x3001, 0x40, 0) || !Cod(0x30E2, 0xFF, 0xD9)) return FALSE;
     for (ULONG r = 0x306B; r <= 0x3071; r += 3) if (!Cod(r, 0xFF, 0xFA) || !Cod(r + 1, 0x38, 0)) return FALSE;
     if (e16 == 1 || e16 == 2) { if (!Cod(0x3029, 0xF0, 0xB0)) return FALSE; }
@@ -134,7 +139,7 @@ static BOOLEAN WcdAbrir(VOID)
     if (!Cod(0x3022, 0x3F, 28) || !Cod(0x3025, 0x3F, 28) || !Cod(0x3409, 0xF0, 0xF0) || !Cod(0x3408, 0x10, 0x10)) return FALSE;
     for (ULONG r = 0x306C; r <= 0x3072; r += 3) if (!Cod(r, 1, 1)) return FALSE;
     if (!Cod(0x3022, 0xC0, 0x40) || !Cod(0x3025, 0xC0, 0x40)) return FALSE;
-    Espera(2);
+    MicPausa(2);
     /* convertidores: ganancia de fabrica de Android; el 2 mira al microfono 3 */
     return Cod(0x300E, 0x1F, 10) && Cod(0x300F, 0x1F, 12) && Cod(0x3127, 0x80, 0x80) && Cod(0x3409, 0x80, 0x80) && Cod(0x3408, 0x18, 0x18) &&
         Cod(0x3457, 0x02, 0x02) && Cod(0x3457, 0x01, 0) && Cod(0x300F, 0x40, 0x40) && Cod(0x3011, 0x40, 0x40) && Cod(0x3409, 0x70, 0x70) &&
@@ -152,7 +157,7 @@ static VOID MacroAbrir(VOID)
     for (ULONG r = 0xD0; r <= 0xD8; r += 4) Cambia(g_MVa, r, 0xEE, 0xCC);
     Cambia(g_MVa, 0x08, 2, 2); Cambia(g_MVa, 0x08, 1, 1); Cambia(g_MVa, 0x08, 2, 0);
     Cambia(g_MTx, 0x90, 1, 1); Cambia(g_MTx, 0x00, 1, 1); Cambia(g_MTx, 0x04, 1, 1); Cambia(g_MTx, 0x08, 1, 1);
-    Log("TX: %X %X %X, VA: %X %X %X %X", R32(g_MTx, 0), R32(g_MTx, 4), R32(g_MTx, 8), R32(g_MVa, 0), R32(g_MVa, 4), R32(g_MVa, 8), R32(g_MVa, 0x80));
+    MLog("TX: %X %X %X, VA: %X %X %X %X", R32(g_MTx, 0), R32(g_MTx, 4), R32(g_MTx, 8), R32(g_MVa, 0), R32(g_MVa, 4), R32(g_MVa, 8), R32(g_MVa, 0x80));
 }
 static VOID DecAbrir(ULONG N, ULONG Mic, UCHAR Db)      /* decimador N <- microfono Mic de SoundWire */
 {
@@ -183,10 +188,10 @@ static BOOLEAN MicPines(VOID)           /* LPI 0 reloj, 1 y 2 datos: funcion 1, 
     static const ULONG tira[3] = { 0, 2, 2 };
     for (ULONG i = 0; i < 3; i++) W32(g_MLp, 0x1000 * i, (R32(g_MLp, 0x1000 * i) & ~0x3FFu) | (4u << 6) | (1u << 2) | tira[i]);
     Cambia(g_MSl, 0, 0x3F, 0x3F);
-    Log("LPI: %08X %08X %08X", R32(g_MLp, 0), R32(g_MLp, 0x1000), R32(g_MLp, 0x2000));
-    W32(g_MRe, 4, 0); W32(g_MRe, 0, (1u << 9) | (7u << 6)); KeStallExecutionProcessor(50); Espera(1);
-    W32(g_MRe, 4, 2); Espera(2);
-    Log("WCD: reset (GPIO 92) %08X %08X", R32(g_MRe, 0), R32(g_MRe, 4));
+    MLog("LPI: %08X %08X %08X", R32(g_MLp, 0), R32(g_MLp, 0x1000), R32(g_MLp, 0x2000));
+    W32(g_MRe, 4, 0); W32(g_MRe, 0, (1u << 9) | (7u << 6)); KeStallExecutionProcessor(50); MicPausa(1);
+    W32(g_MRe, 4, 2); MicPausa(2);
+    MLog("WCD: reset (GPIO 92) %08X %08X", R32(g_MRe, 0), R32(g_MRe, 4));
     return TRUE;
 }
 
@@ -222,7 +227,7 @@ static BOOLEAN MicFlujoAbrir(VOID)
     if (!AprHaz(SVC_ASM, 0x10C10, MIC_SESION, p, 36, "formato de la grabacion")) return FALSE;
     p[0] = 0 | (2 << 16); p[1] = MIC_PUERTO | 0xFFFF0000; p[2] = 0x10312; p[3] = 2 | (16 << 16); p[4] = 48000; p[5] = 1 | (2 << 8); p[6] = 0;
     if (!AprPide(SVC_ADM, 0x10326, MIC_PUERTO, p, 28, "ruta del microfono")) return FALSE;
-    Log("ADM: ruta del microfono: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
+    MLog("ADM: ruta del microfono: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     if (g_Res.Orden != 0x10329 || g_Res.D[0] || (g_Res.D[1] & 0xFFFF) == 0xFF) return FALSE;
     g_MicCopp = (USHORT)g_Res.D[1]; g_MicRuta = TRUE;
     p[0] = 1; p[1] = 1; p[2] = 2 | (1 << 16); p[3] = g_MicCopp;         /* sesion 2 <- una ruta */
@@ -230,7 +235,7 @@ static BOOLEAN MicFlujoAbrir(VOID)
     RtlZeroMemory(p, sizeof(p));
     if (!AprHaz(SVC_ASM, 0x10DAA, MIC_SESION, p, 12, "grabar")) return FALSE;
     g_MicLlenos = 0; g_MicPedidos = g_MicVistos = 0; g_MicSig = 0; g_MicMal = 0;
-    for (ULONG i = 0; i < 6; i++) if (!MicPide()) return FALSE;
+    for (ULONG i = 0; i < MIC_COLA; i++) if (!MicPide()) return FALSE;
     return TRUE;
 }
 static VOID MicFlujoCerrar(VOID)
@@ -238,6 +243,78 @@ static VOID MicFlujoCerrar(VOID)
     if (g_MicFlujo) { AprHaz(SVC_ASM, 0x10BCD, MIC_SESION, NULL, 0, "cerrar la grabacion"); g_MicFlujo = FALSE; }
     if (g_MicRuta) { AprHaz2(SVC_ADM, 0x10327, MIC_PUERTO, g_MicCopp, NULL, 0, "cerrar la ruta del microfono"); g_MicRuta = FALSE; }
     if (g_MicPuerto) { ULONG q = MIC_PUERTO; AprHaz(SVC_AFE, 0x100E6, 0, &q, 4, "cerrar el puerto del microfono"); g_MicPuerto = FALSE; }
+}
+
+/* ---------------- encender y apagar ---------------- */
+static BOOLEAN MicMapas(VOID)
+{
+    if (!g_MTx) g_MTx = Mapa(0x0A620000ull, 0x1000, PAGE_NOCACHE); if (!g_MVa) g_MVa = Mapa(0x0A730000ull, 0x1000, PAGE_NOCACHE);
+    if (!g_MSw) g_MSw = Mapa(0x0A740000ull, 0x2000, PAGE_NOCACHE); if (!g_MCc) g_MCc = Mapa(0x0A7EC000ull, 0x1000, PAGE_NOCACHE);
+    if (!g_MLp) g_MLp = Mapa(0x0A7C0000ull, 0x13000, PAGE_NOCACHE); if (!g_MSl) g_MSl = Mapa(0x0A95A000ull, 0x1000, PAGE_NOCACHE);
+    if (!g_MRe) g_MRe = Mapa(0x0055C000ull, 0x1000, PAGE_NOCACHE);      /* GPIO 92, tesela WEST */
+    return g_MTx && g_MVa && g_MSw && g_MCc && g_MLp && g_MSl && g_MRe;
+}
+static volatile BOOLEAN g_MicSi; static ULONG g_MicPaso, g_MicUsa, g_MicVeces; static BOOLEAN g_MicGraves; static LONGLONG g_MicT0, g_MicTv;
+static VOID MicCerrar(VOID)             /* desde donde se haya llegado */
+{
+    const ULONG p = g_MicPaso; const BOOLEAN vivo = !(Smp2pEstado() & B_FATAL);
+    g_MicVa = FALSE;
+    if (vivo && p >= 12) {
+        MicFlujoCerrar();
+        if (g_MicReloj) {
+            if (p >= 16 && g_SwDev) { if (g_SwBanco) SwPuertos(FALSE); WcdCerrar(); }
+            if (p >= 15) { Cambia(g_MTx, 0x400, 0x20, 0); Cambia(g_MTx, 0x480, 0x20, 0); W32(g_MSw, 0x04, 0); }
+            if (p >= 14) W32(g_MRe, 4, 0);
+            if (p >= 13) { Cambia(g_MTx, 0x08, 1, 0); Cambia(g_MTx, 0x04, 1, 0); Cambia(g_MTx, 0x00, 1, 0); Cambia(g_MVa, 0x08, 1, 0); Cambia(g_MVa, 0x80, 2, 0); Cambia(g_MVa, 0x04, 1, 0); Cambia(g_MVa, 0x00, 1, 0); }
+            MicRelojes(0);
+        }
+        VotoFuera(VOTA_MICRO);
+    }
+    g_MicPaso = 0; g_MicSi = FALSE;
+}
+static ULONG MicAbrir(VOID)             /* 1 bien; si no, hasta donde ha llegado (y todo apagado).  Unos 200 ms */
+{
+    static BOOLEAN luz; const UCHAR db = (UCHAR)min(ParamLee(L"MicDb", 12), 30); ULONG i;
+    g_MicSi = TRUE; g_MicPaso = 10;
+    if (!luz) for (i = 0; i < 2; i++) { /* L9 (digital) y L14 (analogico), 1,8 V.  Se quedan encendidas: L9 la usan tambien otros */
+        T500RPM_LDO l = { i ? 14 : 9, 1, 1800000, 0 }; const NTSTATUS st = RpmEnviar(IOCTL_T500RPM_LDO, &l, sizeof(l));
+        Log("MIC: L%u a 1,8 V: %08X", l.Id, st); if (!NT_SUCCESS(st)) goto mal;
+    }
+    if (!luz) { luz = TRUE; MicPausa(5); }
+    g_MicPaso = 11; if (!MicMapas()) goto mal;
+    g_MicPaso = 12; if (!Voto(VOTA_MICRO) || !MicRelojes(19200000)) goto mal;
+    g_MicPaso = 13; MacroAbrir();
+    g_MicPaso = 14; if (!MicPines()) goto mal;
+    g_MicPaso = 15; if (!SwAbrir()) goto mal;
+    g_MicPaso = 16; if (!WcdAbrir()) goto mal;
+    g_MicPaso = 17; DecAbrir(0, 4, db); DecAbrir(1, 0, db); if (!SwPuertos(TRUE)) goto mal;
+    g_MicPaso = 18; if (!MicFlujoAbrir() || !MicEspera(110)) goto mal;
+    DecSuena(0); DecSuena(1);
+    g_MicUsa = ParamLee(L"MicUsa", 1) == 3 ? 0 : 1; g_MicGraves = FALSE;
+    g_MicVistos = g_MicLlenos;          /* lo de antes de quitar el silencio no vale */
+    g_MicT0 = g_MicTv = Ahora();
+    return 1;
+mal:
+    i = g_MicPaso;
+    Log("MIC: se queda en el paso %u", i);
+    if (i >= 15) Log("SWR: estado %08X, avisos %08X, cola %08X, presentes %08X", R32(g_MSw, 0x14), R32(g_MSw, 0x200), R32(g_MSw, 0x30C), R32(g_MSw, 0x1090));
+    MicCerrar();
+    return i;
+}
+/* Recoger lo grabado y pedir mas.  Hay que llamarla cada menos de 60 ms.  Por los dos lados va el mismo microfono: el 1 (AMIC1) coge la voz seis veces mas fuerte que el 3 (medido el 30-dic) */
+static BOOLEAN MicAtender(VOID)
+{
+    static SHORT t[MIC_TROZO / 2];
+    while (g_MicVistos < g_MicLlenos) {
+        const SHORT *s = (const SHORT *)(g_Mic + ((ULONG)g_MicVistos % MIC_TROZOS) * MIC_TROZO);
+        Dsb();
+        for (ULONG i = 0; i < MIC_TROZO / 4; i++) t[2 * i] = t[2 * i + 1] = s[2 * i + g_MicUsa];
+        ClienteGraba((const UCHAR *)t);
+        g_MicVistos++; g_MicTv = Ahora();
+    }
+    while (g_MicPedidos - g_MicVistos < MIC_COLA) if (!MicPide()) return FALSE;
+    if (!g_MicGraves && Ahora() - g_MicT0 > 3 * g_Frec / 10) { g_MicGraves = TRUE; DecGraves(0); DecGraves(1); }
+    return !g_MicMal && Ahora() - g_MicTv < g_Frec;
 }
 
 /* ---------------- la prueba ---------------- */
@@ -256,56 +333,30 @@ static VOID MicNivel(const SHORT *S, ULONG N, ULONG Seg)        /* N muestras po
     for (ULONG c = 0; c < 2; c++) { ULONG64 r = 0, q = e[c] / N; for (ULONG b = 1u << 15; b; b >>= 1) if ((r + b) * (r + b) <= q) r += b; e[c] = r; media[c] = (LONG)(m[c] / (LONGLONG)N); }
     Log("MIC: segundo %u: principal: pico %d, medio %u, centro %d; segundo micro: pico %d, medio %u, centro %d", Seg, pico[0], (ULONG)e[0], media[0], pico[1], (ULONG)e[1], media[1]);
 }
-static BOOLEAN MicMapas(VOID)
-{
-    if (!g_MTx) g_MTx = Mapa(0x0A620000ull, 0x1000, PAGE_NOCACHE); if (!g_MVa) g_MVa = Mapa(0x0A730000ull, 0x1000, PAGE_NOCACHE);
-    if (!g_MSw) g_MSw = Mapa(0x0A740000ull, 0x2000, PAGE_NOCACHE); if (!g_MCc) g_MCc = Mapa(0x0A7EC000ull, 0x1000, PAGE_NOCACHE);
-    if (!g_MLp) g_MLp = Mapa(0x0A7C0000ull, 0x13000, PAGE_NOCACHE); if (!g_MSl) g_MSl = Mapa(0x0A95A000ull, 0x1000, PAGE_NOCACHE);
-    if (!g_MRe) g_MRe = Mapa(0x0055C000ull, 0x1000, PAGE_NOCACHE);      /* GPIO 92, tesela WEST */
-    return g_MTx && g_MVa && g_MSw && g_MCc && g_MLp && g_MSl && g_MRe;
-}
 static ULONG MicPrueba(VOID)            /* 1 bien; si no, hasta donde ha llegado */
 {
-    const ULONG tam = 2 * 192000; PUCHAR g = NULL; ULONG n = 0, hasta = 10, i; BOOLEAN sw = FALSE; LONGLONG t;
+    const ULONG tam = 2 * 192000; PUCHAR g; ULONG n = 0, hasta, i; LONGLONG t;
     Log("==== PRUEBA DE LOS MICROFONOS");
-    for (i = 0; i < 2; i++) {           /* L9 (digital) y L14 (analogico), 1,8 V.  Se quedan encendidas: L9 la usan tambien otros */
-        T500RPM_LDO l = { i ? 14 : 9, 1, 1800000, 0 }; const NTSTATUS st = RpmEnviar(IOCTL_T500RPM_LDO, &l, sizeof(l));
-        Log("MIC: L%u a 1,8 V: %08X", l.Id, st); if (!NT_SUCCESS(st)) return 10;
-    }
-    Espera(5);
-    if (!MicMapas()) { Log("MIC: no se pueden ver los registros"); return 11; }
-    hasta = 12; if (!Voto() || !MicRelojes(19200000)) goto fin;
-    hasta = 13; Log("---- macros"); MacroAbrir();
-    hasta = 14; Log("---- pines"); if (!MicPines()) goto fin;
-    hasta = 15; Log("---- SoundWire"); sw = TRUE; if (!SwAbrir()) goto fin;
-    hasta = 16; Log("---- codec"); if (!WcdAbrir()) goto fin;
-    hasta = 17; DecAbrir(0, 4, 12); DecAbrir(1, 0, 12); if (!SwPuertos(TRUE)) goto fin;
-    hasta = 18; Log("---- grabacion"); if (!MicFlujoAbrir()) goto fin;
-    if (!MicEspera(110)) goto fin;
-    DecSuena(0); DecSuena(1);
-    hasta = 19; g = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, tam, 'cMDT'); if (!g) goto fin;
-    if (!MicEspera(300)) goto fin;
-    DecGraves(0); DecGraves(1);
-    g_MicVistos = g_MicLlenos;          /* lo de antes de quitar el silencio no vale */
-    for (t = Ahora(), i = 0; n < tam && Ahora() - t < 5 * g_Frec; i++) {
-        if (!MicEspera(1)) break;
-        while (g_MicVistos < g_MicLlenos && n < tam) {
-            const ULONG c = min(MIC_TROZO, tam - n);
-            Dsb(); RtlCopyMemory(g + n, g_Mic + ((ULONG)g_MicVistos % MIC_TROZOS) * MIC_TROZO, c); n += c; g_MicVistos++;
+    hasta = MicAbrir();
+    if (hasta != 1) return hasta;
+    hasta = 19;
+    g = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, tam, 'cMDT');
+    if (g && MicEspera(300)) {
+        DecGraves(0); DecGraves(1);
+        g_MicVistos = g_MicLlenos;
+        for (t = Ahora(); n < tam && Ahora() - t < 5 * g_Frec; ) {
+            if (!MicEspera(1)) break;
+            while (g_MicVistos < g_MicLlenos && n < tam) {
+                const ULONG c = min(MIC_TROZO, tam - n);
+                Dsb(); RtlCopyMemory(g + n, g_Mic + ((ULONG)g_MicVistos % MIC_TROZOS) * MIC_TROZO, c); n += c; g_MicVistos++;
+            }
+            while (g_MicPedidos - g_MicVistos < MIC_COLA) if (!MicPide()) break;
         }
-        while (g_MicPedidos - g_MicVistos < 6) if (!MicPide()) break;
+        Log("MIC: %u de %u bytes en %u ms, %u trozos malos; SWR avisos %08X", n, tam, (ULONG)((Ahora() - t) * 1000 / g_Frec), g_MicMal, R32(g_MSw, 0x200));
+        for (i = 0; i < n / 192000; i++) MicNivel((const SHORT *)(g + i * 192000), 48000, i + 1);
+        if (n >= 48000) { MicGuarda(g, n); hasta = n == tam ? 1 : 20; }
     }
-    Log("MIC: %u de %u bytes en %u ms, %u trozos malos; SWR avisos %08X", n, tam, (ULONG)((Ahora() - t) * 1000 / g_Frec), g_MicMal, R32(g_MSw, 0x200));
-    for (i = 0; i < n / 192000; i++) MicNivel((const SHORT *)(g + i * 192000), 48000, i + 1);
-    if (n >= 48000) { MicGuarda(g, n); hasta = n == tam ? 1 : 20; }
-fin:
-    if (hasta != 1) { Log("MIC: se queda en el paso %u", hasta); if (sw) Log("SWR: estado %08X, avisos %08X, cola %08X, presentes %08X", R32(g_MSw, 0x14), R32(g_MSw, 0x200), R32(g_MSw, 0x30C), R32(g_MSw, 0x1090)); }
-    MicFlujoCerrar();
-    if (sw && g_SwDev && hasta != 15 && !(Smp2pEstado() & B_FATAL)) { if (g_SwBanco) SwPuertos(FALSE); WcdCerrar(); }
-    if (sw) { Cambia(g_MTx, 0x400, 0x20, 0); Cambia(g_MTx, 0x480, 0x20, 0); W32(g_MSw, 0x04, 0); }
-    if (hasta > 13 || hasta == 1) { W32(g_MRe, 4, 0); Cambia(g_MTx, 0x08, 1, 0); Cambia(g_MTx, 0x04, 1, 0); Cambia(g_MTx, 0x00, 1, 0); Cambia(g_MVa, 0x08, 1, 0); Cambia(g_MVa, 0x80, 2, 0); Cambia(g_MVa, 0x04, 1, 0); Cambia(g_MVa, 0x00, 1, 0); }
-    if (g_MicReloj) MicRelojes(0);
-    VotoFuera();
+    MicCerrar();
     if (g) ExFreePoolWithTag(g, 'cMDT');
     Log("==== microfonos: %s", hasta == 1 ? "BIEN" : "MAL");
     return hasta;

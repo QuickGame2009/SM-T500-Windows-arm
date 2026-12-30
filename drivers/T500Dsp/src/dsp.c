@@ -66,6 +66,21 @@ static BOOLEAN g_Luz;                   /* Parameters\Luz, y su alimentacion enc
 
 static PKTHREAD g_Hilo; static volatile BOOLEAN g_Dormir, g_Sonando; static ULONG g_Volumen, g_Veces;
 
+static VOID Entretanto(VOID)            /* mientras se espera otra cosa: que no se corte lo que suena ni lo que se graba */
+{
+    static BOOLEAN dentro;
+    if (dentro) return;
+    dentro = TRUE;
+    if (g_Suena) (VOID)FlujoAtender();
+    if (g_MicVa) (VOID)MicAtender(); else Finge(&g_Gra, FALSE);         /* a lo que suena no se le finge: perderia el principio */
+    dentro = FALSE;
+}
+static VOID Fino(BOOLEAN Si)            /* reloj de Windows a 1 ms */
+{
+    static BOOLEAN va;
+    if (Si != va) { ExSetTimerResolution(Si ? 10000 : 0, Si); va = Si; }
+}
+
 static ULONG ParamLee(PCWSTR Nombre, ULONG Defecto)
 {
     WDFKEY k; ULONG v = Defecto; UNICODE_STRING n;
@@ -142,14 +157,14 @@ static VOID SonidoCerrar(VOID)
         if (g_Puerto) AfePuerto(FALSE);
         if (g_Reloj) AfeReloj(0);
         PinesCerrar();
-        VotoFuera();
+        VotoFuera(VOTA_SONIDO);
     }
     g_Suena = FALSE; g_Sonando = FALSE;
 }
 static BOOLEAN SonidoAbrir(VOID)        /* todo menos los amplificadores: de momento va silencio */
 {
     g_Sonando = TRUE;
-    return Voto() && PinesAbrir() && FlujoAbrir() && AfeReloj(1536000) && AfePuerto(TRUE) && FlujoEmpezar() && FlujoEspera(40);
+    return Voto(VOTA_SONIDO) && PinesAbrir() && FlujoAbrir() && AfeReloj(1536000) && AfePuerto(TRUE) && FlujoEmpezar() && FlujoEspera(40);
 }
 static ULONG AltavocesSi(VOID)
 {
@@ -200,7 +215,7 @@ static BOOLEAN GiroLibre(VOID)          /* gira Windows la pantalla solo?  Bloqu
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0), pruebas = ParamLee(L"Pruebas", 0) != 0; LONGLONG pruT = 0, vigT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, malMic = 0, sensF = 0; BOOLEAN listo, caido, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, ultMic = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0), pruebas = ParamLee(L"Pruebas", 0) != 0; LONGLONG pruT = 0, vigT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -226,7 +241,7 @@ static VOID Hilo(PVOID C)
     KeSetPriorityThread(KeGetCurrentThread(), 26);
     for (;;) {
         NTSTATUS st; BOOLEAN corre;
-        d.QuadPart = -10000ll * (prisa ? 1 : g_Sonando ? 2 : g_Cli.Corre ? 10 : 50);
+        d.QuadPart = -10000ll * (prisa ? 1 : g_Sonando || g_MicSi ? 2 : g_Cli.Corre || g_Gra.Corre ? 10 : 50);
         st = KeWaitForMultipleObjects(2, que, WaitAny, Executive, KernelMode, FALSE, &d, NULL);
         if (st == STATUS_WAIT_0) break;
         if (g_EnMarcha && g_Smem) {
@@ -250,25 +265,25 @@ static VOID Hilo(PVOID C)
             pruT = Ahora();
             if (ParamLee(L"Micro", 0) && ParamPon(L"Micro", 0) && ParamPon(L"MicroHecho", 0)) {
                 const BOOLEAN c = g_Callado;
+                if (g_MicSi) MicCerrar();
                 if (g_Sonando) SonidoCerrar();          /* lo que suene sigue despues */
                 g_Callado = FALSE; g_LogOpc = 2; ParamPon(L"MicroHecho", MicPrueba()); g_LogOpc = 0; g_Callado = c;
                 continue;
             }
         }
-        if (!listo || caido || g_Can.Roto) { if (g_Va || g_Sonando) SonidoCerrar(); ClienteFinge(); if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; } continue; }
+        if (!listo || caido || g_Can.Roto) { if (g_Va || g_Sonando) SonidoCerrar(); if (g_MicSi) MicCerrar(); ClienteFinge(); Fino(FALSE); continue; }
         if (g_Sonando) {
             if (!FlujoAtender()) { Log("el sonido se ha cortado"); SonidoCerrar(); fallos++; continue; }
             if (corre) ultimo = Ahora();
             if (g_Dormir || Ahora() - ultimo > 8 * g_Frec) {
                 if (g_Huecos) Log("cortes de sonido: %u (el ultimo, a los %u ms de empezar)", g_Huecos, g_HuecoMs);
                 SonidoCerrar();
-                if (fino) { ExSetTimerResolution(0, FALSE); fino = FALSE; }
             }
         } else {
             if (g_Can.Version) RxTodo();
             if (corre && !g_Dormir && fallos < 3) {
                 const LONGLONG t0 = Ahora();
-                if (!fino) { ExSetTimerResolution(10000, TRUE); fino = TRUE; }
+                Fino(TRUE);
                 g_Callado = g_Veces >= 2;
                 if (!g_Callado) Log("---- suena algo (%u)", g_Veces + 1);
                 if (SonidoAbrir() && AltavocesSi()) {
@@ -277,15 +292,32 @@ static VOID Hilo(PVOID C)
                 } else { SonidoCerrar(); if (++fallos >= 3) Log("tres veces sin poder sonar: no se intenta mas hasta reiniciar"); }
             } else ClienteFinge();
         }
+        /* el microfono, solo mientras alguien graba */
+        corre = g_Gra.Corre;
+        if (g_MicSi) {
+            if (!MicAtender()) { Log("el microfono se ha cortado"); MicCerrar(); malMic++; continue; }
+            if (malMic && Ahora() - g_MicT0 > 10 * g_Frec) malMic = 0;
+            if (corre) ultMic = Ahora();
+            if (g_Dormir || Ahora() - ultMic > 2 * g_Frec) MicCerrar();
+        } else if (corre && !g_Dormir && malMic < 3) {
+            const LONGLONG t0 = Ahora();
+            Fino(TRUE);
+            g_Callado = g_MicVeces >= 2 && !malMic;
+            MLog("---- alguien graba (%u)", g_MicVeces + 1);
+            if (MicAbrir() == 1) { g_MicVa = TRUE; ultMic = Ahora(); g_MicVeces++; MLog("microfono encendido en %u ms", (ULONG)((Ahora() - t0) * 1000 / g_Frec)); }
+            else if (++malMic >= 3) Log("tres veces sin poder grabar: no se intenta mas hasta reiniciar");
+        } else Finge(&g_Gra, FALSE);
+        Fino(g_Sonando || g_MicSi);
     }
+    if (g_MicSi) MicCerrar();
     if (g_Sonando) SonidoCerrar();
-    if (fino) ExSetTimerResolution(0, FALSE);
+    Fino(FALSE);
     if (!sensOk) ParamPon(L"FallosSens", 0);              /* se para por las buenas */
     /* el ADSP se queda en marcha, y la memoria del sonido con el */
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-static const T500DSP_SONIDO g_Sonido = { T500DSP_VERSION, CliAbrir, CliCerrar, CliMarcha, CliAlPrincipio, CliPosicion };
+static const T500DSP_SONIDO g_Sonido = { T500DSP_VERSION, { CliAbrir, CliCerrar, CliMarcha, CliAlPrincipio, CliPosicion }, { GraAbrir, GraCerrar, GraMarcha, GraAlPrincipio, GraPosicion } };
 static VOID EvtInterna(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG Orden)
 {
     T500DSP_SONIDO *s; NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
@@ -325,12 +357,12 @@ static NTSTATUS EvtRelease(WDFDEVICE D, WDFCMRESLIST A)
     return STATUS_SUCCESS;
 }
 static NTSTATUS EvtD0Entry(WDFDEVICE D, WDF_POWER_DEVICE_STATE S) { UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S); g_Dormir = FALSE; return STATUS_SUCCESS; }
-static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)        /* al apagar o dormir: altavoces fuera antes de que se vaya la corriente */
+static NTSTATUS EvtD0Exit(WDFDEVICE D, WDF_POWER_DEVICE_STATE S)        /* al apagar o dormir: altavoces y microfono fuera antes de que se vaya la corriente */
 {
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(S);
     g_Dormir = TRUE;
     KeSetEvent(&g_Algo, 0, FALSE);
-    for (ULONG i = 0; i < 300 && g_Hilo && g_Sonando; i++) Espera(10);
+    for (ULONG i = 0; i < 300 && g_Hilo && (g_Sonando || g_MicSi); i++) Espera(10);
     return STATUS_SUCCESS;
 }
 
