@@ -1,0 +1,11 @@
+﻿SM-T500 en TWRP; panel hx83102e lide_hsd; bateria 78 %
+PREPARADO.  Todavia no se ha cambiado nada en la tablet.
+instalar=True
+== Firmware del tactil, de la propia tablet
+Copiado: Himax_firmware_lide_hsd.bin, 131072 bytes
+== Imagen de Windows (de 10 a 25 minutos)
+aviso de prueba 
+Microsoft Windows [Version 10.0.26100.34034]
+origen=[D:\a\_temp\kit de prueba\mi install.wim] fw=True nro=True
+== PREPARADO.  Todavia no se ha cambiado nada en la tablet.
+
