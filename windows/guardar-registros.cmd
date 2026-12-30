@@ -22,6 +22,8 @@ $s=& {
   Get-PnpDevice -PresentOnly|Where-Object{$_.Class -match 'Sensor' -or $_.InstanceId -match 'VHF|HID_DEVICE_UP:0020'}|Format-Table Status,Problem,Class,FriendlyName,InstanceId -AutoSize|Out-String -Width 220
   Get-Service SensorService,SensrSvc,SensorDataService,hidserv|Format-Table Name,Status,StartType|Out-String; Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation|Format-List * -Exclude PS*|Out-String
   powercfg /query scheme_current 7516b95f-f776-4464-8c53-06167f40cc99 fbd9aa66-9553-4097-ba44-ed6e9d65eab8
+  '--- Pantalla inalambrica (Miracast)'; netsh wlan show drivers|Select-String 'Driver|Controlador|inal|Wireless|Gr.fic|Graphic|Wi-Fi'; netsh wlan show wirelesscapabilities
+  $x="$env:TEMP\t5dx.txt"; Remove-Item $x -Force; Start-Process dxdiag.exe "/whql:off /t $x"; for($i=0;$i -lt 60 -and -not (Test-Path $x);$i++){Start-Sleep 1}; Start-Sleep 2; Get-Content $x|Select-String 'Miracast|Driver Model|WDDM|Modelo de controlador'|Select-Object -First 8; Remove-Item $x -Force
   '--- Bateria, sonido, discos'; Get-CimInstance Win32_Battery|Format-List EstimatedChargeRemaining,BatteryStatus|Out-String; Get-CimInstance Win32_SoundDevice|Format-List Name,Status|Out-String; Get-Disk|Format-Table Number,FriendlyName,BusType,Size|Out-String
   '--- Tareas'; schtasks /query /tn '\T500\' /fo list
   '--- Encendidos y errores'; Get-WinEvent -FilterHashtable @{LogName='System';Id=41,1001,6005,6006,6008,1074,7000,7023,7031,7034;StartTime=(Get-Date).AddHours(-6)}|Sort-Object TimeCreated|ForEach-Object{"$($_.TimeCreated.ToString('HH:mm:ss'))  $($_.Id)  $(($_.Message -replace '\s+',' '))"}
