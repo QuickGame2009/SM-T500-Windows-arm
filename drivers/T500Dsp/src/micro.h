@@ -5,7 +5,7 @@
  *   TX, VA   los "macros" del ADSP: TX filtra y baja a 48 kHz; VA da el ritmo comun
  *   AFE 0xB037 -> ADM -> ASM, sesion 2: de ahi a nuestra memoria
  * Datos de esta tablet: AMIC3 es el microfono principal (ADC2, polarizacion 3) y AMIC1 el segundo (ADC1, polarizacion 1); AMIC2, el de los auriculares.
- * Se encienden cuando un programa graba y se apagan a los 2 s de dejarlo.  Parameters\MicUsa: 0 los dos (izquierda AMIC3, derecha AMIC1), 1 o 3 uno solo; MicDb: ganancia, 0 a 30.
+ * Se encienden cuando un programa graba y se apagan a los 2 s de dejarlo.  Parameters\MicUsa: 0 los dos (izquierda AMIC1, el de arriba, que es el que mas se oye; derecha AMIC3), 1 o 3 uno solo.  MicDb: ganancia, 0 a 30.
  * Prueba, sin Windows de por medio: Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 2 s de los dos en C:\Windows\T500Dsp-micro.wav.
  * Referencias (Linux): drivers/soundwire/qcom.c, sound/soc/codecs/wcd937x.c, lpass-tx-macro.c, lpass-va-macro.c.  De ahi solo registros y orden.
  */
@@ -254,7 +254,7 @@ static BOOLEAN MicMapas(VOID)
     if (!g_MRe) g_MRe = Mapa(0x0055C000ull, 0x1000, PAGE_NOCACHE);      /* GPIO 92, tesela WEST */
     return g_MTx && g_MVa && g_MSw && g_MCc && g_MLp && g_MSl && g_MRe;
 }
-static volatile BOOLEAN g_MicSi; static ULONG g_MicPaso, g_MicUsa, g_MicVeces; static BOOLEAN g_MicGraves; static LONGLONG g_MicT0, g_MicTv;
+static volatile BOOLEAN g_MicSi; static ULONG g_MicPaso, g_MicUsa, g_MicVeces; static BOOLEAN g_MicGraves; static LONG g_MicSube; static LONGLONG g_MicT0, g_MicTv;
 static VOID MicCerrar(VOID)             /* desde donde se haya llegado */
 {
     const ULONG p = g_MicPaso; const BOOLEAN vivo = !(Smp2pEstado() & B_FATAL);
@@ -274,7 +274,7 @@ static VOID MicCerrar(VOID)             /* desde donde se haya llegado */
 }
 static ULONG MicAbrir(VOID)             /* 1 bien; si no, hasta donde ha llegado (y todo apagado).  Unos 200 ms */
 {
-    static BOOLEAN luz; const UCHAR db = (UCHAR)min(ParamLee(L"MicDb", 12), 30); ULONG i;
+    static BOOLEAN luz; const UCHAR db = (UCHAR)min(ParamLee(L"MicDb", 20), 30); ULONG i;
     g_MicSi = TRUE; g_MicPaso = 10;
     if (!luz) for (i = 0; i < 2; i++) { /* L9 (digital) y L14 (analogico), 1,8 V.  Se quedan encendidas: L9 la usan tambien otros */
         T500RPM_LDO l = { i ? 14 : 9, 1, 1800000, 0 }; const NTSTATUS st = RpmEnviar(IOCTL_T500RPM_LDO, &l, sizeof(l));
@@ -290,7 +290,7 @@ static ULONG MicAbrir(VOID)             /* 1 bien; si no, hasta donde ha llegado
     g_MicPaso = 17; DecAbrir(0, 4, db); DecAbrir(1, 0, db); if (!SwPuertos(TRUE)) goto mal;
     g_MicPaso = 18; if (!MicFlujoAbrir() || !MicEspera(110)) goto mal;
     DecSuena(0); DecSuena(1);
-    g_MicUsa = ParamLee(L"MicUsa", 0); g_MicGraves = FALSE;
+    g_MicUsa = ParamLee(L"MicUsa", 0); g_MicGraves = FALSE; g_MicSube = 0;
     g_MicVistos = g_MicLlenos;          /* lo de antes de quitar el silencio no vale */
     g_MicT0 = g_MicTv = Ahora();
     return 1;
@@ -307,9 +307,10 @@ static BOOLEAN MicAtender(VOID)
     static SHORT t[MIC_TROZO / 2];
     while (g_MicVistos < g_MicLlenos) {
         const SHORT *s = (const SHORT *)(g_Mic + ((ULONG)g_MicVistos % MIC_TROZOS) * MIC_TROZO);
-        const ULONG iz = g_MicUsa == 1, de = g_MicUsa != 3;
+        const ULONG iz = g_MicUsa != 3, de = g_MicUsa == 1; const LONG sube = min(g_MicSube, 20);       /* muchos programas solo cogen la izquierda */
         Dsb();
-        for (ULONG i = 0; i < MIC_TROZO / 4; i++) { t[2 * i] = s[2 * i + iz]; t[2 * i + 1] = s[2 * i + de]; }
+        for (ULONG i = 0; i < MIC_TROZO / 4; i++) { t[2 * i] = (SHORT)(s[2 * i + iz] * sube / 20); t[2 * i + 1] = (SHORT)(s[2 * i + de] * sube / 20); }
+        g_MicSube++;                    /* los primeros 200 ms, subiendo: al quitar el silencio hay un chasquido */
         ClienteGraba((const UCHAR *)t);
         g_MicVistos++; g_MicTv = Ahora();
     }

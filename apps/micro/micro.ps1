@@ -4,7 +4,7 @@ function Puesto($n) { $i = (Get-ItemProperty "$srv\$n").ImagePath -replace '^\\S
 if (-not ((Puesto T500Dsp) -and (Puesto T500Audio))) {
   Write-Host 'PRIMERA PARTE: instalar los drivers' -ForegroundColor Yellow
   New-Item -ItemType Directory $d -Force | Out-Null; Copy-Item "$aqui\drivers\*" $d -Recurse -Force
-  Set-ItemProperty $par Pruebas 0 -Type DWord; Set-ItemProperty $par Micro 0 -Type DWord
+  Remove-ItemProperty $par MicUsa, MicDb; Set-ItemProperty $par Pruebas 0 -Type DWord; Set-ItemProperty $par Micro 0 -Type DWord
   $env:T500_SIN_PAUSA = '1'
   & cmd.exe /c "`"$d\instalar.cmd`" T500Rpm T500Dsp" | Out-Host
   Write-Host ''; Write-Host 'REINICIA la tablet.  Al entrar, deja que termine la ventana que sale sola, y abre otra vez PROBAR.cmd.' -ForegroundColor Green
@@ -22,9 +22,9 @@ function Nivel($f) {
   foreach ($c in 0, 1) {
     $p = 0; $s = 0.0; $n = 0; for ($i = 44 + 2 * $c; $i + 1 -lt $b.Length; $i += 16) { $v = [Math]::Abs([int][BitConverter]::ToInt16($b, $i)); if ($v -gt $p) { $p = $v }; $s += $v * $v; $n++ }
     if ($n) { $r[$c] = [int][Math]::Sqrt($s / $n) }; if ($p -gt $max) { $max = $p }
-    $script:sale += "$(Split-Path $f -Leaf), $(('izquierda (AMIC3)', 'derecha (AMIC1, arriba)')[$c]): pico $p, medio $($r[$c]), $n muestras"
+    $script:sale += "$(Split-Path $f -Leaf), $(('izquierda (AMIC1, arriba)', 'derecha (AMIC3)')[$c]): pico $p, medio $($r[$c]), $n muestras"
   }
-  Write-Host "   nivel del de arriba: $($r[1]); del otro: $($r[0])"; return $max
+  Write-Host "   nivel del de arriba: $($r[0]); del otro: $($r[1])"; return $max
 }
 $t = "$env:TEMP\micro-t500"; Remove-Item $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
 $hay = [T500.Mci]::waveInGetNumDevs(); $script:sale += "Microfonos que ve Windows: $hay"; $p1 = $p2 = -1
