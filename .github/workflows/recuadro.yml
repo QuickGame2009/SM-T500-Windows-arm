@@ -14,8 +14,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\foto.png")
           (Get-CimInstance Win32_OperatingSystem).Version
           Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-          Start-Process notepad; Start-Process explorer C:\Windows; Start-Process msedge '--no-first-run about:blank'; Start-Process ms-settings:about; Start-Process regedit; Start-Sleep 20
-          Start-Process .\T500Recuadro.exe; Start-Sleep 2
-          $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(200000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt
-          Get-Process T500Recuadro | ForEach-Object { "T500Recuadro: $([int]($_.WorkingSet64/1KB)) KB, CPU $($_.CPU) s" }
-          Start-Process .\T500Recuadro.exe /fuera; Start-Sleep 2; "abiertos tras /fuera: $(@(Get-Process T500Recuadro -ErrorAction SilentlyContinue).Count)"
+          Start-Process wt; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
+          function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
+          '== sin el programa (tiene que salir MAL lo de tamano: en vivo)'; Va
+          Start-Process .\T500Recuadro.exe; Start-Sleep 2; '== con el programa'; Va
