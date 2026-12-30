@@ -8,6 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          Get-Process WWAHost, UserOOBEBroker, OOBE* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          Get-Process WWAHost, UserOOBEBroker, OOBE* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5
+          Get-Process | Where-Object MainWindowHandle -ne 0 | Format-Table Id, ProcessName, MainWindowTitle | Out-String
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\foto.png")
           (Get-CimInstance Win32_OperatingSystem).Version
           $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(150000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt
