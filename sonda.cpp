@@ -1,0 +1,34 @@
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <cstdio>
+#include <cstring>
+static int g_modo; static HWND g_w; static LONGLONG g_t0; static volatile int g_n, g_cambios; static volatile bool g_ini; static CRITICAL_SECTION g_c;
+static double Ms(){LARGE_INTEGER c,f;QueryPerformanceCounter(&c);QueryPerformanceFrequency(&f);return (c.QuadPart-g_t0)*1000.0/f.QuadPart;}
+static void L(const char*f,...){va_list a;va_start(a,f);EnterCriticalSection(&g_c);printf("   %7.1f ",Ms());vprintf(f,a);printf("\n");fflush(stdout);LeaveCriticalSection(&g_c);va_end(a);}
+static BOOL Lee(){BOOL b=9;SystemParametersInfoW(SPI_GETDRAGFULLWINDOWS,0,&b,0);return b;}
+static void Pon(BOOL b){double a=Ms();BOOL r=SystemParametersInfoW(SPI_SETDRAGFULLWINDOWS,b,nullptr,0);L("pongo %d -> %d err %lu queda %d (%.2f ms)",b,r,r?0:GetLastError(),Lee(),Ms()-a);}
+static LRESULT CALLBACK P(HWND w,UINT m,WPARAM p,LPARAM l){
+  if(m==WM_ENTERSIZEMOVE)L("ventana: ENTERSIZEMOVE opcion %d",Lee()); if(m==WM_EXITSIZEMOVE)L("ventana: EXITSIZEMOVE");
+  if(m==WM_NCPOINTERDOWN)L("ventana: NCPOINTERDOWN ht %d",HIWORD(p)); if(m==WM_NCLBUTTONDOWN)L("ventana: NCLBUTTONDOWN ht %d extra %llx",(int)p,(unsigned long long)GetMessageExtraInfo()); if(m==WM_SYSCOMMAND)L("ventana: SYSCOMMAND %x",(unsigned)p);
+  if(m==WM_WINDOWPOSCHANGED)g_cambios++;
+  return DefWindowProcW(w,m,p,l);}
+static DWORD WINAPI Ventana(void*){WNDCLASSW c={};c.lpfnWndProc=P;c.lpszClassName=L"Sonda";c.hInstance=GetModuleHandleW(0);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);c.hCursor=LoadCursor(0,IDC_ARROW);RegisterClassW(&c);
+  g_w=CreateWindowExW(WS_EX_TOPMOST,L"Sonda",L"Sonda",WS_OVERLAPPEDWINDOW|WS_VISIBLE,100,100,400,300,0,0,0,0);MSG m;while(GetMessageW(&m,0,0,0)>0){TranslateMessage(&m);DispatchMessageW(&m);}return 0;}
+static LRESULT CALLBACK Raton(int n,WPARAM p,LPARAM l){auto*h=(MSLLHOOKSTRUCT*)l;if(n==0&&(p==WM_LBUTTONDOWN||p==WM_LBUTTONUP)){L("gancho raton %s en %ld,%ld extra %llx marcas %lx",p==WM_LBUTTONDOWN?"ABAJO":"arriba",h->pt.x,h->pt.y,(unsigned long long)h->dwExtraInfo,h->flags);
+  if(g_modo==3&&p==WM_LBUTTONDOWN)Pon(FALSE);if(g_modo==3&&p==WM_LBUTTONUP)Pon(TRUE);}return CallNextHookEx(0,n,p,l);}
+static void CALLBACK Av(HWINEVENTHOOK,DWORD e,HWND w,LONG o,LONG,DWORD,DWORD){if(o)return;L("aviso %s",e==EVENT_SYSTEM_MOVESIZESTART?"MOVESIZESTART":"MOVESIZEEND");if(g_modo==2)Pon(e!=EVENT_SYSTEM_MOVESIZESTART);}
+static LRESULT CALLBACK Q(HWND w,UINT m,WPARAM p,LPARAM l){if(m==WM_INPUT){UINT n=0;GetRawInputData((HRAWINPUT)l,RID_INPUT,0,&n,sizeof(RAWINPUTHEADER));static BYTE b[4096];if(n<=sizeof(b)&&GetRawInputData((HRAWINPUT)l,RID_INPUT,b,&n,sizeof(RAWINPUTHEADER))==n){static int v;if(v++<6)L("WM_INPUT tipo %lu",((RAWINPUT*)b)->header.dwType);}}return DefWindowProcW(w,m,p,l);}
+static DWORD WINAPI Ayuda(void*){WNDCLASSW c={};c.lpfnWndProc=Q;c.lpszClassName=L"Ay";c.hInstance=GetModuleHandleW(0);RegisterClassW(&c);HWND h=CreateWindowW(L"Ay",0,0,0,0,0,0,HWND_MESSAGE,0,0,0);RAWINPUTDEVICE r={0x0D,4,RIDEV_INPUTSINK,h};printf("raw %d\n",RegisterRawInputDevices(&r,1,sizeof(r)));
+  SetWindowsHookExW(WH_MOUSE_LL,Raton,GetModuleHandleW(0),0);SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART,EVENT_SYSTEM_MOVESIZEEND,0,Av,0,0,WINEVENT_OUTOFCONTEXT);g_ini=true;MSG m;while(GetMessageW(&m,0,0,0)>0)DispatchMessageW(&m);return 0;}
+typedef BOOL(WINAPI*TI)(UINT32,DWORD);typedef BOOL(WINAPI*TJ)(UINT32,const POINTER_TOUCH_INFO*);static TJ J;
+static BOOL Dedo(int x,int y,int q){POINTER_TOUCH_INFO t={};t.pointerInfo.pointerType=PT_TOUCH;t.pointerInfo.ptPixelLocation={x,y};t.touchMask=TOUCH_MASK_CONTACTAREA;t.rcContact={x-2,y-2,x+2,y+2};
+  t.pointerInfo.pointerFlags=q==0?POINTER_FLAG_DOWN|POINTER_FLAG_INRANGE|POINTER_FLAG_INCONTACT:q==1?POINTER_FLAG_UPDATE|POINTER_FLAG_INRANGE|POINTER_FLAG_INCONTACT:POINTER_FLAG_UP;return J(1,&t);}
+static void Rat(int x,int y,DWORD f){SetCursorPos(x,y);INPUT i={};i.type=INPUT_MOUSE;i.mi.dwFlags=f?f:MOUSEEVENTF_MOVE;SendInput(1,&i,sizeof(i));}
+static void Arrastra(bool dedo,bool tam){SetWindowPos(g_w,HWND_TOPMOST,100,100,400,300,SWP_SHOWWINDOW);SetForegroundWindow(g_w);Sleep(400);RECT r;GetWindowRect(g_w,&r);int x=tam?r.right-9:r.left+150,y=tam?r.bottom-9:r.top+12;
+  LRESULT ht=SendMessageW(g_w,WM_NCHITTEST,0,MAKELPARAM(x,y));printf("--- %s %s, modo %d, opcion %d, ht %lld\n",dedo?"DEDO":"RATON",tam?"tamano":"mover",g_modo,Lee(),(long long)ht);LARGE_INTEGER c;QueryPerformanceCounter(&c);g_t0=c.QuadPart;g_cambios=0;
+  if(dedo){if(!Dedo(x,y,0))printf("   no inyecta %lu\n",GetLastError());}else{Rat(x,y,0);Rat(x,y,MOUSEEVENTF_LEFTDOWN);}
+  int vivos=0;RECT a;GetWindowRect(g_w,&a);for(int i=1;i<=40;i++){Sleep(15);if(dedo)Dedo(x+i*4,y+i*3,1);else Rat(x+i*4,y+i*3,0);RECT b;GetWindowRect(g_w,&b);if(memcmp(&a,&b,16))vivos++;a=b;}
+  Sleep(100);if(dedo)Dedo(x+160,y+120,2);else Rat(x+160,y+120,MOUSEEVENTF_LEFTUP);Sleep(500);RECT f;GetWindowRect(g_w,&f);printf("   RESULTADO: cambios en vivo %d; final %ld,%ld %ldx%ld; opcion %d\n",vivos,f.left,f.top,f.right-f.left,f.bottom-f.top,Lee());}
+int main(){InitializeCriticalSection(&g_c);LARGE_INTEGER c;QueryPerformanceCounter(&c);g_t0=c.QuadPart;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HMODULE u=GetModuleHandleA("user32");auto I=(TI)(void*)GetProcAddress(u,"InitializeTouchInjection");J=(TJ)(void*)GetProcAddress(u,"InjectTouchInput");printf("toque %d; pantalla %dx%d\n",I(1,1),GetSystemMetrics(0),GetSystemMetrics(1));
+  CloseHandle(CreateThread(0,0,Ventana,0,0,0));CloseHandle(CreateThread(0,0,Ayuda,0,0,0));Sleep(1000);
+  for(int m=0;m<4;m++){g_modo=m;Pon(m!=1);for(int d=0;d<2;d++){Arrastra(d,true);if(m<2)Arrastra(d,false);}}Pon(TRUE);return 0;}

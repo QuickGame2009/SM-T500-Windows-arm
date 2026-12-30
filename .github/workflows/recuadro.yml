@@ -1,0 +1,13 @@
+name: Recuadro
+on: { push: { branches: [prueba-recuadro] } }
+jobs:
+  recuadro:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Get-Process WWAHost, UserOOBEBroker, OOBE* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          (Get-CimInstance Win32_OperatingSystem).Version
+          $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(150000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt
