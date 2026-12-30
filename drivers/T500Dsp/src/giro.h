@@ -31,6 +31,21 @@ typedef struct { UCHAR Id, Estado, Porque; SHORT V[3]; } GI_MEDIDA;
 #pragma pack(pop)
 C_ASSERT(sizeof(GI_AJUSTES) == 15 && sizeof(GI_MEDIDA) == 9);
 
+/* Visto el 29 y el 30-dic: a veces Windows pide el primer informe del sensor, no le llega en 5 s (0x80070079) y lo deja sin arrancar hasta reiniciar.
+ * Por eso no se le ensena hasta que el ADSP ha acabado con sus ficheros, y no se le manda nada en ese momento.  Si a los 9 s Windows no lo ha configurado,
+ * se quita y se vuelve a poner, hasta tres veces. */
+static WDFDEVICE g_Disp; static BOOLEAN g_SensQuieto;
+typedef struct { volatile LONG Pide, Pone; LONGLONG T; ULONG Veces; } VIGIA;
+static VIGIA g_GiV, g_LuV;
+static BOOLEAN Vigila(VIGIA *V, BOOLEAN Va, PCSTR Que)          /* cada segundo.  TRUE: hay que quitarlo y volver a ponerlo */
+{
+    if (!Va || !V->T || Ahora() - V->T < 9 * g_Frec) return FALSE;
+    V->T = 0;
+    Log("%s: Windows lo ha leido %d veces y configurado %d", Que, V->Pide, V->Pone);
+    if (V->Pone || V->Veces >= 3) return FALSE;
+    V->Veces++; Log("%s: Windows no lo ha arrancado; se vuelve a poner (%u)", Que, V->Veces);
+    return TRUE;
+}
 static VHFHANDLE g_Vhf; static BOOLEAN g_VhfVa; static KSPIN_LOCK g_GiLlave;
 static struct { UCHAR Avisos, Energia; ULONG Cada; USHORT Cambio; SHORT V[3]; ULONG Dichos; } g_Gi = { 1, 2, 100, 0, { 0, 0, -1000 }, 0 };
 
@@ -38,6 +53,7 @@ static VOID GiPide(PVOID C, VHFOPERATIONHANDLE Op, PVOID X, PHID_XFER_PACKET P)
 {
     NTSTATUS st = STATUS_INVALID_PARAMETER; KIRQL q;
     UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(X);
+    InterlockedIncrement(&g_GiV.Pide);
     if (P->reportId == GI_INFORME && P->reportBufferLen >= sizeof(GI_AJUSTES)) {
         GI_AJUSTES *r = (GI_AJUSTES *)P->reportBuffer;
         KeAcquireSpinLock(&g_GiLlave, &q);
@@ -51,6 +67,7 @@ static VOID GiPone(PVOID C, VHFOPERATIONHANDLE Op, PVOID X, PHID_XFER_PACKET P)
 {
     NTSTATUS st = STATUS_INVALID_PARAMETER; KIRQL q;
     UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(X);
+    InterlockedIncrement(&g_GiV.Pone);
     if (P->reportId == GI_INFORME && P->reportBufferLen >= sizeof(GI_AJUSTES)) {
         const GI_AJUSTES *r = (const GI_AJUSTES *)P->reportBuffer;
         KeAcquireSpinLock(&g_GiLlave, &q);
@@ -80,7 +97,6 @@ static VOID GiMide(PVOID C, VHFOPERATIONHANDLE Op, PVOID X, PHID_XFER_PACKET P)
 static VOID GiCrear(WDFDEVICE D)        /* al dar de alta el dispositivo; si falla, no hay giro pero lo demas sigue */
 {
     VHF_CONFIG c; NTSTATUS st;
-    KeInitializeSpinLock(&g_GiLlave);
     VHF_CONFIG_INIT(&c, WdfDeviceWdmGetDeviceObject(D), sizeof(g_GiDesc), (PUCHAR)g_GiDesc);
     c.EvtVhfAsyncOperationGetFeature = GiPide; c.EvtVhfAsyncOperationSetFeature = GiPone; c.EvtVhfAsyncOperationGetInputReport = GiMide;
     c.VendorID = 0x0C62; c.ProductID = 0x0270; c.VersionNumber = 1;
@@ -94,7 +110,7 @@ static VOID GiMedida(const SHORT V[3])
     GI_MEDIDA r; HID_XFER_PACKET p; KIRQL q;
     KeAcquireSpinLock(&g_GiLlave, &q); RtlCopyMemory(g_Gi.V, V, 6); KeReleaseSpinLock(&g_GiLlave, q);
     if (!g_Vhf) return;
-    if (!g_VhfVa) { NTSTATUS st = VhfStart(g_Vhf); g_VhfVa = NT_SUCCESS(st); Log("giro: sensor para Windows: %08X", st); if (!g_VhfVa) { GiQuitar(); return; } }
+    if (!g_VhfVa) { NTSTATUS st; if (!g_SensQuieto) return; g_GiV.Pide = g_GiV.Pone = 0; g_GiV.T = Ahora(); st = VhfStart(g_Vhf); g_VhfVa = NT_SUCCESS(st); Log("giro: sensor para Windows: %08X", st); if (!g_VhfVa) GiQuitar(); return; }
     r.Id = GI_INFORME; r.Estado = 2; r.Porque = 4; RtlCopyMemory(r.V, V, 6);
     p.reportId = GI_INFORME; p.reportBuffer = (PUCHAR)&r; p.reportBufferLen = sizeof(r);
     VhfReadReportSubmit(g_Vhf, &p);
