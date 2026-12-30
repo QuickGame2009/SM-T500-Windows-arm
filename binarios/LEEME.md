@@ -5,7 +5,8 @@ También están en la página de **Releases** del repositorio.
 
 | Fichero | Qué es |
 |---|---|
-| `Mu-gta4lwifi-SM-T500-2026-12-29d.img` | **UEFI actual** (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo). Dispositivos ACPI para que Windows instale todos los drivers, y carga con la tablet apagada corregida: la anterior se reiniciaba al rato de cargar. En esa pantalla salen además datos de diagnóstico. Con Windows ya instalado, se pone con `PONER-UEFI.cmd`, sin reinstalar. |
+| `Mu-gta4lwifi-SM-T500-2026-12-30.img` | **UEFI actual** (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo). Dispositivos ACPI para que Windows instale todos los drivers. Carga con la tablet apagada con los límites de Android (1,55 A a 5 V; 1,65 A a 9 V con Quick Charge) y protecciones por temperatura y tensión. En esa pantalla salen además datos de diagnóstico. Con Windows ya instalado, se pone con `PONER-UEFI.cmd`, sin reinstalar. |
+| `Mu-gta4lwifi-SM-T500-2026-12-29d.img` | UEFI anterior: carga con la tablet apagada sin reinicios, hasta 2 A a 5 V. |
 | `Mu-gta4lwifi-SM-T500-2026-12-29.img` | UEFI anterior, la de la instalación limpia del 29-dic: como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. |
 | `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | UEFI más antigua. Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
 | `SM-T500-drivers-2026-12-30.zip` | **Drivers actuales**, todos (ARM64, firma de prueba), con `instalar.cmd`. Incluye Direct3D y OpenGL de [Mesa](https://docs.mesa3d.org/license.html) (licencia MIT) adaptados; código en `drivers/mesa-t500`. `preparar-imagen` los usa solo. Qué hace cada uno: [../drivers/README.md](../drivers/README.md). |
@@ -13,17 +14,18 @@ También están en la página de **Releases** del repositorio.
 | `Mu-gta4lwifi-SM-T500-2026-12-20.img` | UEFI anterior, sin Bluetooth ni microSD. Por si hiciera falta volver a ella. |
 
 SHA256:
+- `Mu-gta4lwifi-SM-T500-2026-12-30.img` `2726e7ed72a678d5365648d7e367041f38e9fa91fd769965e7cfc40e4112d626`
 - `Mu-gta4lwifi-SM-T500-2026-12-29d.img` `df2b4fc8955fd5dd686ff6245a1c4e82d99101749a12446724b71c193b80605f`
 - `Mu-gta4lwifi-SM-T500-2026-12-29.img` `612ae0d8853efbef53910c7a3682abb82f540c7bc36f5ac8d4714f64e466fdd4`
 - `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` `0333ccffd26d59430d1ad228662934f89c31a10239a909a73c0534cdc77558d3`
-- `SM-T500-drivers-2026-12-30.zip` `68c78f66de7f22109d77ea5414b3f536162bfb66d44e3c849fc8586d872eb3fc`
+- `SM-T500-drivers-2026-12-30.zip` `b35997a720cd740286490236cd51c4e41160af790fca4244e5550e26985e59df`
 - `SM-T500-bluetooth-microsd-2026-12-22.zip` `6e6b6c3b119fd548c20b4e9537472f348252b8650354ed1f09927768cad06396`
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 
 Flashear desde TWRP (haz antes la copia de seguridad del paso 2 de la guía):
 
 ```
-adb push Mu-gta4lwifi-SM-T500-2026-12-29d.img /tmp/uefi.img
+adb push Mu-gta4lwifi-SM-T500-2026-12-30.img /tmp/uefi.img
 adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 ```
 
