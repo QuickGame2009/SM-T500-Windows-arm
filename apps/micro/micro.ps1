@@ -15,14 +15,14 @@ if ((Get-ItemProperty $par).Hecho -ne 1) { Write-Host 'El sonido todavia no esta
 if ((Get-ItemProperty $par).Pruebas -ne 1) { Set-ItemProperty $par Pruebas 1 -Type DWord; Write-Host 'Preparado.  REINICIA la tablet y abre otra vez PROBAR.cmd.' -ForegroundColor Green; return }
 $enc = ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($enc -lt 60) { Write-Host 'Esperando a que acabe de arrancar...'; Start-Sleep ([int](60 - $enc)) }
 Write-Host 'SEGUNDA PARTE: grabar' -ForegroundColor Yellow
-Write-Host 'Cierra lo que este sonando.  Al pulsar Intro, HABLA SIN PARAR (cuenta en voz alta) hasta que diga BASTA.  La tablet se quedara parada un momento.'
+Write-Host 'Si suena algo, se callara un momento.  Al pulsar Intro, HABLA SIN PARAR (cuenta en voz alta) hasta que diga BASTA.  La tablet se quedara parada un momento.'
 [void](Read-Host 'Pulsa Intro')
 $wav = "$env:windir\T500Dsp-micro.wav"; Remove-Item $wav -Force
 Set-ItemProperty $par MicroHecho 0 -Type DWord; Set-ItemProperty $par Micro 1 -Type DWord
 for ($i = 0; $i -lt 60 -and -not ($h = (Get-ItemProperty $par).MicroHecho); $i++) { Write-Host -NoNewline '.'; Start-Sleep 1 }
 Write-Host ''; Write-Host 'BASTA.' -ForegroundColor Green
 $z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'micro.zip'; $t = "$env:TEMP\micro-t500"; Remove-Item $z, $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
-"Resultado $h, $(Get-Date)", (Get-ItemProperty $par | Format-List * -Exclude PS* | Out-String), (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'SensorsHIDClassDriver' | Format-Table Status, Problem, InstanceId -AutoSize | Out-String -Width 200) | Set-Content "$t\resultado.txt" -Encoding UTF8
+"Resultado $h, $(Get-Date)", (Get-ItemProperty $par | Select-Object * -Exclude PS* | Format-List | Out-String), (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'SensorsHIDClassDriver' | Format-Table Status, Problem, InstanceId -AutoSize | Out-String -Width 200) | Set-Content "$t\resultado.txt" -Encoding UTF8
 foreach ($f in "$env:windir\T500Dsp.log", "$env:windir\T500Rpm.log", "$env:windir\T500Audio.log", "$d\instalar-sonido.txt", $wav) { if (Test-Path $f) { if ($f -like '*.log') { Get-Content $f -Tail 3000 | Set-Content "$t\$(Split-Path $f -Leaf)" -Encoding UTF8 } else { Copy-Item $f $t } } }
 Compress-Archive "$t\*" $z -Force; Remove-Item $t -Recurse -Force
 if ($h -eq 1) {

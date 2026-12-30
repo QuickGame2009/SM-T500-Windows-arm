@@ -28,7 +28,7 @@ static VOID Cambia(PUCHAR B, ULONG R, ULONG Masc, ULONG V) { W32(B, R, (R32(B, R
 static BOOLEAN MicEspera(ULONG Ms)      /* sin dejar solo al ADSP */
 {
     const LONGLONG t = Ahora() + (LONGLONG)Ms * g_Frec / 1000;
-    do { if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE; (VOID)SensAtender(); Espera(1); } while (Ahora() < t);
+    do { if (!RxTodo() || (Smp2pEstado() & B_FATAL)) return FALSE; (VOID)SensAtender(); ClienteFinge(); Espera(1); } while (Ahora() < t);
     return TRUE;
 }
 

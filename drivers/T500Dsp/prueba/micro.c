@@ -20,7 +20,7 @@ typedef union{LONGLONG QuadPart;}PHYSICAL_ADDRESS;typedef struct{int a;}UNICODE_
 #define B_FATAL 1
 #define PAGE_NOCACHE 0
 typedef struct{USHORT Campo,Tam;UCHAR a,b;USHORT c;UCHAR d,e;USHORT f;ULONG Ficha,Orden;}APR;
-ULONG R32(PUCHAR,ULONG);void W32(PUCHAR,ULONG,ULONG);void Dsb(void);void Log(PCSTR,...)__attribute__((format(printf,1,2)));LONGLONG Ahora(void);LONGLONG g_Frec;BOOLEAN RxTodo(void);ULONG Smp2pEstado(void);BOOLEAN SensAtender(void);void Espera(ULONG);void KeStallExecutionProcessor(ULONG);
+ULONG R32(PUCHAR,ULONG);void W32(PUCHAR,ULONG,ULONG);void Dsb(void);void Log(PCSTR,...)__attribute__((format(printf,1,2)));LONGLONG Ahora(void);LONGLONG g_Frec;BOOLEAN RxTodo(void);ULONG Smp2pEstado(void);BOOLEAN SensAtender(void);void Espera(ULONG);void ClienteFinge(void){}void KeStallExecutionProcessor(ULONG);
 struct{ULONG Orden,N;ULONG D[124];}g_Res;BOOLEAN AprManda(ULONG,ULONG,USHORT,USHORT,ULONG,const void*,ULONG);BOOLEAN AprPide(ULONG,ULONG,USHORT,const void*,ULONG,PCSTR);BOOLEAN AprHaz(ULONG,ULONG,USHORT,const void*,ULONG,PCSTR);BOOLEAN AprHaz2(ULONG,ULONG,USHORT,USHORT,const void*,ULONG,PCSTR);
 void*MmAllocateContiguousMemorySpecifyCache(size_t,PHYSICAL_ADDRESS,PHYSICAL_ADDRESS,PHYSICAL_ADDRESS,int);PHYSICAL_ADDRESS MmGetPhysicalAddress(void*);
 #define MmNonCached 0
