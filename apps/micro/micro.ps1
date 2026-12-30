@@ -19,7 +19,7 @@ Write-Host 'Si suena algo, se callara un momento.  Al pulsar Intro, HABLA SIN PA
 [void](Read-Host 'Pulsa Intro')
 $wav = "$env:windir\T500Dsp-micro.wav"; Remove-Item $wav -Force
 Set-ItemProperty $par MicroHecho 0 -Type DWord; Set-ItemProperty $par Micro 1 -Type DWord
-for ($i = 0; $i -lt 60 -and -not ($h = (Get-ItemProperty $par).MicroHecho); $i++) { Write-Host -NoNewline '.'; Start-Sleep 1 }
+for ($i = 0; $i -lt 15 -and -not ($h = (Get-ItemProperty $par).MicroHecho); $i++) { Write-Host -NoNewline '.'; Start-Sleep 1 }
 Write-Host ''; Write-Host 'BASTA.' -ForegroundColor Green
 $z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'micro.zip'; $t = "$env:TEMP\micro-t500"; Remove-Item $z, $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
 "Resultado $h, $(Get-Date)", (Get-ItemProperty $par | Select-Object * -Exclude PS* | Format-List | Out-String), (Get-PnpDevice -PresentOnly | Where-Object Service -eq 'SensorsHIDClassDriver' | Format-Table Status, Problem, InstanceId -AutoSize | Out-String -Width 200) | Set-Content "$t\resultado.txt" -Encoding UTF8

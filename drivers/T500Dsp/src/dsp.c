@@ -246,7 +246,7 @@ static VOID Hilo(PVOID C)
             if (giraN && GiroLibre()) { BOOLEAN ok = TRUE; static ULONG dichos; g_Giro = g_Arriba; if (g_Va && listo && !caido) ok = AmpGira(); if (dichos++ < 12 || !ok) Log("altavoces: arriba, el lado %u%s", g_Giro, ok ? "" : "  MAL"); }
         }
         corre = g_Cli.Corre;
-        if (pruebas && sensOk && listo && !caido && !g_Can.Roto && !g_Dormir && Ahora() - pruT > 2 * g_Frec) {
+        if (pruebas && sensOk && listo && !caido && !g_Can.Roto && !g_Dormir && Ahora() - pruT > g_Frec) {
             pruT = Ahora();
             if (ParamLee(L"Micro", 0) && ParamPon(L"Micro", 0) && ParamPon(L"MicroHecho", 0)) {
                 const BOOLEAN c = g_Callado;

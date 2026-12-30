@@ -5,7 +5,7 @@
  *   TX, VA   los "macros" del ADSP: TX filtra y baja a 48 kHz; VA da el ritmo comun
  *   AFE 0xB037 -> ADM -> ASM, sesion 2: de ahi a nuestra memoria
  * Datos de esta tablet: AMIC3 es el microfono principal (ADC2, polarizacion 3) y AMIC1 el segundo (ADC1, polarizacion 1); AMIC2, el de los auriculares.
- * FASE 1, de prueba: solo si Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 4 s en C:\Windows\T500Dsp-micro.wav y lo apaga todo.
+ * FASE 1, de prueba: solo si Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 2 s en C:\Windows\T500Dsp-micro.wav y lo apaga todo.
  * Referencias (Linux): drivers/soundwire/qcom.c, sound/soc/codecs/wcd937x.c, lpass-tx-macro.c, lpass-va-macro.c.  De ahi solo registros y orden.
  */
 #pragma once
@@ -266,7 +266,7 @@ static BOOLEAN MicMapas(VOID)
 }
 static ULONG MicPrueba(VOID)            /* 1 bien; si no, hasta donde ha llegado */
 {
-    const ULONG tam = 4 * 192000; PUCHAR g = NULL; ULONG n = 0, hasta = 10, i; BOOLEAN sw = FALSE; LONGLONG t;
+    const ULONG tam = 2 * 192000; PUCHAR g = NULL; ULONG n = 0, hasta = 10, i; BOOLEAN sw = FALSE; LONGLONG t;
     Log("==== PRUEBA DE LOS MICROFONOS");
     for (i = 0; i < 2; i++) {           /* L9 (digital) y L14 (analogico), 1,8 V.  Se quedan encendidas: L9 la usan tambien otros */
         T500RPM_LDO l = { i ? 14 : 9, 1, 1800000, 0 }; const NTSTATUS st = RpmEnviar(IOCTL_T500RPM_LDO, &l, sizeof(l));
@@ -287,7 +287,7 @@ static ULONG MicPrueba(VOID)            /* 1 bien; si no, hasta donde ha llegado
     if (!MicEspera(300)) goto fin;
     DecGraves(0); DecGraves(1);
     g_MicVistos = g_MicLlenos;          /* lo de antes de quitar el silencio no vale */
-    for (t = Ahora(), i = 0; n < tam && Ahora() - t < 8 * g_Frec; i++) {
+    for (t = Ahora(), i = 0; n < tam && Ahora() - t < 5 * g_Frec; i++) {
         if (!MicEspera(1)) break;
         while (g_MicVistos < g_MicLlenos && n < tam) {
             const ULONG c = min(MIC_TROZO, tam - n);
