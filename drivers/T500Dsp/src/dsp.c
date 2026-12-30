@@ -232,7 +232,8 @@ static VOID Hilo(PVOID C)
             ULONG e = Smp2pEstado();
             if (e != estado) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; g_Va = FALSE; PorQueCayo(); if (g_Sens) { g_Sens = FALSE; ParamPon(L"CaidasSens", ParamLee(L"CaidasSens", 0) + 1); } } estado = e; }
         }
-        if (!sensOk && Ahora() - sensT > 60 * g_Frec) { sensOk = TRUE; ParamPon(L"FallosSens", 0); }     /* un minuto sin cortes */
+        /* diez segundos sin cortes.  Era un minuto, y dos encendidos cortos seguidos dejaban sin giro ni brillo: al apagar, Windows no avisa (30-dic) */
+        if (!sensOk && Ahora() - sensT > 10 * g_Frec) { sensOk = TRUE; ParamPon(L"FallosSens", 0); Log("sensores: arranque dado por bueno"); }
         prisa = listo && !caido && !g_Can.Roto && SensAtender();
         if (g_Arriba != g_Giro && Ahora() - giroT > g_Frec) {
             giroT = Ahora();
