@@ -32,6 +32,7 @@ static VOID LuPide(PVOID C, VHFOPERATIONHANDLE Op, PVOID X, PHID_XFER_PACKET P)
 {
     NTSTATUS st = STATUS_INVALID_PARAMETER; KIRQL q;
     UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(X);
+    InterlockedIncrement(&g_LuV.Pide);
     if (P->reportId == GI_INFORME && P->reportBufferLen >= sizeof(LU_AJUSTES)) {
         LU_AJUSTES *r = (LU_AJUSTES *)P->reportBuffer;
         KeAcquireSpinLock(&g_GiLlave, &q);
@@ -45,6 +46,7 @@ static VOID LuPone(PVOID C, VHFOPERATIONHANDLE Op, PVOID X, PHID_XFER_PACKET P)
 {
     NTSTATUS st = STATUS_INVALID_PARAMETER; KIRQL q;
     UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(X);
+    InterlockedIncrement(&g_LuV.Pone);
     if (P->reportId == GI_INFORME && P->reportBufferLen >= sizeof(LU_AJUSTES)) {
         const LU_AJUSTES *r = (const LU_AJUSTES *)P->reportBuffer;
         KeAcquireSpinLock(&g_GiLlave, &q);
@@ -87,7 +89,7 @@ static VOID LuMedida(ULONG Lux)         /* en decimas */
     Lux = min(Lux, LU_MAX);
     KeAcquireSpinLock(&g_GiLlave, &q); g_Lu.Lux = Lux; KeReleaseSpinLock(&g_GiLlave, q);
     if (!g_LuVhf) return;
-    if (!g_LuVa) { NTSTATUS st = VhfStart(g_LuVhf); g_LuVa = NT_SUCCESS(st); Log("luz: sensor para Windows: %08X", st); if (!g_LuVa) { LuQuitar(); return; } }
+    if (!g_LuVa) { NTSTATUS st; if (!g_SensQuieto) return; g_LuV.Pide = g_LuV.Pone = 0; g_LuV.T = Ahora(); st = VhfStart(g_LuVhf); g_LuVa = NT_SUCCESS(st); Log("luz: sensor para Windows: %08X", st); if (!g_LuVa) LuQuitar(); return; }
     r.Id = GI_INFORME; r.Estado = 2; r.Porque = 4; r.Lux = Lux;
     p.reportId = GI_INFORME; p.reportBuffer = (PUCHAR)&r; p.reportBufferLen = sizeof(r);
     VhfReadReportSubmit(g_LuVhf, &p);

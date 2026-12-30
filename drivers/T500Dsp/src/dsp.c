@@ -199,7 +199,7 @@ static BOOLEAN GiroLibre(VOID)          /* gira Windows la pantalla solo?  Bloqu
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0); PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, sensF = 0; BOOLEAN listo, caido, fino = FALSE, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, sensT = 0, giroT = 0, vigT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0); PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -233,8 +233,13 @@ static VOID Hilo(PVOID C)
             if (e != estado) { Log("SMP2P: estado %X", e); if ((e & B_FATAL) && !caido) { caido = TRUE; g_Va = FALSE; PorQueCayo(); if (g_Sens) { g_Sens = FALSE; ParamPon(L"CaidasSens", ParamLee(L"CaidasSens", 0) + 1); } } estado = e; }
         }
         /* diez segundos sin cortes.  Era un minuto, y dos encendidos cortos seguidos dejaban sin giro ni brillo: al apagar, Windows no avisa (30-dic) */
-        if (!sensOk && Ahora() - sensT > 10 * g_Frec) { sensOk = TRUE; ParamPon(L"FallosSens", 0); Log("sensores: arranque dado por bueno"); }
+        if (!sensOk && Ahora() - sensT > 10 * g_Frec) { sensOk = g_SensQuieto = TRUE; ParamPon(L"FallosSens", 0); Log("sensores: arranque dado por bueno"); }
         prisa = listo && !caido && !g_Can.Roto && SensAtender();
+        if (g_Sens && Ahora() - vigT > g_Frec) {
+            vigT = Ahora();
+            if (Vigila(&g_GiV, g_VhfVa, "giro")) { GiQuitar(); GiCrear(g_Disp); }
+            if (Vigila(&g_LuV, g_LuVa, "luz")) { LuQuitar(); LuCrear(g_Disp); }
+        }
         if (g_Arriba != g_Giro && Ahora() - giroT > g_Frec) {
             giroT = Ahora();
             if (giraN && GiroLibre()) { BOOLEAN ok = TRUE; static ULONG dichos; g_Giro = g_Arriba; if (g_Va && listo && !caido) ok = AmpGira(); if (dichos++ < 12 || !ok) Log("altavoces: arriba, el lado %u%s", g_Giro, ok ? "" : "  MAL"); }
@@ -336,7 +341,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (!NT_SUCCESS(st)) return st;
     st = WdfDeviceCreate(&Init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
     if (!NT_SUCCESS(st)) return st;
-    GiCrear(dev); LuCrear(dev);
+    g_Disp = dev; KeInitializeSpinLock(&g_GiLlave); GiCrear(dev); LuCrear(dev);
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel);
     qc.PowerManaged = WdfFalse;
     qc.EvtIoInternalDeviceControl = EvtInterna;

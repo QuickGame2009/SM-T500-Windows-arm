@@ -17,6 +17,7 @@ static ULONG g_Nodo; static BOOLEAN g_Saludo;
 static struct { BOOLEAN Hay, Si, Pedido, Va; ULONG Puerto, Van, Cada, Preguntas, Medidas, Ejes, Dichas; ULONG64 Id[2]; LONGLONG Cuando, Desde, Leido, Tarde; SHORT Ult[3]; } g_Se;
 /* el sensor de luz.  Orden: 514, avisa cuando cambia; 513, cada tanto.  No se sabe cual lleva el suyo: se prueba una y luego la otra */
 static struct { BOOLEAN Si, Va; ULONG Preguntas, Orden, Vueltas, Medidas, Lux; ULONG64 Id[2]; LONGLONG Cuando, Desde; } g_Lz;
+static BOOLEAN g_SensQuieto;            /* el ADSP ya no lee ficheros (giro.h) */
 static BOOLEAN g_Sens;                  /* en marcha */
 static ULONG g_Arriba;                  /* que lado de la pantalla apaisada esta arriba: 0 el de siempre, 1 el derecho, 2 el de abajo, 3 el izquierdo.  Lo usan los altavoces (g_Giro) */
 
@@ -320,7 +321,7 @@ static BOOLEAN SensAtender(VOID)
         else KeStallExecutionProcessor(20);
         if (!RxTodo()) return FALSE;
     }
-    if (!contado && g_Es.Hechas && Ahora() - ult > 3 * g_Frec) { contado = TRUE; Log("sensores: el ADSP ha acabado con sus ficheros: %u llamadas, %u leidos, %u que no estan, %u escritos y tirados", g_Es.Hechas, g_FiAbre, g_FiFalta, g_FiTira); }
+    if (!contado && g_Es.Hechas && Ahora() - ult > 3 * g_Frec) { contado = g_SensQuieto = TRUE; Log("sensores: el ADSP ha acabado con sus ficheros: %u llamadas, %u leidos, %u que no estan, %u escritos y tirados", g_Es.Hechas, g_FiAbre, g_FiFalta, g_FiTira); }
     SnMirar(); LzMirar();
     return g_Es.Vivo && Ahora() - ult < g_Frec / 2;
 }

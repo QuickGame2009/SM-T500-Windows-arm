@@ -142,6 +142,13 @@ Get-ScheduledTask 'T500Giro-terminar', 'T500Luz-terminar' -ErrorAction SilentlyC
 function Sale($q) { return [bool](Select-String -Path $log -Pattern "$q`: sensor para Windows: 00000000" -Quiet -ErrorAction SilentlyContinue) }
 $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.Elapsed.TotalSeconds -lt 60 -and -not ((Sale 'giro') -and (Sale 'luz'))) { Start-Sleep 2 }
 $gi = Sale 'giro'; $lu = Sale 'luz'
+# visto el 30-dic: nuestro driver bien y el de sensores de Windows sin arrancar (FAILED_START) justo despues de instalar.  Se reinician esos dos
+function Sensores-Mal { @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.Service -eq 'SensorsHIDClassDriver' -and $_.Status -ne 'OK' }) }
+if ($gi -or $lu) {
+  Start-Sleep 5
+  for ($i = 1; $i -le 3 -and ($ma = Sensores-Mal).Count; $i++) { foreach ($d in $ma) { Di "  Windows no ha arrancado $($d.InstanceId) ($($d.Problem), $((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_ProblemStatus -ErrorAction SilentlyContinue).Data)): intento $i"; pnputil /restart-device $d.InstanceId | Out-Null }; Start-Sleep 5 }
+  $ma = Sensores-Mal; if ($ma.Count) { Di '  siguen sin arrancar: prueba a reiniciar la tablet' }
+}
 Di "  acelerometro: $(if ($gi) { 'si' } else { 'NO' }); sensor de luz: $(if ($lu) { 'si' } else { 'NO' }); a los $([int]$t.Elapsed.TotalSeconds) s"
 if (-not $lu -and (Get-Content $log -ErrorAction SilentlyContinue | Select-String 'L21' | Where-Object { $_ -notmatch ': 00000000' })) { Di '  el sensor de luz necesita un T500Rpm mas nuevo: instalar.cmd T500Rpm, y reinicia' }
 Start-Service Audiosrv -ErrorAction SilentlyContinue
