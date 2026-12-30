@@ -18,14 +18,19 @@ function Empieza { [void](Mci 'open new type waveaudio alias m'); [void](Mci 'se
 function Acaba($f) { [void](Mci 'stop m'); [void](Mci "save m `"$f`""); [void](Mci 'close m') }
 function Nivel($f) {
   if (-not (Test-Path $f)) { return -1 }
-  $b = [IO.File]::ReadAllBytes($f); $max = 0; $n = 0; for ($i = 44; $i + 1 -lt $b.Length; $i += 16) { $v = [Math]::Abs([int][BitConverter]::ToInt16($b, $i)); if ($v -gt $max) { $max = $v }; if ($v) { $n++ } }
-  $script:sale += "$(Split-Path $f -Leaf): $($b.Length) bytes, pico $max, $n muestras con sonido"; return $max
+  $b = [IO.File]::ReadAllBytes($f); $max = 0; $r = @(0, 0)
+  foreach ($c in 0, 1) {
+    $p = 0; $s = 0.0; $n = 0; for ($i = 44 + 2 * $c; $i + 1 -lt $b.Length; $i += 16) { $v = [Math]::Abs([int][BitConverter]::ToInt16($b, $i)); if ($v -gt $p) { $p = $v }; $s += $v * $v; $n++ }
+    if ($n) { $r[$c] = [int][Math]::Sqrt($s / $n) }; if ($p -gt $max) { $max = $p }
+    $script:sale += "$(Split-Path $f -Leaf), $(('izquierda (AMIC3)', 'derecha (AMIC1, arriba)')[$c]): pico $p, medio $($r[$c]), $n muestras"
+  }
+  Write-Host "   nivel del de arriba: $($r[1]); del otro: $($r[0])"; return $max
 }
 $t = "$env:TEMP\micro-t500"; Remove-Item $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
 $hay = [T500.Mci]::waveInGetNumDevs(); $script:sale += "Microfonos que ve Windows: $hay"; $p1 = $p2 = -1
 if ($hay) {
   Write-Host 'SEGUNDA PARTE: grabar con Windows' -ForegroundColor Yellow
-  [void](Read-Host 'Pulsa Intro y habla 3 segundos'); [void](Empieza); Start-Sleep 3; Acaba "$t\1.wav"; Write-Host 'BASTA.  Ahora te oyes; mientras tanto se graba otra vez, no hables.' -ForegroundColor Green
+  [void](Read-Host 'Pon la tablet delante, a medio metro, sin acercarte a ningun microfono.  Pulsa Intro y habla 3 segundos'); [void](Empieza); Start-Sleep 3; Acaba "$t\1.wav"; Write-Host 'BASTA.  Ahora te oyes; mientras tanto se graba otra vez, no hables.' -ForegroundColor Green
   $p1 = Nivel "$t\1.wav"
   [void](Empieza); (New-Object Media.SoundPlayer "$t\1.wav").PlaySync(); Acaba "$t\2.wav"
   $p2 = Nivel "$t\2.wav"

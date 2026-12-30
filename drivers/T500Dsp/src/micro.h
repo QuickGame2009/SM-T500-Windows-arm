@@ -5,7 +5,7 @@
  *   TX, VA   los "macros" del ADSP: TX filtra y baja a 48 kHz; VA da el ritmo comun
  *   AFE 0xB037 -> ADM -> ASM, sesion 2: de ahi a nuestra memoria
  * Datos de esta tablet: AMIC3 es el microfono principal (ADC2, polarizacion 3) y AMIC1 el segundo (ADC1, polarizacion 1); AMIC2, el de los auriculares.
- * Se encienden cuando un programa graba y se apagan a los 2 s de dejarlo.  Parameters\MicUsa: 1 o 3 (que microfono); MicDb: ganancia, 0 a 30.
+ * Se encienden cuando un programa graba y se apagan a los 2 s de dejarlo.  Parameters\MicUsa: 0 los dos (izquierda AMIC3, derecha AMIC1), 1 o 3 uno solo; MicDb: ganancia, 0 a 30.
  * Prueba, sin Windows de por medio: Parameters\Pruebas = 1 y Parameters\Micro = 1.  Graba 2 s de los dos en C:\Windows\T500Dsp-micro.wav.
  * Referencias (Linux): drivers/soundwire/qcom.c, sound/soc/codecs/wcd937x.c, lpass-tx-macro.c, lpass-va-macro.c.  De ahi solo registros y orden.
  */
@@ -290,7 +290,7 @@ static ULONG MicAbrir(VOID)             /* 1 bien; si no, hasta donde ha llegado
     g_MicPaso = 17; DecAbrir(0, 4, db); DecAbrir(1, 0, db); if (!SwPuertos(TRUE)) goto mal;
     g_MicPaso = 18; if (!MicFlujoAbrir() || !MicEspera(110)) goto mal;
     DecSuena(0); DecSuena(1);
-    g_MicUsa = ParamLee(L"MicUsa", 1) == 3 ? 0 : 1; g_MicGraves = FALSE;
+    g_MicUsa = ParamLee(L"MicUsa", 0); g_MicGraves = FALSE;
     g_MicVistos = g_MicLlenos;          /* lo de antes de quitar el silencio no vale */
     g_MicT0 = g_MicTv = Ahora();
     return 1;
@@ -301,14 +301,15 @@ mal:
     MicCerrar();
     return i;
 }
-/* Recoger lo grabado y pedir mas.  Hay que llamarla cada menos de 60 ms.  Por los dos lados va el mismo microfono: el 1 (AMIC1) coge la voz seis veces mas fuerte que el 3 (medido el 30-dic) */
+/* Recoger lo grabado y pedir mas.  Hay que llamarla cada menos de 60 ms.  Un microfono por cada lado, o el mismo por los dos */
 static BOOLEAN MicAtender(VOID)
 {
     static SHORT t[MIC_TROZO / 2];
     while (g_MicVistos < g_MicLlenos) {
         const SHORT *s = (const SHORT *)(g_Mic + ((ULONG)g_MicVistos % MIC_TROZOS) * MIC_TROZO);
+        const ULONG iz = g_MicUsa == 1, de = g_MicUsa != 3;
         Dsb();
-        for (ULONG i = 0; i < MIC_TROZO / 4; i++) t[2 * i] = t[2 * i + 1] = s[2 * i + g_MicUsa];
+        for (ULONG i = 0; i < MIC_TROZO / 4; i++) { t[2 * i] = s[2 * i + iz]; t[2 * i + 1] = s[2 * i + de]; }
         ClienteGraba((const UCHAR *)t);
         g_MicVistos++; g_MicTv = Ahora();
     }
