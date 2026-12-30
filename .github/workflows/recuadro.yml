@@ -14,7 +14,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\foto.png")
           (Get-CimInstance Win32_OperatingSystem).Version
           Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-          Start-Process wt; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
+          Start-Process notepad; Start-Process explorer C:\Windows; Start-Process regedit; Start-Process ms-settings:about; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
           function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
-          '== sin el programa (tiene que salir MAL lo de tamano: en vivo)'; Va
-          Start-Process .\T500Recuadro.exe; Start-Sleep 2; '== con el programa'; Va
+          "" | cmd /c PONER.cmd; Get-Process T500Recuadro | Format-Table Id, Path | Out-String; Va
+          "" | cmd /c QUITAR.cmd; "quedan: $(@(Get-Process T500Recuadro -ErrorAction SilentlyContinue).Count), carpeta $(Test-Path 'C:\Program Files\T500Recuadro'), tarea $(@(Get-ScheduledTask T500Recuadro -ErrorAction SilentlyContinue).Count)"
