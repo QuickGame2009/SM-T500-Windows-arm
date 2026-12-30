@@ -5,9 +5,9 @@ También están en la página de **Releases** del repositorio.
 
 | Fichero | Qué es |
 |---|---|
-| `Mu-gta4lwifi-SM-T500-2026-12-29d.img` | **En pruebas**: la del 29-dic con la carga apagada corregida (la tablet se reiniciaba al rato de cargar) y un diagnóstico en esa pantalla. Se pone con `PONER-UEFI.cmd`, sin reinstalar Windows. |
-| `Mu-gta4lwifi-SM-T500-2026-12-29.img` | **UEFI actual**, la de la instalación limpia del 29-dic (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo): como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. |
-| `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | **UEFI anterior**, por si la nueva diera problemas. Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
+| `Mu-gta4lwifi-SM-T500-2026-12-29d.img` | **UEFI actual** (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo). Dispositivos ACPI para que Windows instale todos los drivers, y carga con la tablet apagada corregida: la anterior se reiniciaba al rato de cargar. En esa pantalla salen además datos de diagnóstico. Con Windows ya instalado, se pone con `PONER-UEFI.cmd`, sin reinstalar. |
+| `Mu-gta4lwifi-SM-T500-2026-12-29.img` | UEFI anterior, la de la instalación limpia del 29-dic: como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. |
+| `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | UEFI más antigua. Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
 | `SM-T500-drivers-2026-12-29d.zip` | **Drivers actuales**, todos (ARM64, firma de prueba), con `instalar.cmd`. Incluye Direct3D y OpenGL de [Mesa](https://docs.mesa3d.org/license.html) (licencia MIT) adaptados; código en `drivers/mesa-t500`. `preparar-imagen` los usa solo. Qué hace cada uno: [../drivers/README.md](../drivers/README.md). |
 | `SM-T500-bluetooth-microsd-2026-12-22.zip` | Para añadir el Bluetooth y la microSD a un Windows **ya instalado**: la UEFI del 22-dic (sin el dispositivo de pantalla), sus tres drivers y el instalador. Sin el firmware del Bluetooth, que se saca de cada tablet. |
 | `Mu-gta4lwifi-SM-T500-2026-12-20.img` | UEFI anterior, sin Bluetooth ni microSD. Por si hiciera falta volver a ella. |
@@ -23,7 +23,7 @@ SHA256:
 Flashear desde TWRP (haz antes la copia de seguridad del paso 2 de la guía):
 
 ```
-adb push Mu-gta4lwifi-SM-T500-2026-12-29.img /tmp/uefi.img
+adb push Mu-gta4lwifi-SM-T500-2026-12-29d.img /tmp/uefi.img
 adb shell "dd if=/tmp/uefi.img of=/dev/block/by-name/boot bs=1048576 && sync"
 ```
 
