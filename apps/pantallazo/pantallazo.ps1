@@ -15,7 +15,7 @@ Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddD
 Di '######## volcados'
 $v = @(Get-ChildItem "$env:windir\Minidump\*.dmp", "$env:windir\MEMORY.DMP", "$env:windir\LiveKernelReports\*.dmp", "$env:windir\LiveKernelReports\*\*.dmp" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
 $v | Select-Object -First 15 | ForEach-Object { Di "  $($_.LastWriteTime.ToString('dd HH:mm:ss')) $($_.FullName), $([int]($_.Length / 1KB)) KB" }
-$v | Where-Object { $_.Length -lt 20MB -and $_.LastWriteTime -gt (Get-Date).AddDays(-1) } | Select-Object -First 2 | ForEach-Object { Copy-Item $_.FullName $tmp }
+$v | Where-Object { $_.Length -lt 20MB -and $_.LastWriteTime -gt (Get-Date).AddDays(-1) } | Select-Object -First 4 | ForEach-Object { Copy-Item $_.FullName $tmp }
 $g = $v | Where-Object Name -eq 'MEMORY.DMP' | Select-Object -First 1        # del grande, solo la cabecera: codigo, parametros y registros
 if ($g) { $f = [IO.File]::Open($g.FullName, 'Open', 'Read', 'ReadWrite'); $b = New-Object byte[] 65536; [void]$f.Read($b, 0, 65536); $f.Close(); [IO.File]::WriteAllBytes("$tmp\MEMORY-cabecera.bin", $b) }
 Di '######## sucesos alrededor'
