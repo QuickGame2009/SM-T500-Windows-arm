@@ -254,17 +254,16 @@ TensionEntrada (VOID)
 }
 
 /* Lo mismo que hace T500Pmic en Windows, con los limites de Android para esta tablet (30-dic, pedido por el usuario):
-     a 5 V, 1550 mA (1500 si el cargador anuncia 1,5 A por el Rp);  a 9 V (Quick Charge), 1650 mA.
+     a 5 V, 1550 mA (1500 si el cargador anuncia 1,5 A por el Rp).
+   Aqui NO se piden los 9 V de Quick Charge: probado el 30-dic, el cargador se perdia al cambiar y la tablet se apagaba.  Windows si.
    Limite de entrada = ICL (USBIN 0x70); carga de la bateria = FCC (CHGR 0x61), 2,5 A como mucho y menos segun la temperatura.
    El AICL del PMIC baja la corriente si el cargador no aguanta; JEITA y la regulación térmica del chip siguen activas.
    Antes de arrancar Windows se dejan los valores que había (T500Pmic hace lo suyo). */
 #define ICL_5V   1550
-#define ICL_9V   1650
 #define FCC_MA   2500
-STATIC BOOLEAN  mCrActivo, mCr9, mNo9;    /* mCr9: se han pedido los 9 V; mNo9: han dado problemas, no se piden mas */
+STATIC BOOLEAN  mCrActivo;
 STATIC UINT8    mCrFcc0 = 0xEE, mCrIcl0, mCrOpt0, mCrOvr0;
 STATIC UINT32   mCrIclMa;
-STATIC UINTN    mPide9;                    /* veces que se han pedido */
 STATIC UINTN    mVin, mVinMin;        /* tension del cargador: ahora y la mas baja (mV) */
 
 /* El vigilante del cargador.  El arranque de Samsung lo deja puesto (0x1651 = 62, 0x1653 = 8C): si nadie lo atiende en unos 2 minutos,
@@ -275,23 +274,6 @@ VOID
 AtenderVigilante (VOID)
 {
   (VOID)SpmiEscribir (P_MISC, 0x43, 0x01);                                  /* BARK_BITE_WDOG_PET */
-}
-
-/* Al empezar: que el chip compruebe si el cargador es Quick Charge.  Si no lo tenia activado, se repite la deteccion */
-STATIC
-VOID
-BuscarQuickCharge (VOID)
-{
-  UINT8  o;
-  if (SpmiLeer (P_USBIN, 0x5B, &o, 1) && (o & 0xC0) != 0x40) {
-    (VOID)SpmiEscribir (P_USBIN, 0x5B, (UINT8)((o & 0x3F) | 0x40));         /* Quick Charge 2: 9 V como mucho, ni 5 ni 12 */
-  }
-  if (!SpmiLeer (P_USBIN, 0x62, &o, 1) || (o & 0x44) == 0x44) {
-    return;
-  }
-  if (SpmiEscribir (P_USBIN, 0x62, (UINT8)(o | 0x44)) && (Leer1 (P_USBIN, 0x08, 0) & 0x68) == 0x08) {   /* HVDCP_AUTH_ALG_EN + HVDCP_EN */
-    (VOID)SpmiEscribir (P_USBIN, 0x41, 0x01);                                                           /* APSD_RERUN */
-  }
 }
 
 STATIC
@@ -305,13 +287,9 @@ CargaRapida (VOID)
   BOOLEAN  Qc  = (Leer1 (P_USBIN, 0x08, 0) & 0x60) != 0;
   UINT32   Icl = (Snk & 0x02) ? ICL_5V : (Snk & 0x04) ? 1500 : 0;
   if (Qc) {
-    Icl = (mCr9 && mVin > 7500) ? ICL_9V : ICL_5V;                          /* los 1650 mA, solo si de verdad han llegado los 9 V */
+    Icl = ICL_5V;
   }
-  if (Qc && mCr9 && mVin > 3000 && mVin < 7500 && mPide9 < 6) {              /* no han llegado: se vuelven a pedir */
-    mPide9++;
-    (VOID)SpmiEscribir (P_USBIN, 0x43, 0x10);
-  }
-  if (Icl == 0 || (mCrActivo && Icl == mCrIclMa && (!Qc || mCr9 || mNo9))) {
+  if (Icl == 0 || (mCrActivo && Icl == mCrIclMa)) {
     return;                                       /* cargador sin anuncio de corriente: se deja como está */
   }
   if (mCrFcc0 == 0xEE) {                          /* los valores originales se guardan solo la primera vez */
@@ -333,24 +311,7 @@ CargaRapida (VOID)
   (VOID)SpmiEscribir (P_USBIN, 0x70, (UINT8)(Icl / 50));
   (VOID)SpmiEscribir (P_USBIN, 0x66, (UINT8)((mCrOpt0 & ~0x03) | 0x01));   /* modo HC */
   (VOID)SpmiEscribir (P_USBIN, 0x42, 0x01);                                  /* ICL override */
-  if (Qc && !mCr9 && !mNo9) {
-    mCr9 = SpmiEscribir (P_USBIN, 0x43, 0x10);                              /* FORCE_9V, con la corriente ya limitada */
-  }
   DEBUG ((DEBUG_WARN, "CargaApagada: ICL %u mA, FCC %u mA (antes FCC %02x ICL %02x)\n", Icl, FCC_MA, mCrFcc0, mCrIcl0));
-}
-
-/* Volver a 5 V y no pedir mas los 9: primero la corriente de 5 V y luego la tension */
-STATIC
-VOID
-Dejar9V (VOID)
-{
-  if (!mCr9) {
-    return;
-  }
-  (VOID)SpmiEscribir (P_USBIN, 0x70, ICL_5V / 50);
-  (VOID)SpmiEscribir (P_USBIN, 0x43, 0x08);                                 /* FORCE_5V */
-  mCrIclMa = ICL_5V;
-  mCr9 = FALSE; mNo9 = TRUE;
 }
 
 STATIC
@@ -359,11 +320,6 @@ CargaRapidaFin (VOID)
 {
   if (!mCrActivo) {
     return;
-  }
-  if (mCr9) {
-    (VOID)SpmiEscribir (P_USBIN, 0x43, 0x08);                               /* FORCE_5V; Windows los vuelve a pedir */
-    gBS->Stall (300 * 1000);
-    mCr9 = FALSE;
   }
   (VOID)SpmiEscribir (P_USBIN, 0x42, mCrOvr0);
   (VOID)SpmiEscribir (P_USBIN, 0x70, mCrIcl0);
@@ -689,7 +645,7 @@ VigilarCarga (BOOLEAN Cable)
   if (mSinCargaIntento < 6 && !mAlta) {
     mSinCargaIntento++;
     Reconectar ();
-    mCrActivo = FALSE; mCr9 = FALSE; mPide9 = 0;          /* volver a poner la carga rapida (los originales ya estan guardados) */
+    mCrActivo = FALSE;          /* volver a poner la carga rapida (los originales ya estan guardados) */
     return 2;
   }
   mSinCargaAviso = (Leer1 (P_TYPEC, 0x0B, 0) & 0x80) ? 2 : 1;
@@ -730,9 +686,6 @@ Medir (UINTN Tick)
   mM.Apsd   = Leer1 (P_USBIN, 0x08, 0);                /* APSD_RESULT_STATUS */
   mM.IclmA  = (UINTN)Leer1 (P_DCDC, 0x07, 0) * 50;     /* ICL_STATUS, 50 mA por paso */
   mVin = TensionEntrada ();
-  if (mCr9 && mVin > 10500) {
-    Dejar9V ();                       /* demasiada */
-  }
   if (mVin > 3000 && (mVinMin == 0 || mVin < mVinMin)) {
     mVinMin = mVin;
   }
@@ -1130,7 +1083,6 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   }
   PrepararEspera ();
   AtenderVigilante ();
-  BuscarQuickCharge ();
   CargaRapida ();
   Medir (1);
   Seguridad (mM.mV, mM.TempDc);
@@ -1196,9 +1148,6 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     } else {
       if (++mCorteAhora == 1) {   /* empieza un corte: apuntar como estaba el conector */
         mCortes++;
-        if (mCr9 && mVin > 7500) {
-          Dejar9V ();             /* se ha cortado ya a 9 V (al pasar de 5 a 9 puede haber un corte normal): a partir de ahora, a 5 */
-        }
         mCorteEstado[0] = Leer1 (P_USBIN, 0x10, 0xEE);
         mCorteEstado[1] = Leer1 (P_USBIN, 0x08, 0xEE);
         mCorteEstado[2] = mPerif[P_TYPEC].Apid == 0xFFFF ? 0xEE : Leer1 (P_TYPEC, 0x0B, 0xEE);

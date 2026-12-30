@@ -269,7 +269,7 @@ static BOOLEAN SpmiWriteTypec(PMIC_STATE *p, UCHAR Reg, UCHAR Val)
 #define SpmiWriteTypecMode(p, v) SpmiWriteTypec((p), 0x44, (v))
 
 /* Escribe un registro de la carga.  Lista blanca: 0x1061 (FCC, hasta 3 A), 0x1070 (tensión de flotación, hasta 4,40 V), 0x1342 (ICL override),
- * 0x1042 (cargar o no: solo cambia el bit 0), 0x1343 (petición HVDCP/QC), 0x135B (tensión máxima de QC2: solo 9 V), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
+ * 0x1042 (cargar o no: solo cambia el bit 0), 0x1343 (petición HVDCP/QC), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
 static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
 {
     PUCHAR ch = NULL;
@@ -277,7 +277,6 @@ static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
     case 0x1061: if (Val > 60) return FALSE; ch = p->ChgrRw; break;
     case 0x1042: { UCHAR v = 0; if (!SpmiRead(p, 0x1042, &v, 1) || ((v ^ Val) & ~0x01)) return FALSE; ch = p->ChgrRw; break; }
     case 0x1070: if (Val < 40 || Val > 80) return FALSE; ch = p->ChgrRw; break;      /* 3,6 V + 10 mV por paso */
-    case 0x135B: if ((Val & 0xC0) != 0x40) return FALSE; ch = p->UsbinRw; break;
     case 0x1342: case 0x1343: case 0x1362: case 0x1366: case 0x1370: ch = p->UsbinRw; break;
     default: return FALSE;
     }
@@ -716,31 +715,29 @@ static VOID CargaInit(PMIC_STATE *p)
     AtenderVigilante(p, TRUE);
     if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
     UCHAR o = 0;
-    if (g_CrQc && SpmiRead(p, 0x135B, &o, 1) && (o & 0xC0) != 0x40)
-        (VOID)SpmiWriteCarga(p, 0x135B, (UCHAR)((o & 0x3F) | 0x40));  /* QC2: 9 V como mucho, ni 5 ni 12 */
     if (g_CrQc && SpmiRead(p, 0x1362, &o, 1) && !(o & 0x40))
         (VOID)SpmiWriteCarga(p, 0x1362, (UCHAR)(o | 0x40 | 0x04));   /* HVDCP_AUTH_ALG_EN + HVDCP_EN */
 }
 
 static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
 {
-    static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto, cortes, pide9; static ULONGLONG t9, mirado;
+    static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto, cortes; static ULONGLONG t9, mirado;
     const ULONGLONG ya = KeQueryInterruptTime();
     if (!g_CrOn) return;
     if (t->Rol != T500_TC_CARGADOR) {
         if (g_CrActivo) {
-            if (modo == 2 && iclPuesto == g_CrIclQc) t9 = ya;
+            if (modo == 2) t9 = ya;
             (VOID)SpmiWriteCarga(p, 0x1342, 0x00);
             (VOID)SpmiWriteCarga(p, 0x1370, icl0);
             (VOID)SpmiWriteCarga(p, 0x1366, opt0);
             if (g_Cuidar) g_FccBase = g_Fcc0 * 50u; else (VOID)SpmiWriteCarga(p, 0x1061, fcc0);
             HxLog("CARGA: cargador quitado; restaurados FCC=%02X ICL=%02X opciones=%02X", fcc0, icl0, opt0);
         }
-        g_CrActivo = FALSE; modo = 0; iclPuesto = 0; pide9 = 0;
+        g_CrActivo = FALSE; modo = 0; iclPuesto = 0;
         return;
     }
-    if (t9) {       /* estaba a 9 V, se ha cortado y ha vuelto enseguida sin que lo hayamos cortado nosotros */
-        if (ya - t9 < 5ULL * 10000000 && ya - g_NuestroCorte > 15ULL * 10000000 && ++cortes >= 2 && g_CrQc) { g_CrQc = 0; HxLog("CARGA: dos cortes a 9 V; a 5 V hasta reiniciar"); }
+    if (t9) {       /* se habían pedido los 9 V, se ha cortado y ha vuelto enseguida sin que lo hayamos cortado nosotros */
+        if (ya - t9 < 30ULL * 10000000 && ya - g_NuestroCorte > 15ULL * 10000000 && ++cortes >= 2 && g_CrQc) { g_CrQc = 0; HxLog("CARGA: dos cortes con Quick Charge; a 5 V hasta reiniciar"); }
         t9 = 0;
     }
     if (modo == 2 && g_CrQc && ya - mirado > 10ULL * 10000000) {
@@ -750,10 +747,6 @@ static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
             HxLog("CARGA: llegan %u mV: se vuelve a 5 V hasta reiniciar", mv);
             (VOID)SpmiWriteCarga(p, 0x1370, (UCHAR)(g_CrIcl / 50)); (VOID)SpmiWriteCarga(p, 0x1343, 0x08);        /* FORCE_5V */
             g_CrQc = 0; iclPuesto = g_CrIcl;
-        } else if (mv > 3000 && mv < 7500 && pide9 < 5) {
-            pide9++;
-            HxLog("CARGA: llegan %u mV: se vuelven a pedir los 9 V (%u)", mv, pide9);
-            (VOID)SpmiWriteCarga(p, 0x1343, 0x10);
         }
     }
     ULONG quiero = 0, icl = 0;
