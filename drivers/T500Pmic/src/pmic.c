@@ -50,9 +50,9 @@
 /* Periféricos del PMI632 que se leen (dirección alta). */
 /* SID 2 (PMI632): cargador y QG.  SID 0 (PM6125): PON (encendido/Volumen-), GPIO5 (Volumen+), RTC.
  * Las direcciones de SID 0 se escriben como 0x1xxxx en el código (bit 16 = SID 0). */
-static const UCHAR PmicSid[]     = { 2, 2, 2, 2, 2, 2, 2, 0, 0, 0 };
-static const UCHAR PmicPeriphs[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x48, 0x08, 0xC4, 0x60 };
-static const char *PmicNames[]   = { "CHGR", "DCDC", "BATIF", "USBIN", "TYPEC", "MISC", "QG", "PON", "GPIO5", "RTC" };
+static const UCHAR PmicSid[]     = { 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 2 };
+static const UCHAR PmicPeriphs[] = { 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x48, 0x08, 0xC4, 0x60, 0x31 };
+static const char *PmicNames[]   = { "CHGR", "DCDC", "BATIF", "USBIN", "TYPEC", "MISC", "QG", "PON", "GPIO5", "RTC", "ADC" };
 #define PM0(a) (0x10000u | (a))      /* registro del PM6125 (SID 0) */
 #define NPERIPH (sizeof(PmicPeriphs) / sizeof(PmicPeriphs[0]))
 
@@ -111,6 +111,7 @@ static VOID Unmap(PMIC_STATE *p)
 {
     if (p->DcdcRw) { MmUnmapIoSpace(p->DcdcRw, PAGE_SIZE);     p->DcdcRw = NULL; }
     if (p->TypecRw){ MmUnmapIoSpace(p->TypecRw, PAGE_SIZE);    p->TypecRw = NULL; }
+    if (p->AdcRw)  { MmUnmapIoSpace(p->AdcRw, PAGE_SIZE);      p->AdcRw = NULL; }
     if (p->ChgrRw) { MmUnmapIoSpace(p->ChgrRw, PAGE_SIZE);     p->ChgrRw = NULL; }
     if (p->UsbinRw){ MmUnmapIoSpace(p->UsbinRw, PAGE_SIZE);    p->UsbinRw = NULL; }
     if (p->Xhci)   { MmUnmapIoSpace(p->Xhci, XHCI_LEN);        p->Xhci = NULL; }
@@ -267,12 +268,13 @@ static BOOLEAN SpmiWriteTypec(PMIC_STATE *p, UCHAR Reg, UCHAR Val)
 #define SpmiWriteTypecMode(p, v) SpmiWriteTypec((p), 0x44, (v))
 
 /* Escribe un registro de la carga.  Lista blanca: 0x1061 (FCC, hasta 3 A), 0x1070 (tensión de flotación, hasta 4,40 V), 0x1342 (ICL override),
- * 0x1343 (petición HVDCP/QC), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
+ * 0x1042 (cargar o no: solo cambia el bit 0), 0x1343 (petición HVDCP/QC), 0x1362 (opciones HVDCP), 0x1366 (modo de ICL), 0x1370 (ICL). */
 static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
 {
     PUCHAR ch = NULL;
     switch (Addr) {
     case 0x1061: if (Val > 60) return FALSE; ch = p->ChgrRw; break;
+    case 0x1042: { UCHAR v = 0; if (!SpmiRead(p, 0x1042, &v, 1) || ((v ^ Val) & ~0x01)) return FALSE; ch = p->ChgrRw; break; }
     case 0x1070: if (Val < 40 || Val > 80) return FALSE; ch = p->ChgrRw; break;      /* 3,6 V + 10 mV por paso */
     case 0x1342: case 0x1343: case 0x1362: case 0x1366: case 0x1370: ch = p->UsbinRw; break;
     default: return FALSE;
@@ -286,6 +288,30 @@ static BOOLEAN SpmiWriteCarga(PMIC_STATE *p, USHORT Addr, UCHAR Val)
     (VOID)SpmiRead(p, Addr, &rb, 1);
     HxLog("CARGA: escribir 0x%04X=%02X -> estado %08X, lectura %02X", Addr, Val, st, rb);
     return (st & 1) && !(st & 0xE);
+}
+
+static PUCHAR MapCanal(PMIC_STATE *p, USHORT Addr);
+/* Tensión que llega del cargador, en mV (0 = no se sabe): conversor del PMI632 (0x3100), canal 8, entre 16; 1875 mV = 0x70E4 */
+static ULONG TensionEntrada(PMIC_STATE *p)
+{
+    static const UCHAR pon[6][2] = { { 0x42, 0x28 }, { 0x43, 0 }, { 0x44, 0x08 }, { 0x45, 0 }, { 0x46, 0x80 }, { 0x47, 0x80 } };
+    static BOOLEAN mirado; UCHAR d[2] = { 0 }, e = 0; ULONG i, t, st;
+    if (!mirado) { mirado = TRUE; p->AdcRw = MapCanal(p, 0x3100); }
+    if (!p->AdcRw) return 0;
+    for (i = 0; i < 6; i++) {
+        WRITE_REGISTER_ULONG((volatile ULONG *)(p->AdcRw + RW_WDATA0), pon[i][1]);
+        WRITE_REGISTER_ULONG((volatile ULONG *)(p->AdcRw + RW_CMD), (OP_EXT_WRITEL << 27) | ((ULONG)pon[i][0] << 4));
+        for (st = 0, t = 0; t < 1000; t++) { st = Rd32(p->AdcRw, RW_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
+        if (!(st & 1) || (st & 0xE)) return 0;
+    }
+    for (i = 0; i < 5; i++) {
+        HxSleepMs(2);
+        if (SpmiRead(p, 0x3108, &e, 1) && (e & 0x03) == 0x01) {
+            ULONG mv = SpmiRead(p, 0x3150, d, 2) ? (ULONG)(d[0] | (d[1] << 8)) * 30000u / 0x70E4u : 0;
+            return mv < 16000 ? mv : 0;
+        }
+    }
+    return 0;
 }
 
 static PUCHAR MapCanal(PMIC_STATE *p, USHORT Addr)
@@ -575,9 +601,9 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
     UCHAR v[sizeof(r) / sizeof(r[0])];
     for (ULONG i = 0; i < sizeof(r) / sizeof(r[0]); i++)
         if (!SpmiRead(p, r[i], &v[i], 1)) v[i] = 0xEE;
-    HxLog("CARGA %s: FCC=%02X(%u mA) FV=%02X JEITA=%02X umbr=%02X/%02X BATTEMP=%02X | ICLOVR=%02X ALLOW=%02X OPT1=%02X ICLOPT=%02X ICL=%02X(%u mA) | efectivo=%02X(%u mA) AICL=%02X QC=%02X",
+    HxLog("CARGA %s: FCC=%02X(%u mA) FV=%02X JEITA=%02X umbr=%02X/%02X BATTEMP=%02X | ICLOVR=%02X ALLOW=%02X OPT1=%02X ICLOPT=%02X ICL=%02X(%u mA) | efectivo=%02X(%u mA) AICL=%02X QC=%02X, llegan %u mV",
           Cuando, v[0], v[0] * 50u, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[10] * 50u,
-          v[11], v[11] * 50u, v[12], v[13]);
+          v[11], v[11] * 50u, v[12], v[13], TensionEntrada(p));
 }
 
 /* ---------- Carga rápida ----------
@@ -589,6 +615,7 @@ static VOID CargaDiag(PMIC_STATE *p, const char *Cuando)
  * Parámetros: CargaRapida (1), FccMa (2500), IclMaxMa (1550, a 5 V, como Android),
  * QuickCharge (1), IclQcMa (1650, a 9 V, como Android; solo si el chip dice que ha pasado a 9 V).  La corriente final la decide CargaCuidar. */
 static ULONG g_CrOn, g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc;
+static ULONGLONG g_NuestroCorte;        /* cuándo hemos reconectado el USB-C nosotros */
 static ULONG g_SinCargaAviso;   /* 1 = cargador puesto y sin cargar tras 3 reconexiones (2 = con aviso de humedad) */
 
 /* ---------- Cuidado de la batería ----------
@@ -605,6 +632,8 @@ static const struct { LONG Desde; USHORT FccMa, FvMv; } g_Zonas[] = {     /* dé
 };
 #define ZONA_NORMAL 3u
 #define ZONA_SIN_DATO 100u
+
+#include "seguridad.h"
 
 static ULONG ZonaDe(LONG t)
 {
@@ -627,7 +656,7 @@ static VOID CargaCuidar(PMIC_STATE *p, BOOLEAN Cargador)
     ULONG fcc = z == ZONA_SIN_DATO ? 1500 : g_Zonas[z].FccMa, fv = z == ZONA_SIN_DATO ? 4400 : g_Zonas[z].FvMv;
     if (!Cargador) { fcc = 3000; fv = 4400; }        /* sin cargador se dejan los valores normales */
     if (fcc > g_FccBase) fcc = g_FccBase;
-    if (fv > g_FvMax) fv = g_FvMax;
+    if (fv > g_FvMax - 10 * g_FvMenos) fv = g_FvMax - 10 * g_FvMenos;       /* menos si la carga se para mucho (seguridad.h) */
     UCHAR rf = (UCHAR)(fcc / 50), rv = (UCHAR)((fv - 3600) / 10);
     if (rf != g_FccPuesto && SpmiWriteCarga(p, 0x1061, rf)) g_FccPuesto = rf;
     if (g_Fv0 != 0xEE && rv != g_FvPuesto && SpmiWriteCarga(p, 0x1070, rv)) g_FvPuesto = rv;
@@ -672,6 +701,7 @@ static VOID CargaInit(PMIC_STATE *p)
           g_CrFcc, g_CrIcl, g_CrQc, g_CrIclQc, p->ChgrRw, p->UsbinRw);
     if (!p->ChgrRw || !p->UsbinRw) { g_CrOn = 0; g_Cuidar = 0; HxLog("CARGA: sin canales de escritura; no se cambia nada"); return; }
     CargaCuidarInit(p);
+    SegInit(p);
     if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
     UCHAR o = 0;
     if (g_CrQc && SpmiRead(p, 0x1362, &o, 1) && !(o & 0x40))
@@ -680,10 +710,12 @@ static VOID CargaInit(PMIC_STATE *p)
 
 static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
 {
-    static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto;
+    static UCHAR fcc0, icl0, opt0; static ULONG modo, iclPuesto, cortes; static ULONGLONG t9, mirado;
+    const ULONGLONG ya = KeQueryInterruptTime();
     if (!g_CrOn) return;
     if (t->Rol != T500_TC_CARGADOR) {
         if (g_CrActivo) {
+            if (modo == 2 && iclPuesto == g_CrIclQc) t9 = ya;
             (VOID)SpmiWriteCarga(p, 0x1342, 0x00);
             (VOID)SpmiWriteCarga(p, 0x1370, icl0);
             (VOID)SpmiWriteCarga(p, 0x1366, opt0);
@@ -692,6 +724,19 @@ static VOID CargaAjustar(PMIC_STATE *p, const T500_TYPEC *t)
         }
         g_CrActivo = FALSE; modo = 0; iclPuesto = 0;
         return;
+    }
+    if (t9) {       /* estaba a 9 V, se ha cortado y ha vuelto enseguida sin que lo hayamos cortado nosotros */
+        if (ya - t9 < 5ULL * 10000000 && ya - g_NuestroCorte > 15ULL * 10000000 && ++cortes >= 2 && g_CrQc) { g_CrQc = 0; HxLog("CARGA: dos cortes a 9 V; a 5 V hasta reiniciar"); }
+        t9 = 0;
+    }
+    if (modo == 2 && g_CrQc && ya - mirado > 10ULL * 10000000) {
+        ULONG mv = TensionEntrada(p);
+        mirado = ya;
+        if (mv > 10500) {
+            HxLog("CARGA: llegan %u mV: se vuelve a 5 V hasta reiniciar", mv);
+            (VOID)SpmiWriteCarga(p, 0x1370, (UCHAR)(g_CrIcl / 50)); (VOID)SpmiWriteCarga(p, 0x1343, 0x08);        /* FORCE_5V */
+            g_CrQc = 0; iclPuesto = g_CrIcl;
+        }
     }
     ULONG quiero = 0, icl = 0;
     if (g_CrQc && (t->Apsd & 0x60)) { UCHAR qc = 0; quiero = 2; icl = modo == 2 && SpmiRead(p, 0x1309, &qc, 1) && (qc & 0x02) ? g_CrIclQc : g_CrIcl; }
@@ -738,7 +783,7 @@ static VOID TcPublish(PMIC_STATE *p, const UCHAR *w, T500_TYPEC *last)
         ULONGLONG ya = KeQueryInterruptTime();
         if (p->Charging) ultimaCarga = ya;
         BOOLEAN reciente = ultimaCarga && ya - ultimaCarga < 10ULL * 10000000;
-        t.Cargando = (p->Charging || (p->TypecRw ? !g_SinCargaAviso : reciente)) ? 1 : 0;
+        t.Cargando = !g_Pausa && (p->Charging || (p->TypecRw ? !g_SinCargaAviso : reciente)) ? 1 : 0;
     }
     t.Lleno = (t.Rol == T500_TC_CARGADOR && (w[W_CHG1] & 7) == 5) ? 1 : 0;
     t.Registros = snk | ((ULONG)src << 8) | ((ULONG)misc << 16);
@@ -1078,46 +1123,51 @@ static VOID PmicThread(PVOID Context)
             p->Charging = p->Online && cs >= 1 && cs <= 4;
             if (cwPct >= 0 || capMams >= 0) p->BattValid = 1;
         }
-        /* --- cargador puesto pero sin cargar (20-dic) ---
-         * A veces el PMIC deja de cargar con el cargador puesto (sobre todo con el aviso de humedad del Type-C,
-         * 0x150B bit7) y vuelve al desenchufar y enchufar.  Si la carga está parada (estado 0 o 7) con entrada:
-         * reconectar (quitar otra vez la protección 0x1572 bit4 y Type-C apagado 0,5 s) a los 2 s, luego a los
-         * 5 s y a los 10 s.  Si sigue igual, NO se fuerza más: se avisa a Windows ("no carga", T500UsbC) y se
-         * apunta SinCargaAviso=1 (2 si había aviso de humedad) hasta desenchufar. */
+        /* --- cargador puesto pero sin cargar ---
+         * A veces el PMIC deja de cargar con el cargador puesto: en la carga final (causa sin saber) o con el aviso de humedad del
+         * Type-C (0x150B bit7).  Primero se apaga y se enciende solo la carga, tres veces; luego, por debajo del 90 %, se
+         * reconecta el Type-C (sin la protección 0x1572 bit4 y 0,5 s apagado), otras tres.  Si sigue igual NO se fuerza más:
+         * se avisa a Windows ("no carga", T500UsbC) y SinCargaAviso=1 (2 con aviso de humedad) hasta desenchufar. */
+        if (rdOk && p->BattValid) SegMirar(p, p->Mv, p->TempDc);
         if (rdOk && p->TypecRw) {
-            static const ULONG espera[3] = { 2000, 5000, 10000 };
-            static ULONG paradaN, intento, desconN;
+            static ULONG desconN;
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
             BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
             ULONG cs = cur[W_CHG1] & 7;
             BOOLEAN limite = g_Cuidar && g_Nivel != ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv < 4400;   /* parada a propósito por frío o calor */
-            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7) && !limite;
+            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7) && !limite && !g_Pausa;
             desconN = conectado ? 0 : desconN + 1;
-            if (desconN >= 3000 / ms + 1 && (intento || g_SinCargaAviso)) {      /* desenchufado de verdad */
+            if (desconN == 3000 / ms + 1) {      /* desenchufado de verdad */
                 if (g_SinCargaAviso) { HxLog("PMIC: desenchufado; se quita el aviso de no carga"); ParamSet(L"SinCargaAviso", 0, FALSE); }
-                intento = 0; g_SinCargaAviso = 0; paradaN = 0;
+                g_SinCargaAviso = 0; ParadaCero();
             }
-            if (!parada) {
-                if (intento && !g_SinCargaAviso) HxLog("PMIC: vuelve a cargar tras %u reintento(s)", intento);
-                if (!g_SinCargaAviso) intento = 0;
-                paradaN = 0;
-            } else if (!g_SinCargaAviso && ++paradaN * ms >= espera[intento < 3 ? intento : 2]) {
-                paradaN = 0;
-                if (intento < 3) {
-                    intento++;
-                    UCHAR wp = 0, modo = cur[W_MODE];
-                    HxLog("PMIC: cargador puesto pero sin cargar (estado %u, 150B=%02X%s); reconexión %u/3",
-                          cs, cur[W_MISC], agua ? ", aviso de humedad" : "", intento);
-                    if (SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10)) (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
-                    (VOID)SpmiWriteTypecMode(p, 0x01);                             /* TYPEC_DISABLE_CMD */
-                    HxSleepMs(500);
-                    (VOID)SpmiWriteTypecMode(p, (modo == 0xEE || (modo & 0x01)) ? 0x00 : modo);
-                } else {
-                    g_SinCargaAviso = agua ? 2 : 1;
-                    HxLog("PMIC: sigue sin cargar tras 3 reconexiones%s: NO se fuerza; aviso a Windows",
-                          agua ? " (aviso de humedad: secar o limpiar el conector)" : "");
-                    ParamSet(L"SinCargaAviso", g_SinCargaAviso, FALSE);
-                }
+            if (!g_SinCargaAviso || !parada) switch (ParadaMirar(parada, p->BattValid ? (ULONG)p->Pct : 100, ms)) {
+            case 4: {
+                UCHAR e[4] = { 0xEE, 0xEE, 0xEE, 0xEE };
+                (VOID)SpmiRead(p, 0x100D, &e[0], 1); (VOID)SpmiRead(p, 0x1107, &e[1], 1); (VOID)SpmiRead(p, 0x110A, &e[2], 1); (VOID)SpmiRead(p, 0x1042, &e[3], 1);
+                HxLog("CARGA: se ha parado (vez %u): %ld%% %ld mV %ld mA, llegan %u mV; 1006=%02X 1007=%02X 100D=%02X 1010=%02X 1107=%02X 110A=%02X 1110=%02X 1210=%02X 1310=%02X 1042=%02X; tope %u mV",
+                      g_Paradas, p->Pct, p->Mv, -p->Ma, TensionEntrada(p), cur[0], cur[1], e[0], cur[2], e[1], e[2], cur[4], cur[6], cur[W_USBRT], e[3], g_FvMax - 10 * g_FvMenos);
+                ParamSet(L"Paradas", g_Paradas, FALSE);
+                break; }
+            case 1:
+                HxLog("CARGA: apagar y encender la carga (%u/3)", g_Intento);
+                CargaOtraVez(p);
+                break;
+            case 2: {
+                UCHAR wp = 0, modo = cur[W_MODE];
+                HxLog("PMIC: cargador puesto pero sin cargar (estado %u, 150B=%02X%s); reconexión %u/3",
+                      cs, cur[W_MISC], agua ? ", aviso de humedad" : "", g_Intento - 3);
+                if (SpmiRead(p, 0x1572, &wp, 1) && (wp & 0x10)) (VOID)SpmiWriteTypec(p, 0x72, (UCHAR)(wp & ~0x10));
+                g_NuestroCorte = KeQueryInterruptTime();
+                (VOID)SpmiWriteTypecMode(p, 0x01);                             /* TYPEC_DISABLE_CMD */
+                HxSleepMs(500);
+                (VOID)SpmiWriteTypecMode(p, (modo == 0xEE || (modo & 0x01)) ? 0x00 : modo);
+                break; }
+            case 3:
+                g_SinCargaAviso = agua ? 2 : 1;
+                HxLog("PMIC: sigue sin cargar%s: NO se fuerza; aviso a Windows", agua ? " (aviso de humedad: secar o limpiar el conector)" : "");
+                ParamSet(L"SinCargaAviso", g_SinCargaAviso, FALSE);
+                break;
             }
         }
         if (tcOn && rdOk) TcPublish(p, cur, &tcLast);
@@ -1142,6 +1192,8 @@ static VOID PmicThread(PVOID Context)
     }
 
 out:
+    if (p->ChgrRw) SegFin(p);
+    g_FvMenos = 0;
     if (g_Cuidar && g_Fcc0 != 0xEE && p->ChgrRw) { p->TempDc = 250; g_Nivel = ZONA_NORMAL; g_FccBase = g_Fcc0 * 50u; CargaCuidar(p, FALSE); }        /* al parar, los valores normales */
     TcClose();
     BtnHidDelete(c);
