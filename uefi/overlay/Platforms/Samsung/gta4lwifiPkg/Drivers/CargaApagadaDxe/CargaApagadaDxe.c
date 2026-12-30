@@ -614,9 +614,9 @@ CargaOtraVez (VOID)
   if (!SpmiLeer (P_CHGR, 0x42, &v, 1)) {
     return;
   }
-  (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v ^ 0x01));
+  (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v & ~0x01));
   gBS->Stall (200 * 1000);
-  (VOID)SpmiEscribir (P_CHGR, 0x42, v);
+  (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v | 0x01));      /* encendida, aunque Windows la dejara parada por seguridad */
 }
 
 /* Cada 100 ms.  0 = nada; 1 = ha apagado y encendido la carga; 2 = ha reconectado (el cable desaparece un momento) */
@@ -1103,8 +1103,8 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   {
     UINT8  Fv;                    /* tension maxima: 4,40 V, como Android y T500Pmic (3,6 V + 10 mV por paso) */
     if (SpmiLeer (P_CHGR, 0x70, &Fv, 1) && Fv >= 40 && Fv < 100) {
-      mFvBase = MIN (Fv, 80);
-      if (Fv > 80) {
+      mFvBase = 80;               /* aunque Windows la dejara mas baja por calor */
+      if (Fv != 80) {
         (VOID)SpmiEscribir (P_CHGR, 0x70, 80);
       }
     }
