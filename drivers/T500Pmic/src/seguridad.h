@@ -44,12 +44,28 @@ static VOID SegFin(PMIC_STATE *p)       /* el driver se va: manda el chip */
     g_Pausa = FALSE;
 }
 
+/* El vigilante del cargador.  El arranque de Samsung lo deja puesto (0x1651 = 62, 0x1653 = 8C): si nadie lo atiende en unos 2 minutos, el
+ * PMI632 deja de cargar (0x1006 = 47).  Era la causa de las paradas (30-dic).  Se atiende cada 10 s y se deja puesto: si Windows
+ * se cuelga, la carga se para sola. */
+static VOID AtenderVigilante(PMIC_STATE *p, BOOLEAN Ya)
+{
+    static ULONGLONG ult; static BOOLEAN dicho;
+    const ULONGLONG t = KeQueryInterruptTime();
+    BOOLEAN ok;
+    if (!Ya && t - ult < 10ULL * 10000000) return;
+    ult = t;
+    if (!p->MiscRw && Ya) p->MiscRw = MapCanal(p, 0x1643);
+    ok = p->MiscRw && SpmiPet(p);
+    if (!dicho || !ok) { static ULONG n; if (n++ < 5) HxLog("CARGA: vigilante del cargador %s", ok ? "atendido (cada 10 s)" : "SIN ATENDER: la carga se parara cada 2 minutos"); dicho = TRUE; }
+}
+
 static VOID CargaOtraVez(PMIC_STATE *p)
 {
     UCHAR v = 0;
     if (!g_SegOk || g_Pausa || !SpmiRead(p, 0x1042, &v, 1)) return;
     (VOID)SpmiWriteCarga(p, 0x1042, (UCHAR)(v & ~0x01));
     HxSleepMs(200);
+    AtenderVigilante(p, TRUE);
     (VOID)SpmiWriteCarga(p, 0x1042, (UCHAR)(v | 0x01));
 }
 
