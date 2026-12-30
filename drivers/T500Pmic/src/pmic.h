@@ -55,6 +55,7 @@ typedef struct _PMIC_STATE {
     PUCHAR   DcdcRw;   /* canal de escritura del APID del DCDC (0x01E00000 + 0x10000*apid) */
     PUCHAR   TypecRw;  /* canal de escritura del APID del Type-C (solo 0x1544, modo DRP) */
     PUCHAR      ChgrRw, UsbinRw;   /* canales de escritura del cargador (0x10xx) y USBIN (0x13xx) */
+    PUCHAR   MiscRw;   /* y de MISC (0x16xx): solo el vigilante del cargador, 0x1643 */
     PUCHAR   AdcRw;    /* y del conversor (0x31xx): tensión del cargador */
     USHORT   Apid[16]; /* APID por periférico de la tabla PmicPeriphs; 0xFFFF = no hay */
 

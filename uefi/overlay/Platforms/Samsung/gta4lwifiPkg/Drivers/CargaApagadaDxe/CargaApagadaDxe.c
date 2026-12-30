@@ -264,7 +264,18 @@ TensionEntrada (VOID)
 STATIC BOOLEAN  mCrActivo, mCr9, mNo9;    /* mCr9: se han pedido los 9 V; mNo9: han dado problemas, no se piden mas */
 STATIC UINT8    mCrFcc0 = 0xEE, mCrIcl0, mCrOpt0, mCrOvr0;
 STATIC UINT32   mCrIclMa;
+STATIC UINTN    mPide9;                    /* veces que se han pedido */
 STATIC UINTN    mVin, mVinMin;        /* tension del cargador: ahora y la mas baja (mV) */
+
+/* El vigilante del cargador.  El arranque de Samsung lo deja puesto (0x1651 = 62, 0x1653 = 8C): si nadie lo atiende en unos 2 minutos,
+   el PMI632 deja de cargar (0x1006 = 47).  Era la causa de que la carga se parara cada dos minutos (30-dic; Android lo atiende, y en
+   Linux para esta tablet vieron lo mismo).  Se atiende cada 10 s y se deja puesto: si esto se cuelga, la carga se para sola. */
+STATIC
+VOID
+AtenderVigilante (VOID)
+{
+  (VOID)SpmiEscribir (P_MISC, 0x43, 0x01);                                  /* BARK_BITE_WDOG_PET */
+}
 
 /* Al empezar: que el chip compruebe si el cargador es Quick Charge.  Si no lo tenia activado, se repite la deteccion */
 STATIC
@@ -272,6 +283,9 @@ VOID
 BuscarQuickCharge (VOID)
 {
   UINT8  o;
+  if (SpmiLeer (P_USBIN, 0x5B, &o, 1) && (o & 0xC0) != 0x40) {
+    (VOID)SpmiEscribir (P_USBIN, 0x5B, (UINT8)((o & 0x3F) | 0x40));         /* Quick Charge 2: 9 V como mucho, ni 5 ni 12 */
+  }
   if (!SpmiLeer (P_USBIN, 0x62, &o, 1) || (o & 0x44) == 0x44) {
     return;
   }
@@ -292,6 +306,10 @@ CargaRapida (VOID)
   UINT32   Icl = (Snk & 0x02) ? ICL_5V : (Snk & 0x04) ? 1500 : 0;
   if (Qc) {
     Icl = (mCr9 && mVin > 7500) ? ICL_9V : ICL_5V;                          /* los 1650 mA, solo si de verdad han llegado los 9 V */
+  }
+  if (Qc && mCr9 && mVin > 3000 && mVin < 7500 && mPide9 < 6) {              /* no han llegado: se vuelven a pedir */
+    mPide9++;
+    (VOID)SpmiEscribir (P_USBIN, 0x43, 0x10);
   }
   if (Icl == 0 || (mCrActivo && Icl == mCrIclMa && (!Qc || mCr9 || mNo9))) {
     return;                                       /* cargador sin anuncio de corriente: se deja como está */
@@ -581,7 +599,7 @@ PorTension (UINTN mV)
 }
 
 /* ---------- Cargador puesto pero sin cargar ----------
-   En la carga final el PMI632 pasa a veces de "taper" a "desactivada" (1006 = 47) con el cargador puesto (causa sin saber).
+   El PMI632 pasaba a "desactivada" (1006 = 47) con el cargador puesto: era su vigilante (AtenderVigilante).  Por si aun pasa:
    Hasta el 29-dic se apagaba el Type-C 0,5 s y se dejaba en "solo recibir" (0x1544 = 02), el modo que pone el cargador de arranque:
    asi no volvia a ver el cargador y a los 35 s la tablet se apagaba (y el cable la encendia otra vez).  Ahora:
    1) apagar y encender solo la carga (0x1042 bit 0), hasta 3 veces;  2) reconectar el Type-C, dejandolo en 0x00 como T500Pmic en
@@ -616,6 +634,7 @@ CargaOtraVez (VOID)
   }
   (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v & ~0x01));
   gBS->Stall (200 * 1000);
+  AtenderVigilante ();
   (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v | 0x01));      /* encendida, aunque Windows la dejara parada por seguridad */
 }
 
@@ -670,7 +689,7 @@ VigilarCarga (BOOLEAN Cable)
   if (mSinCargaIntento < 6 && !mAlta) {
     mSinCargaIntento++;
     Reconectar ();
-    mCrActivo = FALSE; mCr9 = FALSE;          /* volver a poner la carga rapida (los originales ya estan guardados) */
+    mCrActivo = FALSE; mCr9 = FALSE; mPide9 = 0;          /* volver a poner la carga rapida (los originales ya estan guardados) */
     return 2;
   }
   mSinCargaAviso = (Leer1 (P_TYPEC, 0x0B, 0) & 0x80) ? 2 : 1;
@@ -1110,6 +1129,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     }
   }
   PrepararEspera ();
+  AtenderVigilante ();
   BuscarQuickCharge ();
   CargaRapida ();
   Medir (1);
@@ -1137,6 +1157,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         RegCerrar ();
         CargaRapidaFin ();
         CuidarFin ();
+        AtenderVigilante ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
@@ -1205,6 +1226,7 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         RegCerrar ();
         CargaRapidaFin ();
         CuidarFin ();
+        AtenderVigilante ();
         VigilanteComoEstaba ();
         PanelEncendido (TRUE);
         gST->ConOut->SetAttribute (gST->ConOut, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
@@ -1214,6 +1236,9 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
       gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);   /* encendida solo por el cargador: apagar */
     }
 
+    if ((Tick % 100) == 0) {
+      AtenderVigilante ();
+    }
     if ((Tick % 50) == 0) {
       if (!SinRapida) CargaRapida ();             /* por si el anuncio de corriente del cargador aun no estaba al entrar */
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
