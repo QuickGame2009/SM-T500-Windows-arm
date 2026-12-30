@@ -31,4 +31,5 @@ static void Arrastra(bool dedo,bool tam){SetWindowPos(g_w,HWND_TOPMOST,100,100,4
   Sleep(100);if(dedo)Dedo(x+160,y+120,2);else Rat(x+160,y+120,MOUSEEVENTF_LEFTUP);Sleep(500);RECT f;GetWindowRect(g_w,&f);printf("   RESULTADO: cambios en vivo %d; final %ld,%ld %ldx%ld; opcion %d\n",vivos,f.left,f.top,f.right-f.left,f.bottom-f.top,Lee());}
 int main(){InitializeCriticalSection(&g_c);LARGE_INTEGER c;QueryPerformanceCounter(&c);g_t0=c.QuadPart;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HMODULE u=GetModuleHandleA("user32");auto I=(TI)(void*)GetProcAddress(u,"InitializeTouchInjection");J=(TJ)(void*)GetProcAddress(u,"InjectTouchInput");printf("toque %d; pantalla %dx%d\n",I(1,1),GetSystemMetrics(0),GetSystemMetrics(1));
   CloseHandle(CreateThread(0,0,Ventana,0,0,0));CloseHandle(CreateThread(0,0,Ayuda,0,0,0));Sleep(1000);
+  for(int i=0;i<5;i++){POINT q={300,250};if(WindowFromPoint(q)==g_w)break;keybd_event(VK_ESCAPE,0,0,0);keybd_event(VK_ESCAPE,0,2,0);Sleep(700);}
   for(int m=0;m<4;m++){g_modo=m;Pon(m!=1);for(int d=0;d<2;d++){Arrastra(d,true);if(m<2)Arrastra(d,false);}}Pon(TRUE);return 0;}
