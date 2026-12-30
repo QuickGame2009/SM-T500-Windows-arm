@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 static int g_modo; static HWND g_w; static LONGLONG g_t0; static volatile int g_n, g_cambios; static volatile bool g_ini; static CRITICAL_SECTION g_c;
 static double Ms(){LARGE_INTEGER c,f;QueryPerformanceCounter(&c);QueryPerformanceFrequency(&f);return (c.QuadPart-g_t0)*1000.0/f.QuadPart;}
 static void L(const char*f,...){va_list a;va_start(a,f);EnterCriticalSection(&g_c);printf("   %7.1f ",Ms());vprintf(f,a);printf("\n");fflush(stdout);LeaveCriticalSection(&g_c);va_end(a);}
@@ -29,7 +30,14 @@ static void Arrastra(bool dedo,bool tam){SetWindowPos(g_w,HWND_TOPMOST,100,100,4
   if(dedo){if(!Dedo(x,y,0))printf("   no inyecta %lu\n",GetLastError());}else{Rat(x,y,0);Rat(x,y,MOUSEEVENTF_LEFTDOWN);}
   int vivos=0;RECT a;GetWindowRect(g_w,&a);for(int i=1;i<=40;i++){Sleep(15);if(dedo)Dedo(x+i*4,y+i*3,1);else Rat(x+i*4,y+i*3,0);RECT b;GetWindowRect(g_w,&b);if(memcmp(&a,&b,16))vivos++;a=b;}
   Sleep(100);if(dedo)Dedo(x+160,y+120,2);else Rat(x+160,y+120,MOUSEEVENTF_LEFTUP);Sleep(500);RECT f;GetWindowRect(g_w,&f);printf("   RESULTADO: cambios en vivo %d; final %ld,%ld %ldx%ld; opcion %d\n",vivos,f.left,f.top,f.right-f.left,f.bottom-f.top,Lee());}
-int main(){InitializeCriticalSection(&g_c);LARGE_INTEGER c;QueryPerformanceCounter(&c);g_t0=c.QuadPart;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HMODULE u=GetModuleHandleA("user32");auto I=(TI)(void*)GetProcAddress(u,"InitializeTouchInjection");J=(TJ)(void*)GetProcAddress(u,"InjectTouchInput");printf("toque %d; pantalla %dx%d\n",I(1,1),GetSystemMetrics(0),GetSystemMetrics(1));
-  CloseHandle(CreateThread(0,0,Ventana,0,0,0));CloseHandle(CreateThread(0,0,Ayuda,0,0,0));Sleep(1000);
-  for(int i=0;i<5;i++){POINT q={300,250};if(WindowFromPoint(q)==g_w)break;keybd_event(VK_ESCAPE,0,0,0);keybd_event(VK_ESCAPE,0,2,0);Sleep(700);}
-  for(int m=0;m<4;m++){g_modo=m;Pon(m!=1);for(int d=0;d<2;d++){Arrastra(d,true);if(m<2)Arrastra(d,false);}}Pon(TRUE);return 0;}
+
+static HWND g_h; struct B{const wchar_t*c;};
+static BOOL CALLBACK Bu(HWND w,LPARAM l){wchar_t k[99]=L"";GetClassNameW(w,k,99);RECT r;GetWindowRect(w,&r);if(IsWindowVisible(w)&&!wcscmp(k,((B*)l)->c)&&r.right-r.left>200){g_h=w;return FALSE;}return TRUE;}
+static void Otra(const wchar_t*clase,bool dedo,bool tam){g_h=0;B b={clase};EnumWindows(Bu,(LPARAM)&b);if(!g_h){wprintf(L"%s: no esta\n",clase);return;}ShowWindow(g_h,SW_RESTORE);SetWindowPos(g_h,HWND_TOPMOST,60,60,560,420,SWP_SHOWWINDOW);Sleep(900);RECT r;GetWindowRect(g_h,&r);
+  int x=r.right-4,y=r.bottom-4;if(tam){for(int k=2;k<14;k++){DWORD_PTR q=0;SendMessageTimeoutW(g_h,WM_NCHITTEST,0,MAKELPARAM(r.right-k,r.bottom-k),2,500,&q);if(q==17){x=r.right-k-1;y=r.bottom-k-1;break;}}}else{x=(r.left+r.right)/2+60;y=r.top+14;}
+  POINT p={x,y};HWND e=GetAncestor(WindowFromPoint(p),GA_ROOT);DWORD_PTR ht=0;SendMessageTimeoutW(g_h,WM_NCHITTEST,0,MAKELPARAM(x,y),2,500,&ht);
+  if(dedo)Dedo(x,y,0);else{Rat(x,y,0);Rat(x,y,MOUSEEVENTF_LEFTDOWN);}int vivos=0;RECT a;GetWindowRect(g_h,&a);BOOL op=9;for(int i=1;i<=40;i++){Sleep(15);if(dedo)Dedo(x+i*4,y+i*3,1);else Rat(x+i*4,y+i*3,0);if(i==20)op=Lee();RECT c;GetWindowRect(g_h,&c);if(memcmp(&a,&c,16))vivos++;a=c;}
+  Sleep(150);if(dedo)Dedo(x+160,y+120,2);else Rat(x+160,y+120,MOUSEEVENTF_LEFTUP);Sleep(700);RECT f;GetWindowRect(g_h,&f);bool llego=memcmp(&f,&r,16)!=0,bien=llego&&(tam?vivos<=1:vivos>5);
+  wprintf(L"%-5s %-5s %-7s %-28s ht %2lld %s vivos %2d opcion %d->%d final %ldx%ld en %ld,%ld\n",bien?L"BIEN":L"MAL",dedo?L"dedo":L"raton",tam?L"tamano":L"mover",clase,(long long)ht,e==g_h?L"":L"(TAPADA)",vivos,op,Lee(),f.right-f.left,f.bottom-f.top,f.left,f.top);fflush(stdout);SetWindowPos(g_h,HWND_NOTOPMOST,700,500,300,250,0);}
+int main(){InitializeCriticalSection(&g_c);SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HMODULE u=GetModuleHandleA("user32");auto I=(TI)(void*)GetProcAddress(u,"InitializeTouchInjection");J=(TJ)(void*)GetProcAddress(u,"InjectTouchInput");I(1,1);
+  CloseHandle(CreateThread(0,0,Ventana,0,0,0));Sleep(800);for(int v=0;v<2;v++)for(const wchar_t*c:{L"Sonda",L"Notepad",L"CabinetWClass",L"Chrome_WidgetWin_1",L"ApplicationFrameWindow",L"CASCADIA_HOSTING_WINDOW_CLASS",L"RegEdit_RegEdit"})for(int d=0;d<2;d++)for(int t=0;t<2;t++)Otra(c,d,t);return 0;}
