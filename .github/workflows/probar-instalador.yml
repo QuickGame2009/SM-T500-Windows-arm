@@ -1,7 +1,7 @@
 name: probar INSTALADOR
 on:
   push:
-    paths: ['scripts/**', 'tools/probar-instalador.ps1', '.github/workflows/probar-instalador.yml']
+    paths: ['scripts/**', 'tools/probar-*.ps1', 'tools/tabla-fabrica.txt', '.github/workflows/probar-instalador.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,3 +21,10 @@ jobs:
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git checkout -q --orphan paquetes-ventana; git rm -rq --cached .; git add -f ventana.png ventana.txt
           git commit -qm "Ventana de $env:GITHUB_SHA"; git push -qf origin HEAD:refs/heads/paquetes-ventana
+  formateo:
+    runs-on: ${{ matrix.w }}
+    strategy: { fail-fast: false, matrix: { w: [windows-2022, windows-2025] } }
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: ./tools/probar-formateo.ps1
