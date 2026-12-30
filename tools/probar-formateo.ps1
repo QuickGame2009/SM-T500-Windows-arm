@@ -95,4 +95,4 @@ Write-Host '===== 4. tablet de 32 GB: tiene que pararse antes de escribir nada'
 Remove-Item "$k\platform-tools\uefi.img" -EA 0; Set-Content "$k\platform-tools\p32" x
 $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$k\scripts\instalador-tareas.ps1" -Tarea instalar -Uefi $uefi -Confirmado BORRAR *>&1 | Out-String; Write-Host $o
 if ($LASTEXITCODE -and $o -match '64 GB' -and -not (Test-Path "$k\platform-tools\uefi.img")) { Write-Host 'BIEN se para a tiempo' } else { Write-Host 'MAL  32 GB'; $mal++ }
-if ($mal) { throw "$mal fallos" }; Write-Host 'TODO BIEN'
+if ($mal) { throw "$mal fallos" }; Write-Host 'TODO BIEN'; exit 0

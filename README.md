@@ -73,8 +73,7 @@ La versión 23H2 ya solo recibe las de Microsoft Defender, que se instalan con n
 
 ## Qué necesitas
 
-- Una SM-T500 (la Wi-Fi; la SM-T505 LTE no está probada) con un panel táctil Himax (`hx83102e`; la guía explica cómo mirarlo).
-- Una SM-T500 de **64 GB** (la de 32 GB no vale: no queda sitio para Windows).
+- Una SM-T500 de **64 GB** (la de 32 GB no vale: no queda sitio para Windows; tiene que ser la Wi-Fi: la SM-T505 LTE no está probada) con un panel táctil Himax (`hx83102e`; la guía explica cómo mirarlo).
 - Un PC con Windows 10 u 11 y un cable USB-C de datos.
 - La ISO de Windows 11 **22631.7714 ARM64** de [uupdump.net](https://uupdump.net/) (este repositorio no distribuye Windows).
 
