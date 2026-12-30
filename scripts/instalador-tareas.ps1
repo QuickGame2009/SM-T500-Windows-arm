@@ -91,6 +91,7 @@ try {
   Paso 95 'Terminar de escribir'
   foreach ($u in $w, $s) { Write-VolumeCache -DriveLetter $u -ErrorAction SilentlyContinue }
   Start-Sleep 5; Set-Disk -Number $d.Number -IsOffline $true -ErrorAction SilentlyContinue
+  & (Join-Path $PSScriptRoot 'montar-tablet.ps1') -Reparar
   Paso 100 'LISTO.  En la tablet: Reiniciar, Sistema.  El primer arranque tarda unos 15 minutos; no la apagues.'
   exit 0
 } catch {

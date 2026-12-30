@@ -14,7 +14,8 @@
 #   .\montar-tablet.ps1 -Cerrar       al terminar: devuelve a la 76 el tipo ESP (c12a7328-...), el de una particion de
 #                                     sistema UEFI.  El PC le quita la letra.  No hace falta para arrancar (el BCD usa
 #                                     Control\Syspart), es para dejar la tabla como estaba con diskpart "set id".
-param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear, [switch]$Cerrar, [switch]$Si, [string]$Letras = '')
+#   .\montar-tablet.ps1 -Reparar      con el disco ya sin conexion: solo deja bien la cabecera (ver GptTool.Tabla)
+param([int]$Esp = 76, [int]$Win = 80, [switch]$Formatear, [switch]$Cerrar, [switch]$Reparar, [switch]$Si, [string]$Letras = '')
 $ErrorActionPreference = 'Stop'
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Ejecuta como administrador.' }
@@ -50,6 +51,16 @@ public static class GptTool {
         }
         return d;
     }
+    // Desde Windows 11 24H2, el PC cambia la cabecera al poner el disco sin conexion o en linea: dice que la tabla esta en el sector 13, pero sigue
+    // en el 2 (la tabla de Samsung tiene 84 entradas y no 128).  Los datos no se pierden; si la suma no cuadra ahi, se mira en el 2.  (30-dic)
+    static byte[] Tabla(FileStream fs, byte[] h, int ss, out bool mal) {
+        long ent = BitConverter.ToInt64(h, 72); int n = BitConverter.ToInt32(h, 80), es = BitConverter.ToInt32(h, 84); uint c = BitConverter.ToUInt32(h, 88);
+        if (es < 128 || es > 4096 || n < 1 || n > 1024) throw new Exception("cabecera GPT rara: " + n + " entradas de " + es);
+        int asec = (n * es + ss - 1) / ss; mal = false;
+        byte[] ea = Rd(fs, ent, ss, asec * ss); if (Crc(ea, 0, n * es) == c) return ea;
+        ea = Rd(fs, 2, ss, asec * ss); if (Crc(ea, 0, n * es) != c) throw new Exception("la tabla de particiones no cuadra con su suma: no se toca");
+        mal = true; return ea;
+    }
     static void SetCrcs(byte[] h, int hs, uint ecrc) {
         BitConverter.GetBytes(ecrc).CopyTo(h, 88); BitConverter.GetBytes((uint)0).CopyTo(h, 16);
         BitConverter.GetBytes(Crc(h, 0, hs)).CopyTo(h, 16);
@@ -60,9 +71,9 @@ public static class GptTool {
                 byte[] h = Rd(fs, 1, ss, ss);
                 if (Encoding.ASCII.GetString(h, 0, 8) != "EFI PART") return "sin cabecera GPT";
                 long ent = BitConverter.ToInt64(h, 72); int n = BitConverter.ToInt32(h, 80), es = BitConverter.ToInt32(h, 84);
-                int asec = (n * es + ss - 1) / ss; byte[] ea = Rd(fs, ent, ss, asec * ss); byte[] dg = new byte[16]; Array.Copy(h, 56, dg, 0, 16);
+                bool mal; byte[] ea = Tabla(fs, h, ss, out mal); byte[] dg = new byte[16]; Array.Copy(h, 56, dg, 0, 16);
                 int used = 0; for (int i = 0; i < n; i++) if (!IsZero(ea, i * es, 16)) used++;
-                return string.Format("tabla en LBA {0}, entradas={1}, en uso={2}, repetidos={3}", ent, n, used, Dups(ea, n, es, dg).Count);
+                return string.Format("tabla en LBA {0}, entradas={1}, en uso={2}, repetidos={3}", mal ? "2 (la cabecera dice " + ent + ")" : ent.ToString(), n, used, Dups(ea, n, es, dg).Count);
             }
         } catch (Exception ex) { return "ERROR: " + ex.Message; }
     }
@@ -75,7 +86,7 @@ public static class GptTool {
                 if (Encoding.ASCII.GetString(h, 0, 8) != "EFI PART") return "ERROR: sin cabecera GPT";
                 int hs = BitConverter.ToInt32(h, 12); long alt = BitConverter.ToInt64(h, 32); long ent = BitConverter.ToInt64(h, 72);
                 int n = BitConverter.ToInt32(h, 80), es = BitConverter.ToInt32(h, 84); int asec = (n * es + ss - 1) / ss;
-                byte[] ea = Rd(fs, ent, ss, asec * ss);
+                bool mal; byte[] ea = Tabla(fs, h, ss, out mal);
                 byte[] dg = new byte[16]; Array.Copy(h, 56, dg, 0, 16);
                 foreach (int p in parts) {
                     int o = (p - 1) * es;
@@ -87,8 +98,14 @@ public static class GptTool {
                 foreach (int i in dl) Array.Copy(Guid.NewGuid().ToByteArray(), 0, ea, i * es + 16, 16);
                 sb.AppendLine("GUID unicos corregidos: " + dl.Count);
                 // Si no cambia nada no se escribe (y no hace falta leer la copia del final del disco)
-                if (Crc(ea, 0, n * es) == BitConverter.ToUInt32(h, 88)) { sb.AppendLine("La tabla ya estaba bien: no se modifica"); return sb.ToString(); }
+                if (!mal && Crc(ea, 0, n * es) == BitConverter.ToUInt32(h, 88)) { sb.AppendLine("La tabla ya estaba bien: no se modifica"); return sb.ToString(); }
                 byte[] bh = Rd(fs, alt, ss, ss); long bent = BitConverter.ToInt64(bh, 72);
+                if (Encoding.ASCII.GetString(bh, 0, 8) != "EFI PART") return "ERROR: sin copia de la cabecera GPT al final del disco";
+                if (mal) {      // como la de fabrica: tabla en el sector 2, su copia 32 sectores antes del final
+                    ent = 2; bent = alt - 32; BitConverter.GetBytes(ent).CopyTo(h, 72); BitConverter.GetBytes(bent).CopyTo(bh, 72);
+                    BitConverter.GetBytes(bent - 1).CopyTo(h, 48); BitConverter.GetBytes(bent - 1).CopyTo(bh, 48);
+                    sb.AppendLine("Cabecera corregida: la tabla esta en el sector 2");
+                }
                 uint ec = Crc(ea, 0, n * es); SetCrcs(h, hs, ec); SetCrcs(bh, hs, ec);
                 Wr(fs, ent, ss, ea); Wr(fs, bent, ss, ea); Wr(fs, alt, ss, bh); Wr(fs, 1, ss, h);
             }
@@ -98,13 +115,17 @@ public static class GptTool {
 }
 '@
 
+function Repara { $r = [GptTool]::SetTypes($raw, $ss, @(), (New-Object byte[] 16)); if ($r -match 'ERROR|Cabecera') { Write-Host $r.Trim() } }
+if ($Reparar) { Repara; exit 0 }
 if ($Cerrar) {
     Get-Partition -DiskNumber $d -PartitionNumber $Esp -EA 0 | ? DriveLetter | % { Remove-PartitionAccessPath -DiskNumber $d -PartitionNumber $Esp -AccessPath ($_.DriveLetter + ':\') -EA 0 }
     Set-Disk -Number $d -IsOffline $true -ErrorAction SilentlyContinue
     $r = [GptTool]::SetTypes($raw, $ss, @($Esp), ([Guid]'c12a7328-f81f-11d2-ba4b-00a0c93ec93b').ToByteArray())
     Write-Host $r
+    if ($r -match 'ERROR') { throw 'No se pudo editar la tabla' }
     Set-Disk -Number $d -IsOffline $false
     Update-Disk -Number $d
+    Repara
     Write-Host "Particion $Esp con tipo ESP.  Ya puedes reiniciar la tablet." -ForegroundColor Green
     exit 0
 }
@@ -172,6 +193,7 @@ if ($lw -and (Test-Path $hive)) {
     } else { Write-Host 'No se pudo abrir el registro de Windows (comprueba Control\Syspart a mano)' -ForegroundColor Yellow }
 }
 
+Repara
 if ($Letras) { Set-Content $Letras "$lw $le" -Encoding ASCII }       # para INSTALADOR.cmd
 Write-Host ''
 Write-Host "ESP = ${le}:    Windows = ${lw}:" -ForegroundColor Green

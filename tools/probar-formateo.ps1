@@ -85,6 +85,8 @@ if ((Get-Content "${w}:\prueba.txt" -EA 0) -match 'win' -and (Get-Content "${s}:
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$k\scripts\montar-tablet.ps1" -Cerrar *>&1 | Out-Host
 Ve 'cerrada' $tesp $datos
 
+Quita; Pon; Ve 'cerrada y vuelta a conectar' $tesp $datos
+
 Write-Host '===== 3. vuelve la tabla de fabrica (como si se hubiera puesto Android) y se instala encima'
 Set-Disk -Number $n -IsOffline $true -EA 0; [Tabla]::Pone($r, $t, $false); Quita; Pon; Estado
 Instala; Ve 'instalada encima' $datos $datos
