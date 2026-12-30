@@ -215,7 +215,7 @@ static BOOLEAN GiroLibre(VOID)          /* gira Windows la pantalla solo?  Bloqu
 
 static VOID Hilo(PVOID C)
 {
-    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, malMic = 0, sensF = 0; BOOLEAN listo, caido, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, ultMic = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0), pruebas = ParamLee(L"Pruebas", 0) != 0; LONGLONG pruT = 0, vigT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
+    GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, fallos = 0, malMic = 0, malesMic = 0, sensF = 0; BOOLEAN graba = FALSE, listo, caido, prisa = FALSE, sensOk = FALSE; LONGLONG ultimo = 0, ultMic = 0, micT = 0, sensT = 0, giroT = 0; const BOOLEAN giraN = !ParamLee(L"GiroFijo", 0), pruebas = ParamLee(L"Pruebas", 0) != 0; LONGLONG pruT = 0, vigT = 0; PVOID que[2] = { &g_Fin, &g_Algo };
     UNREFERENCED_PARAMETER(C);
     una.Mask = 1;                       /* TrustZone, siempre desde el nucleo 0 */
     KeSetSystemGroupAffinityThread(&una, &antes);
@@ -294,18 +294,20 @@ static VOID Hilo(PVOID C)
         }
         /* el microfono, solo mientras alguien graba */
         corre = g_Gra.Corre;
+        if (corre && !graba) malMic = 0;        /* otro que graba: se vuelve a intentar */
+        graba = corre;
         if (g_MicSi) {
-            if (!MicAtender()) { Log("el microfono se ha cortado"); MicCerrar(); malMic++; continue; }
+            if (!MicAtender()) { Log("el microfono se ha cortado"); MicCerrar(); malMic++; malesMic++; micT = Ahora(); continue; }
             if (malMic && Ahora() - g_MicT0 > 10 * g_Frec) malMic = 0;
             if (corre) ultMic = Ahora();
             if (g_Dormir || Ahora() - ultMic > 2 * g_Frec) MicCerrar();
-        } else if (corre && !g_Dormir && malMic < 3) {
+        } else if (corre && !g_Dormir && malMic < 6 && malesMic < 30 && (!malMic || Ahora() - micT > g_Frec / 5)) {
             const LONGLONG t0 = Ahora();
             Fino(TRUE);
-            g_Callado = g_MicVeces >= 2 && !malMic;
+            g_Callado = g_MicVeces >= 4 && !malesMic;
             MLog("---- alguien graba (%u)", g_MicVeces + 1);
             if (MicAbrir() == 1) { g_MicVa = TRUE; ultMic = Ahora(); g_MicVeces++; MLog("microfono encendido en %u ms", (ULONG)((Ahora() - t0) * 1000 / g_Frec)); }
-            else if (++malMic >= 3) Log("tres veces sin poder grabar: no se intenta mas hasta reiniciar");
+            else { micT = Ahora(); malesMic++; if (++malMic >= 6) Log("seis veces sin poder grabar: se vuelve a intentar cuando otro programa grabe"); }
         } else Finge(&g_Gra, FALSE);
         Fino(g_Sonando || g_MicSi);
     }

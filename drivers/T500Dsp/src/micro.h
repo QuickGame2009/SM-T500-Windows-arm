@@ -50,14 +50,18 @@ static BOOLEAN SwPon(ULONG Dev, ULONG Reg, UCHAR V)
     W32(g_MSw, 0x300, Reg | (num << 16) | (Dev << 20) | ((ULONG)V << 24));
     return SwHueco(1);
 }
-static LONG SwLee(ULONG Dev, ULONG Reg)
+#define SwLlenos() ((R32(g_MSw, 0x30C) >> 16) & 31)      /* respuestas sin recoger */
+static LONG SwLee(ULONG Dev, ULONG Reg)         /* visto el 30-dic: al encenderlo otra vez, la cola trae restos y las respuestas salen cambiadas.  Se vacia antes y se busca la nuestra por su numero */
 {
     for (ULONG v = 0; v < 3; v++) {
         const ULONG num = g_SwNum = (UCHAR)(g_SwNum < 14 ? g_SwNum + 1 : 0); ULONG i, d;
         if (!SwHueco(1)) return -1;
+        for (i = 0; i < 32 && SwLlenos(); i++) (VOID)R32(g_MSw, 0x318);
         W32(g_MSw, 0x304, Reg | (num << 16) | (Dev << 20) | (1u << 24));
-        for (i = 0; i < 100 && !((R32(g_MSw, 0x30C) >> 16) & 31); i++) KeStallExecutionProcessor(50);
-        if (i < 100) { d = R32(g_MSw, 0x318); if (((d >> 8) & 15) == num) return (LONG)(d & 0xFF); }
+        for (i = 0; i < 100; i++) {
+            if (!SwLlenos()) { KeStallExecutionProcessor(50); continue; }
+            d = R32(g_MSw, 0x318); if (((d >> 8) & 15) == num) return (LONG)(d & 0xFF);
+        }
         W32(g_MSw, 0x308, 1); KeStallExecutionProcessor(500);           /* vaciar y otra vez */
     }
     return -1;
@@ -94,10 +98,14 @@ static BOOLEAN SwPuertos(BOOLEAN Si)    /* ADC1 por el puerto 1 y ADC2 por el 2,
     }
     return SwCambiaBanco();
 }
+static ULONG g_MicModo;                 /* forma de encenderlo: 0 la normal; 1 el codec sale del reset con las tramas ya en marcha; 2 sin el reset de fuera */
+static VOID CodecReset(BOOLEAN Fuera) { W32(g_MRe, 4, Fuera ? 2 : 0); MicPausa(2); }        /* GPIO 92 */
 static BOOLEAN SwAbrir(VOID)
 {
     ULONG v, i, est = 0;
-    Cambia(g_MCc, 0x100, 2, 2); KeStallExecutionProcessor(500); Cambia(g_MCc, 0x100, 2, 0); KeStallExecutionProcessor(500);
+    if (g_MicModo == 1) CodecReset(FALSE);
+    if (g_MicModo != 2) { Cambia(g_MCc, 0x100, 2, 2); KeStallExecutionProcessor(500); Cambia(g_MCc, 0x100, 2, 0); KeStallExecutionProcessor(500); }
+    W32(g_MSw, 0x08, 1); KeStallExecutionProcessor(200);                /* y el de dentro */
     v = R32(g_MSw, 0); MLog("SWR: version %08X, partes %08X", v, R32(g_MSw, 0x100));
     if ((v >> 24) != 1) { Log("SWR: no es el que se esperaba"); return FALSE; }
     g_SwHondo = (R32(g_MSw, 0x100) >> 10) & 31; if (!g_SwHondo) g_SwHondo = 8;
@@ -108,7 +116,12 @@ static BOOLEAN SwAbrir(VOID)
     for (i = 0; i < 100 && !(R32(g_MSw, 0x14) & 1); i++) KeStallExecutionProcessor(500);
     if (!g_Callado || i == 100) Log("SWR: tramas %s (%08X)", i < 100 ? "en marcha" : "PARADAS", R32(g_MSw, 0x14));
     if (i == 100) return FALSE;
+    MLog("SWR: cola al empezar %08X", R32(g_MSw, 0x30C));
+    W32(g_MSw, 0x308, 1); KeStallExecutionProcessor(200);
+    for (i = 0; i < 32 && SwLlenos(); i++) (VOID)R32(g_MSw, 0x318);
+    if (g_MicModo == 1) CodecReset(TRUE);
     for (i = 0; i < 200; i++) { est = R32(g_MSw, 0x1090); if (est & 0xFFFFFC) break; MicPausa(1); }
+    MicPausa(3);
     MLog("SWR: presentes %08X a los %u ms, avisos %08X", est, i, R32(g_MSw, 0x200));
     g_SwDev = 0; g_SwBanco = R32(g_MSw, 0x104C) & 1;
     for (i = 1; i <= 11; i++) if ((est >> (2 * i)) & 3) {
@@ -296,7 +309,8 @@ static ULONG MicAbrir(VOID)             /* 1 bien; si no, hasta donde ha llegado
     return 1;
 mal:
     i = g_MicPaso;
-    Log("MIC: se queda en el paso %u", i);
+    Log("MIC: se queda en el paso %u, forma %u", i, g_MicModo);
+    if (i >= 15 && i <= 16) g_MicModo = (g_MicModo + 1) % 3;           /* a la siguiente, de otra manera */
     if (i >= 15) Log("SWR: estado %08X, avisos %08X, cola %08X, presentes %08X", R32(g_MSw, 0x14), R32(g_MSw, 0x200), R32(g_MSw, 0x30C), R32(g_MSw, 0x1090));
     MicCerrar();
     return i;

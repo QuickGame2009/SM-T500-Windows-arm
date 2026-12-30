@@ -27,13 +27,15 @@ function Nivel($f) {
   Write-Host "   nivel del de arriba: $($r[0]); del otro: $($r[1])"; return $max
 }
 $t = "$env:TEMP\micro-t500"; Remove-Item $t -Recurse -Force; New-Item -ItemType Directory $t | Out-Null
-$hay = [T500.Mci]::waveInGetNumDevs(); $script:sale += "Microfonos que ve Windows: $hay"; $p1 = $p2 = -1
+$hay = [T500.Mci]::waveInGetNumDevs(); $script:sale += "Microfonos que ve Windows: $hay"; $p1 = $p2 = -1; $veces = @()
 if ($hay) {
   Write-Host 'SEGUNDA PARTE: grabar con Windows' -ForegroundColor Yellow
   [void](Read-Host 'Pon la tablet delante, a medio metro, sin acercarte a ningun microfono.  Pulsa Intro y habla 3 segundos'); [void](Empieza); Start-Sleep 3; Acaba "$t\1.wav"; Write-Host 'BASTA.  Ahora te oyes; mientras tanto se graba otra vez, no hables.' -ForegroundColor Green
   $p1 = Nivel "$t\1.wav"
   [void](Empieza); (New-Object Media.SoundPlayer "$t\1.wav").PlaySync(); Acaba "$t\2.wav"
   $p2 = Nivel "$t\2.wav"
+  Write-Host 'Ahora se enciende y se apaga 4 veces, para ver que siempre vuelve.  Sigue hablando hasta que acabe.' -ForegroundColor Yellow
+  $veces = @(); foreach ($i in 3..6) { Start-Sleep 4; [void](Empieza); Start-Sleep -Milliseconds 1500; Acaba "$t\$i.wav"; $veces += Nivel "$t\$i.wav"; if ($i -gt 3) { Remove-Item "$t\$i.wav" } }
 }
 $z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'micro.zip'; Remove-Item $z -Force
 $per = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' | ForEach-Object { "permiso: $((Get-ItemProperty $_).Value)" }
@@ -41,5 +43,5 @@ $per = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\
 foreach ($f in "$env:windir\T500Dsp.log", "$env:windir\T500Audio.log", "$env:windir\T500Rpm.log") { if (Test-Path $f) { Get-Content $f -Tail 3000 | Set-Content "$t\$(Split-Path $f -Leaf)" -Encoding UTF8 } }
 if (Test-Path "$d\instalar-sonido.txt") { Copy-Item "$d\instalar-sonido.txt" $t }
 Compress-Archive "$t\*" $z -Force; Remove-Item $t -Recurse -Force
-if ($p1 -gt 300) { Write-Host "El microfono graba en Windows (nivel $p1; mientras suena, $p2)." -ForegroundColor Green } elseif ($hay) { Write-Host "Windows ve el microfono, pero no graba bien (nivel $p1)." -ForegroundColor Red } else { Write-Host 'Windows no ve ningun microfono.' -ForegroundColor Red }
+if (@($veces | Where-Object { $_ -lt 100 }).Count) { Write-Host "Al volver a encenderlo no siempre graba (picos: $($veces -join ', '))." -ForegroundColor Red } elseif ($p1 -gt 300) { Write-Host "El microfono graba en Windows (nivel $p1; mientras suena, $p2; al repetir, $($veces -join ', '))." -ForegroundColor Green } elseif ($hay) { Write-Host "Windows ve el microfono, pero no graba bien (nivel $p1)." -ForegroundColor Red } else { Write-Host 'Windows no ve ningun microfono.' -ForegroundColor Red }
 Write-Host 'Manda micro.zip, que esta en el Escritorio.  Lleva tu voz grabada: no lo publiques.'
