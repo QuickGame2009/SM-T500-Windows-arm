@@ -5,7 +5,7 @@ También están en la página de **Releases** del repositorio.
 
 | Fichero | Qué es |
 |---|---|
-| `Mu-gta4lwifi-SM-T500-2026-12-30.img` | **UEFI actual** (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo). Dispositivos ACPI para que Windows instale todos los drivers. Carga con la tablet apagada con los límites de Android (1,55 A a 5 V; 1,65 A a 9 V con Quick Charge) y protecciones por temperatura y tensión. En esa pantalla salen además datos de diagnóstico. Con Windows ya instalado, se pone con `PONER-UEFI.cmd`, sin reinstalar. |
+| `Mu-gta4lwifi-SM-T500-2026-12-30.img` | **UEFI actual** (se flashea en la partición `boot`; `INSTALADOR.cmd` la pone solo). Dispositivos ACPI para que Windows instale todos los drivers. Carga con la tablet apagada a 5 V, 1,55 A como mucho (sin carga rápida de 9 V: esa solo con Windows encendido), y protecciones por temperatura y tensión. En esa pantalla salen además datos de diagnóstico. Con Windows ya instalado, se pone con `PONER-UEFI.cmd`, sin reinstalar. |
 | `Mu-gta4lwifi-SM-T500-2026-12-29d.img` | UEFI anterior: carga con la tablet apagada sin reinicios, hasta 2 A a 5 V. |
 | `Mu-gta4lwifi-SM-T500-2026-12-29.img` | UEFI anterior, la de la instalación limpia del 29-dic: como la del 22-dic, con dispositivos ACPI también para el sonido, el Wi-Fi, la gráfica y el vídeo (`SMTA0008-11`, `T5000610`), y carga con la tablet apagada limitada a 2 A a 5 V. |
 | `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` | UEFI más antigua. Mapa de memoria del SM-T500, táctil por SPI con su interrupción, zona térmica de la CPU, ranura microSD, dispositivos ACPI `SMTA0001-7` para que Windows instale solo los drivers, y carga con la tablet apagada (USB-C 3 A). |
