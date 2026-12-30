@@ -11,7 +11,7 @@ Add-Type -OutputType ConsoleApplication -OutputAssembly "$k\platform-tools\adb.e
 using System; using System.IO; using System.Security.Cryptography;
 class P { static int Main(string[] a) { string s = string.Join(" ", a), d = AppDomain.CurrentDomain.BaseDirectory;
   if (s.Contains("get-state")) Console.WriteLine("recovery"); else if (s.EndsWith("shell id")) Console.WriteLine("uid=0(root)");
-  else if (s.Contains("cmdline")) Console.WriteLine("androidboot.em.model=SM-T500 msm_drm.dsi_display0=mdss_dsi_hx83102e_lide_hsd_video:"); else if (s.Contains("capacity")) Console.WriteLine("78");
+  else if (s.Contains("cmdline")) Console.WriteLine("androidboot.em.model=SM-T500 msm_drm.dsi_display0=mdss_dsi_hx83102e_lide_hsd_video:"); else if (s.Contains("capacity")) Console.WriteLine("78"); else if (s.Contains("mmcblk0/size")) Console.WriteLine(File.Exists(d + "p32") ? "61071360" : "122142720");
   else if (a[0] == "push" && s.Contains("uefi.img")) File.Copy(a[1], d + "uefi.img", true);
   else if (s.EndsWith("suma.sh") && a[0] != "push" || s.EndsWith("uefi.sh") && a[0] != "push") Console.WriteLine(BitConverter.ToString(SHA256.Create().ComputeHash(File.ReadAllBytes(d + "uefi.img"))).Replace("-", "").ToLower() + "  -");
   else if (s.EndsWith("layout.sh") && a[0] != "push") { foreach (string l in File.ReadAllLines(d + "..\\tabla.txt")) { string[] c = l.Split(' '); if (c[0] == "#") continue; long i = long.Parse(c[2]), f = long.Parse(c[3]); Console.WriteLine("PART " + c[1] + " /dev/block/mmcblk0p" + c[0] + " " + i + " " + (f - i + 1)); } Console.WriteLine("DISK mmcblk0 122142720"); }
@@ -91,4 +91,8 @@ Write-Host '===== 3. vuelve la tabla de fabrica (como si se hubiera puesto Andro
 Set-Disk -Number $n -IsOffline $true -EA 0; [Tabla]::Pone($r, $t, $false); Quita; Pon; Estado
 Instala; Ve 'instalada encima' $datos $datos
 Quita
+Write-Host '===== 4. tablet de 32 GB: tiene que pararse antes de escribir nada'
+Remove-Item "$k\platform-tools\uefi.img" -EA 0; Set-Content "$k\platform-tools\p32" x
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$k\scripts\instalador-tareas.ps1" -Tarea instalar -Uefi $uefi -Confirmado BORRAR *>&1 | Out-String; Write-Host $o
+if ($LASTEXITCODE -and $o -match '64 GB' -and -not (Test-Path "$k\platform-tools\uefi.img")) { Write-Host 'BIEN se para a tiempo' } else { Write-Host 'MAL  32 GB'; $mal++ }
 if ($mal) { throw "$mal fallos" }; Write-Host 'TODO BIEN'

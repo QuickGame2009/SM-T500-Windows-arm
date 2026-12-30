@@ -16,6 +16,7 @@ Está probada en una tablet SM-T500 con bootloader `T500XXS8CXG1` y Windows 11 P
 ## Qué necesitas
 
 - La tablet **SM-T500** (la versión Wi-Fi; no sirve para la SM-T505 LTE sin adaptar).
+- Una SM-T500 de **64 GB**. La de 32 GB no vale: no queda sitio para Windows, y el instalador se para antes de cambiar nada.
 - Un PC con **Windows 10 u 11** (64 bits), con unos 40 GB libres (la conversión de la ISO es lo que más ocupa).
 - Un cable USB-C que transmita datos.
 - Un cargador. Un teclado USB no hace falta, pero viene bien tenerlo a mano.

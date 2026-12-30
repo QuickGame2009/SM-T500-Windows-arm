@@ -11,6 +11,8 @@ $kit = Split-Path -Parent $PSScriptRoot
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Paso([int]$P, [string]$T) { Write-Host "@@$P $T" }       # la ventana los convierte en avance
 function Panel { $c = (Invoke-Adb @('shell', 'cat /proc/cmdline') 20).Out; if ($c -match 'mdss_dsi_([a-z0-9]+)_([a-z0-9_]+?)_video') { return @($Matches[1], $Matches[2]) }; return @('', '') }
+# la de 32 GB no vale: a Windows le quedarian unos 20 GB, y montar-tablet.ps1 no la reconoce
+function Capacidad { $c = (Invoke-Adb @('shell', 'cat /sys/block/mmcblk0/size') 20).Out.Trim(); if ($c -match '^\d+$' -and [int64]$c * 512 -lt 50GB) { throw "Esta tablet es la de $([math]::Round([int64]$c * 512 / 1e9)) GB, y hace falta la de 64 GB.  No se ha cambiado nada." } }
 function Modelo { return (Invoke-Adb @('shell', 'getprop ro.product.device; getprop ro.boot.em.model; getprop ro.product.model; cat /proc/cmdline') 20).Out }
 function Es-Nuestra { $t = Modelo; return $t -match 'gta4lwifi|SM-T500' }
 function Bateria { $b = (Invoke-Adb @('shell', 'cat /sys/class/power_supply/battery/capacity') 20).Out.Trim(); if ($b -match '^\d+$') { return [int]$b }; return -1 }
@@ -32,6 +34,7 @@ try {
   if ($Tarea -eq 'preparar') {
     Assert-Device
     if (-not (Es-Nuestra)) { throw 'Este dispositivo no es una SM-T500.' }
+    Capacidad
     $p = Panel
     if ($p[0] -and $p[0] -ne 'hx83102e') { throw "El panel es $($p -join ' '): el driver del tactil solo vale para los Himax hx83102e." }
     if ($Copia) { Paso 5 'Copia de seguridad de la tablet (varios minutos)'
@@ -61,6 +64,7 @@ try {
   if (-not $Uefi -or -not (Test-Path $Uefi)) { throw 'Falta la UEFI.' }
   Assert-Device
   if (-not (Es-Nuestra)) { throw 'Este dispositivo no es una SM-T500.' }
+  Capacidad
   $b = Bateria; if ($b -ge 0 -and $b -lt 30) { throw "La bateria esta al $b %.  Cargala al menos hasta el 30 %." }
   $lay = Get-DeviceLayout
   $boot = $lay.Parts | Where-Object Name -eq 'boot'; $cache = $lay.Parts | Where-Object Name -eq 'cache'; $user = $lay.Parts | Where-Object Name -eq 'userdata'
