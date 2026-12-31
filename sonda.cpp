@@ -39,5 +39,16 @@ static void Otra(const wchar_t*clase,bool dedo,bool tam){g_h=0;B b={clase};EnumW
   if(dedo)Dedo(x,y,0);else{Rat(x,y,0);Rat(x,y,MOUSEEVENTF_LEFTDOWN);}int vivos=0;RECT a;GetWindowRect(g_h,&a);BOOL op=9;for(int i=1;i<=40;i++){Sleep(15);if(dedo)Dedo(x+i*4,y+i*3,1);else Rat(x+i*4,y+i*3,0);if(i==20)op=Lee();RECT c;GetWindowRect(g_h,&c);if(memcmp(&a,&c,16))vivos++;a=c;}
   Sleep(150);if(dedo)Dedo(x+160,y+120,2);else Rat(x+160,y+120,MOUSEEVENTF_LEFTUP);RECT f;int esp=0;do{Sleep(100);GetWindowRect(g_h,&f);}while(!memcmp(&f,&r,16)&&++esp<30);printf("[%4d ms] ",esp*100);bool llego=memcmp(&f,&r,16)!=0,bien=llego&&(tam?vivos<=1:vivos>5);
   wprintf(L"%-5s %-5s %-7s %-28s ht %2lld %s vivos %2d opcion %d->%d final %ldx%ld en %ld,%ld\n",bien?L"BIEN":L"MAL",dedo?L"dedo":L"raton",tam?L"tamano":L"mover",clase,(long long)ht,e==g_h?L"":L"(TAPADA)",vivos,op,Lee(),f.right-f.left,f.bottom-f.top,f.left,f.top);fflush(stdout);SetWindowPos(g_h,HWND_NOTOPMOST,700,500,300,250,0);}
+
+static bool g_mitad;
+static void Info(const char*q){DEVMODEW d={};d.dmSize=sizeof(d);EnumDisplaySettingsW(0,ENUM_CURRENT_SETTINGS,&d);printf("%s: %lux%lu lado %lu opcion %d\n",q,d.dmPelsWidth,d.dmPelsHeight,d.dmDisplayOrientation,Lee());fflush(stdout);}
+static bool Cambia(int k){DEVMODEW d={};d.dmSize=sizeof(d);EnumDisplaySettingsW(0,ENUM_CURRENT_SETTINGS,&d);static DWORD w0,h0;if(!w0){w0=d.dmPelsWidth;h0=d.dmPelsHeight;}
+  LONG r=-99;if(k){DEVMODEW e=d;e.dmDisplayOrientation=DMDO_90;e.dmPelsWidth=d.dmPelsHeight;e.dmPelsHeight=d.dmPelsWidth;e.dmFields=DM_DISPLAYORIENTATION|DM_PELSWIDTH|DM_PELSHEIGHT;r=ChangeDisplaySettingsExW(0,&e,0,0,0);printf("girar 90: %ld\n",r);
+    if(r){for(int i=0;r&&EnumDisplaySettingsW(0,i,&e);i++)if(e.dmPelsWidth!=d.dmPelsWidth&&e.dmPelsWidth>=800){r=ChangeDisplaySettingsExW(0,&e,0,0,0);printf("resolucion %lux%lu: %ld\n",e.dmPelsWidth,e.dmPelsHeight,r);}}}
+  else{d.dmDisplayOrientation=0;d.dmPelsWidth=w0;d.dmPelsHeight=h0;d.dmFields=DM_DISPLAYORIENTATION|DM_PELSWIDTH|DM_PELSHEIGHT;r=ChangeDisplaySettingsExW(0,&d,0,0,0);printf("volver: %ld\n",r);}fflush(stdout);return !r;}
+static void Prueba(){for(int v=0;v<2;v++){Otra(L"Notepad",true,v==0);Otra(L"CabinetWClass",true,v==0);}Arrastra(true,true);Arrastra(true,false);}
 int main(){InitializeCriticalSection(&g_c);SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HMODULE u=GetModuleHandleA("user32");auto I=(TI)(void*)GetProcAddress(u,"InitializeTouchInjection");J=(TJ)(void*)GetProcAddress(u,"InjectTouchInput");I(1,1);
-  CloseHandle(CreateThread(0,0,Ventana,0,0,0));Sleep(800);for(int v=0;v<8;v++)Otra(L"Chrome_WidgetWin_1",v&1,true);for(const wchar_t*c:{L"CabinetWClass",L"Notepad",L"RegEdit_RegEdit",L"ApplicationFrameWindow"})for(int v=0;v<4;v++)Otra(c,v&1,v&2);return 0;}
+  CloseHandle(CreateThread(0,0,Ventana,0,0,0));Sleep(800);Info("1 al principio");Prueba();
+  Cambia(1);Sleep(3000);Info("2 con la pantalla cambiada");Prueba();Cambia(0);Sleep(3000);Info("3 de vuelta");Prueba();
+  // el giro corta el toque: dedo en la esquina, cambia la pantalla y el dedo no se levanta nunca
+  SetWindowPos(g_w,HWND_TOPMOST,100,100,400,300,SWP_SHOWWINDOW);Sleep(500);Dedo(497,397,0);Sleep(60);Dedo(500,400,1);Sleep(100);Info("4 dedo puesto en la esquina");Cambia(1);Sleep(500);Info("5 cambiada sin soltar");Sleep(3000);Cambia(0);Sleep(2500);Info("6 de vuelta, toque perdido");Prueba();Info("7 final");return 0;}

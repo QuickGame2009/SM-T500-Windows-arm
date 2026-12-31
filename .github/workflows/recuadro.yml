@@ -16,5 +16,4 @@ jobs:
           Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Start-Process notepad; Start-Process explorer C:\Windows; Start-Process regedit; Start-Process ms-settings:about; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
           function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
-          "" | cmd /c PONER.cmd; Get-Process T500Recuadro -ErrorAction SilentlyContinue | Format-Table Id, Path | Out-String; Va
-          "" | cmd /c QUITAR.cmd; "quedan: $(@(Get-Process T500Recuadro -ErrorAction SilentlyContinue).Count), carpeta $(Test-Path 'C:\Program Files\T500Recuadro'), tarea $(@(Get-ScheduledTask T500Recuadro -ErrorAction SilentlyContinue).Count)"
+          foreach ($x in 'viejo', 'nuevo') { "######## $x"; $q = Start-Process ".\$x.exe" -PassThru; Start-Sleep 3; Va; if ($x -eq 'nuevo') { & .\nuevo.exe /estado; Start-Sleep 2; Get-Content estado.txt }; "sigue abierto: $(-not $q.HasExited)"; & ".\$x.exe" /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)" }
