@@ -1,20 +1,15 @@
-name: Recuadro
+name: Prueba recuadro
 on: { push: { branches: [prueba-recuadro] } }
 jobs:
-  recuadro:
+  p:
     runs-on: windows-11-arm
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - shell: pwsh
+      - shell: powershell
         run: |
-          Get-Process WWAHost, UserOOBEBroker, OOBE* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5
-          Get-Process | Where-Object MainWindowHandle -ne 0 | Format-Table Id, ProcessName, MainWindowTitle | Out-String
-          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 8 }
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\foto.png")
-          (Get-CimInstance Win32_OperatingSystem).Version
-          Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-          Start-Process notepad; Start-Process explorer C:\Windows; Start-Process regedit; Start-Process ms-settings:about; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
-          function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
-          Write-Host '########'; 'SOLO WINDOWS'; $p = Start-Process .\sonda.exe -ArgumentList w -PassThru -NoNewWindow -RedirectStandardOutput s.txt; $null = $p.WaitForExit(120000); Get-Content s.txt
-          'CON EL NUESTRO'; $q = Start-Process .\nuevo.exe -PassThru; Start-Sleep 3; Va; & .\nuevo.exe /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)"
+          Expand-Archive dx\directx11.zip C:\q; cd C:\q\directx11
+          $s = Get-Content PROBAR.ps1 -Raw; $s = $s -replace "\(Get-Service T500Gpu -ErrorAction SilentlyContinue\)\.Status", "'Running'" -replace "Read-Host 'Pulsa Intro para cerrar'", ""; Set-Content PROBAR.ps1 $s -Encoding UTF8
+          $env:GALLIUM_DRIVER = 'softpipe'; cmd /c "PROBAR.cmd < nul"
+          Get-Content resultado.txt; Get-ChildItem; Get-Content teselado.err -Tail 5
+          Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead("C:\q\directx11\resultado.zip").Entries | % { "$($_.Name) $($_.Length)" }
