@@ -29,7 +29,7 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 |---|:---:|---|
 | Pantalla táctil | ✅ | Paneles Himax HX83102E, 10 dedos |
 | USB | ✅ | Teclado, ratón, hub y red USB, también en caliente |
-| Batería y carga | ✅ | Porcentaje real. Los límites de Android: 1,55 A a 5 V y 1,65 A a 9 V (Quick Charge). También carga con la tablet apagada, a 5 V |
+| Batería y carga | ✅ | Porcentaje real. Los límites de Android: 1,55 A a 5 V y 1,65 A a 9 V (Quick Charge). El tope de tensión baja con los ciclos de la batería. También carga con la tablet apagada, a 5 V |
 | Botones, hora y temperatura | ✅ | |
 | Brillo | ✅ | Con un icono propio junto al reloj |
 | CPU | ✅ | 8 núcleos, con modos de ahorro a máximo |
