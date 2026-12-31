@@ -181,8 +181,9 @@ Este proyecto se apoya en el trabajo de mucha gente. Lo más importante:
 - [Documentación de drivers de Microsoft](https://learn.microsoft.com/windows-hardware/drivers/) y sus [ejemplos](https://github.com/microsoft/Windows-driver-samples) (`drivers/T500Display` parte de uno).
 - [UUP dump](https://uupdump.net/): para obtener la ISO de Windows ARM64.
 
-**Personas**
+**Personas y ayuda**
 
+- [Claude](https://claude.ai) (Anthropic): ha escrito casi todo el código propio de los drivers y los cambios de la UEFI, con las ideas, las decisiones y las pruebas en la tablet de QuickGame2009.
 - abujcec y quienes lo han probado en sus tablets ([issue #1](../../issues/1)).
 
 > *"Built by developers, pushed to the limits by people who refuse to say impossible."* — abujcec
