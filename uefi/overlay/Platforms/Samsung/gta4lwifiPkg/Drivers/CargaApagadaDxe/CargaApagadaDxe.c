@@ -209,7 +209,7 @@ Esperar100ms (VOID)
 
 STATIC
 BOOLEAN
-SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val)
+SpmiEscribirN (UINTN P, UINT8 Reg, UINT32 Val, UINT32 Len)     /* Len 1 o 2; el primer byte es el bajo de Val */
 {
   if (mPerif[P].Apid == 0xFFFF || (MmioRead32 (SPMI_CNFG + ARB_OWNER (mPerif[P].Apid)) & 7) != 0) {
     return FALSE;
@@ -217,7 +217,7 @@ SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val)
   UINTN   Ch = SPMI_CHNLS + 0x10000 * (UINTN)mPerif[P].Apid;
   UINT32  St = 0;
   MmioWrite32 (Ch + RW_WDATA0, Val);
-  MmioWrite32 (Ch + RW_CMD, (0u << 27) | ((UINT32)Reg << 4));   /* OP_EXT_WRITEL, 1 byte */
+  MmioWrite32 (Ch + RW_CMD, (0u << 27) | ((UINT32)Reg << 4) | (Len - 1));   /* OP_EXT_WRITEL */
   for (UINTN t = 0; t < 1000; t++) {
     St = MmioRead32 (Ch + RW_STATUS);
     if (St & 1) {
@@ -227,6 +227,8 @@ SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val)
   }
   return (St & 1) && !(St & 0xE);
 }
+
+STATIC BOOLEAN SpmiEscribir (UINTN P, UINT8 Reg, UINT8 Val) { return SpmiEscribirN (P, Reg, Val, 1); }
 
 /* Tension que llega del cargador, en mV (0 = no se sabe): conversor del PMI632 (adc5-lite, 0x3100), canal 8, entre 16.
    El DT de la tablet: vadc@3100, usb_in_v_div_16, referencia de 1875 mV; fondo de escala 0x70E4. */
@@ -365,6 +367,75 @@ Seguridad (UINTN mV, INTN t)
   if (SpmiEscribir (P_CHGR, 0x42, (UINT8)(Mal ? v & ~0x01 : v | 0x01))) {
     mPausa = Mal;
   }
+}
+
+/* ---- Como Android (31-dic): final de la carga y tope segun los ciclos ----
+   La carga termina al bajar de 150 mA: CHGR 0x67-0x68, 16 bits, primero el alto, mA * 32767 / 5000, negativo al cargar.
+   El tope baja con la edad de la bateria.  Los ciclos (por 100) los cuenta T500Pmic y los deja en \\T500-ciclos.txt de la ESP;
+   sin ese fichero, el de 400 a 699 ciclos. */
+STATIC CONST struct { UINT16 Desde; UINT8 Fv; } mTablaCiclos[] = { { 0, 80 }, { 300, 78 }, { 400, 76 }, { 700, 74 }, { 1000, 69 } };
+#define FV_SIN_CICLOS  76
+STATIC UINTN  mCiclos;                /* por 100; 0 = no se sabe */
+STATIC UINT8  mFinAntes[5] = { 0xEE, 0xEE, 0xEE, 0xEE, 0xEE };   /* 0x67-0x6A y 0xC0 al empezar */
+
+STATIC
+VOID
+FinDeCarga (VOID)
+{
+  if (!SpmiLeer (P_CHGR, 0x67, mFinAntes, 4)) {
+    return;
+  }
+  mFinAntes[4] = Leer1 (P_CHGR, 0xC0, 0xEE);
+  if (mFinAntes[0] != 0xFC || mFinAntes[1] != 0x29) {
+    (VOID)SpmiEscribirN (P_CHGR, 0x67, 0x29FC, 2);
+  }
+}
+
+STATIC
+UINT8
+FvPorCiclos (UINTN Ciclos)            /* por 100 */
+{
+  UINT8  Fv = FV_SIN_CICLOS;
+  if (Ciclos == 0) {
+    return Fv;
+  }
+  for (UINTN i = 0; i < ARRAY_SIZE (mTablaCiclos); i++) {
+    if (Ciclos / 100 >= mTablaCiclos[i].Desde) {
+      Fv = mTablaCiclos[i].Fv;
+    }
+  }
+  return Fv;
+}
+
+STATIC
+UINTN
+LeerNumero (CONST CHAR8 *L, UINTN Tam)      /* "ciclos 0056697" */
+{
+  UINTN  n = 0, i = 7, k = 0;
+  if (Tam < 14 || CompareMem (L, "ciclos ", 7) != 0) {
+    return 0;
+  }
+  for (; i < Tam && L[i] >= '0' && L[i] <= '9'; i++, k++) {
+    n = n * 10 + (UINTN)(L[i] - '0');
+  }
+  return k == 7 && n <= 1000000 ? n : 0;
+}
+
+/* Terminada y con el 90 % o menos (por ejemplo, porque termino a 4,10 V con frio): volver a cargar, como Android.  Cada 5 s */
+STATIC
+BOOLEAN
+Recarga (BOOLEAN Terminada, UINTN Pct256)
+{
+  STATIC UINTN  n;
+  if (!Terminada || Pct256 > 90 * 256) {
+    n = 0;
+    return FALSE;
+  }
+  if (++n < 12) {
+    return FALSE;
+  }
+  n = 0;
+  return TRUE;
 }
 
 STATIC
@@ -710,7 +781,7 @@ STATIC UINT8               mCorteEstado[4];                                  /* 
 
 STATIC
 EFI_FILE_PROTOCOL *
-RegBuscar (VOID)
+BuscarFichero (CONST CHAR16 *Nombre, UINT64 Modo)
 {
   EFI_HANDLE  *H = NULL;
   UINTN       N  = 0;
@@ -726,7 +797,7 @@ RegBuscar (VOID)
     }
     if (!EFI_ERROR (Raiz->Open (Raiz, &F, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", EFI_FILE_MODE_READ, 0))) {
       F->Close (F);
-      if (EFI_ERROR (Raiz->Open (Raiz, &Bien, L"\\T500-carga.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+      if (EFI_ERROR (Raiz->Open (Raiz, &Bien, (CHAR16 *)Nombre, Modo, 0))) {
         Bien = NULL;
       }
     }
@@ -734,6 +805,25 @@ RegBuscar (VOID)
   }
   gBS->FreePool (H);
   return Bien;
+}
+
+STATIC EFI_FILE_PROTOCOL *RegBuscar (VOID) { return BuscarFichero (L"\\T500-carga.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE); }
+
+/* Despues de RegAbrir, que conecta los discos */
+STATIC
+VOID
+CiclosLeer (VOID)
+{
+  EFI_FILE_PROTOCOL  *F = BuscarFichero (L"\\T500-ciclos.txt", EFI_FILE_MODE_READ);
+  CHAR8              L[16];
+  UINTN              Tam = sizeof (L);
+  if (F == NULL) {
+    return;
+  }
+  if (!EFI_ERROR (F->Read (F, &Tam, L))) {
+    mCiclos = LeerNumero (L, Tam);
+  }
+  F->Close (F);
 }
 
 STATIC
@@ -886,7 +976,7 @@ Pantalla (BOOLEAN Visible)
   } else {
     UINTN Pct10 = mM.Pct256 * 10 / 256;
     Linea (4, L"Bateria:      %s%d,%d %%", mM.DelMedidor ? L"" : L"~", (INT32)(Pct10 / 10), (INT32)(Pct10 % 10));
-    Linea (5, L"Tension:      %d mV (tope %d)", (INT32)mM.mV, (INT32)(3600 + 10 * Leer1 (P_CHGR, 0x70, 0)));
+    Linea (5, L"Tension:      %d mV (tope %d; %d ciclos)", (INT32)mM.mV, (INT32)(3600 + 10 * Leer1 (P_CHGR, 0x70, 0)), (INT32)(mCiclos / 100));
     Linea (6, L"Corriente:    %d mA %s", (INT32)mM.mA, mM.mA >= 0 ? L"(entrando)" : L"(saliendo)");
     if (mM.mA > 0) {
       Linea (7, L"Potencia:     %d mW", (INT32)(mM.mV * (UINTN)mM.mA / 1000));
@@ -934,7 +1024,8 @@ Pantalla (BOOLEAN Visible)
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
-  Linea (18, L"Cargando desde hace %d min", (INT32)(mM.T / 600));
+  Linea (18, L"Cargando desde hace %d min; fin a 150 mA (%02x%02x %02x%02x %02x -> %02x%02x)", (INT32)(mM.T / 600), mFinAntes[0], mFinAntes[1], mFinAntes[2], mFinAntes[3], mFinAntes[4],
+         Leer1 (P_CHGR, 0x67, 0xEE), Leer1 (P_CHGR, 0x68, 0xEE));
   Linea (19, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
          mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
   Linea (20, L"WD %02x %02x %02x %02x  %x %x  %d", mPmicWd[0], mPmicWd[1], mPmicWd[2], mPmicWd[3], mWdtEn, mWdtSts, (INT32)mPuedeParar);
@@ -1073,21 +1164,27 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   VigilanteFuera ();
   {
-    UINT8  Fv;                    /* tension maxima: 4,40 V, como Android y T500Pmic (3,6 V + 10 mV por paso) */
+    UINT8  Fv;                    /* tension maxima: segun los ciclos, como Android y T500Pmic (3,6 V + 10 mV por paso) */
     if (SpmiLeer (P_CHGR, 0x70, &Fv, 1) && Fv >= 40 && Fv < 100) {
-      mFvBase = 80;               /* aunque Windows la dejara mas baja por calor */
-      if (Fv != 80) {
-        (VOID)SpmiEscribir (P_CHGR, 0x70, 80);
+      mFvBase = FV_SIN_CICLOS;    /* aunque Windows la dejara mas baja por calor */
+      if (Fv != mFvBase) {
+        (VOID)SpmiEscribir (P_CHGR, 0x70, mFvBase);
       }
     }
   }
   PrepararEspera ();
   AtenderVigilante ();
+  FinDeCarga ();
   CargaRapida ();
   Medir (1);
   Seguridad (mM.mV, mM.TempDc);
   CuidarBateria (mM.TempDc);
   RegAbrir ();
+  CiclosLeer ();
+  if (mFvBase != 0) {
+    mFvBase = FvPorCiclos (mCiclos);
+    CuidarBateria (mM.TempDc);
+  }
   RegEscribir ("SIGUE", 0);
   Pantalla (TRUE);
 
@@ -1193,6 +1290,9 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
       Seguridad (mM.mV, mM.TempDc);
       CuidarBateria (mM.TempDc);
+      if (Recarga (Cable && mM.Estado == 5 && !mPausa && !mLimiteTemp, mM.Pct256)) {
+        CargaOtraVez ();
+      }
     }
     if ((Tick % 600) == 0) {
       RegEscribir ("SIGUE", Tick);   /* cada minuto */

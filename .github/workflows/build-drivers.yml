@@ -185,6 +185,7 @@ jobs:
           Copy-Item drivers/T500Venus/mft/T500VenusMft.dll, drivers/T500Venus/mft/probar-video.exe, drivers/T500Venus/mft/medir-video.exe "$d\T500Venus\"
           Copy-Item drivers/T500Wifi/instalar-wifi.ps1 "$d\T500Wifi\"
           Copy-Item drivers/T500Dsp/instalar-sonido.ps1 "$d\T500Dsp\"
+          Copy-Item drivers/T500Pmic/ciclos.ps1 "$d\T500Pmic\"
           Copy-Item drivers/T500Bt/instalar-bluetooth.ps1 "$d\T500Bt\"
           Copy-Item drivers/T500Display/instalar-gpu.ps1 "$d\T500Display\"
           # las DLL de Direct3D y OpenGL, las ultimas de build-d3d10.yml

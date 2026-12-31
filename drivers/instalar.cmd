@@ -40,6 +40,7 @@ if /i "%1"=="T500Sd" call :microsd
 pnputil /add-driver "%1\%1.inf" /install
 rem UEFI anteriores al 20-12-2026: no tienen estos dispositivos y se crean como dispositivos raiz
 if /i "%1"=="T500Pmic" call :raiz %1 SMTA0001
+if /i "%1"=="T500Pmic" if exist "T500Pmic\ciclos.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "T500Pmic\ciclos.ps1"
 if /i "%1"=="T500Plataforma" call :raiz %1 SMTA0002
 if /i "%1"=="T500UsbC" call :raiz %1 SMTA0003
 exit /b 0
