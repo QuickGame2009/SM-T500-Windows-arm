@@ -10644,10 +10644,10 @@ index 0000000..1bab5d8
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..a996a31
+index 0000000..8d57e27
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,442 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
@@ -10679,7 +10679,7 @@ index 0000000..a996a31
 +   si = 0;
 +   const char *e = getenv("T500_DDI11");
 +   if (e) return si = atoi(e);
-+   char p[MAX_PATH] = "", d[MAX_PATH] = "", l[128], q[128];
++   char p[MAX_PATH] = "", d[MAX_PATH] = "", l[MAX_PATH + 8];
 +   GetModuleFileNameA(NULL, p, sizeof p);
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
@@ -10689,8 +10689,10 @@ index 0000000..a996a31
 +   FILE *f = fopen(d, "r");
 +   if (!f) return si;
 +   while (fgets(l, sizeof l, f)) {      /* programa.exe [2]     el 2, con nivel 11_0 */
-+      int k = 1;
-+      if (sscanf(l, "%127s %d", q, &k) >= 1 && (!strcmp(q, "*") || !_stricmp(q, n))) si = k;
++      size_t z = strlen(l); int k = 1;          /* el nombre puede llevar espacios: el numero es lo ultimo */
++      while (z && (unsigned char)l[z - 1] <= ' ') l[--z] = 0;
++      if (z > 2 && l[z - 2] == ' ' && l[z - 1] >= '0' && l[z - 1] <= '3') { k = l[z - 1] - '0'; l[z -= 2] = 0; }
++      if (z && (!strcmp(l, "*") || !_stricmp(l, n))) si = k;
 +   }
 +   fclose(f);
 +   return si;
