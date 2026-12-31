@@ -5751,7 +5751,7 @@ index 7a5c162..ca5bd01 100644
 +
 +#endif
 diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
-index fc917f2..8d25970 100644
+index fc917f2..a2b5a62 100644
 --- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
 +++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
 @@ -69,6 +69,15 @@ struct ttn_compile {
@@ -6653,7 +6653,7 @@ index fc917f2..8d25970 100644
                 /* deref the array member and store each component */
                 nir_deref_instr *component_deref = nir_build_deref_array_imm(&b, clipdist_deref, i);
                 nir_def *val = zero;
-@@ -2516,6 +3085,31 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2516,6 +3085,39 @@ lower_clipdistance_to_array(nir_shader *nir)
   * Drivers expect that these passes are already performed,
   * so we have to do it here too.
   */
@@ -6677,6 +6677,14 @@ index fc917f2..8d25970 100644
 +
 +   nir_variable *var = nir_intrinsic_get_var(intr, 0);
 +   b->cursor = nir_before_instr(&intr->instr);
++   /* Without the variable, the intrinsic has to say what the image is like. */
++   const nir_alu_type type = nir_get_nir_type_for_glsl_base_type(glsl_get_sampler_result_type(var->type));
++   nir_intrinsic_set_image_dim(intr, glsl_get_sampler_dim(var->type));
++   nir_intrinsic_set_image_array(intr, glsl_sampler_type_is_array(var->type));
++   if (nir_intrinsic_has_src_type(intr))
++      nir_intrinsic_set_src_type(intr, type);
++   if (nir_intrinsic_has_dest_type(intr))
++      nir_intrinsic_set_dest_type(intr, type);
 +   nir_rewrite_image_intrinsic(intr, nir_imm_int(b, var->data.binding),
 +                               nir_image_intrinsic_type_default);
 +   return true;
@@ -6685,7 +6693,7 @@ index fc917f2..8d25970 100644
  static void
  ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
  {
-@@ -2554,6 +3148,9 @@ ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
+@@ -2554,6 +3156,9 @@ ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
  
     if (!c->cap_samplers_as_deref)
        NIR_PASS(_, nir, nir_lower_samplers);
@@ -6885,6 +6893,20 @@ index aa8bf9a..713147f 100644
     struct fd_batch_history *history = get_history(at, batch);
     if (!history)
        return fallback_use_bypass(batch);
+diff --git a/src/gallium/drivers/freedreno/freedreno_batch.h b/src/gallium/drivers/freedreno/freedreno_batch.h
+index d2caec5..c241521 100644
+--- a/src/gallium/drivers/freedreno/freedreno_batch.h
++++ b/src/gallium/drivers/freedreno/freedreno_batch.h
+@@ -113,7 +113,8 @@ struct fd_batch {
+    bool nondraw : 1;
+    bool needs_flush : 1;
+    bool flushed : 1;
+-   bool tessellation : 1; /* tessellation used in batch */
++   bool tessellation : 1;
++   bool solo_directo : 1;      /* escribe en memorias antes del pixel: por trozos se haria varias veces */ /* tessellation used in batch */
+ 
+    /* Keep track if WAIT_FOR_IDLE is needed for registers we need
+     * to update via RMW:
 diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
 index e642299..564055e 100644
 --- a/src/gallium/drivers/freedreno/freedreno_context.c
@@ -7014,7 +7036,7 @@ index e642299..564055e 100644
  fd_context_init_tc(struct pipe_context *pctx, unsigned flags)
  {
 diff --git a/src/gallium/drivers/freedreno/freedreno_draw.c b/src/gallium/drivers/freedreno/freedreno_draw.c
-index 837f03d..cf18996 100644
+index 837f03d..92d07d9 100644
 --- a/src/gallium/drivers/freedreno/freedreno_draw.c
 +++ b/src/gallium/drivers/freedreno/freedreno_draw.c
 @@ -56,7 +56,7 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
@@ -7035,7 +7057,17 @@ index 837f03d..cf18996 100644
           if (fd_resource(pfb->zsbuf.texture)->valid) {
              restore_buffers |= FD_BUFFER_STENCIL;
              /* storing packed d/s stencil also stores depth, so we need
-@@ -377,6 +377,10 @@ fd_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
+@@ -130,6 +130,9 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
+                resource_read(batch, ctx->tex[s].textures[i]->texture);
+          }
+ 
++         if (s != MESA_SHADER_FRAGMENT && (ctx->shaderbuf[s].enabled_mask || ctx->shaderimg[s].enabled_mask))
++            batch->solo_directo = true;
++
+          /* Mark SSBOs as being read or written: */
+          if (dirty_shader & FD_DIRTY_SHADER_SSBO) {
+             const struct fd_shaderbuf_stateobj *so = &ctx->shaderbuf[s];
+@@ -377,6 +380,10 @@ fd_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
     batch->cost += ctx->draw_cost;
  
     ctx->draw_vbos(ctx, info, drawid_offset, indirect, draws, num_draws, index_offset);
@@ -7046,7 +7078,7 @@ index 837f03d..cf18996 100644
  
     if (unlikely(ctx->stats_users > 0))
        update_draw_stats(ctx, info, draws, num_draws);
-@@ -446,7 +450,7 @@ batch_clear_tracking(struct fd_batch *batch, unsigned buffers) assert_dt
+@@ -446,7 +453,7 @@ batch_clear_tracking(struct fd_batch *batch, unsigned buffers) assert_dt
           if (buffers & (PIPE_CLEAR_COLOR0 << i))
              resource_written(batch, pfb->cbufs[i].texture);
  
@@ -7056,7 +7088,7 @@ index 837f03d..cf18996 100644
        batch->gmem_reason |= FD_GMEM_CLEARS_DEPTH_STENCIL;
     }
 diff --git a/src/gallium/drivers/freedreno/freedreno_gmem.c b/src/gallium/drivers/freedreno/freedreno_gmem.c
-index 2ee9b0b..333a545 100644
+index 2ee9b0b..83d211a 100644
 --- a/src/gallium/drivers/freedreno/freedreno_gmem.c
 +++ b/src/gallium/drivers/freedreno/freedreno_gmem.c
 @@ -506,8 +506,8 @@ gmem_key_init(struct fd_batch *batch, bool assume_zs, bool no_scis_opt)
@@ -7083,7 +7115,13 @@ index 2ee9b0b..333a545 100644
  
     /* Layered rendering always needs bypass. */
     for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
-@@ -751,6 +757,13 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+@@ -746,11 +752,18 @@ fd_gmem_render_tiles(struct fd_batch *batch)
+    /* Tessellation doesn't seem to support tiled rendering so fall back to
+     * bypass.
+     */
+-   if (batch->tessellation) {
++   if (batch->tessellation || batch->solo_directo) {
+       assert(ctx->emit_sysmem_prep);
        sysmem = true;
     }
  
@@ -7551,10 +7589,10 @@ index 63104c0..f6ecc70 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Calculo.cpp b/src/gallium/frontends/d3d10umd/Calculo.cpp
 new file mode 100644
-index 0000000..f2aee76
+index 0000000..87abaf5
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Calculo.cpp
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,373 @@
 +/*
 + * Calculo.cpp - lo que Direct3D 11 anade para escribir desde los shaders: vistas UAV, shaders de calculo y ordenes que salen de una memoria.
 + * El traductor (ShaderTGSI.c) dice en Shader::extra que UAV va en cada hueco; aqui se ponen justo antes de dibujar o calcular.
@@ -7698,11 +7736,18 @@ index 0000000..f2aee76
 +CalculoAntesDeDibujar(Device *d)
 +{
 +   Barrera(d);
-+   const bool usa = d->bound_ps && (d->bound_ps->extra.nmem || d->bound_ps->extra.nimg);
-+   if (usa ? d->uavs_cambian[1] || d->ps_puesto != d->bound_ps : d->huecos_b[MESA_SHADER_FRAGMENT] || d->huecos_m[MESA_SHADER_FRAGMENT]) {
-+      PonHuecos(d, MESA_SHADER_FRAGMENT, d->bound_ps, true, NULL);
-+      d->uavs_cambian[1] = false; d->ps_puesto = d->bound_ps;
++   bool usa = false;
++   const struct { mesa_shader_stage e; Shader *s; } etapas[] = { { MESA_SHADER_FRAGMENT, d->bound_ps }, { MESA_SHADER_VERTEX, d->bound_vs }, { MESA_SHADER_GEOMETRY, d->bound_gs },
++      { MESA_SHADER_TESS_CTRL, d->parche ? d->bound_hs : NULL }, { MESA_SHADER_TESS_EVAL, d->parche ? d->bound_ds : NULL } };
++   for (const auto &e : etapas) {
++      const bool u = e.s && (e.s->extra.nmem || e.s->extra.nimg);
++      usa |= u;
++      if (u ? d->uavs_cambian[1] || d->uav_puesto[e.e] != e.s : d->huecos_b[e.e] || d->huecos_m[e.e]) {
++         PonHuecos(d, e.e, e.s, true, NULL);
++         d->uav_puesto[e.e] = e.s;
++      }
 +   }
++   d->uavs_cambian[1] = false;
 +   if (usa) d->uav_escrita = true;
 +   if (usa && !d->fb.nr_cbufs && !d->fb.zsbuf.texture && !d->fb.width) {      /* sin nada donde pintar: manda la ventana, que no puede ser mayor que esto */
 +      d->fb.width = d->fb.height = 4096;
@@ -10599,10 +10644,10 @@ index 0000000..1bab5d8
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..47ff67d
+index 0000000..a996a31
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,440 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
@@ -10651,6 +10696,7 @@ index 0000000..47ff67d
 +   return si;
 +}
 +
++/* el 3 (nivel 11_1) es solo para pruebas: falta pintar con mas muestras que la imagen (ForcedSampleCount), y Direct2D lo usa en cuanto ve ese nivel */
 +/* lo que no hay con nivel 10_1: teselado, calculo, listas de ordenes, mosaicos... */
 +template <class R, class... A> static R APIENTRY Nada(A...) { return R(); }
 +template <class R, class... A> static void SinNada(R(APIENTRY *&p)(A...)) { p = Nada<R, A...>; }
@@ -10738,6 +10784,7 @@ index 0000000..47ff67d
 +Prof11(D3D10DDI_HDEVICE h, const D3D11DDIARG_CREATEDEPTHSTENCILVIEW *p, D3D10DDI_HDEPTHSTENCILVIEW v, D3D10DDI_HRTDEPTHSTENCILVIEW rt)
 +{ const D3D10DDIARG_CREATEDEPTHSTENCILVIEW c = De(p); CreateDepthStencilView(h, &c, v, rt); }
 +
++extern thread_local unsigned g_logica;     /* OutputMerger.cpp: la operacion logica del estado que se esta creando, mas 1 */
 +static SIZE_T APIENTRY TamMezcla11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_BLEND_DESC *) { return CalcPrivateBlendStateSize1(h, NULL); }
 +static void APIENTRY
 +Mezcla11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_BLEND_DESC *p, D3D10DDI_HBLENDSTATE m, D3D10DDI_HRTBLENDSTATE rt)
@@ -10750,7 +10797,9 @@ index 0000000..47ff67d
 +      d.BlendEnable = o.BlendEnable; d.SrcBlend = o.SrcBlend; d.DestBlend = o.DestBlend; d.BlendOp = o.BlendOp;
 +      d.SrcBlendAlpha = o.SrcBlendAlpha; d.DestBlendAlpha = o.DestBlendAlpha; d.BlendOpAlpha = o.BlendOpAlpha; d.RenderTargetWriteMask = o.RenderTargetWriteMask;
 +   }
++   g_logica = p->RenderTarget[0].LogicOpEnable ? 1 + p->RenderTarget[0].LogicOp : 0;
 +   CreateBlendState1(h, &c, m, rt);
++   g_logica = 0;
 +}
 +static SIZE_T APIENTRY TamCaras11(D3D10DDI_HDEVICE h, const D3D11_1_DDI_RASTERIZER_DESC *p) { return CalcPrivateRasterizerStateSize(h, reinterpret_cast<const D3D10_DDI_RASTERIZER_DESC *>(p)); }
 +static void APIENTRY
@@ -10878,7 +10927,7 @@ index 0000000..47ff67d
 +      if (s->is_format_supported(s, p, PIPE_BUFFER, 0, 0, PIPE_BIND_SAMPLER_VIEW)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_BUFFER;
 +      *caps |= D3D11_1DDI_FORMAT_SUPPORT_SHADER_GATHER;
 +   }
-+   if (Quiere11() == 2 && escribible(f)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES;
++   if (Quiere11() >= 2 && escribible(f)) *caps |= D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES;
 +#ifdef T500_FALSA
 +   if (getenv("T500_FORMATOS")) { fprintf(stderr, "once: formato %d %s: %x\n", f, FormatToName(f), *caps); fflush(stderr); }
 +#endif
@@ -10888,7 +10937,7 @@ index 0000000..47ff67d
 +Muestras11(D3D10DDI_HDEVICE h, DXGI_FORMAT f, UINT n, UINT *q)
 +{
 +   *q = 0;
-+   CheckMultisampleQualityLevels(h, f, Quiere11() == 2 && n == 8 ? 4 : n, q);
++   CheckMultisampleQualityLevels(h, f, Quiere11() >= 2 && n == 8 ? 4 : n, q);
 +}
 +static void APIENTRY
 +Pregunta11(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATEQUERY *p, D3D10DDI_HQUERY q, D3D10DDI_HRTQUERY rt)
@@ -11013,7 +11062,7 @@ index 0000000..47ff67d
 +#undef S
 +   CalculoTabla(t);
 +   TeselaTabla(t);
-+   if (Quiere11() == 2) DecodPrepara();
++   if (Quiere11() >= 2) DecodPrepara();
 +   if (c->ppfnRetrieveSubObject) *c->ppfnRetrieveSubObject = Trozo11;
 +
 +   DXGI1_2_DDI_BASE_FUNCTIONS *d = c->DXGIBaseDDI.pDXGIDDIBaseFunctions3;
@@ -11031,8 +11080,11 @@ index 0000000..47ff67d
 +   if (p->Type == D3D11DDICAPS_3DPIPELINESUPPORT && p->DataSize >= sizeof(D3D11DDI_3DPIPELINESUPPORT_CAPS))
 +      static_cast<D3D11DDI_3DPIPELINESUPPORT_CAPS *>(p->pData)->Caps =
 +         D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0) | D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1) |
-+         (Quiere11() == 2 ? D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_11_0) : 0);
-+   if (p->Type == D3D11DDICAPS_SHADER && Quiere11() == 2 && p->DataSize >= sizeof(D3D11DDI_SHADER_CAPS))     /* sin esto Windows no deja el 11_0 */
++         (Quiere11() >= 2 ? D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_11_0) : 0) |
++         (Quiere11() >= 3 ? D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11_1DDI_3DPIPELINELEVEL_11_1) : 0);
++   if (p->Type == D3D11_1DDICAPS_D3D11_OPTIONS && Quiere11() >= 2 && p->DataSize >= sizeof(D3D11_1DDI_D3D11_OPTIONS_DATA))
++      static_cast<D3D11_1DDI_D3D11_OPTIONS_DATA *>(p->pData)->OutputMergerLogicOp = TRUE;
++   if (p->Type == D3D11DDICAPS_SHADER && Quiere11() >= 2 && p->DataSize >= sizeof(D3D11DDI_SHADER_CAPS))     /* sin esto Windows no deja el 11_0 */
 +      static_cast<D3D11DDI_SHADER_CAPS *>(p->pData)->Caps = D3D11DDICAPS_SHADER_COMPUTE_PLUS_RAW_AND_STRUCTURED_BUFFERS_IN_SHADER_4_X;
 +   return S_OK;
 +}
@@ -11088,7 +11140,7 @@ index 0000000..2b8afe1
 +void DecodEsperaTextura(struct Device *d, const struct pipe_resource *t);
 +#endif
 diff --git a/src/gallium/frontends/d3d10umd/OutputMerger.cpp b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
-index 2a38864..d693644 100644
+index 2a38864..b4b0e1d 100644
 --- a/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 +++ b/src/gallium/frontends/d3d10umd/OutputMerger.cpp
 @@ -33,6 +33,7 @@
@@ -11160,7 +11212,7 @@ index 2a38864..d693644 100644
     pipe->clear_depth_stencil(pipe,
                               surface,
                               flags,
-@@ -601,7 +628,9 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
+@@ -601,10 +628,14 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
  
     state.alpha_to_coverage = pBlendDesc->AlphaToCoverageEnable;
  
@@ -11170,17 +11222,28 @@ index 2a38864..d693644 100644
  }
  
  
-@@ -660,7 +689,9 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
++thread_local unsigned g_logica;           /* Direct3D 11.1: lo pone Mezcla11 */
++
+ /*
+  * ----------------------------------------------------------------------
+  *
+@@ -660,7 +691,15 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
        }
     }
  
++   if (g_logica) {
++      static const uint8_t L[16] = { PIPE_LOGICOP_CLEAR, PIPE_LOGICOP_SET, PIPE_LOGICOP_COPY, PIPE_LOGICOP_COPY_INVERTED, PIPE_LOGICOP_NOOP, PIPE_LOGICOP_INVERT,
++         PIPE_LOGICOP_AND, PIPE_LOGICOP_NAND, PIPE_LOGICOP_OR, PIPE_LOGICOP_NOR, PIPE_LOGICOP_XOR, PIPE_LOGICOP_EQUIV,
++         PIPE_LOGICOP_AND_REVERSE, PIPE_LOGICOP_AND_INVERTED, PIPE_LOGICOP_OR_REVERSE, PIPE_LOGICOP_OR_INVERTED };
++      state.logicop_enable = 1; state.logicop_func = L[(g_logica - 1) & 15];
++   }
 +   state.max_rt = PIPE_MAX_COLOR_BUFS - 1;      /* sin esto freedreno solo prepara la primera imagen */
     pBlendState->handle = pipe->create_blend_state(pipe, &state);
 +   T5T("mezcla %p: %d, %d %d %d, %d %d %d, mascara %x, a2c %d", pBlendState->handle, state.rt[0].blend_enable, state.rt[0].rgb_func, state.rt[0].rgb_src_factor, state.rt[0].rgb_dst_factor, state.rt[0].alpha_func, state.rt[0].alpha_src_factor, state.rt[0].alpha_dst_factor, state.rt[0].colormask, state.alpha_to_coverage);
  }
  
  
-@@ -710,6 +741,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -710,6 +749,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
     struct pipe_context *pipe = CastPipeContext(hDevice);
     void *state = CastPipeBlendState(hState);
  
@@ -11188,7 +11251,7 @@ index 2a38864..d693644 100644
     pipe->bind_blend_state(pipe, state);
  
     struct pipe_blend_color color;
-@@ -724,6 +756,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -724,6 +764,19 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
  }
  
  
@@ -11208,7 +11271,7 @@ index 2a38864..d693644 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -778,7 +823,9 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
+@@ -778,7 +831,9 @@ SetRenderTargets(D3D10DDI_HDEVICE hDevice,                              // IN
     pDevice->fb.width = width;
     pDevice->fb.height = height;
  
@@ -11218,7 +11281,7 @@ index 2a38864..d693644 100644
  }
  
  
-@@ -945,6 +992,10 @@ CreateDepthStencilState(
+@@ -945,6 +1000,10 @@ CreateDepthStencilState(
  
     pDepthStencilState->handle =
        pipe->create_depth_stencil_alpha_state(pipe, &state);
@@ -11229,7 +11292,7 @@ index 2a38864..d693644 100644
  }
  
  
-@@ -968,6 +1019,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
+@@ -968,6 +1027,10 @@ DestroyDepthStencilState(D3D10DDI_HDEVICE hDevice,                         // IN
     DepthStencilState *pDepthStencilState = CastDepthStencilState(hDepthStencilState);
  
     pipe->delete_depth_stencil_alpha_state(pipe, pDepthStencilState->handle);
@@ -11240,7 +11303,7 @@ index 2a38864..d693644 100644
  }
  
  
-@@ -989,12 +1044,13 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
+@@ -989,12 +1052,13 @@ SetDepthStencilState(D3D10DDI_HDEVICE hDevice,           // IN
     LOG_ENTRYPOINT();
  
     struct pipe_context *pipe = CastPipeContext(hDevice);
@@ -11877,7 +11940,7 @@ index 65729f1..37fdd5c 100644
     void *map;
     if (pDstResource->buffer) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
-index df6ffa1..2d7de03 100644
+index df6ffa1..f4240ac 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
 +++ b/src/gallium/frontends/d3d10umd/Shader.cpp
 @@ -32,8 +32,10 @@
@@ -11974,7 +12037,7 @@ index df6ffa1..2d7de03 100644
     Shader *pShader = CastShader(hShader);
 -
 +   Device *pDevice = CastDevice(hDevice);
-+   if (pDevice->ps_puesto == pShader) pDevice->ps_puesto = NULL;
++   for (auto &p : pDevice->uav_puesto) if (p == pShader) p = NULL;
 +   if (pDevice->cs_puesto == pShader) pDevice->cs_puesto = NULL;
 +   if (pDevice->bound_ps == pShader) pDevice->bound_ps = NULL;
 +   if (pDevice->bound_cs == pShader) pDevice->bound_cs = NULL;
@@ -13911,7 +13974,7 @@ index 653cb96..a6fadf5 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..54bbdac 100644
+index 7c7f2c2..e0b93e2 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -34,9 +34,10 @@
@@ -13960,7 +14023,7 @@ index 7c7f2c2..54bbdac 100644
 +   bool uavs_cambian[2], uav_escrita;
 +   Shader *bound_gs, *juntas[MESA_SHADER_STAGES];       /* el shader con las texturas juntadas que esta puesto en cada etapa, o NULL */
 +   bool vistas_cambian[MESA_SHADER_STAGES];
-+   Shader *bound_ps, *bound_cs, *ps_puesto, *cs_puesto;
++   Shader *bound_ps, *bound_cs, *cs_puesto, *uav_puesto[MESA_SHADER_STAGES];
 +   unsigned char huecos_b[MESA_SHADER_STAGES], huecos_m[MESA_SHADER_STAGES];
 +   struct pipe_resource *derrame;
 +

@@ -1,5 +1,6 @@
 // Lo que Direct3D 11_0 anade: shaders de calculo, memorias de escritura (UAV) y de grupo.  Cada prueba deja numeros en una memoria y se comparan con los de WARP.
 #pragma once
+#include <d3d11_1.h>
 #define K1 "RWByteAddressBuffer sal : register(u0); RWStructuredBuffer<P> pz : register(u1); RWTexture2D<float4> im : register(u2); RWBuffer<uint> lb : register(u3); RWTexture2D<uint> iu : register(u4);" \
     "ByteAddressBuffer en : register(t0); StructuredBuffer<P> ep : register(t1); Texture2D tx : register(t2); Texture2D<float> tz : register(t3); SamplerState s : register(s0); SamplerComparisonState sc : register(s1); cbuffer c : register(b0) { uint4 k; };\n"
 #define KP "struct P { float3 a; uint b; float2 c; };\n" K1
@@ -30,7 +31,7 @@ static const Calc CALCS[] = {
     { "gather que compara", KP "[numthreads(8,8,1)] void main(" G ") { float2 u = (h.xy + .3) / 32; float4 v = tz.GatherCmp(sc, u, .5) + 2 * tz.GatherCmp(sc, u, .3, int2(1, -1)); sal.Store4((h.y * 32 + h.x) * 16, asuint(v)); }", 4, 4, 1, 0 },
     { "bits de 5.0", KP "[numthreads(16,1,1)] void main(" G ") { uint x = h.x * 0x9E3779B1; sal.Store4(h.x * 32, uint4(countbits(x), firstbithigh(x), firstbitlow(x), reversebits(x))); sal.Store4(h.x * 32 + 16, uint4(f32tof16(h.x * .375), asuint(f16tof32(x & 0x3fff)), firstbithigh((int)x), x / (h.x + 1))); }", 4, 1, 1, 0 },
     { "bucles y saltos", KP "[numthreads(16,1,1)] void main(" G ") { uint t = 0; [loop] for (uint i = 0; i < h.x + 3; i++) { if ((i & 3) == 2) continue; if (i > 40) break; switch (i % 3) { case 0: t += i; break; case 1: t ^= i << 2; break; default: t += 1; break; } } sal.Store(h.x * 4, t); }", 4, 1, 1, 0 },
-    { "anadir y sacar", nullptr, 0, 0, 0, 0 }, { "llamada indirecta", nullptr, 0, 0, 0, 0 }, { "borrar", nullptr, 0, 0, 0, 0 }, { "escribir desde el pixel", nullptr, 0, 0, 0, 0 }, { "dibujo indirecto", nullptr, 0, 0, 0, 0 }, { "leer lo recien escrito", nullptr, 0, 0, 0, 0 },
+    { "anadir y sacar", nullptr, 0, 0, 0, 0 }, { "llamada indirecta", nullptr, 0, 0, 0, 0 }, { "borrar", nullptr, 0, 0, 0, 0 }, { "escribir desde el pixel", nullptr, 0, 0, 0, 0 }, { "dibujo indirecto", nullptr, 0, 0, 0, 0 }, { "operaciones logicas", nullptr, 0, 0, 0, 0 }, { "escribir desde el vertice (11.1)", nullptr, 0, 0, 0, 0 }, { "leer lo recien escrito", nullptr, 0, 0, 0, 0 },
 };
 static const int NC = sizeof(CALCS) / sizeof(*CALCS);
 struct Mem { ID3D11Buffer *b = nullptr; ID3D11UnorderedAccessView *u = nullptr; ID3D11ShaderResourceView *s = nullptr; };
@@ -71,7 +72,7 @@ static bool PintaCalc(ID3D11Device *d, ID3D11DeviceContext *c, int k, std::vecto
         const UINT v[4] = { 0x11223344, 2, 3, 0x4 }; const float f[4] = { .25f, .5f, .75f, 1 }; c->ClearUnorderedAccessViewUint(sal.u, v); c->ClearUnorderedAccessViewUint(pz.u, v); c->ClearUnorderedAccessViewFloat(ui[0], f); c->ClearUnorderedAccessViewUint(ui[1], v); c->ClearUnorderedAccessViewUint(lb.u, v);
         ID3D11Texture2D *tb; ID3D11UnorderedAccessView *ub; t.Format = DXGI_FORMAT_R16G16_FLOAT; t.BindFlags = D3D11_BIND_UNORDERED_ACCESS; (void)tb; (void)ub;
     } else {
-        ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11RenderTargetView *rv; ID3D11Texture2D *rt; const D3D11_VIEWPORT vp = { 0, 0, 32, 32, 0, 1 }; const float neg[4] = {}; ID3D11RasterizerState *rs; D3D11_RASTERIZER_DESC ra = {}; ra.FillMode = D3D11_FILL_SOLID; ra.CullMode = D3D11_CULL_NONE; ra.DepthClipEnable = TRUE; VP(d->CreateRasterizerState(&ra, &rs)); c->RSSetState(rs);
+        ID3D11VertexShader *vs; ID3D11PixelShader *ps; ID3D11RenderTargetView *rv; ID3D11Texture2D *rt; const D3D11_VIEWPORT vp = { 0, 0, 32, 32, 0, 1 }; const float neg[4] = {}; ID3D11RasterizerState *rs; D3D11_RASTERIZER_DESC ra = {}; ra.FillMode = D3D11_FILL_SOLID; ra.ScissorEnable = !strcmp(q, "operaciones logicas"); ra.CullMode = D3D11_CULL_NONE; ra.DepthClipEnable = TRUE; VP(d->CreateRasterizerState(&ra, &rs)); c->RSSetState(rs);
         t.Format = DXGI_FORMAT_R8G8B8A8_UNORM; t.BindFlags = D3D11_BIND_RENDER_TARGET; VP(d->CreateTexture2D(&t, nullptr, &rt)); VP(d->CreateRenderTargetView(rt, nullptr, &rv)); c->ClearRenderTargetView(rv, neg); c->RSSetViewports(1, &vp); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         VP(Shader("float4 main(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, .5, 1); }", "vs_5_0", &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs)); c->VSSetShader(vs, nullptr, 0); c->CSSetUnorderedAccessViews(0, 5, (ID3D11UnorderedAccessView *[5]){}, nullptr); c->CSSetShaderResources(0, 4, (ID3D11ShaderResourceView *[4]){});
         if (!strcmp(q, "escribir desde el pixel")) {
@@ -79,6 +80,18 @@ static bool PintaCalc(ID3D11Device *d, ID3D11DeviceContext *c, int k, std::vecto
             c->OMSetRenderTargetsAndUnorderedAccessViews(1, &rv, nullptr, 1, 2, (ID3D11UnorderedAccessView *[]){ sal.u, ui[1] }, nullptr); c->Draw(3, 0);
         } else if (!strcmp(q, "dibujo indirecto")) {
             const UINT ar[] = { 0, 0, 3, 1, 0, 0 }; D3D11_BOX bx = { 0, 0, 0, sizeof ar, 1, 1 }; c->UpdateSubresource(en.b, 0, nullptr, ini.data(), 0, 0); c->UpdateSubresource(sal.b, 0, &bx, ar, 0, 0); VP(Shader("float4 main(float4 p : SV_Position) : SV_Target { return float4(p.xy / 32, 0, 1); }", "ps_5_0", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); c->PSSetShader(ps, nullptr, 0); c->OMSetRenderTargets(1, &rv, nullptr); c->DrawInstancedIndirect(sal.b, 8);
+        } else if (!strcmp(q, "operaciones logicas")) {
+            ID3D11Device1 *d1; VP(d->QueryInterface(__uuidof(ID3D11Device1), (void **)&d1)); D3D11_FEATURE_DATA_D3D11_OPTIONS op = {}; d->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &op, sizeof op); if (!op.OutputMergerLogicOp) { Apunta("    dice que no hay operaciones logicas"); return false; }
+            ID3D11Texture2D *re; ID3D11RenderTargetView *ve; t.Format = DXGI_FORMAT_R8G8B8A8_UINT; VP(d->CreateTexture2D(&t, nullptr, &re)); VP(d->CreateRenderTargetView(re, nullptr, &ve)); const float ini[4] = { 0x5a, 0x33, 0xf0, 0x81 }; c->ClearRenderTargetView(ve, ini); c->OMSetRenderTargets(1, &ve, nullptr);
+            VP(Shader("uint4 main(float4 p : SV_Position) : SV_Target { uint2 q = p.xy; return uint4(q.x * 8 + 3, q.y * 7, q.x ^ q.y, 0x3c); }", "ps_5_0", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); c->PSSetShader(ps, nullptr, 0);
+            for (int o = 0; o < 16; o++) {      // cada operacion, en dos filas de puntos
+                D3D11_BLEND_DESC1 m = {}; m.RenderTarget[0].LogicOpEnable = TRUE; m.RenderTarget[0].LogicOp = (D3D11_LOGIC_OP)o; m.RenderTarget[0].RenderTargetWriteMask = 15; m.RenderTarget[0].SrcBlend = m.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE; m.RenderTarget[0].DestBlend = m.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO; m.RenderTarget[0].BlendOp = m.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+                ID3D11BlendState1 *bs; VP(d1->CreateBlendState1(&m, &bs)); c->OMSetBlendState(bs, nullptr, ~0u); const D3D11_RECT z = { 0, o * 2, 32, o * 2 + 2 }; c->RSSetScissorRects(1, &z); c->Draw(3, 0); }
+            c->OMSetRenderTargets(0, nullptr, nullptr); c->CopyResource(rt, re);
+        } else if (!strcmp(q, "escribir desde el vertice (11.1)")) {
+            VP(Shader("RWByteAddressBuffer sal : register(u1); RWTexture2D<uint> iu : register(u2); float4 main(uint i : SV_VertexID) : SV_Position { sal.InterlockedAdd(0, 1); sal.Store(16 + i * 4, i * 3 + 1); iu[uint2(i & 31, i >> 5)] = i + 7; return float4(i % 3 == 1 ? 3 : -1, i % 3 == 2 ? 3 : -1, .5, 1); }", "vs_5_0", &b)); VP(d->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs)); c->VSSetShader(vs, nullptr, 0);
+            VP(Shader("float4 main(float4 p : SV_Position) : SV_Target { return float4(p.xy / 32, 0, 1); }", "ps_5_0", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); c->PSSetShader(ps, nullptr, 0);
+            c->OMSetRenderTargetsAndUnorderedAccessViews(1, &rv, nullptr, 1, 2, (ID3D11UnorderedAccessView *[]){ sal.u, ui[1] }, nullptr); c->Draw(48, 0);
         } else {      // calculo -> dibujo -> calculo, sin nada en medio
             VP(CS(KP "[numthreads(16,1,1)] void main(" G ") { sal.Store(h.x * 4, h.x * 3 + 1); }", &cs)); c->CSSetUnorderedAccessViews(0, 1, &sal.u, nullptr); c->CSSetShader(cs, nullptr, 0); c->Dispatch(64, 1, 1); c->CSSetUnorderedAccessViews(0, 1, (ID3D11UnorderedAccessView *[1]){}, nullptr);
             VP(Shader("ByteAddressBuffer e : register(t0); float4 main(float4 p : SV_Position) : SV_Target { uint2 q = p.xy; return (e.Load((q.y * 32 + q.x) * 4) & 255) / 255.0; }", "ps_5_0", &b)); VP(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps)); c->PSSetShader(ps, nullptr, 0); c->PSSetShaderResources(0, 1, &sal.s); c->OMSetRenderTargets(1, &rv, nullptr); c->Draw(3, 0);
@@ -92,10 +105,11 @@ static bool PintaCalc(ID3D11Device *d, ID3D11DeviceContext *c, int k, std::vecto
 }
 static int ComparaCalc(ID3D11Device *d, ID3D11DeviceContext *c)
 {
-    ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0; int mal = 0; std::vector<unsigned> A, B; static const char *Z[] = { "salida", "piezas", "lista", "imagen", "imagen de enteros" };
+    ID3D11Device *wd; ID3D11DeviceContext *wc; const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0, fls[] = { D3D_FEATURE_LEVEL_11_1, fl }; int mal = 0; std::vector<unsigned> A, B; static const char *Z[] = { "salida", "piezas", "lista", "imagen", "imagen de enteros" };
     if (d->GetFeatureLevel() < fl) { Apunta("DIRECT3D 11_0: NO (nivel %x)", d->GetFeatureLevel()); return 1; }
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 2, D3D11_SDK_VERSION, &wd, nullptr, &wc))) { Apunta("no hay WARP"); return 1; }
     for (int k = 0; k < NC; k++) {
+        if (strstr(CALCS[k].nombre, "(11.1)") && d->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_1) { Apunta("  11.0 %2d %-28s no toca (nivel 11_0)", k, CALCS[k].nombre); continue; }
         g_Turno = g_Turno + 1; if (!PintaCalc(wd, wc, k, B)) { Apunta("  WARP no puede: %s", CALCS[k].nombre); mal++; continue; }
         fprintf(stderr, "== %s\n", CALCS[k].nombre); fflush(stderr); if (!PintaCalc(d, c, k, A) || A.size() != B.size()) { mal++; Apunta("  11.0 %2d %-28s NO SE PUEDE", k, CALCS[k].nombre); continue; }
         size_t dis = 0, pri = 0; for (size_t i = 0; i < A.size(); i++) { bool x = A[i] != B[i]; if (x && CALCS[k].tol) { float u, v; memcpy(&u, &A[i], 4); memcpy(&v, &B[i], 4); x = !(fabsf(u - v) <= CALCS[k].tol); } if (x && i >= 4096 + 768 + 256 && i < 4096 + 768 + 256 + 1024) { x = false; for (int j = 0; j < 32; j += 8) x |= abs((int)(A[i] >> j & 255) - (int)(B[i] >> j & 255)) > 1; } if (x && !dis++) pri = i; }
