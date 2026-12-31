@@ -3,7 +3,7 @@
 // cuando se pulsa (raton o dedo: el dedo tambien pasa por el gancho del raton, medido el 30-dic), se pregunta a la ventana de debajo que hay en ese punto
 // (WM_NCHITTEST).  Si es un borde o una esquina, se apaga la opcion hasta soltar.  No se guarda nada en el registro.
 // Al girar la pantalla Windows puede quitar el gancho sin avisar, o cortar el toque sin que llegue el "soltar": al cambiar la pantalla se empieza de cero.
-// El recuadro lo dibuja este programa (cuatro barras finas encima de todo): despues de girar la pantalla, el de Windows no se ve en la tablet (31-dic).
+// El recuadro lo dibuja este programa (cuatro barras finas de puntos): despues de girar la pantalla, el de Windows no se ve en la tablet (31-dic).
 //   T500Recuadro.exe /fuera    lo cierra
 //   T500Recuadro.exe /estado   apunta los ultimos toques en estado.txt, junto al programa (posiciones y tipo de ventana, sin titulos)
 // Compilar: zig c++ -target aarch64-windows-gnu -Os -s -Wl,--subsystem,windows T500Recuadro.cpp -luser32 -lgdi32 -ldwmapi
@@ -71,10 +71,25 @@ static void Dibuja()
     if (ar) r.top = Menor(r.top + dy, r.bottom - g_min.cy);
     if (ab) r.bottom = -Menor(-(r.bottom + dy), -(r.top + g_min.cy));
     r = { r.left + g_dentro.left, r.top + g_dentro.top, r.right - g_dentro.right, r.bottom - g_dentro.bottom };
-    const int g = MulDiv(4, d, 96), an = r.right - r.left, al = r.bottom - r.top;
+    const int g = GetSystemMetricsForDpi(SM_CXSIZEFRAME, d), an = r.right - r.left, al = r.bottom - r.top;
     const RECT q[4] = { { r.left, r.top, an, g }, { r.left, r.bottom - g, an, g }, { r.left, r.top + g, g, al - 2 * g }, { r.right - g, r.top + g, g, al - 2 * g } };
-    for (int i = 0; i < 4; i++) SetWindowPos(g_barra[i], HWND_TOPMOST, q[i].left, q[i].top, q[i].right, q[i].bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
+    for (int i = 0; i < 4; i++) {
+        SetWindowPos(g_barra[i], HWND_TOPMOST, q[i].left, q[i].top, q[i].right, q[i].bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
+        RedrawWindow(g_barra[i], nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    }
     g_visto = true;
+}
+// Como el de Windows: un punto si y uno no, contando desde la esquina de la pantalla.  Windows invierte lo que hay debajo y pinta siempre por encima de
+// todas las ventanas: el gris medio, invertido, queda igual, asi que se ve lo mismo salga o no el suyo.
+#define HUECO RGB(1, 0, 1)
+static HBRUSH g_puntos;
+static LRESULT CALLBACK Barra(HWND w, UINT m, WPARAM p, LPARAM l)
+{
+    if (m == WM_ERASEBKGND) {
+        RECT v, r; GetWindowRect(w, &v); GetClientRect(w, &r); HDC d = (HDC)p;
+        SetTextColor(d, HUECO); SetBkColor(d, RGB(128, 128, 128)); SetBrushOrgEx(d, -(v.left & 7), -(v.top & 7), nullptr); FillRect(d, &r, g_puntos); return 1;
+    }
+    return DefWindowProcW(w, m, p, l);
 }
 static void Poner()
 {
@@ -115,10 +130,11 @@ int WINAPI wWinMain(HINSTANCE yo, HINSTANCE, wchar_t *o, int)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);         // el raton espera a que conteste el gancho
     // ventana normal, sin ensenarla: a las de solo mensajes no les llega el aviso de que ha cambiado la pantalla
     WNDCLASSW c = {}; c.lpfnWndProc = Ventana; c.hInstance = g_yo = yo; c.lpszClassName = L"T500Recuadro"; RegisterClassW(&c);
-    WNDCLASSW cb = {}; cb.lpfnWndProc = DefWindowProcW; cb.hInstance = yo; cb.lpszClassName = L"T500RecuadroBarra"; cb.hbrBackground = CreateSolidBrush(RGB(0, 120, 215)); RegisterClassW(&cb);
+    WNDCLASSW cb = {}; cb.lpfnWndProc = Barra; cb.hInstance = yo; cb.lpszClassName = L"T500RecuadroBarra"; RegisterClassW(&cb);
+    const WORD puntos[8] = { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA }; g_puntos = CreatePatternBrush(CreateBitmap(8, 8, 1, 1, puntos));
     for (HWND &b : g_barra) {
         b = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, L"T500RecuadroBarra", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, yo, nullptr);
-        SetLayeredWindowAttributes(b, 0, 210, LWA_ALPHA);
+        SetLayeredWindowAttributes(b, HUECO, 0, LWA_COLORKEY);
         DWORD no = 1; DwmSetWindowAttribute(b, DWMWA_TRANSITIONS_FORCEDISABLED, &no, sizeof(no));
     }
     g_aviso = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"T500Recuadro", L"T500Recuadro", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, yo, nullptr);
