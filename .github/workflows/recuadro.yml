@@ -16,7 +16,5 @@ jobs:
           Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Start-Process notepad; Start-Process explorer C:\Windows; Start-Process regedit; Start-Process ms-settings:about; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
           function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
-          $q = Start-Process .\nuevo.exe -PassThru; Start-Sleep 3; Write-Host '########'; Va; & .\nuevo.exe /estado; Start-Sleep 2; Get-Content estado.txt; "abierto: $(-not $q.HasExited)"; & .\nuevo.exe /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)"
-          foreach ($f in 'f1', 'f2') { $i = [Drawing.Image]::FromFile("$PWD\$f.bmp"); $i.Save("$PWD\$f.png"); $i.Dispose() }
-      - uses: actions/upload-artifact@v4
-        with: { name: fotos, path: f*.png }
+          Write-Host '########'; 'SOLO WINDOWS'; $p = Start-Process .\sonda.exe -ArgumentList w -PassThru -NoNewWindow -RedirectStandardOutput s.txt; $null = $p.WaitForExit(120000); Get-Content s.txt
+          'CON EL NUESTRO'; $q = Start-Process .\nuevo.exe -PassThru; Start-Sleep 3; Va; & .\nuevo.exe /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)"
