@@ -23,13 +23,13 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 
 ## Qué funciona
 
-✅ funciona en una instalación limpia hecha con la guía (29-12-2026, en una sola tablet) · ❌ no funciona
+✅ funciona en una instalación limpia hecha con la guía (29-12-2026, en una sola tablet) · 🧪 en pruebas · ❌ no funciona
 
 | | Estado | Notas |
 |---|:---:|---|
 | Pantalla táctil | ✅ | Paneles Himax HX83102E, 10 dedos |
 | USB | ✅ | Teclado, ratón, hub y red USB, también en caliente |
-| Batería y carga | ✅ | Porcentaje real. Los límites de Android: 1,55 A a 5 V y 1,65 A a 9 V (Quick Charge). El tope de tensión baja con los ciclos de la batería. También carga con la tablet apagada, a 5 V |
+| Batería y carga | ✅ | Porcentaje real. Los límites de Android: 1,55 A a 5 V y 1,65 A a 9 V (Quick Charge). El tope de tensión baja con los ciclos de la batería. También carga con la tablet apagada, a 5 V. 🧪 En la pre-release, el máximo que permiten los ciclos se ve como 100 % y no se carga si faltan menos de 3 puntos |
 | Botones, hora y temperatura | ✅ | |
 | Brillo | ✅ | Con un icono propio junto al reloj |
 | CPU | ✅ | 8 núcleos, con modos de ahorro a máximo |
@@ -38,13 +38,14 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil |
 | Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha |
 | Wi-Fi | ✅ | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona desde el asistente de Windows |
-| Sonido de la tablet | ✅ | Los cuatro altavoces, en estéreo. Faltan el micrófono y los auriculares con cable. |
+| Sonido de la tablet | ✅ | Los cuatro altavoces, en estéreo. Faltan los auriculares con cable. |
 | Giro automático | ✅ | Con el acelerómetro. Los altavoces izquierdo y derecho también giran |
 | Brillo automático | ✅ | Con el sensor de luz |
 | Aceleración gráfica (GPU) | ✅ | Escritorio, Edge, Steam y juegos de OpenGL y DirectX 9, ya desde el asistente de Windows. Ver [abajo](#gráfica-y-vídeo) |
 | Vídeo por hardware (Venus) | ✅ | H.264, HEVC y VP9 hasta 1080p, también en Edge y YouTube |
 | Pantalla a 60 Hz sin cortes | ✅ | Driver de pantalla propio, con giro, cambio de resolución y barra de brillo desde Windows |
-| Micrófono y auriculares con cable | ❌ | |
+| Micrófono | 🧪 | Solo en la pre-release (`prerelease-main`) |
+| Auriculares con cable | ❌ | |
 | Cámaras | ❌ | |
 | Juegos con antitrampas | ❌ | Roblox no abre («Critical system files are missing or damaged»): lo más probable es que rechace el modo de prueba de Windows, que nuestros drivers necesitan. **No lo desactives:** la tablet podría no arrancar |
 
