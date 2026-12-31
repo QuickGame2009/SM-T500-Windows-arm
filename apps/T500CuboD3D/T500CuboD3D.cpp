@@ -105,6 +105,7 @@ static int Mueve(int seg)
 #include "video.h"
 #include "bufers.h"
 #include "calculo.h"
+#include "teselado.h"
 #define VA(x) do { h = (x); if (FAILED(h)) return Mal(#x, h); } while (0)
 
 int main(int n, char **a)
@@ -127,10 +128,10 @@ int main(int n, char **a)
         if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h); return VideoPrueba(d, c);
     }
     // /calculo: lo de Direct3D 11_0 contra WARP.  Con la DLL suelta hace falta T500_DDI11=2
-    for (int i = 1; i < n; i++) if (!strcmp(a[i], "/calculo")) {
+    for (int i = 1; i < n; i++) if (const bool tes = !strcmp(a[i], "/teselado"); tes || !strcmp(a[i], "/calculo")) {
         ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 }; if (ad) _putenv("T500_DDI11=2"); HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
         h = D3D11CreateDevice(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_SOFTWARE, m, D3D11_CREATE_DEVICE_BGRA_SUPPORT, f, 3, D3D11_SDK_VERSION, &d, nullptr, &c); if (FAILED(h)) return Mal("crear el dispositivo Direct3D", h);
-        return ComparaCalc(d, c);
+        return (tes ? ComparaTes(d, c) : ComparaCalc(d, c));
     }
     for (int i = 1; i < n; i++) if (!strcmp(a[i], "/bufers")) {
         ID3D11Device *d; ID3D11DeviceContext *c; const D3D_FEATURE_LEVEL f[] = { g_Nivel, D3D_FEATURE_LEVEL_10_0 }; HMODULE m = ad ? nullptr : LoadLibraryA("libgallium_d3d10.dll");
