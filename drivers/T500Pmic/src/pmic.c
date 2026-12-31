@@ -12,6 +12,7 @@
  */
 #include <ntddk.h>
 #include <wdf.h>
+#include <ntstrsafe.h>
 #include "device.h"
 #include "pmic.h"
 #include "util.h"
@@ -631,7 +632,7 @@ static ULONG g_SinCargaAviso;   /* 1 = cargador puesto y sin cargar tras 3 recon
 /* ---------- Cuidado de la batería ----------
  * Como Android (nodo qcom,qpnp-smb5 y baterías de 7040 mAh del dtbo de la tablet), algo más prudente: según la
  * temperatura del CW2017 se limita la corriente y, con frío o calor, la tensión; nunca más de FvMaxMv (4400, que es
- * el máximo de esta batería).  Vale para cualquier cargador.  El JEITA del propio chip sigue activo y corta en los
+ * el máximo de esta batería), y menos según los ciclos (ciclos.h).  Vale para cualquier cargador.  El JEITA del propio chip sigue activo y corta en los
  * extremos.  Solo se BAJAN los valores que había.  Se deja apuntado en Parameters: CargaNivel, CargaTemp, FvLeida. */
 static BOOLEAN g_CrActivo;      /* carga rápida puesta */
 static ULONG g_Cuidar, g_FccBase, g_FvMax, g_Nivel;
@@ -644,6 +645,7 @@ static const struct { LONG Desde; USHORT FccMa, FvMv; } g_Zonas[] = {     /* dé
 #define ZONA_SIN_DATO 100u
 
 #include "seguridad.h"
+#include "ciclos.h"
 
 static ULONG ZonaDe(LONG t)
 {
@@ -682,7 +684,8 @@ static VOID CargaCuidarInit(PMIC_STATE *p)
 {
     UCHAR f = 0xEE, v = 0xEE;
     g_Cuidar = ParamGet(L"CuidarBateria", 1); g_Nivel = ZONA_SIN_DATO;
-    g_FvMax = ParamGet(L"FvMaxMv", 4400); if (g_FvMax < 4100) g_FvMax = 4100; if (g_FvMax > 4400) g_FvMax = 4400;
+    g_FvTope = ParamGet(L"FvMaxMv", 4400); if (g_FvTope < 4100) g_FvTope = 4100; if (g_FvTope > 4400) g_FvTope = 4400;
+    g_FvMax = g_FvTope;
     if (!SpmiRead(p, 0x1061, &f, 1) || !SpmiRead(p, 0x1070, &v, 1) || f > 60) { g_Cuidar = 0; HxLog("CARGA: FCC=%02X FV=%02X no se entienden; sin limites propios", f, v); return; }
     ParamSet(L"FvLeida", 3600 + v * 10u, FALSE);
     g_FccPuesto = f; g_FvPuesto = v;
@@ -692,9 +695,10 @@ static VOID CargaCuidarInit(PMIC_STATE *p)
     if (v >= 40 && v <= 100) {                       /* 4,0-4,6 V: lo creible */
         ULONG vo = ParamGet(L"FvArranque", 0), va = 3600 + v * 10u;
         if (va > vo) { ParamSet(L"FvArranque", va, FALSE); vo = va; }
-        if (vo < g_FvMax) g_FvMax = vo;              /* nunca por encima de lo que ponia el arranque */
+        if (vo < g_FvTope) g_FvTope = vo;              /* nunca por encima de lo que ponia el arranque */
         g_Fv0 = v;
     }
+    CiclosInit();
     HxLog("CARGA: el arranque deja %u mA y %u mV; tope %u mV; cuidado de la bateria %s", f * 50u, 3600 + v * 10u, g_FvMax, g_Cuidar ? "activo" : "quitado");
 }
 
@@ -712,6 +716,7 @@ static VOID CargaInit(PMIC_STATE *p)
     if (!p->ChgrRw || !p->UsbinRw) { g_CrOn = 0; g_Cuidar = 0; HxLog("CARGA: sin canales de escritura; no se cambia nada"); return; }
     CargaCuidarInit(p);
     SegInit(p);
+    FinDeCarga(p);
     AtenderVigilante(p, TRUE);
     if (!g_CrOn) { HxLog("CARGA: carga rápida desactivada (CargaRapida=0)"); return; }
     UCHAR o = 0;
@@ -1141,6 +1146,12 @@ static VOID PmicThread(PVOID Context)
          * se avisa a Windows ("no carga", T500UsbC) y SinCargaAviso=1 (2 con aviso de humedad) hasta desenchufar. */
         AtenderVigilante(p, FALSE);
         if (rdOk && p->BattValid) SegMirar(p, p->Mv, p->TempDc);
+        if (g_Cuidar && cwPct >= 0) CiclosMirar(cwPct);
+        { static ULONG minuto; if (g_Cuidar && (++minuto % (60000 / ms + 1)) == 0) CiclosMinuto(); }
+        if (rdOk && cwPct >= 0 && Recarga((cur[W_USBRT] & 0x10) && (cur[W_CHG1] & 7) == 5 && !g_Pausa && g_Nivel < ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv == 4400, cwPct, ms)) {
+            HxLog("CARGA: terminada y al %ld%%: se vuelve a cargar", cwPct);
+            CargaOtraVez(p);
+        }
         if (rdOk && p->TypecRw) {
             static ULONG desconN;
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);

@@ -6,6 +6,8 @@ schtasks /create /tn "T500\BCD" /tr "C:\T500\bcd-testsigning.cmd" /sc onstart /r
 rem Primero el reloj: con una fecha anterior a los certificados Windows no acepta los drivers
 if exist C:\T500\instalar-antes.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File C:\T500\instalar-antes.ps1 -SoloHora > C:\T500\hora.log 2>&1
 call C:\T500\primer-inicio.cmd
+rem Los ciclos de la bateria que apunto Android, para el tope de carga (solo lee)
+if exist C:\T500\T500Pmic\ciclos.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File C:\T500\T500Pmic\ciclos.ps1 > C:\T500\ciclos.log 2>&1
 rem La instalacion va con la CPU en modo 3 (maximo, puesto por preparar-imagen); despues, modo 1 (normal).
 reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters /v CpuModo /t REG_DWORD /d 5 /f >nul
 rem El teclado tactil sale solo en la pantalla de inicio de sesion (para quitarlo: el mismo valor a 0)
