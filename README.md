@@ -57,7 +57,7 @@ La GPU y el descodificador de vídeo funcionan con drivers propios y [Mesa](http
 |---|:---:|---|
 | Escritorio de Windows dibujado por la GPU | Funciona | 60 imágenes por segundo al mover ventanas |
 | Direct3D 10 y 10.1 | Funciona | En programas ARM64, x64 y x86 |
-| Direct3D 11 | A medias | Lo que usan Edge y los programas de vídeo. Faltan, entre otras cosas, los sombreadores de cálculo y el teselado |
+| Direct3D 11 | Funciona (nivel 11_0) | Con sombreadores de cálculo y teselado. Lo ven Edge, Chrome y los programas que elijas con `apps\DIRECTX11-EN-UN-PROGRAMA.cmd`; los demás, el nivel 10_1. Sin probar con juegos. Límites de la GPU: 16 datos por vértice (el nivel pide 32) y 4 muestras de suavizado (pide 8) |
 | DirectX 9 | Funciona | Probado con dos juegos de 32 bits. Portal a 1280×768: de 40 a 50 imágenes por segundo. LIMBO a 480 líneas: unas 35 |
 | OpenGL | Funciona | Half-Life a 1280×768: de 40 a 60 imágenes por segundo, sin suavizado de bordes |
 | Vídeo H.264, HEVC y VP9 | Funciona | Hasta 1080p y 8 bits. En Edge, H.264 a 1080p gasta un 17 % de un núcleo; sin Venus, unos dos tercios |
