@@ -99,9 +99,10 @@ static VOID CiclosMinuto(VOID)
     HxLog("CARGA: ciclos para la UEFI: %u (por 100), %08X", t, s);
 }
 
-/* ---- final de la carga: Android para al bajar de 150 mA.  0x1067-68, 16 bits, primero el alto: mA * 32767 / 5000, negativo al cargar ---- */
-#define FIN_ALTO 0xFC
-#define FIN_BAJO 0x29
+/* ---- final de la carga: al bajar de 300 mA (Android, 150: la ultima hora mete menos del 3 %).  0x1067-68, 16 bits, primero el alto:
+ * mA * 32767 / 5000, negativo al cargar; -300 mA = 0xF852 ---- */
+#define FIN_ALTO 0xF8
+#define FIN_BAJO 0x52
 static VOID FinDeCarga(PMIC_STATE *p)
 {
     UCHAR a[4] = { 0xEE, 0xEE, 0xEE, 0xEE }, c = 0xEE, b[2] = { 0xEE, 0xEE };
@@ -114,7 +115,7 @@ static VOID FinDeCarga(PMIC_STATE *p)
         for (ULONG t = 0; t < 1000; t++) { st = Rd32(p->ChgrRw, RW_STATUS); if (st & 1) break; KeStallExecutionProcessor(1); }
     }
     (VOID)SpmiRead(p, 0x1067, b, 2);
-    HxLog("CARGA: final de la carga a 150 mA: 1067-6A tenia %02X%02X %02X%02X, 10C0=%02X; queda %02X%02X (estado %08X)", a[0], a[1], a[2], a[3], c, b[0], b[1], st);
+    HxLog("CARGA: final de la carga a 300 mA: 1067-6A tenia %02X%02X %02X%02X, 10C0=%02X; queda %02X%02X (estado %08X)", a[0], a[1], a[2], a[3], c, b[0], b[1], st);
 }
 
 /* Terminada y con el 90 % o menos: volver a cargar, como Android.  TRUE = hay que apagar y encender la carga */
