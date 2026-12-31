@@ -3,13 +3,19 @@ on: { push: { branches: [prueba-recuadro] } }
 jobs:
   p:
     runs-on: windows-11-arm
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\directx11.zip C:\q; cd C:\q\directx11
-          $s = Get-Content PROBAR.ps1 -Raw; $s = $s -replace "\(Get-Service T500Gpu -ErrorAction SilentlyContinue\)\.Status", "'Running'" -replace "Read-Host 'Pulsa Intro para cerrar'", ""; Set-Content PROBAR.ps1 $s -Encoding UTF8
-          $env:GALLIUM_DRIVER = 'softpipe'; cmd /c "PROBAR.cmd < nul"
-          Get-Content resultado.txt; Get-ChildItem; Get-Content teselado.err -Tail 5
-          Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead("C:\q\directx11\resultado.zip").Entries | % { "$($_.Name) $($_.Length)" }
+          $r = $PWD; Expand-Archive dx\directx11.zip C:\q; cd C:\q\directx11; $W = $env:windir
+          $env:GALLIUM_DRIVER = 'softpipe'; $env:T500_PRUEBA = '1'
+          "#### INSTALAR"; Set-Content $W\System32\T500D3D_arm64.dll vieja1; Set-Content $W\System32\T500D3D_x64.dll vieja2; Set-Content $W\SysWOW64\T500D3D.dll vieja3
+          $env:U = '1'; cmd /c "powershell -ExecutionPolicy Bypass -File INSTALAR.ps1 < $r\dx\nada.txt"
+          Get-FileHash $W\System32\T500D3D_*.dll, $W\SysWOW64\T500D3D.dll, windows\*\*.dll | % { "$($_.Hash.Substring(0,12)) $($_.Path)" }
+          "#### VOLVER"; cmd /c "powershell -ExecutionPolicy Bypass -File INSTALAR.ps1 -Volver < $r\dx\nada.txt"; Get-Content $W\System32\T500D3D_*.dll, $W\SysWOW64\T500D3D.dll
+          "#### PROGRAMA"; foreach ($n in 'Mi juego.exe', 'otro.exe', 'Mi juego.exe') { cmd /c "DIRECTX11-EN-UN-PROGRAMA.cmd `"C:\x y\$n`" < $r\dx\nada.txt"; Get-Content $W\T500Gpu\once.txt }
+          "#### X64 y X86"; foreach ($a in @('x86_64', 'windows\System32\T500D3D_x64.dll'), @('x86', 'windows\SysWOW64\T500D3D.dll')) { $d = "C:\e\$($a[0])"; mkdir $d | Out-Null; Copy-Item "$r\dx\$($a[0]).exe" $d\t.exe; Copy-Item $a[1] $d\libgallium_d3d10.dll
+            foreach ($o in '/calculo', '/compara') { $env:T500_DDI11 = '2'; $q = Start-Process $d\t.exe -ArgumentList "$o 3 /prueba s.txt" -WorkingDirectory $d -PassThru; $null = $q.Handle; if (-not $q.WaitForExit(120000)) { $q.Kill(); 'NO ACABA' }; "$($a[0]) $o salida $($q.ExitCode)"; Get-Content $d\s.txt | Select-Object -Last 2 } }
+          "#### PROBAR"; $s = Get-Content PROBAR.ps1 -Raw; $s = $s -replace "\(Get-Service T500Gpu -ErrorAction SilentlyContinue\)\.Status", "'Running'"; Set-Content PROBAR.ps1 $s -Encoding UTF8
+          cmd /c "PROBAR.cmd < $r\dx\nada.txt"
