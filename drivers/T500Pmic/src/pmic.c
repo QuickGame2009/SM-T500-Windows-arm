@@ -1132,7 +1132,7 @@ static VOID PmicThread(PVOID Context)
             }
             lastT = now;
             p->Mv = mv; p->Ma = ma;
-            if (cwPct >= 0) { p->Pct = cwPct; p->PctSrc = 1; }
+            if (cwPct >= 0) { p->Pct = g_Cuidar ? PctVisto(cwPct) : cwPct; p->PctSrc = 1; }
             else if (capMams >= 0) { p->Pct = (LONG)((capMams * 100 + fullMams / 2) / fullMams); p->PctSrc = 0; }
             p->Online = (state == ST_CHARGER) && ((cur[W_USBRT] & 0x10) || (cur[W_MISC] & 1));
             ULONG cs = cur[W_CHG1] & 7;
@@ -1148,17 +1148,15 @@ static VOID PmicThread(PVOID Context)
         if (rdOk && p->BattValid) SegMirar(p, p->Mv, p->TempDc);
         if (g_Cuidar && cwPct >= 0) CiclosMirar(cwPct);
         { static ULONG minuto; if (g_Cuidar && (++minuto % (60000 / ms + 1)) == 0) CiclosMinuto(); }
-        if (rdOk && cwPct >= 0 && Recarga((cur[W_USBRT] & 0x10) && (cur[W_CHG1] & 7) == 5 && !g_Pausa && g_Nivel < ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv == 4400, cwPct, ms)) {
-            HxLog("CARGA: terminada y al %ld%%: se vuelve a cargar", cwPct);
-            CargaOtraVez(p);
-        }
+        const BOOLEAN esperaba = g_Espera;
+        if (rdOk && g_Cuidar) EsperaMirar(p, (cur[W_USBRT] & 0x10) != 0, cur[W_CHG1] & 7, cwPct, g_Nivel < ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv < 4400, ms);
         if (rdOk && p->TypecRw) {
             static ULONG desconN;
             BOOLEAN conectado = (cur[W_USBRT] & 0x10) || (cur[W_MISC] & 0x01);
             BOOLEAN agua = (cur[W_MISC] & 0x80) != 0;
             ULONG cs = cur[W_CHG1] & 7;
             BOOLEAN limite = g_Cuidar && g_Nivel != ZONA_SIN_DATO && g_Zonas[g_Nivel].FvMv < 4400;   /* parada a propósito por frío o calor */
-            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7) && !limite && !g_Pausa;
+            BOOLEAN parada = (cur[W_USBRT] & 0x10) && (cs == 0 || cs == 7) && !limite && !g_Pausa && !g_Espera && !esperaba;
             desconN = conectado ? 0 : desconN + 1;
             if (desconN == 3000 / ms + 1) {      /* desenchufado de verdad */
                 if (g_SinCargaAviso) { HxLog("PMIC: desenchufado; se quita el aviso de no carga"); ParamSet(L"SinCargaAviso", 0, FALSE); }

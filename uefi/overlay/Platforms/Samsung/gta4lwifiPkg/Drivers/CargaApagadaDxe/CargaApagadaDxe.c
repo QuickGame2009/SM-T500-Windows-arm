@@ -343,6 +343,8 @@ STATIC BOOLEAN  mLimiteTemp;          /* tension rebajada a proposito: si se par
 STATIC UINT8    mFvBase;              /* 0x70 de la tension maxima normal; 0 = no se toca */
 STATIC UINT8    mFvMenos;             /* pasos de 10 mV que se han quitado por pararse tanto (hasta 4: 4,36 V) */
 STATIC BOOLEAN  mPausa;               /* corte de seguridad */
+STATIC BOOLEAN  mEspera, mHechaC;     /* casi llena: no se carga; ha terminado de verdad: se ensena 100 % */
+STATIC UINTN    mLleno = 92;          /* % del medidor cuando ya no se carga mas; se ensena como 100 % */
 #define V_CORTE     4450              /* mV, dos medidas seguidas */
 #define T_CORTE_ALTA  600             /* decimas de grado; se vuelve 5 grados despues */
 #define T_CORTE_BAJA  (-100)
@@ -364,7 +366,7 @@ Seguridad (UINTN mV, INTN t)
   if (Mal == mPausa || !SpmiLeer (P_CHGR, 0x42, &v, 1)) {
     return;
   }
-  if (SpmiEscribir (P_CHGR, 0x42, (UINT8)(Mal ? v & ~0x01 : v | 0x01))) {
+  if (SpmiEscribir (P_CHGR, 0x42, (UINT8)(Mal || mEspera ? v & ~0x01 : v | 0x01))) {
     mPausa = Mal;
   }
 }
@@ -421,21 +423,40 @@ LeerNumero (CONST CHAR8 *L, UINTN Tam)      /* "ciclos 0056697" */
   return k == 7 && n <= 1000000 ? n : 0;
 }
 
-/* Terminada y con el 90 % o menos (por ejemplo, porque termino a 4,10 V con frio): volver a cargar, como Android.  Cada 5 s */
 STATIC
-BOOLEAN
-Recarga (BOOLEAN Terminada, UINTN Pct256)
+UINTN
+LlenoPorCiclos (UINT8 Fv) { return Fv >= 80 ? 98 : Fv >= 78 ? 95 : Fv >= 76 ? 92 : Fv >= 74 ? 90 : 85; }
+
+STATIC
+UINTN
+LeerLleno (CONST CHAR8 *L, UINTN Tam)       /* despues de los ciclos: "lleno 092" */
 {
-  STATIC UINTN  n;
-  if (!Terminada || Pct256 > 90 * 256) {
-    n = 0;
-    return FALSE;
+  if (Tam < 25 || CompareMem (L + 16, "lleno ", 6) != 0) {
+    return 0;
   }
-  if (++n < 12) {
-    return FALSE;
+  UINTN  n = 0;
+  for (UINTN i = 22; i < 25; i++) {
+    if (L[i] < '0' || L[i] > '9') {
+      return 0;
+    }
+    n = n * 10 + (UINTN)(L[i] - '0');
   }
-  n = 0;
-  return TRUE;
+  return n >= 75 && n <= 100 ? n : 0;
+}
+
+STATIC UINTN Visto (UINTN Pct256) { return mHechaC ? 100 * 256 : MIN (Pct256 * 100 / mLleno, 100 * 256); }
+
+STATIC
+VOID
+CargaBit (VOID)                       /* 0x1042 bit 0: cargar o no */
+{
+  UINT8  v;
+  if (SpmiLeer (P_CHGR, 0x42, &v, 1)) {
+    UINT8  q = (UINT8)(mPausa || mEspera ? v & ~0x01 : v | 0x01);
+    if (q != v) {
+      (VOID)SpmiEscribir (P_CHGR, 0x42, q);
+    }
+  }
 }
 
 STATIC
@@ -489,11 +510,8 @@ STATIC
 VOID
 CuidarFin (VOID)                      /* antes de Windows: sin rebajas por temperatura (T500Pmic pone las suyas) */
 {
-  UINT8  v;
-  if (mPausa && SpmiLeer (P_CHGR, 0x42, &v, 1)) {
-    (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v | 0x01));
-    mPausa = FALSE;
-  }
+  mPausa = mEspera = FALSE;
+  CargaBit ();
   if (mFccSinRapida != 0xEE && mCrFcc0 == 0xEE) {
     (VOID)SpmiEscribir (P_CHGR, 0x61, mFccSinRapida);
   }
@@ -665,6 +683,49 @@ CargaOtraVez (VOID)
   (VOID)SpmiEscribir (P_CHGR, 0x42, (UINT8)(v | 0x01));      /* encendida, aunque Windows la dejara parada por seguridad */
 }
 
+/* Cada 5 s.  Casi llena (menos de 3 puntos por debajo de su maximo) o terminada: no se carga, y la tablet va con el cargador; vuelve al bajar
+   3 puntos.  Si termino a 4,10 V por frio o calor, vuelve a cargar cuando se pasa.  Igual que ciclos.h de T500Pmic. */
+#define ESP_BAJA  3
+STATIC
+VOID
+EsperaMirar (UINT8 Estado, UINTN Pct256)
+{
+  STATIC BOOLEAN  Dentro, PorLimite;
+  STATIC UINTN    Ref;
+  UINTN           Pct = (Pct256 + 128) / 256;
+  if (!Dentro) {
+    Dentro = TRUE;
+    mEspera = Pct + ESP_BAJA > mLleno;
+    Ref = mLleno;
+    CargaBit ();                      /* tambien la enciende, si algo la habia dejado apagada */
+    return;
+  }
+  if (mEspera) {
+    if (Pct + ESP_BAJA <= Ref) {
+      mEspera = mHechaC = FALSE;
+      CargaBit ();
+      gBS->Stall (1000 * 1000);       /* que el estado cambie antes de volver a mirarlo */
+    }
+    return;
+  }
+  if (Estado != 5 || mPausa) {
+    return;
+  }
+  if (mLimiteTemp) {
+    PorLimite = TRUE;
+    return;
+  }
+  if (PorLimite) {
+    PorLimite = FALSE;
+    CargaOtraVez ();
+    return;
+  }
+  Ref = MIN (Pct, mLleno);
+  mHechaC = Pct + 8 >= mLleno;
+  mEspera = TRUE;
+  CargaBit ();
+}
+
 /* Cada 100 ms.  0 = nada; 1 = ha apagado y encendido la carga; 2 = ha reconectado (el cable desaparece un momento) */
 STATIC
 UINTN
@@ -677,7 +738,7 @@ VigilarCarga (BOOLEAN Cable)
     return 0;
   }
   UINT8   Cs     = Leer1 (P_CHGR, 0x06, 4) & 7;
-  BOOLEAN Parada = Cable && (Cs == 0 || Cs == 7);
+  BOOLEAN Parada = Cable && !mEspera && (Cs == 0 || Cs == 7);
   if (Parada && !Antes) {
     mParadas++;
     mParadaEstado[0] = Leer1 (P_CHGR, 0x07, 0xEE);  mParadaEstado[1] = Leer1 (P_CHGR, 0x0D, 0xEE);
@@ -760,8 +821,8 @@ Medir (UINTN Tick)
   if (mVin > 3000 && (mVinMin == 0 || mVin < mVinMin)) {
     mVinMin = mVin;
   }
-  mLlena = mM.Ok && mM.Pct256 >= 95 * 256;
-  mAlta  = mM.Ok && mM.Pct256 >= 90 * 256;
+  mLlena = mM.Ok && Visto (mM.Pct256) >= 95 * 256;
+  mAlta  = mM.Ok && Visto (mM.Pct256) >= 90 * 256;
   if (mM.Ok && mM.DelMedidor && mM.T0 == 0) {
     mM.T0 = Tick; mM.Pct0 = mM.Pct256;
   }
@@ -815,13 +876,15 @@ VOID
 CiclosLeer (VOID)
 {
   EFI_FILE_PROTOCOL  *F = BuscarFichero (L"\\T500-ciclos.txt", EFI_FILE_MODE_READ);
-  CHAR8              L[16];
+  CHAR8              L[32];
   UINTN              Tam = sizeof (L);
+  mLleno = 0;
   if (F == NULL) {
     return;
   }
   if (!EFI_ERROR (F->Read (F, &Tam, L))) {
     mCiclos = LeerNumero (L, Tam);
+    mLleno  = mCiclos != 0 ? LeerLleno (L, Tam) : 0;
   }
   F->Close (F);
 }
@@ -974,7 +1037,8 @@ Pantalla (BOOLEAN Visible)
   if (!mM.Ok) {
     Linea (4, L"Bateria: sin lectura");
   } else {
-    UINTN Pct10 = mM.Pct256 * 10 / 256;
+    UINTN P = mM.DelMedidor ? Visto (mM.Pct256) : mM.Pct256, P0 = Visto (mM.Pct0);      /* 100 % = su maximo segun los ciclos */
+    UINTN Pct10 = P * 10 / 256;
     Linea (4, L"Bateria:      %s%d,%d %%", mM.DelMedidor ? L"" : L"~", (INT32)(Pct10 / 10), (INT32)(Pct10 % 10));
     Linea (5, L"Tension:      %d mV (tope %d; %d ciclos)", (INT32)mM.mV, (INT32)(3600 + 10 * Leer1 (P_CHGR, 0x70, 0)), (INT32)(mCiclos / 100));
     Linea (6, L"Corriente:    %d mA %s", (INT32)mM.mA, mM.mA >= 0 ? L"(entrando)" : L"(saliendo)");
@@ -985,28 +1049,30 @@ Pantalla (BOOLEAN Visible)
       INTN t = mM.TempDc < 0 ? -mM.TempDc : mM.TempDc;
       Linea (8, L"Temperatura:  %s%d,%d C", mM.TempDc < 0 ? L"-" : L"", (INT32)(t / 10), (INT32)(t % 10));
     }
-    Linea (9,  L"Estado:       %s", NombreEstado (mM.Estado));
+    Linea (9,  L"Estado:       %s", mHechaC ? L"completa" : mEspera ? L"casi llena, no se carga" : NombreEstado (mM.Estado));
     Linea (10, L"Cargador:     %s, %d mV, limite de entrada %d mA", NombreCargador (mM.Apsd), (INT32)mVin, (INT32)mM.IclmA);
 
     /* Velocidad de carga: con el % del medidor, a partir de 1 minuto de medidas. */
     UINTN Dt = mM.T - mM.T0;                                /* décimas de segundo */
-    if (mM.DelMedidor && mM.T0 != 0 && Dt >= 600 && mM.Pct256 > mM.Pct0) {
-      UINTN Dp        = mM.Pct256 - mM.Pct0;                     /* subida en 1/256 de % */
+    if (mM.DelMedidor && mM.T0 != 0 && Dt >= 600 && P > P0) {
+      UINTN Dp        = P - P0;                     /* subida en 1/256 de % */
       UINTN Milesimas = Dp * 10000 / (256 * Dt);                 /* milésimas de % por segundo */
       UINTN CentMin   = Dp * 60000 / (256 * Dt);                 /* centésimas de % por minuto */
       Linea (12, L"Velocidad:    +%d,%03d %%/s   (+%d,%02d %%/min)", (INT32)(Milesimas / 1000), (INT32)(Milesimas % 1000),
              (INT32)(CentMin / 100), (INT32)(CentMin % 100));
-      if (mM.Pct256 < 100 * 256) {
-        UINTN Seg = (100 * 256 - mM.Pct256) * Dt / (10 * Dp);   /* lo que falta al ritmo medido */
+      if (P < 100 * 256) {
+        UINTN Seg = (100 * 256 - P) * Dt / (10 * Dp);   /* lo que falta al ritmo medido */
         Linea (13, L"Tiempo hasta el 100 %%:  %d h %02d min (segun la velocidad medida)", (INT32)(Seg / 3600), (INT32)((Seg / 60) % 60));
       }
-    } else if (mM.mA > 50 && mM.Pct256 < 100 * 256) {
-      UINTN Min = (100 * 256 - mM.Pct256) * CAPACIDAD_MAH * 60 / 256 / 100 / (UINTN)mM.mA;
+    } else if (mM.mA > 50 && P < 100 * 256) {
+      UINTN Min = (100 * 256 - P) * CAPACIDAD_MAH * 60 / 256 / 100 / (UINTN)mM.mA;
       Linea (12, L"Velocidad:    midiendo... (hace falta 1 minuto)");
       Linea (13, L"Tiempo hasta el 100 %%:  ~%d h %02d min (segun la corriente)", (INT32)(Min / 60), (INT32)(Min % 60));
     }
-    if (mM.Estado == 5) {
+    if (mHechaC || mM.Estado == 5) {
       Linea (13, L"Carga completa.                                                ");
+    } else if (mEspera) {
+      Linea (13, L"No hace falta cargar: vuelve a cargar cuando baje un poco.     ");
     }
   }
   if (mPausa) {
@@ -1024,7 +1090,7 @@ Pantalla (BOOLEAN Visible)
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
-  Linea (18, L"Cargando desde hace %d min; fin a 300 mA (%02x%02x %02x%02x %02x -> %02x%02x)", (INT32)(mM.T / 600), mFinAntes[0], mFinAntes[1], mFinAntes[2], mFinAntes[3], mFinAntes[4],
+  Linea (18, L"Desde hace %d min; medidor %d,%d %% de %d; fin a 300 mA (%02x%02x %02x%02x %02x -> %02x%02x)", (INT32)(mM.T / 600), (INT32)(mM.Pct256 / 256), (INT32)(mM.Pct256 * 10 / 256 % 10), (INT32)mLleno, mFinAntes[0], mFinAntes[1], mFinAntes[2], mFinAntes[3], mFinAntes[4],
          Leer1 (P_CHGR, 0x67, 0xEE), Leer1 (P_CHGR, 0x68, 0xEE));
   Linea (19, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
          mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
@@ -1185,6 +1251,12 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
     mFvBase = FvPorCiclos (mCiclos);
     CuidarBateria (mM.TempDc);
   }
+  if (mLleno == 0) {
+    mLleno = LlenoPorCiclos (FvPorCiclos (mCiclos));
+  }
+  if (mM.Ok && mM.DelMedidor) {
+    EsperaMirar (mM.Estado, mM.Pct256);
+  }
   RegEscribir ("SIGUE", 0);
   Pantalla (TRUE);
 
@@ -1279,6 +1351,8 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
         gST->ConOut->ClearScreen (gST->ConOut);
         return;
       }
+      mPausa = mEspera = FALSE;
+      CargaBit ();
       gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);   /* encendida solo por el cargador: apagar */
     }
 
@@ -1290,8 +1364,8 @@ AlArrancarCarga (IN EFI_EVENT Event, IN VOID *Context)
       Medir (Tick);               /* medidas cada 5 s, aunque la pantalla esté en negro */
       Seguridad (mM.mV, mM.TempDc);
       CuidarBateria (mM.TempDc);
-      if (Recarga (Cable && mM.Estado == 5 && !mPausa && !mLimiteTemp, mM.Pct256)) {
-        CargaOtraVez ();
+      if (Cable && mM.Ok && mM.DelMedidor) {
+        EsperaMirar (mM.Estado, mM.Pct256);
       }
     }
     if ((Tick % 600) == 0) {
