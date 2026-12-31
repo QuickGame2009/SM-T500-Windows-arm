@@ -370,7 +370,7 @@ Seguridad (UINTN mV, INTN t)
 }
 
 /* ---- Como Android (31-dic): final de la carga y tope segun los ciclos ----
-   La carga termina al bajar de 150 mA: CHGR 0x67-0x68, 16 bits, primero el alto, mA * 32767 / 5000, negativo al cargar.
+   La carga termina al bajar de 300 mA (Android, 150): CHGR 0x67-0x68, 16 bits, primero el alto, mA * 32767 / 5000, negativo al cargar.
    El tope baja con la edad de la bateria.  Los ciclos (por 100) los cuenta T500Pmic y los deja en \\T500-ciclos.txt de la ESP;
    sin ese fichero, el de 400 a 699 ciclos. */
 STATIC CONST struct { UINT16 Desde; UINT8 Fv; } mTablaCiclos[] = { { 0, 80 }, { 300, 78 }, { 400, 76 }, { 700, 74 }, { 1000, 69 } };
@@ -386,8 +386,8 @@ FinDeCarga (VOID)
     return;
   }
   mFinAntes[4] = Leer1 (P_CHGR, 0xC0, 0xEE);
-  if (mFinAntes[0] != 0xFC || mFinAntes[1] != 0x29) {
-    (VOID)SpmiEscribirN (P_CHGR, 0x67, 0x29FC, 2);
+  if (mFinAntes[0] != 0xF8 || mFinAntes[1] != 0x52) {
+    (VOID)SpmiEscribirN (P_CHGR, 0x67, 0x52F8, 2);
   }
 }
 
@@ -1024,7 +1024,7 @@ Pantalla (BOOLEAN Visible)
   Linea (16, L"Manten pulsado el boton de encendido para arrancar Windows.");
   Linea (17, L"Pulsacion corta: encender la pantalla.  Sin cargador: se apaga.");
   Con->SetAttribute (Con, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
-  Linea (18, L"Cargando desde hace %d min; fin a 150 mA (%02x%02x %02x%02x %02x -> %02x%02x)", (INT32)(mM.T / 600), mFinAntes[0], mFinAntes[1], mFinAntes[2], mFinAntes[3], mFinAntes[4],
+  Linea (18, L"Cargando desde hace %d min; fin a 300 mA (%02x%02x %02x%02x %02x -> %02x%02x)", (INT32)(mM.T / 600), mFinAntes[0], mFinAntes[1], mFinAntes[2], mFinAntes[3], mFinAntes[4],
          Leer1 (P_CHGR, 0x67, 0xEE), Leer1 (P_CHGR, 0x68, 0xEE));
   Linea (19, L"PON %02x %02x %02x %02x  %02x %02x %02x %02x  %02x %02x %02x %02x", mMotivo[0], mMotivo[1], mMotivo[2], mMotivo[3],
          mMotivo[4], mMotivo[5], mMotivo[6], mMotivo[7], mMotivo[8], mMotivo[9], mMotivo[10], mMotivo[11]);
