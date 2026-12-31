@@ -12,9 +12,15 @@ $r += "programa: $(if (Test-Path $e) { (Get-FileHash $e).Hash.Substring(0, 12) }
 $r += "tarea: $(if ($t) { "$($t.State), ultima vez $($i.LastRunTime), resultado $('{0:X8}' -f $i.LastTaskResult), veces perdidas $($i.NumberOfMissedRuns)" } else { 'NO ESTA' })"
 $r += "ventana entera al arrastrar: $((Get-ItemProperty 'HKCU:\Control Panel\Desktop').DragFullWindows)"
 $r += Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = (Get-Date).AddDays(-1) } | Where-Object Message -match $n | Select-Object -First 3 | ForEach-Object { "$($_.TimeCreated) $($_.Message -replace '\s+', ' ')" }
-if ($p) { & $e /fuera; Start-Sleep 3 }
+if ($p) {
+  Write-Host 'Sin cerrar esta ventana: deja la tablet girada como cuando falla y prueba 3 veces a redimensionar OTRA ventana.' -ForegroundColor Yellow
+  Read-Host 'Cuando lo hayas hecho, pulsa Intro aqui' | Out-Null
+  $f = "$env:ProgramFiles\$n\estado.txt"; Remove-Item $f; & $e /estado; Start-Sleep 2
+  if (Test-Path $f) { $r += Get-Content $f } else { $r += 'sin estado: es la version de antes, pon la nueva con PONER.cmd' }
+  & $e /fuera; Start-Sleep 3
+}
 if ($t) { Start-ScheduledTask $n; Start-Sleep 4 }
 $b = [bool](Get-Process $n); $r += "despues de volver a abrirlo: $(if ($b) { 'abierto' } else { 'NO se abre' })"
 $r | Write-Host; $z = Join-Path ([Environment]::GetFolderPath('Desktop')) 'recuadro.txt'; $r | Set-Content $z -Encoding UTF8
-if ($b) { Write-Host 'Prueba ahora a redimensionar una ventana.' -ForegroundColor Green } else { Write-Host 'Hay que volver a ponerlo: PONER.cmd, de recuadro.zip.' -ForegroundColor Red }
+if ($b) { Write-Host 'Se ha vuelto a abrir. Prueba otra vez a redimensionar, sin girar: dime si ahora va.' -ForegroundColor Green } else { Write-Host 'Hay que volver a ponerlo: PONER.cmd, de esta misma carpeta.' -ForegroundColor Red }
 Write-Host 'Manda una foto de esta ventana, o recuadro.txt, que esta en el Escritorio.'
