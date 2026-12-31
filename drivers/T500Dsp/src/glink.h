@@ -207,6 +207,7 @@ mal:
     }
 }
 
+static VOID Entretanto(VOID);           /* dsp.c: seguir dando de comer al sonido y al microfono mientras se espera */
 static BOOLEAN Hasta(volatile BOOLEAN *Que, ULONG Ms)
 {
     LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f);
@@ -215,6 +216,7 @@ static BOOLEAN Hasta(volatile BOOLEAN *Que, ULONG Ms)
         if (*Que) return TRUE;
         if ((ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart) >= Ms) return FALSE;
         if (Smp2pEstado() & B_FATAL) return FALSE;
+        Entretanto();
         Espera(1);
     }
 }

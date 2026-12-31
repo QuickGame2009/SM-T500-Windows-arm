@@ -6,14 +6,14 @@
 #define SEG_V_CORTE  4450
 #define SEG_T_ALTA   600
 #define SEG_T_BAJA   (-100)
-static BOOLEAN g_SegOk, g_Pausa;
+static BOOLEAN g_SegOk, g_Pausa, g_Espera;       /* g_Espera: casi llena, no se carga (ciclos.h) */
 static ULONG   g_FvMenos, g_Paradas, g_Intento, g_ParadaMs;
 
 /* El bit 0 de 0x1042 tiene que estar puesto cuando carga: si no, en esta tablet va al revés y no se toca */
 static VOID SegInit(PMIC_STATE *p)
 {
     UCHAR v = 0, cs = 0;
-    g_SegOk = FALSE; g_Pausa = FALSE;
+    g_SegOk = FALSE; g_Pausa = FALSE; g_Espera = FALSE;
     if (!SpmiRead(p, 0x1042, &v, 1) || !SpmiRead(p, 0x1006, &cs, 1)) return;
     cs &= 7;
     if (!(v & 1) && cs >= 1 && cs <= 5) { HxLog("CARGA: 1042=%02X y cargando: sin corte de seguridad propio", v); return; }
@@ -31,7 +31,7 @@ static VOID SegMirar(PMIC_STATE *p, LONG Mv, LONG T)     /* cada vuelta del hilo
     if (g_Pausa) mal = Mv > SEG_V_CORTE - 100 || (hay && (T > SEG_T_ALTA - 50 || T < SEG_T_BAJA + 50));
     else mal = altas >= 4 || (hay && (T >= SEG_T_ALTA || T <= SEG_T_BAJA));
     if (mal == g_Pausa || !SpmiRead(p, 0x1042, &v, 1)) return;
-    if (!SpmiWriteCarga(p, 0x1042, (UCHAR)(mal ? v & ~0x01 : v | 0x01))) return;
+    if (!SpmiWriteCarga(p, 0x1042, (UCHAR)(mal || g_Espera ? v & ~0x01 : v | 0x01))) return;
     g_Pausa = mal;
     HxLog("CARGA: %s (%ld mV, %ld decimas de grado)", mal ? "PARADA POR SEGURIDAD" : "vuelve tras el corte de seguridad", Mv, T);
     ParamSet(L"CargaPausa", mal, FALSE);
@@ -40,8 +40,8 @@ static VOID SegMirar(PMIC_STATE *p, LONG Mv, LONG T)     /* cada vuelta del hilo
 static VOID SegFin(PMIC_STATE *p)       /* el driver se va: manda el chip */
 {
     UCHAR v = 0;
-    if (g_Pausa && SpmiRead(p, 0x1042, &v, 1)) (VOID)SpmiWriteCarga(p, 0x1042, (UCHAR)(v | 0x01));
-    g_Pausa = FALSE;
+    if ((g_Pausa || g_Espera) && SpmiRead(p, 0x1042, &v, 1)) (VOID)SpmiWriteCarga(p, 0x1042, (UCHAR)(v | 0x01));
+    g_Pausa = FALSE; g_Espera = FALSE;
 }
 
 /* El vigilante del cargador.  El arranque de Samsung lo deja puesto (0x1651 = 62, 0x1653 = 8C): si nadie lo atiende en unos 2 minutos, el
@@ -62,7 +62,7 @@ static VOID AtenderVigilante(PMIC_STATE *p, BOOLEAN Ya)
 static VOID CargaOtraVez(PMIC_STATE *p)
 {
     UCHAR v = 0;
-    if (!g_SegOk || g_Pausa || !SpmiRead(p, 0x1042, &v, 1)) return;
+    if (!g_SegOk || g_Pausa || g_Espera || !SpmiRead(p, 0x1042, &v, 1)) return;
     (VOID)SpmiWriteCarga(p, 0x1042, (UCHAR)(v & ~0x01));
     HxSleepMs(200);
     AtenderVigilante(p, TRUE);

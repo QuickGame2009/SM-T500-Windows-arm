@@ -295,6 +295,8 @@ static const struct { ULONG Id, Min, Max; } g_Permitidos[] = {
     { 5, 1648000, 3056000 },    /* microSD: senales */
     { 7, 1200000, 1304000 },    /* microSD: polarizacion */
     { 8, 400000, 728000 },      /* Wi-Fi: nucleo de la radio */
+    { 9, 1800000, 1800000 },    /* codec de sonido: parte digital (la usan mas cosas) */
+    { 14, 1704000, 1900000 },   /* codec de sonido: parte analogica */
     { 16, 1700000, 1900000 },   /* Bluetooth: cristal */
     { 17, 1232000, 1304000 },   /* Bluetooth: nucleo */
     { 21, 2400000, 2400000 },   /* sensor de luz: Android la lleva siempre encendida a su tension inicial */
@@ -457,6 +459,7 @@ static VOID EvtIoctl(WDFQUEUE Q, WDFREQUEST R, size_t OutLen, size_t InLen, ULON
         p->Id &= ~T500RPM_FIJO;
         for (ULONG i = 0; i < ARRAYSIZE(g_Permitidos); i++)
             if (p->Id == g_Permitidos[i].Id && (!p->On || (p->Uv >= g_Permitidos[i].Min && p->Uv <= g_Permitidos[i].Max)) && p->Ma <= 800) vale = TRUE;
+        if (p->Id == 9 && !p->On) vale = FALSE;         /* la usan mas cosas: nunca se apaga */
         if (!vale) { Log("peticion no permitida: L%u a %u uV", p->Id, p->Uv); st = STATUS_ACCESS_DENIED; }
         else {
             WdfWaitLockAcquire(g_Cerrojo, NULL);

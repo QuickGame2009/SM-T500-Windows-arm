@@ -71,22 +71,27 @@ static BOOLEAN SmmuAbrir(VOID)
 
 /* ---------------- pines del sonido (LPI) ---------------- */
 #define LPI_FIS 0x0A7C0000ull
-static PUCHAR g_Lpi; static ULONG g_LpiAntes[4], g_Voto; static BOOLEAN g_VotoSi, g_LpiSi;
+static PUCHAR g_Lpi; static ULONG g_LpiAntes[4], g_Voto, g_Votan; static BOOLEAN g_LpiSi;
 
-static BOOLEAN Voto(VOID)               /* bloque 4, codec digital: mantiene encendidos los registros de los pines.  El 3 (macros) este ADSP no lo da, ni lo pide nadie en esta tableta */
+#define VOTA_SONIDO 1u
+#define VOTA_MICRO  2u
+static BOOLEAN Voto(ULONG Quien)        /* uno para los dos. bloque 4, codec digital: mantiene encendidos los registros de los pines.  El 3 (macros) este ADSP no lo da, ni lo pide nadie en esta tableta */
 {
     ULONG p[3] = { 4, 0x54353030, 0 };
+    if (g_Votan) { g_Votan |= Quien; return TRUE; }
     if (!AprPide(SVC_AFE, 0x100F4, 0, p, sizeof(p), "voto")) return FALSE;
     if (!g_Callado || g_Res.Orden != 0x100F5) Log("AFE: voto: %08X (%08X %08X)", g_Res.Orden, g_Res.D[0], g_Res.D[1]);
     if (g_Res.Orden != 0x100F5) return FALSE;
     g_Voto = g_Res.D[0];
-    return g_VotoSi = TRUE;
+    g_Votan = Quien;
+    return TRUE;
 }
-static VOID VotoFuera(VOID)
+static VOID VotoFuera(ULONG Quien)
 {
     ULONG p[2] = { 4, g_Voto };
-    if (g_VotoSi) AprHaz(SVC_AFE, 0x100F6, 0, p, sizeof(p), "quitar el voto");
-    g_VotoSi = FALSE;
+    if (!(g_Votan & Quien)) return;
+    g_Votan &= ~Quien;
+    if (!g_Votan) AprHaz(SVC_AFE, 0x100F6, 0, p, sizeof(p), "quitar el voto");
 }
 static BOOLEAN PinesAbrir(VOID)         /* 6 reloj, 7 canal, 8 y 9 datos: funcion 2, 6 mA, como el DT */
 {
@@ -114,15 +119,16 @@ volatile LONG g_Gastados; volatile ULONG g_MalGastados;
 static LONG g_Dados; static ULONG g_Sig, g_Huecos, g_HuecoMs; static BOOLEAN g_Suena; static LONGLONG g_Desde;
 
 /* ---------------- quien pone el sonido (T500Audio) ---------------- */
-static struct { PUCHAR Base; ULONG Tam, Off, Cada, Falta; BOOLEAN Corre; ULONG64 Leido; LONGLONG T; T500DSP_AVISO *Aviso; PVOID Ctx; } g_Cli;
-static KSPIN_LOCK g_CliCerrojo; static KEVENT g_Algo; static LONGLONG g_Frec; static volatile BOOLEAN g_Va;      /* g_Va: altavoces encendidos */
+typedef struct { PUCHAR Base; ULONG Tam, Off, Cada, Falta; BOOLEAN Corre; ULONG64 Leido; LONGLONG T; T500DSP_AVISO *Aviso; PVOID Ctx; } CLIENTE;
+static CLIENTE g_Cli, g_Gra;            /* el que suena y el que graba */
+static KSPIN_LOCK g_CliCerrojo; static KEVENT g_Algo; static LONGLONG g_Frec; static volatile BOOLEAN g_Va, g_MicVa;     /* altavoces encendidos; microfono dando sonido */
 static LONGLONG Ahora(VOID) { return KeQueryPerformanceCounter(NULL).QuadPart; }
 
-static VOID CliAvanza(LONGLONG T)       /* con el cerrojo */
+static VOID CliAvanza(CLIENTE *C, LONGLONG T)       /* con el cerrojo */
 {
-    g_Cli.Off = (g_Cli.Off + TROZO) % g_Cli.Tam; g_Cli.Leido += TROZO; g_Cli.T = T;
-    if (!g_Cli.Cada) return;
-    if (g_Cli.Falta <= TROZO) { g_Cli.Falta += g_Cli.Cada - TROZO; g_Cli.Aviso(g_Cli.Ctx); } else g_Cli.Falta -= TROZO;
+    C->Off = (C->Off + TROZO) % C->Tam; C->Leido += TROZO; C->T = T;
+    if (!C->Cada) return;
+    if (C->Falta <= TROZO) { C->Falta += C->Cada - TROZO; C->Aviso(C->Ctx); } else C->Falta -= TROZO;
 }
 static VOID ClienteLee(PUCHAR D)        /* un trozo de lo que haya puesto Windows, o silencio */
 {
@@ -132,66 +138,91 @@ static VOID ClienteLee(PUCHAR D)        /* un trozo de lo que haya puesto Window
         ULONG n = min(TROZO, g_Cli.Tam - g_Cli.Off);
         RtlCopyMemory(D, g_Cli.Base + g_Cli.Off, n);
         if (n < TROZO) RtlCopyMemory(D + n, g_Cli.Base, TROZO - n);
-        CliAvanza(Ahora());
+        CliAvanza(&g_Cli, Ahora());
     } else RtlZeroMemory(D, TROZO);
     KeReleaseSpinLock(&g_CliCerrojo, q);
 }
-static VOID ClienteFinge(VOID)          /* sin altavoces (arrancando, o algo va mal): que los programas no se queden esperando */
+static VOID ClienteGraba(const UCHAR *D)        /* un trozo grabado, para Windows */
 {
-    KIRQL q; const LONGLONG diez = g_Frec / 100, t = Ahora();
+    KIRQL q;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (g_Cli.Base && g_Cli.Corre && !g_Va) {
-        if (t - g_Cli.T > g_Frec) g_Cli.T = t - diez;
-        while (t - g_Cli.T >= diez) CliAvanza(g_Cli.T + diez);
+    if (g_Gra.Base && g_Gra.Corre) {
+        ULONG n = min(TROZO, g_Gra.Tam - g_Gra.Off);
+        RtlCopyMemory(g_Gra.Base + g_Gra.Off, D, n);
+        if (n < TROZO) RtlCopyMemory(g_Gra.Base, D + n, TROZO - n);
+        CliAvanza(&g_Gra, Ahora());
     }
     KeReleaseSpinLock(&g_CliCerrojo, q);
 }
-static BOOLEAN CliAbrir(PUCHAR Base, ULONG Tam, ULONG Cada, T500DSP_AVISO *Aviso, PVOID Ctx)
+static VOID Finge(CLIENTE *C, BOOLEAN DeVerdad)         /* al ritmo del reloj, para que los programas no se queden esperando */
+{
+    KIRQL q; const LONGLONG diez = g_Frec / 100, t = Ahora();
+    KeAcquireSpinLock(&g_CliCerrojo, &q);
+    if (C->Base && C->Corre && !DeVerdad) {
+        if (t - C->T > g_Frec) C->T = t - diez;
+        while (t - C->T >= diez) {
+            if (C == &g_Gra) { ULONG n = min(TROZO, C->Tam - C->Off); RtlZeroMemory(C->Base + C->Off, n); if (n < TROZO) RtlZeroMemory(C->Base, TROZO - n); }
+            CliAvanza(C, C->T + diez);
+        }
+    }
+    KeReleaseSpinLock(&g_CliCerrojo, q);
+}
+static VOID ClienteFinge(VOID) { Finge(&g_Cli, g_Va); Finge(&g_Gra, g_MicVa); }         /* sin altavoces o sin microfono: arrancando, o algo va mal */
+static BOOLEAN CliAbrirEn(CLIENTE *C, PUCHAR Base, ULONG Tam, ULONG Cada, T500DSP_AVISO *Aviso, PVOID Ctx)
 {
     KIRQL q; BOOLEAN ok = FALSE;
     if (!Base || !Ctx || Tam < 2 * TROZO || Tam % 4 || (Cada && (!Aviso || Cada < TROZO))) return FALSE;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (!g_Cli.Base) {
-        RtlZeroMemory(&g_Cli, sizeof(g_Cli));
-        g_Cli.Base = Base; g_Cli.Tam = Tam; g_Cli.Cada = g_Cli.Falta = Cada; g_Cli.Aviso = Aviso; g_Cli.Ctx = Ctx; g_Cli.T = Ahora();
+    if (!C->Base) {
+        RtlZeroMemory(C, sizeof(*C));
+        C->Base = Base; C->Tam = Tam; C->Cada = C->Falta = Cada; C->Aviso = Aviso; C->Ctx = Ctx; C->T = Ahora();
         ok = TRUE;
     }
     KeReleaseSpinLock(&g_CliCerrojo, q);
     return ok;
 }
-static VOID CliCerrar(PVOID Ctx)
+static VOID CliCerrarEn(CLIENTE *C, PVOID Ctx)
 {
     KIRQL q;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (g_Cli.Ctx == Ctx) RtlZeroMemory(&g_Cli, sizeof(g_Cli));
+    if (C->Ctx == Ctx) RtlZeroMemory(C, sizeof(*C));
     KeReleaseSpinLock(&g_CliCerrojo, q);
 }
-static VOID CliMarcha(PVOID Ctx, BOOLEAN Si)
+static VOID CliMarchaEn(CLIENTE *C, PVOID Ctx, BOOLEAN Si)
 {
     KIRQL q;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (g_Cli.Ctx == Ctx) { g_Cli.Corre = Si; g_Cli.T = Ahora() - (g_Cli.Leido ? g_Frec / 100 : 0); }       /* al seguir, desde donde se quedo */
+    if (C->Ctx == Ctx) { C->Corre = Si; C->T = Ahora() - (C->Leido ? g_Frec / 100 : 0); }       /* al seguir, desde donde se quedo */
     KeReleaseSpinLock(&g_CliCerrojo, q);
     KeSetEvent(&g_Algo, 0, FALSE);
 }
-static VOID CliAlPrincipio(PVOID Ctx)
+static VOID CliAlPrincipioEn(CLIENTE *C, PVOID Ctx)
 {
     KIRQL q;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (g_Cli.Ctx == Ctx) { g_Cli.Off = 0; g_Cli.Leido = 0; g_Cli.Falta = g_Cli.Cada; }
+    if (C->Ctx == Ctx) { C->Off = 0; C->Leido = 0; C->Falta = C->Cada; }
     KeReleaseSpinLock(&g_CliCerrojo, q);
 }
-static ULONG64 CliPosicion(PVOID Ctx)   /* entre trozo y trozo, por el reloj: nunca va hacia atras */
+static ULONG64 CliPosicionEn(CLIENTE *C, PVOID Ctx)     /* entre trozo y trozo, por el reloj: nunca va hacia atras, ni pasa de lo que hay */
 {
     KIRQL q; ULONG64 p = 0;
     KeAcquireSpinLock(&g_CliCerrojo, &q);
-    if (g_Cli.Ctx == Ctx) {
-        p = g_Cli.Leido;
-        if (g_Cli.Corre && p) { const LONGLONG n = (Ahora() - g_Cli.T) * 48000 / g_Frec * 4; p -= TROZO; p += n < 0 ? 0 : min((ULONG64)n, TROZO); }
+    if (C->Ctx == Ctx) {
+        p = C->Leido;
+        if (C != &g_Gra && C->Corre && p) {     /* lo grabado se ensena de trozo en trozo: todo lo que se dice que hay, esta */
+            const LONGLONG n = (Ahora() - C->T) * 48000 / g_Frec * 4; p -= TROZO; p += n < 0 ? 0 : min((ULONG64)n, TROZO); }
     }
     KeReleaseSpinLock(&g_CliCerrojo, q);
     return p;
 }
+#define LADO(N, C) \
+    static BOOLEAN N##Abrir(PUCHAR B, ULONG T, ULONG K, T500DSP_AVISO *A, PVOID X) { return CliAbrirEn(&C, B, T, K, A, X); } \
+    static VOID N##Cerrar(PVOID X) { CliCerrarEn(&C, X); } \
+    static VOID N##Marcha(PVOID X, BOOLEAN S) { CliMarchaEn(&C, X, S); } \
+    static VOID N##AlPrincipio(PVOID X) { CliAlPrincipioEn(&C, X); } \
+    static ULONG64 N##Posicion(PVOID X) { return CliPosicionEn(&C, X); }
+LADO(Cli, g_Cli)
+LADO(Gra, g_Gra)
 
 static BOOLEAN FlujoMandar(ULONG I)     /* el trozo I; no se espera a nada */
 {
@@ -266,7 +297,7 @@ static BOOLEAN FlujoAtender(VOID)
 static BOOLEAN FlujoEspera(ULONG Ms)    /* esperar sin que se corte el sonido */
 {
     LARGE_INTEGER f, t0 = KeQueryPerformanceCounter(&f);
-    do { if (!FlujoAtender()) return FALSE; Espera(1); } while ((ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart) < Ms);
+    do { if (!FlujoAtender()) return FALSE; Entretanto(); Espera(1); } while ((ULONG)((KeQueryPerformanceCounter(NULL).QuadPart - t0.QuadPart) * 1000 / f.QuadPart) < Ms);
     return TRUE;
 }
 

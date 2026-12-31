@@ -24,6 +24,7 @@ static ULONG desc[8];static UCHAR tx[0x4000],rx[0x4000];static int hayrx;
 static PVOID SmemCrear(ULONG i,ULONG p,ULONG*t){*t=i==478?32:0x4000;return i==478?(void*)desc:tx;}static PVOID SmemBuscar(ULONG i,ULONG*t){*t=0x4000;return hayrx?rx:0;}
 static void otro();static void W32(PUCHAR b,ULONG o,ULONG v){assert(v==1u<<8);}static void Espera(ULONG n){otro();}
 #include "../src/glink.h"
+static VOID Entretanto(VOID){}
 static ULONG nl[3];
 static VOID mira(int c,const UCHAR*d,ULONG n){nl[c]++;for(ULONG i=0;i<n;i++)assert(d[i]==(UCHAR)(n*7+i*3+c));}
 static VOID Llega(const UCHAR*D,ULONG N){mira(0,D,N);}static VOID RpcLlega(const UCHAR*D,ULONG N){mira(1,D,N);}static VOID QrtrLlega(const UCHAR*D,ULONG N){mira(2,D,N);}

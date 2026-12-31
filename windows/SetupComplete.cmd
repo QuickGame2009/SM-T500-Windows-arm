@@ -12,6 +12,8 @@ rem DPS en un proceso suyo: con 3 GB compartia el de un servicio imprescindible 
 sc.exe config DPS type= own >nul
 rem La instalacion va con la CPU en modo 3 (maximo, puesto por preparar-imagen); despues, modo 1 (normal).
 reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Plataforma\Parameters /v CpuModo /t REG_DWORD /d 5 /f >nul
+rem El teclado tactil sale solo en la pantalla de inicio de sesion (para quitarlo: el mismo valor a 0)
+reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI /v ShowTabletKeyboard /t REG_DWORD /d 1 /f >nul
 call C:\T500\activar-winre.cmd /auto > C:\T500\activar-winre.log 2>&1
 if not exist C:\T500\terminar-drivers.cmd exit /b 0
 powershell -NoProfile -Command "Register-ScheduledTask -TaskPath '\T500\' -TaskName 'Terminar drivers' -Force -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c C:\T500\terminar-drivers.cmd') -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal (New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-544' -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable)" >> C:\T500\primer-inicio.log 2>&1

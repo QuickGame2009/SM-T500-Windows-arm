@@ -1,9 +1,9 @@
 /*
- * T500Audio - la tarjeta de sonido de Windows para el SM-T500: los altavoces.
+ * T500Audio - la tarjeta de sonido de Windows para el SM-T500: los altavoces y el microfono.
  *
  * Es un driver PortCls / WaveRT: Windows deja el sonido en una memoria circular y T500Dsp lo va cogiendo de ahi, en trozos de 10 ms, y se lo manda
- * al ADSP (common/t500dsp.h).  Aqui solo se dice que hay, en que formato (48 kHz, 16 bits, estereo) y por donde va.
- * Dos piezas, como quiere Windows: "Onda" (por donde entra el sonido) y "Topologia" (a que sale: unos altavoces integrados).
+ * al ADSP (common/t500dsp.h).  El microfono, igual y al reves.  Aqui solo se dice que hay, en que formato (48 kHz, 16 bits, estereo) y por donde va.
+ * Dos piezas por cada uno, como quiere Windows: "Onda" (por donde va el sonido) y "Topologia" (a que esta unida: unos altavoces, o un microfono, integrados).
  * El volumen y el silencio los hace Windows.
  */
 #pragma warning(disable : 4505)       /* Espera, de t500log.h, aqui no se usa */
@@ -144,7 +144,7 @@ static PCPROPERTY_ITEM g_PropOnda[] = {
     { &KSPROPSETID_Pin, KSPROPERTY_PIN_PROPOSEDATAFORMAT2, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT, PropFormatoModo }, { &KSPROPSETID_Pin, KSPROPERTY_PIN_PROPOSEDATAFORMAT, KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT, PropFormato } };
 DEFINE_PCAUTOMATION_TABLE_PROP(g_AutoOnda, g_PropOnda);
 
-static NTSTATUS PropConector(PPCPROPERTY_REQUEST R)             /* que clase de salida es: altavoces de dentro */
+static NTSTATUS PropConector(PPCPROPERTY_REQUEST R)             /* que clase de conector es: de dentro, sin enchufe */
 {
     ULONG pin; const BOOLEAN dos = R->PropertyItem->Id == KSPROPERTY_JACK_DESCRIPTION2; const ULONG n = sizeof(KSMULTIPLE_ITEM) + (dos ? (ULONG)sizeof(KSJACK_DESCRIPTION2) : (ULONG)sizeof(KSJACK_DESCRIPTION)); PKSMULTIPLE_ITEM m;
     if (R->InstanceSize < sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
@@ -179,6 +179,18 @@ static PCPIN_DESCRIPTOR g_PinTopo[] = {
     { 0, 0, 0, NULL, { 0, NULL, 0, NULL, SIZEOF_ARRAY(g_RangosPuente), g_RangosPuente, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, &KSNODETYPE_SPEAKER, NULL, 0 } }
 };
 static PCCONNECTION_DESCRIPTOR g_Directo[] = { { PCFILTER_NODE, 0, PCFILTER_NODE, 1 } };
+/* el microfono: lo mismo, en la otra direccion.  La patilla 0 es siempre la de Windows en la onda, y la 1 la del aparato en la topologia */
+static PCPIN_DESCRIPTOR g_PinOndaMic[] = {
+    { 1, 1, 0, NULL, { 0, NULL, 0, NULL, SIZEOF_ARRAY(g_RangosPcm), g_RangosPcm, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_SINK, &KSCATEGORY_AUDIO, NULL, 0 } },
+    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, SIZEOF_ARRAY(g_RangosPuente), g_RangosPuente, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE, &KSCATEGORY_AUDIO, NULL, 0 } }
+};
+static PCPIN_DESCRIPTOR g_PinTopoMic[] = {
+    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, SIZEOF_ARRAY(g_RangosPuente), g_RangosPuente, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, &KSCATEGORY_AUDIO, NULL, 0 } },
+    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, SIZEOF_ARRAY(g_RangosPuente), g_RangosPuente, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE, &KSNODETYPE_MICROPHONE, NULL, 0 } }
+};
+static PCCONNECTION_DESCRIPTOR g_Reves[] = { { PCFILTER_NODE, 1, PCFILTER_NODE, 0 } };
+static PCFILTER_DESCRIPTOR g_FiltroOndaMic = { 0, &g_AutoOnda, sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_PinOndaMic), g_PinOndaMic, sizeof(PCNODE_DESCRIPTOR), 0, NULL, SIZEOF_ARRAY(g_Reves), g_Reves, 0, NULL };
+static PCFILTER_DESCRIPTOR g_FiltroTopoMic = { 0, &g_AutoTopo, sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_PinTopoMic), g_PinTopoMic, sizeof(PCNODE_DESCRIPTOR), 0, NULL, SIZEOF_ARRAY(g_Reves), g_Reves, 0, NULL };
 static PCFILTER_DESCRIPTOR g_FiltroOnda = { 0, &g_AutoOnda, sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_PinOnda), g_PinOnda, sizeof(PCNODE_DESCRIPTOR), 0, NULL, SIZEOF_ARRAY(g_Directo), g_Directo, 0, NULL };
 static PCFILTER_DESCRIPTOR g_FiltroTopo = { 0, &g_AutoTopo, sizeof(PCPIN_DESCRIPTOR), SIZEOF_ARRAY(g_PinTopo), g_PinTopo, sizeof(PCNODE_DESCRIPTOR), 0, NULL, SIZEOF_ARRAY(g_Directo), g_Directo, 0, NULL };
 
@@ -186,7 +198,8 @@ static PCFILTER_DESCRIPTOR g_FiltroTopo = { 0, &g_AutoTopo, sizeof(PCPIN_DESCRIP
 #define EVENTOS 8
 class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
 {
-    PPORTWAVERTSTREAM m_Puerto; PMDL m_Mdl; PVOID m_Dir; ULONG m_Tam; BOOLEAN m_Abierto; KSSTATE m_Estado; KSPIN_LOCK m_Cerrojo; PKEVENT m_Ev[EVENTOS];
+    PPORTWAVERTSTREAM m_Puerto; PMDL m_Mdl; PVOID m_Dir; ULONG m_Tam; BOOLEAN m_Abierto; const BOOLEAN m_Graba; KSSTATE m_Estado; KSPIN_LOCK m_Cerrojo; PKEVENT m_Ev[EVENTOS];
+    const T500DSP_LADO &Lado(VOID) const { return m_Graba ? g_Dsp.Graba : g_Dsp.Suena; }       /* solo despues de Dsp() */
     static VOID Aviso(PVOID C)
     {
         CFlujo *f = (CFlujo *)C;
@@ -209,7 +222,7 @@ class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
         m_Mdl = m_Puerto->AllocatePagesForMdl(alto, ROUND_TO_PAGES(t));
         if (!m_Mdl) return STATUS_INSUFFICIENT_RESOURCES;
         if (MmGetMdlByteCount(m_Mdl) >= t) m_Dir = m_Puerto->MapAllocatedPages(m_Mdl, MmCached);
-        if (m_Dir) { RtlZeroMemory(m_Dir, t); m_Abierto = g_Dsp.Abrir((PUCHAR)m_Dir, t, Avisos ? t / n : 0, Avisos ? Aviso : NULL, this); }
+        if (m_Dir) { RtlZeroMemory(m_Dir, t); m_Abierto = Lado().Abrir((PUCHAR)m_Dir, t, Avisos ? t / n : 0, Avisos ? Aviso : NULL, this); }
         if (!m_Abierto) { const NTSTATUS st = m_Dir ? STATUS_DEVICE_BUSY : STATUS_INSUFFICIENT_RESOURCES; Suelta(); return st; }
         m_Tam = t;
         *Mdl = m_Mdl; *Tam = t; *Off = 0; *Cache = MmCached;
@@ -217,14 +230,14 @@ class CFlujo : public IMiniportWaveRTStreamNotification, public CUnknown
     }
     VOID Suelta(VOID)
     {
-        if (m_Abierto) { g_Dsp.Cerrar(this); m_Abierto = FALSE; }
+        if (m_Abierto) { Lado().Cerrar(this); m_Abierto = FALSE; }
         if (m_Dir) { m_Puerto->UnmapAllocatedPages(m_Dir, m_Mdl); m_Dir = NULL; }
         if (m_Mdl) { m_Puerto->FreePagesFromMdl(m_Mdl); m_Mdl = NULL; }
     }
 public:
     DECLARE_STD_UNKNOWN();
-    CFlujo(PPORTWAVERTSTREAM P) : CUnknown(NULL), m_Puerto(P), m_Mdl(NULL), m_Dir(NULL), m_Tam(0), m_Abierto(FALSE), m_Estado(KSSTATE_STOP) { KeInitializeSpinLock(&m_Cerrojo); RtlZeroMemory(m_Ev, sizeof(m_Ev)); P->AddRef(); }
-    ~CFlujo() { Dice("flujo cerrado"); Suelta(); m_Puerto->Release(); }
+    CFlujo(PPORTWAVERTSTREAM P, BOOLEAN Graba) : CUnknown(NULL), m_Puerto(P), m_Mdl(NULL), m_Dir(NULL), m_Tam(0), m_Abierto(FALSE), m_Graba(Graba), m_Estado(KSSTATE_STOP) { KeInitializeSpinLock(&m_Cerrojo); RtlZeroMemory(m_Ev, sizeof(m_Ev)); P->AddRef(); }
+    ~CFlujo() { Dice("%s: flujo cerrado", m_Graba ? "micro" : "altavoces"); Suelta(); m_Puerto->Release(); }
     IMP_IMiniportWaveRTStream;
     IMP_IMiniportWaveRTStreamNotification;
 };
@@ -265,17 +278,17 @@ STDMETHODIMP_(NTSTATUS) CFlujo::SetFormat(KSDATAFORMAT *) { Dice("cambiar de for
 #pragma code_seg()
 STDMETHODIMP_(NTSTATUS) CFlujo::GetPosition(KSAUDIO_POSITION *P)
 {
-    P->PlayOffset = P->WriteOffset = m_Abierto && m_Tam ? g_Dsp.Posicion(this) % m_Tam : 0;
+    P->PlayOffset = P->WriteOffset = m_Abierto && m_Tam ? Lado().Posicion(this) % m_Tam : 0;
     return STATUS_SUCCESS;
 }
 STDMETHODIMP_(NTSTATUS) CFlujo::SetState(KSSTATE E)
 {
-    Dice("estado %u -> %u, posicion %I64u", m_Estado, E, m_Abierto ? g_Dsp.Posicion(this) : 0);
+    Dice("%s: estado %u -> %u, posicion %I64u", m_Graba ? "micro" : "altavoces", m_Estado, E, m_Abierto ? Lado().Posicion(this) : 0);
     if (!m_Abierto) { m_Estado = E; return E == KSSTATE_RUN ? STATUS_INVALID_DEVICE_STATE : STATUS_SUCCESS; }
-    if (E == KSSTATE_RUN) { if (m_Estado != KSSTATE_RUN) g_Dsp.Marcha(this, TRUE); }
+    if (E == KSSTATE_RUN) { if (m_Estado != KSSTATE_RUN) Lado().Marcha(this, TRUE); }
     else {
-        if (m_Estado == KSSTATE_RUN) g_Dsp.Marcha(this, FALSE);
-        if (E == KSSTATE_STOP) g_Dsp.AlPrincipio(this);
+        if (m_Estado == KSSTATE_RUN) Lado().Marcha(this, FALSE);
+        if (E == KSSTATE_STOP) Lado().AlPrincipio(this);
     }
     m_Estado = E;
     return STATUS_SUCCESS;
@@ -284,9 +297,10 @@ STDMETHODIMP_(NTSTATUS) CFlujo::SetState(KSSTATE E)
 /* ---------------- onda ---------------- */
 class COnda : public IMiniportWaveRT, public IMiniportAudioSignalProcessing, public CUnknown
 {
+    const BOOLEAN m_Graba;
 public:
     DECLARE_STD_UNKNOWN();
-    COnda() : CUnknown(NULL) {}
+    COnda(BOOLEAN Graba) : CUnknown(NULL), m_Graba(Graba) {}
     ~COnda() {}
     IMP_IMiniportWaveRT;
     IMP_IMiniportAudioSignalProcessing;
@@ -309,7 +323,7 @@ STDMETHODIMP_(NTSTATUS) COnda::GetModes(ULONG Pin, GUID *M, ULONG *N)
     return STATUS_SUCCESS;
 }
 STDMETHODIMP_(NTSTATUS) COnda::Init(PUNKNOWN, PRESOURCELIST, PPORTWAVERT) { return STATUS_SUCCESS; }
-STDMETHODIMP_(NTSTATUS) COnda::GetDescription(PPCFILTER_DESCRIPTOR *D) { *D = &g_FiltroOnda; return STATUS_SUCCESS; }
+STDMETHODIMP_(NTSTATUS) COnda::GetDescription(PPCFILTER_DESCRIPTOR *D) { *D = m_Graba ? &g_FiltroOndaMic : &g_FiltroOnda; return STATUS_SUCCESS; }
 STDMETHODIMP_(NTSTATUS) COnda::GetDeviceDescription(PDEVICE_DESCRIPTION D)
 {
     RtlZeroMemory(D, sizeof(*D));
@@ -336,9 +350,9 @@ STDMETHODIMP_(NTSTATUS) COnda::NewStream(PMINIPORTWAVERTSTREAM *S, PPORTWAVERTST
     CFlujo *f; NTSTATUS st = FormatoVale(F);
     Dice("abrir: pin %u, graba %u, marcas %X, %u bytes: %08X", Pin, Graba, F->Flags, F->FormatSize, st);
     *S = NULL;
-    if (Pin || Graba) return STATUS_INVALID_PARAMETER;
+    if (Pin || !Graba != !m_Graba) return STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(st)) return st;
-    f = new (POOL_FLAG_NON_PAGED, ETIQ) CFlujo(P);
+    f = new (POOL_FLAG_NON_PAGED, ETIQ) CFlujo(P, m_Graba);
     if (!f) return STATUS_INSUFFICIENT_RESOURCES;
     f->AddRef();
     *S = PMINIPORTWAVERTSTREAM(f);
@@ -348,9 +362,10 @@ STDMETHODIMP_(NTSTATUS) COnda::NewStream(PMINIPORTWAVERTSTREAM *S, PPORTWAVERTST
 /* ---------------- topologia ---------------- */
 class CTopo : public IMiniportTopology, public CUnknown
 {
+    const BOOLEAN m_Graba;
 public:
     DECLARE_STD_UNKNOWN();
-    CTopo() : CUnknown(NULL) {}
+    CTopo(BOOLEAN Graba) : CUnknown(NULL), m_Graba(Graba) {}
     ~CTopo() {}
     IMP_IMiniportTopology;
 };
@@ -364,7 +379,7 @@ STDMETHODIMP_(NTSTATUS) CTopo::NonDelegatingQueryInterface(REFIID I, PVOID *O)
     return STATUS_SUCCESS;
 }
 STDMETHODIMP_(NTSTATUS) CTopo::Init(PUNKNOWN, PRESOURCELIST, PPORTTOPOLOGY) { return STATUS_SUCCESS; }
-STDMETHODIMP_(NTSTATUS) CTopo::GetDescription(PPCFILTER_DESCRIPTOR *D) { *D = &g_FiltroTopo; return STATUS_SUCCESS; }
+STDMETHODIMP_(NTSTATUS) CTopo::GetDescription(PPCFILTER_DESCRIPTOR *D) { *D = m_Graba ? &g_FiltroTopoMic : &g_FiltroTopo; return STATUS_SUCCESS; }
 STDMETHODIMP_(NTSTATUS) CTopo::DataRangeIntersection(ULONG, PKSDATARANGE, PKSDATARANGE, ULONG, PVOID, PULONG) { return STATUS_NOT_IMPLEMENTED; }
 
 /* ---------------- arranque ---------------- */
@@ -381,27 +396,34 @@ static NTSTATUS Pieza(PDEVICE_OBJECT D, PIRP Irp, PCWSTR Nombre, REFCLSID Clase,
     if (!NT_SUCCESS(st)) Log("%ws: %08X", Nombre, st);
     return st;
 }
-static NTSTATUS StartDevice(PDEVICE_OBJECT D, PIRP Irp, PRESOURCELIST Rec)
+static NTSTATUS Lado(PDEVICE_OBJECT D, PIRP Irp, PRESOURCELIST Rec, BOOLEAN Graba)
 {
-    Ajustes();
-    g_RangoPcm.DataRange.Flags = g_Modos ? KSDATARANGE_ATTRIBUTES : 0;
-    g_PinOnda[0].KsPinDescriptor.DataRangesCount = g_Modos ? 2 : 1;
     PUNKNOWN onda = NULL, topo = NULL; NTSTATUS st = STATUS_INSUFFICIENT_RESOURCES;
-    COnda *o = new (POOL_FLAG_NON_PAGED, ETIQ) COnda; CTopo *t = new (POOL_FLAG_NON_PAGED, ETIQ) CTopo;
+    COnda *o = new (POOL_FLAG_NON_PAGED, ETIQ) COnda(Graba); CTopo *t = new (POOL_FLAG_NON_PAGED, ETIQ) CTopo(Graba);
     if (o) o->AddRef();
     if (t) t->AddRef();
-    if (o && t) st = Pieza(D, Irp, L"Topologia", CLSID_PortTopology, PUNKNOWN(PMINIPORTTOPOLOGY(t)), Rec, &topo);
-    if (NT_SUCCESS(st)) st = Pieza(D, Irp, L"Onda", CLSID_PortWaveRT, PUNKNOWN(PMINIPORTWAVERT(o)), Rec, &onda);
-    if (NT_SUCCESS(st)) st = PcRegisterPhysicalConnection(D, onda, 1, topo, 0);
+    if (o && t) st = Pieza(D, Irp, Graba ? L"TopologiaMicro" : L"Topologia", CLSID_PortTopology, PUNKNOWN(PMINIPORTTOPOLOGY(t)), Rec, &topo);
+    if (NT_SUCCESS(st)) st = Pieza(D, Irp, Graba ? L"OndaMicro" : L"Onda", CLSID_PortWaveRT, PUNKNOWN(PMINIPORTWAVERT(o)), Rec, &onda);
+    if (NT_SUCCESS(st)) st = Graba ? PcRegisterPhysicalConnection(D, topo, 0, onda, 1) : PcRegisterPhysicalConnection(D, onda, 1, topo, 0);
     if (onda) onda->Release();
     if (topo) topo->Release();
     if (o) o->Release();
     if (t) t->Release();
-    Log("tarjeta en marcha: %08X", st);
+    Log("%s: %08X", Graba ? "microfono" : "altavoces", st);
+    return st;
+}
+static NTSTATUS StartDevice(PDEVICE_OBJECT D, PIRP Irp, PRESOURCELIST Rec)
+{
+    NTSTATUS st;
+    Ajustes();
+    g_RangoPcm.DataRange.Flags = g_Modos ? KSDATARANGE_ATTRIBUTES : 0;
+    g_PinOnda[0].KsPinDescriptor.DataRangesCount = g_PinOndaMic[0].KsPinDescriptor.DataRangesCount = g_Modos ? 2 : 1;
+    st = Lado(D, Irp, Rec, FALSE);
+    if (NT_SUCCESS(st)) (VOID)Lado(D, Irp, Rec, TRUE);          /* sin microfono, que al menos suene */
     return st;
 }
 extern "C" DRIVER_ADD_DEVICE AddDevice;
-extern "C" NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo) { return PcAddAdapterDevice(Drv, Pdo, PCPFNSTARTDEVICE(StartDevice), 4, 0); }
+extern "C" NTSTATUS AddDevice(PDRIVER_OBJECT Drv, PDEVICE_OBJECT Pdo) { return PcAddAdapterDevice(Drv, Pdo, PCPFNSTARTDEVICE(StartDevice), 8, 0); }
 static PDRIVER_UNLOAD g_PcFuera;
 static VOID Fuera(PDRIVER_OBJECT Drv) { if (g_PcFuera) g_PcFuera(Drv); if (g_DspFo) { ObDereferenceObject(g_DspFo); g_DspFo = NULL; } }
 extern "C" DRIVER_INITIALIZE DriverEntry;
