@@ -14,7 +14,7 @@ jobs:
           $env:U = '1'; cmd /c "powershell -ExecutionPolicy Bypass -File INSTALAR.ps1 < $r\dx\nada.txt"
           Get-FileHash $W\System32\T500D3D_*.dll, $W\SysWOW64\T500D3D.dll, windows\*\*.dll | % { "$($_.Hash.Substring(0,12)) $($_.Path)" }
           "#### VOLVER"; cmd /c "powershell -ExecutionPolicy Bypass -File INSTALAR.ps1 -Volver < $r\dx\nada.txt"; Get-Content $W\System32\T500D3D_*.dll, $W\SysWOW64\T500D3D.dll
-          "#### PROGRAMA"; foreach ($n in 'Mi juego.exe', 'otro.exe', 'Mi juego.exe') { cmd /c "DIRECTX11-EN-UN-PROGRAMA.cmd `"C:\x y\$n`" < $r\dx\nada.txt"; Get-Content $W\T500Gpu\once.txt }
+          "#### PROGRAMA"; foreach ($n in 'Mi juego.exe', 'otro.exe', 'Mi juego.exe') { cmd /c "DIRECTX11-QUITAR-A-UN-PROGRAMA.cmd `"C:\x y\$n`" < $r\dx\nada.txt"; Get-Content $W\T500Gpu\once.txt }
           "#### X64 y X86"; foreach ($a in @('x86_64', 'windows\System32\T500D3D_x64.dll'), @('x86', 'windows\SysWOW64\T500D3D.dll')) { $d = "C:\e\$($a[0])"; mkdir $d | Out-Null; Copy-Item "$r\dx\$($a[0]).exe" $d\t.exe; Copy-Item $a[1] $d\libgallium_d3d10.dll
             foreach ($o in '/calculo', '/compara') { $env:T500_DDI11 = '2'; $q = Start-Process $d\t.exe -ArgumentList "$o 3 /prueba s.txt" -WorkingDirectory $d -PassThru; $null = $q.Handle; if (-not $q.WaitForExit(120000)) { $q.Kill(); 'NO ACABA' }; "$($a[0]) $o salida $($q.ExitCode)"; Get-Content $d\s.txt | Select-Object -Last 2 } }
           "#### DE SERIE"; Remove-Item Env:T500_DDI11 -ErrorAction SilentlyContinue; Remove-Item $W\T500Gpu\once.txt -ErrorAction SilentlyContinue
