@@ -14,11 +14,11 @@ También están en la página de **Releases** del repositorio.
 | `Mu-gta4lwifi-SM-T500-2026-12-20.img` | UEFI anterior, sin Bluetooth ni microSD. Por si hiciera falta volver a ella. |
 
 SHA256:
-- `Mu-gta4lwifi-SM-T500-2026-12-30.img` `4cbffb9a32dad641f80f1c4a18bf975269b369260d099671818d3d7a6230ee95`
+- `Mu-gta4lwifi-SM-T500-2026-12-30.img` `eb3f749bfd5c13ccf5b49fc09952520f66a95a8b4f83176c7e894d00ea5b8f14`
 - `Mu-gta4lwifi-SM-T500-2026-12-29d.img` `df2b4fc8955fd5dd686ff6245a1c4e82d99101749a12446724b71c193b80605f`
 - `Mu-gta4lwifi-SM-T500-2026-12-29.img` `612ae0d8853efbef53910c7a3682abb82f540c7bc36f5ac8d4714f64e466fdd4`
 - `Mu-gta4lwifi-SM-T500-2026-12-22-pantalla.img` `0333ccffd26d59430d1ad228662934f89c31a10239a909a73c0534cdc77558d3`
-- `SM-T500-drivers-2026-12-30.zip` `77a59f87359bac824fb72d7e201b893f31d7cafeb319e583e8a8af3d2605146e`
+- `SM-T500-drivers-2026-12-30.zip` `738b26b30aa1bdc330b843fcee83a9addec7c7fa1d9512c792776cc53e705117`
 - `SM-T500-bluetooth-microsd-2026-12-22.zip` `6e6b6c3b119fd548c20b4e9537472f348252b8650354ed1f09927768cad06396`
 - `Mu-gta4lwifi-SM-T500-2026-12-20.img` `d6a600221c3cfac8101f35bc32a320cdd00799d3cb5c6bae3e3be605e50d8f6a`
 
