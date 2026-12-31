@@ -16,4 +16,7 @@ jobs:
           Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           Start-Process notepad; Start-Process explorer C:\Windows; Start-Process regedit; Start-Process ms-settings:about; Start-Process msedge '--no-first-run about:blank';  Start-Sleep 20
           function Va { $p = Start-Process .\sonda.exe -PassThru -NoNewWindow -RedirectStandardOutput s.txt; if (-not $p.WaitForExit(120000)) { $p.Kill(); 'NO ACABA' }; Get-Content s.txt }
-          foreach ($x in 'viejo', 'nuevo') { "######## $x"; $q = Start-Process ".\$x.exe" -PassThru; Start-Sleep 3; Va; if ($x -eq 'nuevo') { & .\nuevo.exe /estado; Start-Sleep 2; Get-Content estado.txt }; "sigue abierto: $(-not $q.HasExited)"; & ".\$x.exe" /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)" }
+          $q = Start-Process .\nuevo.exe -PassThru; Start-Sleep 3; Write-Host '########'; Va; & .\nuevo.exe /estado; Start-Sleep 2; Get-Content estado.txt; "abierto: $(-not $q.HasExited)"; & .\nuevo.exe /fuera; Start-Sleep 3; "cerrado: $($q.HasExited)"
+          foreach ($f in 'f1', 'f2') { $i = [Drawing.Image]::FromFile("$PWD\$f.bmp"); $i.Save("$PWD\$f.png"); $i.Dispose() }
+      - uses: actions/upload-artifact@v4
+        with: { name: fotos, path: f*.png }
