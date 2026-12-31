@@ -4742,10 +4742,10 @@ index d2baf58..aefa8cf 100644
    'virtio/virtio_bo.c',
 diff --git a/src/freedreno/drm/t500/t500_drm.c b/src/freedreno/drm/t500/t500_drm.c
 new file mode 100644
-index 0000000..d5d823c
+index 0000000..c660c36
 --- /dev/null
 +++ b/src/freedreno/drm/t500/t500_drm.c
-@@ -0,0 +1,414 @@
+@@ -0,0 +1,449 @@
 +/*
 + * t500_drm.c - SM-T500 con Windows: la parte de libdrm que usa freedreno, hecha sobre \\.\T500Gpu.
 + * El codigo de freedreno para "msm" se queda igual; aqui se traduce lo que le pide al nucleo de Linux.
@@ -4882,9 +4882,44 @@ index 0000000..d5d823c
 +/* Para probar en un PC, sin GPU: la memoria es de verdad, los trabajos se guardan en T5G_DIR (los lee a_t5g.py) y se dan por hechos */
 +static void *f_dir(uint32_t va) { for (int i = 1; i < MAX_BO; i++) if (bos[i].dir && va - bos[i].va < bos[i].tam) return (char *)bos[i].dir + (va - bos[i].va); abort(); }
 +static uint32_t f_id = 1, f_va = 0x40000000, f_n, f_tam[MAX_BO]; static uint64_t f_ahora, f_mas;
++/* T500_LENTA=ms: los trabajos tardan eso en darse por hechos, como en una GPU de verdad (para ver que nadie suelta nada antes de tiempo) */
++static struct { uint32_t *donde, valor; DWORD id; ULONGLONG cuando; } f_cola[65536]; static volatile LONG f_puestos, f_hechos;
++static DWORD WINAPI
++f_acaba(void *x)
++{
++   for (;;) {
++      while (f_hechos < f_puestos) {
++         const unsigned k = f_hechos & 65535;
++         while (GetTickCount64() < f_cola[k].cuando) Sleep(1);
++         if (f_cola[k].donde) *f_cola[k].donde = f_cola[k].valor;
++         MemoryBarrier(); f_hechos++;
++      }
++      Sleep(1);
++   }
++   return 0;
++}
++static void
++f_luego(uint32_t *donde, uint32_t valor, DWORD id)
++{
++   static int ms = -1;
++   if (ms < 0) { const char *l = getenv("T500_LENTA"); ms = l ? atoi(l) : 0; if (ms) CreateThread(NULL, 0, f_acaba, NULL, 0, NULL); }
++   if (!ms) { if (donde) *donde = valor; return; }
++   const unsigned k = f_puestos & 65535;
++   f_cola[k].donde = donde; f_cola[k].valor = valor; f_cola[k].id = id; f_cola[k].cuando = GetTickCount64() + ms;
++   MemoryBarrier(); f_puestos++;
++}
 +static bool
 +pide(DWORD c, void *e, DWORD ne, void *s, DWORD ns)
 +{
++   if (c == IOCTL_T500GPU_ESPERA) {
++      const T500GPU_ESPERA *w = e; const LONG hasta = f_puestos; const ULONGLONG t = GetTickCount64() + w->Ms;
++      while (f_hechos < hasta && getenv("T500_LENTA")) {
++         if (w->Trabajo && f_cola[f_hechos & 65535].id > w->Trabajo) break;
++         if (GetTickCount64() >= t) return false;
++         Sleep(1);
++      }
++      return true;
++   }
 +   if (c == IOCTL_T500GPU_INFO) { T500GPU_INFO i = { T500GPU_VERSION, 610, 0x06010000, 0x21000, 0x100000, 745 }; *(T500GPU_INFO *)s = i; }
 +   else if (c == IOCTL_T500GPU_NUEVA && getenv("T500_NUEVAS") && f_id > 3000 && f_id < 3030) {      /* quien pide memoria a mitad de todo */
 +      void *v[24]; const unsigned n = CaptureStackBackTrace(1, 24, v, NULL); HMODULE h = LoadLibraryA("dbghelp.dll"); static bool ya;
@@ -4908,7 +4943,7 @@ index 0000000..d5d823c
 +         const uint32_t *q = f_dir(t->Ib[i].Va), k = t->Ib[i].Bytes / 4;
 +         for (uint32_t j = 0; j < k;) {
 +            const uint32_t x = q[j], c7 = x & 0x3fff;
-+            if (x >> 28 == 7 && (x >> 16 & 0x7f) == 0x46 && c7 == 4) *(uint32_t *)f_dir(q[j + 2]) = q[j + 4];
++            if (x >> 28 == 7 && (x >> 16 & 0x7f) == 0x46 && c7 == 4) f_luego(f_dir(q[j + 2]), q[j + 4], f_n);
 +            j += 1 + (x >> 28 == 7 ? c7 : x & 0x7f);
 +         }
 +      }
@@ -5716,7 +5751,7 @@ index 7a5c162..ca5bd01 100644
 +
 +#endif
 diff --git a/src/gallium/auxiliary/nir/tgsi_to_nir.c b/src/gallium/auxiliary/nir/tgsi_to_nir.c
-index fc917f2..1caa492 100644
+index fc917f2..8d25970 100644
 --- a/src/gallium/auxiliary/nir/tgsi_to_nir.c
 +++ b/src/gallium/auxiliary/nir/tgsi_to_nir.c
 @@ -69,6 +69,15 @@ struct ttn_compile {
@@ -6178,7 +6213,7 @@ index fc917f2..1caa492 100644
  static enum glsl_base_type
  get_image_base_type(struct tgsi_full_instruction *tgsi_inst)
  {
-@@ -1505,6 +1797,111 @@ get_mem_qualifier(struct tgsi_full_instruction *tgsi_inst)
+@@ -1505,6 +1797,113 @@ get_mem_qualifier(struct tgsi_full_instruction *tgsi_inst)
     return access;
  }
  
@@ -6243,6 +6278,8 @@ index fc917f2..1caa492 100644
 +   if (cas)
 +      in->src[i++] = nir_src_for_ssa(ttn_channel(b, src[3], X));
 +   nir_intrinsic_set_atomic_op(in, op);
++   if (!nir_intrinsic_infos[in->intrinsic].dest_components)
++      in->num_components = 1;
 +   nir_def_init(&in->instr, &in->def, 1, 32);
 +   nir_builder_instr_insert(b, &in->instr);
 +   return nir_replicate(b, &in->def, 4);
@@ -6290,7 +6327,7 @@ index fc917f2..1caa492 100644
  static nir_def *
  ttn_mem(struct ttn_compile *c, nir_def **src)
  {
-@@ -1530,7 +1927,20 @@ ttn_mem(struct ttn_compile *c, nir_def **src)
+@@ -1530,7 +1929,20 @@ ttn_mem(struct ttn_compile *c, nir_def **src)
        UNREACHABLE("unexpected memory opcode");
     }
  
@@ -6312,7 +6349,7 @@ index fc917f2..1caa492 100644
        nir_intrinsic_op op;
  
        switch (tgsi_inst->Instruction.Opcode) {
-@@ -1805,6 +2215,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
+@@ -1805,6 +2217,9 @@ static const nir_op op_trans[TGSI_OPCODE_LAST] = {
     [TGSI_OPCODE_I64ABS] = nir_op_iabs,
  };
  
@@ -6322,7 +6359,7 @@ index fc917f2..1caa492 100644
  static void
  ttn_emit_instruction(struct ttn_compile *c)
  {
-@@ -1948,19 +2361,72 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1948,19 +2363,72 @@ ttn_emit_instruction(struct ttn_compile *c)
     case TGSI_OPCODE_TXB2:
     case TGSI_OPCODE_TXF:
     case TGSI_OPCODE_TG4:
@@ -6396,7 +6433,7 @@ index fc917f2..1caa492 100644
     case TGSI_OPCODE_NOP:
        break;
  
-@@ -1982,6 +2448,8 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1982,6 +2450,8 @@ ttn_emit_instruction(struct ttn_compile *c)
  
     case TGSI_OPCODE_BGNLOOP:
        nir_loop_add_continue_construct(nir_push_loop(&c->build));
@@ -6405,7 +6442,7 @@ index fc917f2..1caa492 100644
        break;
  
     case TGSI_OPCODE_BRK:
-@@ -1989,10 +2457,11 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -1989,10 +2459,11 @@ ttn_emit_instruction(struct ttn_compile *c)
        break;
  
     case TGSI_OPCODE_CONT:
@@ -6418,7 +6455,7 @@ index fc917f2..1caa492 100644
        nir_pop_loop(&c->build, NULL);
        break;
  
-@@ -2000,6 +2469,34 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -2000,6 +2471,34 @@ ttn_emit_instruction(struct ttn_compile *c)
        ttn_barrier(b);
        break;
  
@@ -6453,7 +6490,7 @@ index fc917f2..1caa492 100644
     case TGSI_OPCODE_DDX:
        dst = nir_ddx(b, src[0]);
        break;
-@@ -2052,7 +2549,16 @@ ttn_emit_instruction(struct ttn_compile *c)
+@@ -2052,7 +2551,16 @@ ttn_emit_instruction(struct ttn_compile *c)
  
     /* Finally, copy the SSA def to the NIR variable/register */
     nir_variable *var = ttn_get_var(c, tgsi_dst);
@@ -6471,7 +6508,7 @@ index fc917f2..1caa492 100644
        unsigned index = tgsi_dst->Register.Index;
        unsigned offset = c->temp_regs[index].offset;
        struct tgsi_ind_register *indirect = tgsi_dst->Register.Indirect ?
-@@ -2131,10 +2637,10 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2131,10 +2639,10 @@ ttn_add_output_stores(struct ttn_compile *c)
              store_value = nir_channel(b, store_value, 0);
           }
           if (var->data.location == VARYING_SLOT_CLIP_DIST0)
@@ -6485,7 +6522,7 @@ index fc917f2..1caa492 100644
              else
                 store_mask = 0;
           }
-@@ -2150,8 +2656,8 @@ ttn_add_output_stores(struct ttn_compile *c)
+@@ -2150,8 +2658,8 @@ ttn_add_output_stores(struct ttn_compile *c)
           nir_def *zero = nir_imm_zero(b, 1, 32);
           unsigned offset = var->data.location == VARYING_SLOT_CLIP_DIST1 ? 4 : 0;
           unsigned size = var->data.location == VARYING_SLOT_CLIP_DIST1 ?
@@ -6496,7 +6533,7 @@ index fc917f2..1caa492 100644
           for (unsigned i = offset; i < size; i++) {
              /* deref the array member and store each component */
              nir_deref_instr *component_deref = nir_build_deref_array_imm(b, deref, i);
-@@ -2176,6 +2682,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2176,6 +2684,7 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
     ASSERTED int ret;
  
     ret = tgsi_parse_init(&parser, tgsi_tokens);
@@ -6504,7 +6541,7 @@ index fc917f2..1caa492 100644
     assert(ret == TGSI_PARSE_OK);
  
     while (!tgsi_parse_end_of_tokens(&parser)) {
-@@ -2188,7 +2695,14 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
+@@ -2188,7 +2697,14 @@ ttn_parse_tgsi(struct ttn_compile *c, const void *tgsi_tokens)
           break;
  
        case TGSI_TOKEN_TYPE_INSTRUCTION:
@@ -6520,7 +6557,7 @@ index fc917f2..1caa492 100644
              /* We have to be conservative and add output stores before each return.
               * Hopefully stores will be optimized out later if not actually required */
              ttn_add_output_stores(c);
-@@ -2299,6 +2813,10 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2299,6 +2815,10 @@ ttn_compile_init(const void *tgsi_tokens,
           if (s->info.stage == MESA_SHADER_FRAGMENT)
              s->info.fs.depth_layout = ttn_get_depth_layout(value);
           break;
@@ -6531,7 +6568,7 @@ index fc917f2..1caa492 100644
        case TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION:
           if (s->info.stage == MESA_SHADER_VERTEX)
              s->info.vs.window_space_position = value;
-@@ -2329,6 +2847,47 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2329,6 +2849,47 @@ ttn_compile_init(const void *tgsi_tokens,
        case TGSI_PROPERTY_NUM_CLIPDIST_ENABLED:
           s->info.clip_distance_array_size = value;
           break;
@@ -6579,7 +6616,7 @@ index fc917f2..1caa492 100644
        case TGSI_PROPERTY_LEGACY_MATH_RULES:
           s->info.use_legacy_math_rules = value;
           break;
-@@ -2361,9 +2920,17 @@ ttn_compile_init(const void *tgsi_tokens,
+@@ -2361,9 +2922,17 @@ ttn_compile_init(const void *tgsi_tokens,
  
     c->num_samp_types = scan.file_max[TGSI_FILE_SAMPLER_VIEW] + 1;
     c->samp_types = rzalloc_array(c, nir_alu_type, c->num_samp_types);
@@ -6598,7 +6635,7 @@ index fc917f2..1caa492 100644
  
     nir_validate_shader(c->build.shader, "TTN: after parsing TGSI and creating the NIR shader");
  
-@@ -2461,7 +3028,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2461,7 +3030,7 @@ lower_clipdistance_to_array(nir_shader *nir)
     nir_variable *dist0 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST0);
     nir_variable *dist1 = nir_find_variable_with_location(nir, nir_var_shader_out, VARYING_SLOT_CLIP_DIST1);
     /* resize VARYING_SLOT_CLIP_DIST0 to the full array size */
@@ -6607,7 +6644,7 @@ index fc917f2..1caa492 100644
     struct set *deletes = _mesa_set_create(NULL, _mesa_hash_pointer, _mesa_key_pointer_equal);
     nir_foreach_function_impl(impl, nir) {
        bool func_progress = false;
-@@ -2485,7 +3052,7 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2485,7 +3054,7 @@ lower_clipdistance_to_array(nir_shader *nir)
              uint32_t wrmask = nir_intrinsic_write_mask(intr);
              unsigned offset = var == dist1 ? 4 : 0;
              /* iterate over the store's writemask for components */
@@ -6616,7 +6653,7 @@ index fc917f2..1caa492 100644
                 /* deref the array member and store each component */
                 nir_deref_instr *component_deref = nir_build_deref_array_imm(&b, clipdist_deref, i);
                 nir_def *val = zero;
-@@ -2516,6 +3083,31 @@ lower_clipdistance_to_array(nir_shader *nir)
+@@ -2516,6 +3085,31 @@ lower_clipdistance_to_array(nir_shader *nir)
   * Drivers expect that these passes are already performed,
   * so we have to do it here too.
   */
@@ -6648,7 +6685,7 @@ index fc917f2..1caa492 100644
  static void
  ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
  {
-@@ -2554,6 +3146,9 @@ ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
+@@ -2554,6 +3148,9 @@ ttn_finalize_nir(struct ttn_compile *c, struct pipe_screen *screen)
  
     if (!c->cap_samplers_as_deref)
        NIR_PASS(_, nir, nir_lower_samplers);
@@ -7514,10 +7551,10 @@ index 63104c0..f6ecc70 100644
  }
 diff --git a/src/gallium/frontends/d3d10umd/Calculo.cpp b/src/gallium/frontends/d3d10umd/Calculo.cpp
 new file mode 100644
-index 0000000..74d8ff2
+index 0000000..f2aee76
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Calculo.cpp
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,366 @@
 +/*
 + * Calculo.cpp - lo que Direct3D 11 anade para escribir desde los shaders: vistas UAV, shaders de calculo y ordenes que salen de una memoria.
 + * El traductor (ShaderTGSI.c) dice en Shader::extra que UAV va en cada hueco; aqui se ponen justo antes de dibujar o calcular.
@@ -7707,6 +7744,7 @@ index 0000000..74d8ff2
 +   Shader *s = d->bound_cs;
 +   struct pipe_grid_info g;
 +   if (!s || !s->handle || (!donde && (!x || !y || !z))) return;
++   PonVistas(d, MESA_SHADER_COMPUTE, s);
 +   Barrera(d);
 +   if (d->pendientes) VideoAntesDeDibujar(d);
 +   if (d->cerradas)
@@ -8886,7 +8924,7 @@ index 5edd76d..1d1d10f 100644
 +
  #endif   /* DEVICE_H */
 diff --git a/src/gallium/frontends/d3d10umd/Draw.cpp b/src/gallium/frontends/d3d10umd/Draw.cpp
-index 3bf231e..3bda86b 100644
+index 3bf231e..8cb130b 100644
 --- a/src/gallium/frontends/d3d10umd/Draw.cpp
 +++ b/src/gallium/frontends/d3d10umd/Draw.cpp
 @@ -33,6 +33,8 @@
@@ -8909,7 +8947,7 @@ index 3bf231e..3bda86b 100644
     }
  
     pDevice->velems_changed = false;
-@@ -76,13 +82,24 @@ update_velems(Device *pDevice)
+@@ -76,13 +82,29 @@ update_velems(Device *pDevice)
   * state are incorrect and we need to remap them back to the correct
   * state.
   */
@@ -8922,6 +8960,11 @@ index 3bf231e..3bda86b 100644
 -       pDevice->bound_vs->state.tokens) {
 +   CalculoAntesDeDibujar(pDevice);
 +   Shader *domain = TeselaAntesDeDibujar(pDevice);
++   PonVistas(pDevice, MESA_SHADER_VERTEX, pDevice->bound_vs);
++   PonVistas(pDevice, MESA_SHADER_FRAGMENT, pDevice->bound_ps);
++   PonVistas(pDevice, MESA_SHADER_GEOMETRY, pDevice->bound_gs);
++   PonVistas(pDevice, MESA_SHADER_TESS_CTRL, domain ? pDevice->bound_hs : NULL);
++   PonVistas(pDevice, MESA_SHADER_TESS_EVAL, domain);
 +   Shader *ultimo = domain ? domain : pDevice->bound_vs;      /* el que da los vertices */
 +   if (pDevice->pendientes)
 +      VideoAntesDeDibujar(pDevice);
@@ -8937,7 +8980,7 @@ index 3bf231e..3bda86b 100644
        bool remapped = false;
        struct pipe_context *pipe = pDevice->pipe;
        if (!gs->output_resolved) {
-@@ -105,12 +122,26 @@ ResolveState(Device *pDevice)
+@@ -105,12 +127,26 @@ ResolveState(Device *pDevice)
     update_velems(pDevice);
  
     if (pDevice->vbuffers_changed) {
@@ -8965,7 +9008,7 @@ index 3bf231e..3bda86b 100644
  static struct pipe_resource *
  create_null_index_buffer(struct pipe_context *ctx, uint num_indices,
                           unsigned *restart_index, unsigned *index_size,
-@@ -161,6 +192,8 @@ Draw(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -161,6 +197,8 @@ Draw(D3D10DDI_HDEVICE hDevice,   // IN
                      pDevice->primitive,
                      StartVertexLocation,
                      VertexCount);
@@ -8974,7 +9017,7 @@ index 3bf231e..3bda86b 100644
  }
  
  
-@@ -198,6 +231,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -198,6 +236,8 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
           create_null_index_buffer(pDevice->pipe,
                                    StartIndexLocation + IndexCount,
                                    &restart_index, &index_size, &ib_offset);
@@ -8983,7 +9026,7 @@ index 3bf231e..3bda86b 100644
     }
  
     ResolveState(pDevice);
-@@ -209,10 +244,12 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -209,10 +249,12 @@ DrawIndexed(D3D10DDI_HDEVICE hDevice,  // IN
     draw.count = IndexCount;
     info.index.resource = null_ib ? null_ib : pDevice->index_buffer;
     draw.index_bias = BaseVertexLocation;
@@ -8997,7 +9040,7 @@ index 3bf231e..3bda86b 100644
  
     if (null_ib) {
        pipe_resource_reference(&null_ib, NULL);
-@@ -255,6 +292,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
+@@ -255,6 +297,8 @@ DrawInstanced(D3D10DDI_HDEVICE hDevice,      // IN
                                VertexCountPerInstance,
                                StartInstanceLocation,
                                InstanceCount);
@@ -9006,7 +9049,7 @@ index 3bf231e..3bda86b 100644
  }
  
  
-@@ -299,6 +338,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -299,6 +343,8 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
           create_null_index_buffer(pDevice->pipe,
                                    StartIndexLocation + IndexCountPerInstance,
                                    &restart_index, &index_size, &ib_offset);
@@ -9015,7 +9058,7 @@ index 3bf231e..3bda86b 100644
     }
  
     ResolveState(pDevice);
-@@ -312,10 +353,12 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -312,10 +358,12 @@ DrawIndexedInstanced(D3D10DDI_HDEVICE hDevice,   // IN
     draw.index_bias = BaseVertexLocation;
     info.start_instance = StartInstanceLocation;
     info.instance_count = InstanceCount;
@@ -11834,7 +11877,7 @@ index 65729f1..37fdd5c 100644
     void *map;
     if (pDstResource->buffer) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
-index df6ffa1..d298406 100644
+index df6ffa1..2d7de03 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.cpp
 +++ b/src/gallium/frontends/d3d10umd/Shader.cpp
 @@ -32,8 +32,10 @@
@@ -11880,41 +11923,71 @@ index df6ffa1..d298406 100644
  SetShaderResources(mesa_shader_stage shader_type,                  // IN
                     D3D10DDI_HDEVICE hDevice,                                   // IN
                     UINT Offset,                                                // IN
-@@ -235,7 +244,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+@@ -235,22 +244,35 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
     for (UINT i = 0; i < NumViews; i++) {
        struct pipe_sampler_view *sampler_view =
              CastPipeShaderResourceView(phShaderResourceViews[i]);
 -      if (Offset + i < PIPE_MAX_SHADER_SAMPLER_VIEWS) {
-+      if (Offset + i < d3d10_max_views) {
++      if (Offset + i < PIPE_MAX_SHADER_SAMPLER_VIEWS)
           sampler_views[Offset + i] = sampler_view;
-       } else {
-          if (sampler_view) {
-@@ -249,8 +258,7 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+-      } else {
+-         if (sampler_view) {
+-            LOG_UNSUPPORTED(true);
+-            break;
+-         }
+-      }
+    }
+ 
+    /*
      * XXX: Now that the semantics are actually the same in gallium, should
      * probably think about not updating all always... It should just work.
      */
 -   pipe->set_sampler_views(pipe, shader_type, 0, PIPE_MAX_SHADER_SAMPLER_VIEWS,
 -                           0, sampler_views);
-+   pipe->set_sampler_views(pipe, shader_type, 0, d3d10_max_views, 0, sampler_views);
++   pDevice->vistas_cambian[shader_type] = true;
++   if (!pDevice->juntas[shader_type])
++      pipe->set_sampler_views(pipe, shader_type, 0, d3d10_max_views, 0, sampler_views);
++}
++
++/* antes de dibujar o calcular: si el shader usa texturas de la 32 en adelante, las suyas, juntas (Shader_extra) */
++void
++PonVistas(Device *d, mesa_shader_stage etapa, Shader *s)
++{
++   struct pipe_context *pipe = d->pipe;
++   if (s && !s->extra.nvistas) s = NULL;
++   if (s == d->juntas[etapa] && (!s || !d->vistas_cambian[etapa])) return;
++   if (s) {
++      struct pipe_sampler_view *v[32];
++      memset(v, 0, sizeof v);
++      for (unsigned i = 0; i < s->extra.nvistas; i++) v[i] = d->sampler_views[etapa][s->extra.vista[i] & 127];
++      pipe->set_sampler_views(pipe, etapa, 0, MIN2(d3d10_max_views, 32), 0, v);
++   } else
++      pipe->set_sampler_views(pipe, etapa, 0, d3d10_max_views, 0, d->sampler_views[etapa]);
++   d->juntas[etapa] = s;
++   d->vistas_cambian[etapa] = false;
  }
  
  
-@@ -296,7 +304,14 @@ DestroyShader(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -296,7 +318,17 @@ DestroyShader(D3D10DDI_HDEVICE hDevice,   // IN
  
     struct pipe_context *pipe = CastPipeContext(hDevice);
     Shader *pShader = CastShader(hShader);
+-
 +   Device *pDevice = CastDevice(hDevice);
 +   if (pDevice->ps_puesto == pShader) pDevice->ps_puesto = NULL;
 +   if (pDevice->cs_puesto == pShader) pDevice->cs_puesto = NULL;
 +   if (pDevice->bound_ps == pShader) pDevice->bound_ps = NULL;
 +   if (pDevice->bound_cs == pShader) pDevice->bound_cs = NULL;
- 
++   if (pDevice->bound_gs == pShader) pDevice->bound_gs = NULL;
++   for (auto &j : pDevice->juntas)
++      if (j == pShader) { j = NULL; const unsigned e = &j - pDevice->juntas; pipe->set_sampler_views(pipe, (mesa_shader_stage)e, 0, d3d10_max_views, 0, pDevice->sampler_views[e]); }
++
 +   if (pShader->type == MESA_SHADER_TESS_CTRL || pShader->type == MESA_SHADER_TESS_EVAL)
 +      TeselaSuelta(pDevice, pShader);
     if (pShader->handle) {
        switch (pShader->type) {
        case MESA_SHADER_FRAGMENT:
-@@ -308,6 +323,9 @@ DestroyShader(D3D10DDI_HDEVICE hDevice,   // IN
+@@ -308,6 +340,9 @@ DestroyShader(D3D10DDI_HDEVICE hDevice,   // IN
        case MESA_SHADER_GEOMETRY:
           pipe->delete_gs_state(pipe, pShader->handle);
           break;
@@ -11924,7 +11997,7 @@ index df6ffa1..d298406 100644
        default:
           assert(0);
        }
-@@ -482,9 +500,10 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
+@@ -482,9 +517,10 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
     }
  
     /* Level of detail. */
@@ -11938,7 +12011,7 @@ index df6ffa1..d298406 100644
  
     /* Border color. */
     state.border_color.f[0] = pSamplerDesc->BorderColor[0];
-@@ -493,6 +512,7 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
+@@ -493,6 +529,7 @@ CreateSampler(D3D10DDI_HDEVICE hDevice,                        // IN
     state.border_color.f[3] = pSamplerDesc->BorderColor[3];
  
     pSamplerState->handle = pipe->create_sampler_state(pipe, &state);
@@ -11946,7 +12019,7 @@ index df6ffa1..d298406 100644
  }
  
  
-@@ -547,9 +567,10 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
+@@ -547,9 +584,10 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
     pShader->output_resolved = true;
  
     memset(&pShader->state, 0, sizeof pShader->state);
@@ -11958,7 +12031,7 @@ index df6ffa1..d298406 100644
  
  }
  
-@@ -581,6 +602,7 @@ VsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -581,6 +619,7 @@ VsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
        state = pDevice->empty_vs;
     }
  
@@ -11966,7 +12039,7 @@ index df6ffa1..d298406 100644
     pipe->bind_vs_state(pipe, state);
  }
  
-@@ -683,9 +705,10 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
+@@ -683,9 +722,10 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
     pShader->output_resolved = true;
  
     memset(&pShader->state, 0, sizeof pShader->state);
@@ -11978,15 +12051,17 @@ index df6ffa1..d298406 100644
  }
  
  
-@@ -713,6 +736,7 @@ GsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -712,7 +752,9 @@ GsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+    Shader *pShader = CastShader(hShader);
  
     assert(pipe->bind_gs_state);
++   pDevice->bound_gs = pShader;
  
 +   T5T("gs %p", state);
     if (pShader && !pShader->state.tokens) {
        pDevice->bound_empty_gs = pShader;
     } else {
-@@ -848,7 +872,7 @@ CreateGeometryShaderWithStreamOutput(
+@@ -848,7 +890,7 @@ CreateGeometryShaderWithStreamOutput(
     memset(&pShader->state, 0, sizeof pShader->state);
     if (pData->pShaderCode) {
        pShader->state.tokens = Shader_tgsi_translate(pData->pShaderCode,
@@ -11995,7 +12070,7 @@ index df6ffa1..d298406 100644
     }
     pShader->output_resolved = (pShader->state.tokens != NULL);
  
-@@ -1000,9 +1024,10 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
+@@ -1000,9 +1042,10 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
  
     memset(&pShader->state, 0, sizeof pShader->state);
     pShader->state.tokens = Shader_tgsi_translate(pShaderCode,
@@ -12007,7 +12082,7 @@ index df6ffa1..d298406 100644
  
  }
  
-@@ -1026,12 +1051,14 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
+@@ -1026,12 +1069,14 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
  
     Device *pDevice = CastDevice(hDevice);
     struct pipe_context *pipe = pDevice->pipe;
@@ -12022,7 +12097,7 @@ index df6ffa1..d298406 100644
     pipe->bind_fs_state(pipe, state);
  }
  
-@@ -1174,6 +1201,17 @@ CalcPrivateShaderResourceViewSize1(
+@@ -1174,6 +1219,17 @@ CalcPrivateShaderResourceViewSize1(
  }
  
  
@@ -12040,7 +12115,7 @@ index df6ffa1..d298406 100644
  /*
   * ----------------------------------------------------------------------
   *
-@@ -1250,6 +1288,7 @@ CreateShaderResourceView(
+@@ -1250,6 +1306,7 @@ CreateShaderResourceView(
        return;
     }
  
@@ -12048,7 +12123,7 @@ index df6ffa1..d298406 100644
     pSRView->handle = pipe->create_sampler_view(pipe, resource, &desc);
  }
  
-@@ -1332,6 +1371,7 @@ CreateShaderResourceView1(
+@@ -1332,6 +1389,7 @@ CreateShaderResourceView1(
        return;
     }
  
@@ -12056,14 +12131,24 @@ index df6ffa1..d298406 100644
     pSRView->handle = pipe->create_sampler_view(pipe, resource, &desc);
  }
  
+@@ -1404,7 +1462,7 @@ GenMips(D3D10DDI_HDEVICE hDevice,                           // IN
+ unsigned
+ ShaderFindOutputMapping(Shader *shader, unsigned registerIndex)
+ {
+-   if (!shader || !shader->state.tokens)
++   if (!shader || (!shader->state.tokens && shader->type != MESA_SHADER_TESS_EVAL))
+       return registerIndex;
+ 
+    for (unsigned i = 0; i < PIPE_MAX_SHADER_OUTPUTS; ++i) {
 diff --git a/src/gallium/frontends/d3d10umd/Shader.h b/src/gallium/frontends/d3d10umd/Shader.h
-index 0da6530..c9faa50 100644
+index 0da6530..b08327e 100644
 --- a/src/gallium/frontends/d3d10umd/Shader.h
 +++ b/src/gallium/frontends/d3d10umd/Shader.h
-@@ -46,6 +46,9 @@ void
+@@ -46,6 +46,10 @@ void
  DeleteEmptyShader(Device *pDevice,
                    mesa_shader_stage processor, void *handle);
  
++void PonVistas(Device *d, mesa_shader_stage etapa, Shader *s);
 +void SetSamplers(mesa_shader_stage shader_type, D3D10DDI_HDEVICE hDevice, UINT Offset, UINT NumSamplers, const D3D10DDI_HSAMPLER *phSamplers);
 +void SetShaderResources(mesa_shader_stage shader_type, D3D10DDI_HDEVICE hDevice, UINT Offset, UINT NumViews, const D3D10DDI_HSHADERRESOURCEVIEW *phShaderResourceViews);
 +
@@ -12307,7 +12392,7 @@ index 5f6f566..1a7ef7d 100644
        opcode->dcl_resource_ret_type[0] = DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(*curr, 0);
        opcode->dcl_resource_ret_type[1] = DECODE_D3D10_SB_RESOURCE_RETURN_TYPE(*curr, 1);
 diff --git a/src/gallium/frontends/d3d10umd/ShaderParse.h b/src/gallium/frontends/d3d10umd/ShaderParse.h
-index a9500ff..4b91484 100644
+index a9500ff..c1e0680 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderParse.h
 +++ b/src/gallium/frontends/d3d10umd/ShaderParse.h
 @@ -66,6 +66,7 @@ struct dx10_indexable_temp {
@@ -12331,7 +12416,7 @@ index a9500ff..4b91484 100644
     } specific;
     D3D10_SB_NAME dcl_siv_name;
     D3D10_SB_RESOURCE_RETURN_TYPE dcl_resource_ret_type[4];
-@@ -168,9 +175,39 @@ void
+@@ -168,9 +175,42 @@ void
  Shader_opcode_free(struct Shader_opcode *opcode);
  
  
@@ -12345,6 +12430,9 @@ index a9500ff..4b91484 100644
 +   struct { unsigned char tipo, u; } mem[HUECOS_MEM];    /* que va en cada hueco de memoria */
 +   unsigned char img[HUECOS_MEM];       /* y en cada uno de imagen */
 +   unsigned nmem, nimg;
++   /* Direct3D numera las texturas hasta la 128 y la GPU guarda 32 por shader: si alguno pasa de ahi, se juntan las que usa */
++   unsigned nvistas;                    /* 0: cada una en su numero */
++   unsigned char vista[32];             /* que textura va en cada hueco */
 +};
 +/* lo que cabe de memoria de grupo (lo pone quien crea la pantalla) y la lista de constantes en la que va por que grupo se empieza */
 +extern unsigned d3d10_compartida_max;
@@ -12373,7 +12461,7 @@ index a9500ff..4b91484 100644
  
  #ifdef __cplusplus
 diff --git a/src/gallium/frontends/d3d10umd/ShaderTGSI.c b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
-index 653cb96..63a5d87 100644
+index 653cb96..a6fadf5 100644
 --- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 +++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
 @@ -172,10 +172,88 @@ static struct dx10_opcode_xlate opcode_xlate[D3D10_SB_NUM_OPCODES] = {
@@ -12802,7 +12890,7 @@ index 653cb96..63a5d87 100644
     default:
        reg = ureg_src(translate_operand(sx, &operand->base, 0));
     }
-@@ -1239,9 +1466,432 @@ expand_unary_to_scalarf(struct ureg_program *ureg, unary_ureg_func func,
+@@ -1239,9 +1466,443 @@ expand_unary_to_scalarf(struct ureg_program *ureg, unary_ureg_func func,
     ureg_release_temporary(ureg, tmp);
  }
  
@@ -12812,6 +12900,17 @@ index 653cb96..63a5d87 100644
 + * Las mismas, de solo lectura (SRV), se leen como una lista de enteros de 32 bits (la vista se crea asi en Once.cpp).
 + * La memoria de grupo va en MEMORY.  Si pide mas de la que tiene la GPU, va toda en un BUFFER, un trozo para cada grupo: Calculo.cpp manda los grupos
 + * por tandas y dice en las constantes 14 por cual se empieza y cuantos son. */
++/* en que hueco va la textura t */
++static uint
++hueco_vista(struct Shader_xlate *sx, uint t)
++{
++   if (!sx->extra->nvistas) return t;
++   for (uint i = 0; i < sx->extra->nvistas; i++)
++      if (sx->extra->vista[i] == t) return i;
++   debug_printf("shader: mas de 32 texturas a la vez\n");
++   return 0;
++}
++
 +static uint
 +hueco_mem(struct Shader_xlate *sx, uint tipo, uint u)
 +{
@@ -13236,7 +13335,7 @@ index 653cb96..63a5d87 100644
  {
     struct Shader_xlate sx;
     struct Shader_parser parser;
-@@ -1252,8 +1902,12 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1252,8 +1913,12 @@ Shader_tgsi_translate(const unsigned *code,
     bool shader_dumped = false;
     bool inside_sub = false;
     uint i, j;
@@ -13249,7 +13348,7 @@ index 653cb96..63a5d87 100644
  
     Shader_parse_init(&parser, code);
  
-@@ -1285,6 +1939,15 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1285,6 +1950,15 @@ Shader_tgsi_translate(const unsigned *code,
     case D3D10_SB_GEOMETRY_SHADER:
        ureg = ureg_create(MESA_SHADER_GEOMETRY);
        break;
@@ -13265,7 +13364,7 @@ index 653cb96..63a5d87 100644
     default:
        UNREACHABLE("unsupported D3D10_SB_SHADER\n");
     }
-@@ -1292,13 +1955,100 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1292,13 +1966,118 @@ Shader_tgsi_translate(const unsigned *code,
     assert(ureg);
     sx.ureg = ureg;
  
@@ -13294,6 +13393,24 @@ index 653cb96..63a5d87 100644
 +      } else if (total) {
 +         sx.extra->compartida = total;
 +         sx.compartida = ureg_DECL_memory(ureg, TGSI_MEMORY_TYPE_SHARED);
++      }
++   }
++
++   {
++      struct Shader_parser mira = parser;
++      unsigned char v[32];
++      uint n = 0, mayor = 0;
++      while (Shader_parse_opcode(&mira, &opcode)) {
++         if (opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE || opcode.type == D3D11_SB_OPCODE_DCL_RESOURCE_RAW || opcode.type == D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED) {
++            const uint t = opcode.dst[0].base.index[0].imm;
++            mayor = MAX2(mayor, t);
++            if (n < 32) v[n++] = t;
++         }
++         Shader_opcode_free(&opcode);
++      }
++      if (mayor >= 32) {
++         sx.extra->nvistas = n;
++         memcpy(sx.extra->vista, v, n);
 +      }
 +   }
 +
@@ -13366,7 +13483,7 @@ index 653cb96..63a5d87 100644
        case D3D10_SB_OPCODE_EXP:
           expand_unary_to_scalarf(ureg, ureg_EX2, &sx, &opcode);
           break;
-@@ -1391,9 +2141,6 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1391,9 +2170,6 @@ Shader_tgsi_translate(const unsigned *code,
           break;
  
        case D3D10_SB_OPCODE_LD_MS:
@@ -13376,7 +13493,7 @@ index 653cb96..63a5d87 100644
        case D3D10_SB_OPCODE_LD:
           if (st_debug & ST_DEBUG_OLD_TEX_OPS) {
              unsigned resource = opcode.src[1].base.index[0].imm;
-@@ -1412,11 +2159,14 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1412,11 +2188,14 @@ Shader_tgsi_translate(const unsigned *code,
                       sx.samplers[resource]);
           }
           else {
@@ -13393,7 +13510,7 @@ index 653cb96..63a5d87 100644
                               translate_dst_operand(&sx, &opcode.dst[0],
                                                     opcode.saturate),
                               srcreg);
-@@ -1454,8 +2204,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1454,8 +2233,9 @@ Shader_tgsi_translate(const unsigned *code,
                       sx.samplers[resource]);
           }
           else {
@@ -13405,7 +13522,7 @@ index 653cb96..63a5d87 100644
              struct ureg_dst dstreg = translate_dst_operand(&sx, &opcode.dst[0],
                                                             opcode.saturate);
  
-@@ -1465,7 +2216,10 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1465,7 +2245,10 @@ Shader_tgsi_translate(const unsigned *code,
              tsrc.SwizzleZ = TGSI_SWIZZLE_Z;
              tsrc.SwizzleW = TGSI_SWIZZLE_W;
  
@@ -13417,7 +13534,7 @@ index 653cb96..63a5d87 100644
                             translate_src_operand(&sx, &opcode.src[0], OF_UINT),
                             tsrc);
  
-@@ -1492,7 +2246,7 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1492,7 +2275,7 @@ Shader_tgsi_translate(const unsigned *code,
                  * This is one sick modifier if you ask me!
                  */
                 unsigned res_index = opcode.src[1].base.index[0].imm;
@@ -13426,7 +13543,16 @@ index 653cb96..63a5d87 100644
                 unsigned dims = texture_dim_from_tgsi_target(target);
  
                 ureg_I2F(ureg, r0, ureg_src(r0));
-@@ -1952,6 +2706,16 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1834,7 +2617,7 @@ Shader_tgsi_translate(const unsigned *code,
+          sx.resources[res_index].target = target;
+          if (!(st_debug & ST_DEBUG_OLD_TEX_OPS)) {
+             sx.sv[res_index] =
+-               ureg_DECL_sampler_view(ureg, res_index, target,
++               ureg_DECL_sampler_view(ureg, hueco_vista(&sx, res_index), target,
+                                       trans_dcl_ret_type(opcode.dcl_resource_ret_type[0]),
+                                       trans_dcl_ret_type(opcode.dcl_resource_ret_type[1]),
+                                       trans_dcl_ret_type(opcode.dcl_resource_ret_type[2]),
+@@ -1952,6 +2735,16 @@ Shader_tgsi_translate(const unsigned *code,
           break;
  
        case D3D10_SB_OPCODE_DCL_INPUT:
@@ -13443,7 +13569,7 @@ index 653cb96..63a5d87 100644
           if (parser.header.type == D3D10_SB_VERTEX_SHADER) {
              dcl_vs_input(&sx, ureg, &opcode.dst[0]);
           } else {
-@@ -1992,12 +2756,19 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -1992,12 +2785,19 @@ Shader_tgsi_translate(const unsigned *code,
        case D3D10_SB_OPCODE_DCL_OUTPUT:
           if (parser.header.type == D3D10_SB_PIXEL_SHADER) {
              /* Pixel shader outputs. */
@@ -13464,7 +13590,7 @@ index 653cb96..63a5d87 100644
              } else {
                 /* Color outputs. */
                 assert(opcode.dst[0].base.index_dim == 1);
-@@ -2127,8 +2898,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2127,8 +2927,9 @@ Shader_tgsi_translate(const unsigned *code,
              sx.indexable_temp_offsets[opcode.specific.dcl_indexable_temp.index] =
                 sx.declared_temps;
  
@@ -13475,7 +13601,7 @@ index 653cb96..63a5d87 100644
              }
              sx.declared_temps += opcode.specific.dcl_indexable_temp.count;
           }
-@@ -2222,8 +2994,274 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2222,8 +3023,274 @@ Shader_tgsi_translate(const unsigned *code,
           ureg_EMIT(ureg, ureg_imm1u(ureg, 0));
           ureg_ENDPRIM(ureg, ureg_imm1u(ureg, 0));
           break;
@@ -13648,7 +13774,7 @@ index 653cb96..63a5d87 100644
 +         sx.resources[t].target = TGSI_TEXTURE_BUFFER;
 +         sx.resources[t].forma = opcode.type == D3D11_SB_OPCODE_DCL_RESOURCE_RAW ? CRUDA : POR_PIEZAS;
 +         sx.resources[t].paso = opcode.type == D3D11_SB_OPCODE_DCL_RESOURCE_RAW ? 1 : opcode.specific.memoria.paso;
-+         sx.sv[t] = ureg_DECL_sampler_view(ureg, t, TGSI_TEXTURE_BUFFER, u, u, u, u);
++         sx.sv[t] = ureg_DECL_sampler_view(ureg, hueco_vista(&sx, t), TGSI_TEXTURE_BUFFER, u, u, u, u);
 +      }
 +         break;
 +      case D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_TYPED: declara_uav(&sx, &opcode, CON_TIPO, 0); break;
@@ -13751,7 +13877,7 @@ index 653cb96..63a5d87 100644
           /* Ignore */
           break;
        default:
-@@ -2256,7 +3294,7 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2256,7 +3323,7 @@ Shader_tgsi_translate(const unsigned *code,
              }
  
              /* Try to re-route output depth to Z channel. */
@@ -13760,7 +13886,7 @@ index 653cb96..63a5d87 100644
                 LOG_UNSUPPORTED(opcode.type != D3D10_SB_OPCODE_MOV);
                 dst[0] = ureg_writemask(dst[0], TGSI_WRITEMASK_Z);
                 src[0] = ureg_scalar(src[0], TGSI_SWIZZLE_X);
-@@ -2274,6 +3312,9 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2274,6 +3341,9 @@ Shader_tgsi_translate(const unsigned *code,
        Shader_opcode_free(&opcode);
     }
  
@@ -13770,7 +13896,7 @@ index 653cb96..63a5d87 100644
     if (inside_sub) {
        ureg_ENDSUB(ureg);
     }
-@@ -2301,6 +3342,13 @@ Shader_tgsi_translate(const unsigned *code,
+@@ -2301,6 +3371,13 @@ Shader_tgsi_translate(const unsigned *code,
     if (st_debug & ST_DEBUG_TGSI) {
        tgsi_dump(tokens, 0);
     }
@@ -13785,7 +13911,7 @@ index 653cb96..63a5d87 100644
     return tokens;
  }
 diff --git a/src/gallium/frontends/d3d10umd/State.h b/src/gallium/frontends/d3d10umd/State.h
-index 7c7f2c2..7b1739a 100644
+index 7c7f2c2..54bbdac 100644
 --- a/src/gallium/frontends/d3d10umd/State.h
 +++ b/src/gallium/frontends/d3d10umd/State.h
 @@ -34,9 +34,10 @@
@@ -13819,7 +13945,7 @@ index 7c7f2c2..7b1739a 100644
  struct Device
  {
     struct pipe_context *pipe;
-@@ -88,16 +95,32 @@ struct Device
+@@ -88,16 +95,34 @@ struct Device
     struct pipe_stream_output_target *draw_so_target;
     Shader *bound_empty_gs;
     Shader *bound_vs;
@@ -13832,6 +13958,8 @@ index 7c7f2c2..7b1739a 100644
 +   /* Calculo.cpp: [0] las del calculo, [1] las del dibujo */
 +   struct Uav *uavs[2][MAX_UAVS];
 +   bool uavs_cambian[2], uav_escrita;
++   Shader *bound_gs, *juntas[MESA_SHADER_STAGES];       /* el shader con las texturas juntadas que esta puesto en cada etapa, o NULL */
++   bool vistas_cambian[MESA_SHADER_STAGES];
 +   Shader *bound_ps, *bound_cs, *ps_puesto, *cs_puesto;
 +   unsigned char huecos_b[MESA_SHADER_STAGES], huecos_m[MESA_SHADER_STAGES];
 +   struct pipe_resource *derrame;
@@ -13852,7 +13980,7 @@ index 7c7f2c2..7b1739a 100644
     DXGI_DDI_BASE_CALLBACKS *pDXGIBaseCallbacks;
  
     INT LastEmittedQuerySeqNo;
-@@ -109,6 +132,11 @@ struct Device
+@@ -109,6 +134,11 @@ struct Device
     ElementLayout *element_layout;
     BOOL velems_changed;
     BOOL vbuffers_changed;
@@ -13864,7 +13992,7 @@ index 7c7f2c2..7b1739a 100644
  };
  
  
-@@ -142,27 +170,49 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
+@@ -142,27 +172,49 @@ CastPipeDevice(DXGI_DDI_HDEVICE hDevice)
  }
  
  
@@ -13914,7 +14042,7 @@ index 7c7f2c2..7b1739a 100644
  
  static inline Resource *
  CastResource(D3D10DDI_HRESOURCE hResource)
-@@ -273,6 +323,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
+@@ -273,6 +325,7 @@ CastPipeBlendState(D3D10DDI_HBLENDSTATE hBlendState)
  struct DepthStencilState
  {
     void *handle;
@@ -13922,7 +14050,7 @@ index 7c7f2c2..7b1739a 100644
  };
  
  
-@@ -388,6 +439,7 @@ struct Query
+@@ -388,6 +441,7 @@ struct Query
  
     unsigned pipe_type;
     struct pipe_query *handle;
