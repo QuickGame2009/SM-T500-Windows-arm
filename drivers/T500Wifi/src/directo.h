@@ -116,12 +116,31 @@ static VOID DescubrirCampos(VOID)
     UCHAR n[256]; ULONG o = 0, total = DirectoCampos(n);
     g_LlamarIeN = 0;
     if (g_Des.IeN + g_Yo.PideN + total > sizeof(g_LlamarIe)) return;
-    RtlCopyMemory(g_LlamarIe, g_Des.Ie, g_Des.IeN); g_LlamarIeN = g_Des.IeN;
-    RtlCopyMemory(g_LlamarIe + g_LlamarIeN, g_Yo.Pide, g_Yo.PideN); g_LlamarIeN += g_Yo.PideN;
+    /* los de esta busqueda mandan; los de siempre, solo si no trae: con las dos cosas iban dos campos WPS distintos */
+    if (g_Des.IeN) { RtlCopyMemory(g_LlamarIe, g_Des.Ie, g_Des.IeN); g_LlamarIeN = g_Des.IeN; }
+    else { RtlCopyMemory(g_LlamarIe, g_Yo.Pide, g_Yo.PideN); g_LlamarIeN = g_Yo.PideN; }
     while (o + 6 <= total) {
         const ULONG l = 2 + n[o + 1]; const BOOLEAN wps = n[o + 2] == 0;
         if (!(wps ? EsWps(g_LlamarIe, g_LlamarIeN) : LlevaWfa(g_LlamarIe, g_LlamarIeN, n[o + 5]))) { RtlCopyMemory(g_LlamarIe + g_LlamarIeN, n + o, l); g_LlamarIeN += l; }
         o += l;
+    }
+}
+/* Que nos ha llegado de cada uno: a Windows no le basta la baliza, que no lleva los datos del aparato (atributo 13) */
+static VOID DirectoTramas(const RED *R)
+{
+    static ULONG dichas; static struct { UCHAR Dir[6]; UCHAR Que; } v[8]; static ULONG vn; ULONG i; const ULONG resp = !R->Baliza ? R->N : R->OtraN, bal = R->Baliza ? R->N : R->OtraN;
+    const UCHAR *t[2] = { R->Baliza ? R->Otra : R->T, R->Baliza ? R->T : R->Otra }; const ULONG n[2] = { resp, bal }; const UCHAR que = (UCHAR)((resp > 36) | ((bal > 36) << 1));
+    for (i = 0; i < vn; i++) if (!memcmp(v[i].Dir, R->Dir, 6)) break;
+    if (i < vn && v[i].Que == que) return;
+    if (i == vn) { if (vn == ARRAYSIZE(v)) return; vn++; RtlCopyMemory(v[i].Dir, R->Dir, 6); }
+    v[i].Que = que;
+    if (dichas++ > 20) return;
+    Log("DIRECTO:   de %02X:..:%02X hay %s%s", R->Dir[0], R->Dir[5], resp > 36 ? "respuesta " : "", bal > 36 ? "baliza" : "");
+    for (ULONG x = 0; x < 2; x++) if (n[x] > 36) {
+        UCHAR c[600]; const ULONG m = CampoWfa(t[x] + 36, n[x] - 36, 9, c, sizeof(c)); CHAR s[100]; ULONG k = 0;
+        for (ULONG o = 0; o + 3 <= m && k < 90; o += 3 + L16(c + o + 1)) { if (c[o] > 9) s[k++] = (CHAR)('0' + c[o] / 10 % 10); s[k++] = (CHAR)('0' + c[o] % 10); s[k++] = ' '; }
+        s[k] = 0;
+        NucleoVuelca(x ? "DIRECTO:   su baliza" : "DIRECTO:   su respuesta", 0, R->Canal, t[x] + 24, n[x] - 24); Log("DIRECTO:   atributos: %s", s);
     }
 }
 static VOID DescubrirContar(VOID)               /* a Windows, los aparatos: los que llevan el campo de Wi-Fi Direct */
@@ -131,6 +150,7 @@ static VOID DescubrirContar(VOID)               /* a Windows, los aparatos: los 
         if (!r->Hay || r->N < 36 || (LONG)(r->Cuando - g_Des.Desde) < 0) continue;
         if (!LlevaWfa(r->T + 36, r->N - 36, 9) && !(r->OtraN > 36 && LlevaWfa(r->Otra + 36, r->OtraN - 36, 9))) continue;
         DirectoContar(r, r->T + 36, r->N - 36); if (r->OtraN > 36) DirectoContar(r, r->Otra + 36, r->OtraN - 36);
+        DirectoTramas(r);
         t = WNueva(); a = WAbre(&t, 0x8);
         WPon(&t, 0x2, r->Dir, 6);
         if (!r->Baliza) WPon(&t, 0x9, r->T + 24, r->N - 24);

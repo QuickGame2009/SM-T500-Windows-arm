@@ -128,19 +128,22 @@ static struct { ULONG N; UCHAR S[32]; } g_Llamar[4]; static ULONG g_LlamarN;    
 static UCHAR g_Solo[12]; static ULONG g_SoloN;                    /* si hay, solo estos canales */
 static BOOLEAN BuscarEmpezar(BOOLEAN SoloEscuchar)
 {
-    static ULONG num; ORDEN o = Nueva(); ULONG *p, n = 0, s = 1 + min(g_LlamarN, ARRAYSIZE(g_Llamar)), tubo[40];
+    static ULONG num; ORDEN o = Nueva(); ULONG *p, n = 0, s = 1 + min(g_LlamarN, ARRAYSIZE(g_Llamar)), tubo[40]; const BOOLEAN directa = !SoloEscuchar && g_LlamarN == 1 && g_Llamar[0].N == 7 && !memcmp(g_Llamar[0].S, "DIRECT-", 7);
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) {
         BOOLEAN va = !g_SoloN;
         for (ULONG j = 0; j < g_SoloN; j++) if (g_Solo[j] == g_Canales[i].Canal) va = TRUE;
         if (va) tubo[n++] = g_Canales[i].Mhz;
     }
     if (SoloEscuchar) s = 0;
+    if (directa) s = 1;                         /* Wi-Fi Direct: solo a "DIRECT-", nunca a todas */
     p = Tlv(&o, 0x4D, 100);
     p[0] = 0xA000 | (++num & 0xFFF); p[1] = 0xA001; p[2] = 0; p[3] = g_Conectado ? 1 : 3; p[4] = 0x11F; p[5] = 50; p[6] = 150; p[7] = 50; p[8] = 500; p[12] = 20000; p[13] = 5;
-    p[14] = 0x10 | 0x20 | (s ? 0 : 1); p[16] = n; p[17] = 1; p[18] = s; p[19] = s ? g_LlamarIeN : 0; p[20] = 3;
+    p[14] = 0x10 | 0x20 | (s ? 0 : 1) | (directa ? 8 : 0);      /* 8: se anuncian velocidades OFDM; a quien solo diga las de 802.11b no se le contesta en Wi-Fi Direct */
+    if (directa) p[5] = 100;
+    p[16] = n; p[17] = 1; p[18] = s; p[19] = s ? g_LlamarIeN : 0; p[20] = 3;
     p = Tlv(&o, 0x10, 4 * n); RtlCopyMemory(p, tubo, 4 * n);
     p = Tlv(&o, 0x13, 36 * s);
-    for (ULONG i = 1; i < s; i++, p += 9) { p[0] = g_Llamar[i - 1].N; RtlCopyMemory(p + 1, g_Llamar[i - 1].S, 32); }        /* la ultima, vacia: a todas */
+    for (ULONG i = 1; i < s + directa; i++, p += 9) { p[0] = g_Llamar[i - 1].N; RtlCopyMemory(p + 1, g_Llamar[i - 1].S, 32); }        /* la ultima, vacia: a todas */
     p = Tlv(&o, 0x13, 8); PonMac(p, g_Todos);
     p = Tlv(&o, 0x11, s ? (g_LlamarIeN + 3) & ~3u : 0); if (s && g_LlamarIeN) RtlCopyMemory(p, g_LlamarIe, g_LlamarIeN);
     g_BuscaFin = FALSE; g_Buscando = 0xA000 | (num & 0xFFF);

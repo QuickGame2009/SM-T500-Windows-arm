@@ -135,8 +135,8 @@ static UCHAR*Radio(ULONG64 f){for(ULONG i=0;i<g_RxCachoN;i++)if(f>=g_RxCacho[i].
 static void DatoRx(const UCHAR*f,ULONG n){ULONG w=*(ULONG*)(size_t)idx;assert(rxlee!=w);ULONG64 b=((ULONG64*)(size_t)anillo)[rxlee];rxlee=(rxlee+1)&2047;{UCHAR*z=Radio(b);assert(*(ULONG*)z==0);*(ULONG*)z=0x80000000;*(ULONG*)(z+32)=0x1400;memcpy(z+356,f,n);}UCHAR m[20]={0x12,0,1,0,0,0,1,0};memcpy(m+8,&b,8);m[16]=n;m[17]=n>>8;Htc(1,1,m,20,0);}
 static int vuelve,vueltos,solo;
 static int p2p,p2pv,nvdev,roc,pd,pdmudo;
-static void Busca2(const UCHAR*d,ULONG n){ULONG t,k;const ULONG*p=(void*)Marca(d,n,0x4d,0,&t);const ULONG*c=(void*)Marca(d,n,0x10,0,&k);assert(p2pv++?p[16]==3&&c[0]==2412&&c[1]==2437&&c[2]==2462:p[16]==37);assert(p[18]==2);
-  const ULONG*s=(void*)Marca(d,n,0x13,0,&t);assert(t==72&&s[0]==7&&!memcmp(s+1,"DIRECT-",7)&&!s[9]);const UCHAR*ie=(void*)Marca(d,n,0x11,0,&t);ULONG L=p[19],o=0;assert(L<=t);while(o<L){assert(ie[o]==221);o+=2+ie[o+1];}assert(o==L);
+static void Busca2(const UCHAR*d,ULONG n){ULONG t,k;const ULONG*p=(void*)Marca(d,n,0x4d,0,&t);const ULONG*c=(void*)Marca(d,n,0x10,0,&k);assert(p2pv++?p[16]==3&&c[0]==2412&&c[1]==2437&&c[2]==2462:p[16]==37);assert(p[18]==1);
+  const ULONG*s=(void*)Marca(d,n,0x13,0,&t);assert(t==36&&p[18]==1&&(p[14]&8)&&s[0]==7&&!memcmp(s+1,"DIRECT-",7));const UCHAR*ie=(void*)Marca(d,n,0x11,0,&t);ULONG L=p[19],o=0;assert(L<=t);while(o<L){assert(ie[o]==221);o+=2+ie[o+1];}assert(o==L);
   ULONG q=6,w=ie[1]+2;while(q<w)q+=4+(ie[q+2]<<8|ie[q+3]);assert(q==w&&EsWps(ie,L));UCHAR b[99];assert(CampoWfa(ie,L,9,b,99)==13&&CampoWfa(ie,L,10,b,99)==9);
   static UCHAR f[900];UCHAR tv[6]={0x6a,1,2,3,4,5};ULONG z=Baliza(f,tv,"DIRECT-",0x50,6);memcpy(f+4,YOM,6);
   static const UCHAR a[]={221,45,0x50,0x6f,0x9a,9,2,2,0,0x25,0,13,31,0,0x6a,1,2,3,4,5,1,0x88,0,7,0,0x50,0xf2,4,0,1,0,0x10,0x11,0,7,'J','V','C',' ','%','s','4', 0,0,0,0,0};
