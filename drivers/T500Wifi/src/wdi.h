@@ -464,8 +464,8 @@ static VOID Atender(ENCARGO *O)
         RedSuelta(O, 0);
         return;                                 /* el fin, cuando acabe */
     case Q_CONECTAR: case Q_CAMBIAR: r = Conectar(O); Fin(O->Que, O->Tx, O->Puerto, r); break;
-    case Q_DESCONECTAR: Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
-    case Q_REINICIAR: BusquedaFin(0); Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_DESCONECTAR: Log("WDI: Windows pide desconectar"); Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_REINICIAR: if (g_Conectado) Log("WDI: Windows pide empezar de cero"); BusquedaFin(0); Soltar(TRUE, 7); Fin(O->Que, O->Tx, O->Puerto, 0); break;
     case Q_MODO: Fin(O->Que, O->Tx, O->Puerto, 0); break;
     case Q_RADIO: {
         TIRA t = WNueva(); UCHAR e[2] = { 1, 1 };

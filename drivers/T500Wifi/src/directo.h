@@ -23,6 +23,12 @@ static BOOLEAN DirectoEs(const RED *R)          /* se anuncia, pero no es una re
     ULONG k; const UCHAR *s = Ie(R->T + 36, R->N - 36, 0, &k);
     return s && k == 7 && !memcmp(s, "DIRECT-", 7);
 }
+static const UCHAR g_Tele[] = { 221, 13, 0x50, 0x6F, 0x9A, 10,  0, 0, 6, 0x00, 0x10, 0x1C, 0x44, 0, 50 };               /* mandamos imagen, disponibles, puerto 7236, 50 Mbit/s */
+static BOOLEAN PideTele(const UCHAR *D, ULONG N)  /* en la orden viene lo que anuncia el otro: es una pantalla? */
+{
+    for (ULONG i = 0; i + 13 <= N; i++) if (D[i] == 221 && D[i + 2] == 0x50 && D[i + 3] == 0x6F && D[i + 4] == 0x9A && D[i + 5] == 10 && D[i + 6] == 0 && (D[i + 10] & 3) != 0 && (D[i + 10] & 3) != 2) return TRUE;
+    return FALSE;
+}
 static ULONG DirectoCampos(UCHAR *B)            /* lo que decimos de nosotros al llamar */
 {
     static const UCHAR antes[] = { 221, 0, 0x00, 0x50, 0xF2, 0x04,
@@ -33,11 +39,10 @@ static ULONG DirectoCampos(UCHAR *B)            /* lo que decimos de nosotros al
         0x10, 0x11, 0, 7, 'S', 'M', '-', 'T', '5', '0', '0',
         0x10, 0x49, 0, 6, 0x00, 0x37, 0x2A, 0, 1, 0x20 };                                         /* WPS 2.0 */
     static const UCHAR p2p[] = { 221, 17, 0x50, 0x6F, 0x9A, 9,  2, 2, 0, 0x25, 0,  6, 5, 0, 'E', 'S', 4, 81, 6 };       /* que sabemos hacer; escuchamos en el canal 6 */
-    static const UCHAR wfd[] = { 221, 13, 0x50, 0x6F, 0x9A, 10,  0, 0, 6, 0x00, 0x10, 0x1C, 0x44, 0, 50 };               /* mandamos imagen, disponibles, puerto 7236, 50 Mbit/s */
     ULONG o = sizeof(antes);
     RtlCopyMemory(B, antes, o); B[1] = (UCHAR)(o - 2); RtlCopyMemory(B + 36, g_Mac, 6);
-    C_ASSERT(sizeof(p2p) == 19 && sizeof(wfd) == 15);
-    RtlCopyMemory(B + o, p2p, sizeof(p2p)); o += sizeof(p2p); RtlCopyMemory(B + o, wfd, sizeof(wfd)); return o + sizeof(wfd);
+    C_ASSERT(sizeof(p2p) == 19 && sizeof(g_Tele) == 15);
+    RtlCopyMemory(B + o, p2p, sizeof(p2p)); o += sizeof(p2p); RtlCopyMemory(B + o, g_Tele, sizeof(g_Tele)); return o + sizeof(g_Tele);
 }
 static VOID DirectoContar(const RED *R, const UCHAR *P, ULONG N)
 {
@@ -105,7 +110,7 @@ static VOID DirectoEmpezar(VOID)
 }
 /* ---- lo que pide Windows ---- */
 static struct {
-    BOOLEAN Va; ULONG Tx, Desde, Siguiente, Hechas, Repite, Entre, CanalN, IeN; USHORT Puerto; UCHAR Canal[12], Ie[256];
+    BOOLEAN Va; ULONG Tx, Desde, Siguiente, Hechas, Repite, Entre, CanalN, IeN; USHORT Puerto; UCHAR Canal[12], Ie[256], Nombre[32]; ULONG NombreN;
 } g_Des;                                        /* la busqueda en marcha */
 static struct { UCHAR Nombre[32], Tipo[8], Pide[200]; ULONG NombreN, PideN, Metodos; UCHAR Cap; BOOLEAN Hay; } g_Yo;     /* lo que Windows quiere que digamos de la tablet */
 static BOOLEAN LlevaWfa(const UCHAR *P, ULONG N, UCHAR Tipo) { const UCHAR *r; ULONG k; for (; (r = Ie(P, N, 221, &k)) != NULL; N -= (ULONG)(r + k - P), P = r + k) if (k >= 4 && r[0] == 0x50 && r[1] == 0x6F && r[2] == 0x9A && r[3] == Tipo) return TRUE; return FALSE; }
@@ -129,7 +134,7 @@ static VOID DescubrirCampos(VOID)
 static VOID DirectoTramas(const RED *R)
 {
     static ULONG dichas; static struct { UCHAR Dir[6]; UCHAR Que; } v[8]; static ULONG vn; ULONG i; const ULONG resp = !R->Baliza ? R->N : R->OtraN, bal = R->Baliza ? R->N : R->OtraN;
-    const UCHAR *t[2] = { R->Baliza ? R->Otra : R->T, R->Baliza ? R->T : R->Otra }; const ULONG n[2] = { resp, bal }; const UCHAR que = (UCHAR)((resp > 36) | ((bal > 36) << 1));
+    const UCHAR *t[2] = { R->Baliza ? R->Otra : R->T, R->Baliza ? R->T : R->Otra }; const ULONG n[2] = { resp, bal }; const UCHAR que = (UCHAR)((resp > 36) | ((bal > 36) << 1) | ((R->Wps == 3) << 2));
     for (i = 0; i < vn; i++) if (!memcmp(v[i].Dir, R->Dir, 6)) break;
     if (i < vn && v[i].Que == que) return;
     if (i == vn) { if (vn == ARRAYSIZE(v)) return; vn++; RtlCopyMemory(v[i].Dir, R->Dir, 6); }
@@ -181,6 +186,11 @@ static VOID Descubrir(const ENCARGO *O)
     if (p && n >= 18) { g_Des.Repite = p[13]; g_Des.Entre = L32(p + 14); if (L32(p) == 4) { static const UCHAR s[] = { 1, 6, 11 }; RtlCopyMemory(g_Des.Canal, s, 3); g_Des.CanalN = 3; } }
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0xE8, i, &n)) != NULL; i++) for (ULONG j = 0; (q = WTlv(p, n, 0x2C, j, &k)) != NULL; j++) if ((c = WTlv(q, k, 0x41, 0, &t)) != NULL)
         for (ULONG x = 0; x + 4 <= t && g_Des.CanalN < sizeof(g_Des.Canal); x += 4) { ULONG y = 0; while (y < g_Des.CanalN && g_Des.Canal[y] != (UCHAR)L32(c + x)) y++; if (y == g_Des.CanalN && MhzDe(L32(c + x))) g_Des.Canal[g_Des.CanalN++] = (UCHAR)L32(c + x); }
+    p = WTlv(O->D, O->N, 0x3B, 0, &n);
+    if (p && n > 7 && n <= 32 && !memcmp(p, "DIRECT-", 7)) {       /* a uno concreto, del que ya se sabe el canal: Windows lo repite hasta que el otro abre el boton */
+        RtlCopyMemory(g_Des.Nombre, p, n); g_Des.NombreN = n;
+        for (ULONG i = 0; i < ARRAYSIZE(g_Red) && !g_Des.CanalN; i++) { ULONG l; const UCHAR *x = g_Red[i].Hay && g_Red[i].N > 36 ? Ie(g_Red[i].T + 36, g_Red[i].N - 36, 0, &l) : NULL; if (x && l == n && !memcmp(x, p, n)) { g_Des.Canal[0] = (UCHAR)g_Red[i].Canal; g_Des.CanalN = 1; } }
+    }
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x5, i, &n)) != NULL; i++) if (n <= sizeof(g_Des.Ie) - g_Des.IeN) { RtlCopyMemory(g_Des.Ie + g_Des.IeN, p, n); g_Des.IeN += n; }
     { static ULONG dichos; if (dichos++ < 40) Log("DIRECTO: Windows pide buscar: %u veces, cada %u ms, %u canales, %u bytes suyos", g_Des.Repite, g_Des.Entre, g_Des.CanalN, g_Des.IeN); }
 }
@@ -252,6 +262,8 @@ static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con l
     x = o; o += DirectoP2p(b + o, g, gn, cap);
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x5, i, &n)) != NULL; i++) if (n <= 900 - o) { RtlCopyMemory(b + o, p, n); o += n; }
     if (!EsWps(b + x, o - x)) { static const UCHAR wps[] = { 221, 10, 0x00, 0x50, 0xF2, 0x04, 0x10, 0x08, 0, 2, 0x00, 0x80 }; RtlCopyMemory(b + o, wps, sizeof(wps)); o += sizeof(wps); }        /* con el boton */
+    /* a una pantalla se le dice que queremos mandarle imagen: sin esto contesta que si, pero no abre el boton (1-ene) */
+    if (PideTele(O->D, O->N) && !LlevaWfa(b + x, o - x, 10)) { RtlCopyMemory(b + o, g_Tele, sizeof(g_Tele)); o += sizeof(g_Tele); }
     NucleoVuelca("  mandamos", tipo, 0, b + x, o - x);
     DescubrirFin(0); BusquedaFin(0); BuscarParar();
     alta = !g_Conectado || memcmp(dir, g_Ap, 6);
@@ -324,6 +336,7 @@ static VOID DirectoMirar(VOID)
         if (!g_Esc.Va) { DescubrirFin(0); return; }
         g_Esc.Directo = TRUE;
         RtlZeroMemory(g_Llamar[0].S, 32); RtlCopyMemory(g_Llamar[0].S, "DIRECT-", 7); g_Llamar[0].N = 7; g_LlamarN = 1;
+        if (g_Des.NombreN) { RtlCopyMemory(g_Llamar[0].S, g_Des.Nombre, g_Des.NombreN); g_Llamar[0].N = g_Des.NombreN; }
         DescubrirCampos();
         if (g_Des.CanalN) { RtlCopyMemory(g_Solo, g_Des.Canal, g_Des.CanalN); g_SoloN = g_Des.CanalN; }
         else if (g_Des.Hechas & 3) { RtlCopyMemory(g_Solo, social, sizeof(social)); g_SoloN = sizeof(social); }
@@ -347,6 +360,6 @@ static VOID DirectoMirar(VOID)
 }
 static VOID DirectoBusqueda(VOID)
 {
-    if (g_Des.Va) { DescubrirContar(); g_LlamarN = g_LlamarIeN = 0; g_Des.Siguiente = Ms() + (g_Des.CanalN || !(g_Des.Hechas & 3) ? min(g_Des.Entre, 5000) : 100); return; }
+    if (g_Des.Va) { DescubrirContar(); g_LlamarN = g_LlamarIeN = 0; g_Des.Siguiente = Ms() + (g_Des.NombreN ? 400 : g_Des.CanalN || !(g_Des.Hechas & 3) ? min(g_Des.Entre, 5000) : 100); return; }
     DirectoMirarRedes(); g_LlamarN = g_LlamarIeN = 0; g_Dir.Siguiente = Ms() + 150;        /* ha acabado una vuelta */
 }

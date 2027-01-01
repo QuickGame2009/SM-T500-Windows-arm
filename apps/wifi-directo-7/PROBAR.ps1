@@ -1,5 +1,5 @@
 ﻿# Comprueba que Windows ve el Wi-Fi Direct, busca pantallas con el y pide emparejarse con una.  No instala nada ni reinicia.
-$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\directo6.zip"; $sal = "$t\resultado.txt"
+$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\directo7.zip"; $sal = "$t\resultado.txt"
 Remove-Item $t, $zip -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $t -Force | Out-Null
 function Di($x, $c = 'Gray') { Write-Host $x -ForegroundColor $c; Add-Content $sal $x -Encoding UTF8 }
 function Apunta($x) { Add-Content $sal $x -Encoding UTF8 }
@@ -7,7 +7,7 @@ function Lineas($f) { try { $s = New-Object IO.FileStream $f, 'Open', 'Read', 'R
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $global:asTask = ([WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Espera($op, $tipo, $seg) { $k = $global:asTask.MakeGenericMethod($tipo).Invoke($null, @($op)); if (-not $k.Wait($seg * 1000)) { throw "no acaba en $seg s" }; $k.Result }
-Di "WI-FI DIRECT 6, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+Di "WI-FI DIRECT 7, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 $k = Get-ItemProperty $par -ErrorAction SilentlyContinue
 Apunta "Directa $($k.Directa) DirectaVa $($k.DirectaVa) Hecho $($k.Hecho) Fallos $($k.Fallos)"
 $n0 = [Math]::Max(0, @(Lineas $log).Count - 1)
@@ -29,17 +29,22 @@ try {
 if ($lista.Count) {
     $d = $lista[0]
     if ($lista.Count -gt 1 -and -not $env:T500_PRUEBA) { for ($i = 0; $i -lt $lista.Count; $i++) { Write-Host "  $($i + 1). $($lista[$i].Name)" }; $r = 0; if ([int]::TryParse((Read-Host 'Cual es tu PC? (numero)'), [ref]$r) -and $r -ge 1 -and $r -le $lista.Count) { $d = $lista[$r - 1] } }
+    $ping = Start-Job { param($f) while ($true) { $r = Test-Connection 1.1.1.1 -Count 1 -ErrorAction SilentlyContinue; Add-Content $f "$(Get-Date -Format 'HH:mm:ss') $(if ($r) { "$($r.ResponseTime) ms" } else { 'NO' })"; Start-Sleep 1 } } -ArgumentList "$t\internet.txt"
     Di "Pidiendo emparejarse con $($d.Name)...  (todavia es normal que al final no conecte)"
+    Write-Host '  MIRA EL PC: si pregunta si dejas que se conecte, di que si.' -ForegroundColor Yellow
     try { $r = Espera ($d.Pairing.PairAsync()) ([Windows.Devices.Enumeration.DevicePairingResult]) 60; Di "  emparejar: $($r.Status)" } catch { Di "  emparejar: $($_.Exception.Message) $($_.Exception.InnerException.Message)" }
     try { $r = Espera ([Windows.Devices.WiFiDirect.WiFiDirectDevice]::FromIdAsync($d.Id)) ([Windows.Devices.WiFiDirect.WiFiDirectDevice]) 60; Di "  conectar: $(if ($r) { $r.ConnectionStatus } else { 'nada' })" } catch { Di "  conectar: $($_.Exception.Message) $($_.Exception.InnerException.Message)" }
 }
-Start-Sleep 2; $red2 = Test-Connection 1.1.1.1 -Count 3 -Quiet
+Apunta "fin de las pruebas $(Get-Date -Format 'HH:mm:ss')"
+Write-Host 'Mirando si vuelve internet, hasta un minuto...'; $red2 = $false; $segs = 0; for ($i = 0; $i -lt 15; $i++) { Start-Sleep 2; $red2 = Test-Connection 1.1.1.1 -Count 1 -Quiet; Apunta "  $(Get-Date -Format 'HH:mm:ss') internet $red2, tarjeta $((Get-NetAdapter -Name 'Wi-Fi' -ErrorAction SilentlyContinue).Status)"; if ($red2 -and ++$segs -ge 3) { break } }
+if (-not $env:T500_PRUEBA) { $av = Read-Host 'Ha salido algun aviso en el PC? (S/N)'; Apunta "aviso en el PC: $av" }
 $l = @(Lineas $log | Select-Object -Skip $n0)
 Di "Peticion enviada: $(if ($l -match 'DIRECTO: la trama ha llegado') { 'SI' } else { 'no' });  contesta: $(if ($l -match 'CONTESTA') { 'SI' } else { 'no' });  Windows pide entrar en el grupo: $(if ($l -match 'quiere entrar en el grupo') { 'SI' } else { 'no' })"
 Di "Internet al acabar: $(if ($red2) { 'bien' } else { 'NO' })"
+if ($ping) { Stop-Job $ping; Remove-Job $ping -Force }
 Lineas $log | Select-Object -Last 4000 | Set-Content "$t\T500Wifi.log" -Encoding UTF8
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WLAN-AutoConfig/Operational'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\wlan.txt" -Encoding UTF8
 Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'NDIS|WiFi|Wlan|NetAdapter|PnP|T500|Service Control' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\sistema.txt" -Encoding UTF8
 foreach ($f in 'ensayo.txt', 'ensayo.log') { Copy-Item "$aqui\$f" $t -ErrorAction SilentlyContinue }
 Compress-Archive "$t\*" $zip -Force; Remove-Item $t -Recurse -Force
-Write-Host ''; Write-Host 'LISTO.  Mandame directo6.zip, de esta misma carpeta.' -ForegroundColor Green
+Write-Host ''; Write-Host 'LISTO.  Mandame directo7.zip, de esta misma carpeta.' -ForegroundColor Green

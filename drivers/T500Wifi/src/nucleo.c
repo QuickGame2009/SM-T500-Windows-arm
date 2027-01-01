@@ -169,7 +169,7 @@ static BOOLEAN Preparar(VOID)
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
 volatile BOOLEAN g_Denso, g_PantallaFuera;
-volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6], g_DirAparato[6]; volatile LONG g_Llegan; ULONG g_Dicho[96], g_Variante; static ULONG g_Ensayo; static BOOLEAN g_ConDirecto; volatile LONG g_Buscadas;
+volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6], g_DirAparato[6]; volatile LONG g_Llegan; ULONG g_Dicho[400], g_Variante; static ULONG g_Ensayo; static BOOLEAN g_ConDirecto; volatile LONG g_Buscadas;
 volatile ULONG g_Prisa;
 static PVOID g_AvisoPantalla;
 static NTSTATUS PantallaCambia(LPCGUID G, PVOID V, ULONG N, PVOID C)

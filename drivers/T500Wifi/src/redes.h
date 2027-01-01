@@ -128,7 +128,7 @@ static struct { ULONG N; UCHAR S[32]; } g_Llamar[4]; static ULONG g_LlamarN;    
 static UCHAR g_Solo[12]; static ULONG g_SoloN;                    /* si hay, solo estos canales */
 static BOOLEAN BuscarEmpezar(BOOLEAN SoloEscuchar)
 {
-    static ULONG num; ORDEN o = Nueva(); ULONG *p, n = 0, s = 1 + min(g_LlamarN, ARRAYSIZE(g_Llamar)), tubo[40]; const BOOLEAN directa = !SoloEscuchar && g_LlamarN == 1 && g_Llamar[0].N == 7 && !memcmp(g_Llamar[0].S, "DIRECT-", 7);
+    static ULONG num; ORDEN o = Nueva(); ULONG *p, n = 0, s = 1 + min(g_LlamarN, ARRAYSIZE(g_Llamar)), tubo[40]; const BOOLEAN directa = !SoloEscuchar && g_LlamarN == 1 && g_Llamar[0].N >= 7 && !memcmp(g_Llamar[0].S, "DIRECT-", 7);
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz < 5000 || g_Alto5 >= g_Canales[i].Mhz) {
         BOOLEAN va = !g_SoloN;
         for (ULONG j = 0; j < g_SoloN; j++) if (g_Solo[j] == g_Canales[i].Canal) va = TRUE;
