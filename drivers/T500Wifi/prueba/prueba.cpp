@@ -30,8 +30,8 @@ extern "C" int Probar()
             MIRA(5, WDI_INDICATION_RADIO_STATUS_PARAMETERS, ParseWdiIndicationRadioStatusFromIhv, CleanupParsedWdiIndicationRadioStatusFromIhv)
             MIRA(6, WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED_PARAMETERS, ParseWdiIndicationSaeAuthParamsNeededFromIhv, CleanupParsedWdiIndicationSaeAuthParamsNeededFromIhv)
             MIRA(8, WDI_INDICATION_ROAMING_NEEDED_PARAMETERS, ParseWdiIndicationRoamingNeededFromIhv, CleanupParsedWdiIndicationRoamingNeededFromIhv)
-            MIRA(14, WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2PSendRequestActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2PSendRequestActionFrameCompleteFromIhv)
-            MIRA(2000, WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED_PARAMETERS, ParseWdiIndicationP2PActionFrameReceivedFromIhv, CleanupParsedWdiIndicationP2PActionFrameReceivedFromIhv)
+            MIRA(14, WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2pSendRequestActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2pSendRequestActionFrameCompleteFromIhv)
+            MIRA(2000, WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED_PARAMETERS, ParseWdiIndicationP2pActionFrameReceivedFromIhv, CleanupParsedWdiIndicationP2pActionFrameReceivedFromIhv)
             MIRA(7, WDI_GET_STATISTICS_PARAMETERS, ParseWdiGetStatisticsFromIhv, CleanupParsedWdiGetStatisticsFromIhv)
             }
             Di("aviso %lu, %lu bytes, version %lx: %08lx\n", h[0], n, v, (ULONG)nd);
