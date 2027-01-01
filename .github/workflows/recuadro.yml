@@ -8,9 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\dx\instalar-gpu.ps1",[ref]$null,[ref]$e); "errores de sintaxis: $($e.Count)"
-          Expand-Archive dx\arreglar-32bits.zip C:\q; cd C:\q\arreglar-32bits
+          Expand-Archive dx\arreglar-32bits.zip C:\q; Copy-Item dx\falso.exe C:\q\arreglar-32bits\cubo-x86.exe -Force; cd C:\q\arreglar-32bits
           $k='HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'; New-Item $k | Out-Null; Set-ItemProperty $k DriverDesc 'Pantalla SM-T500'
           Set-Content C:\Windows\SysWOW64\T500D3D.dll x
-          cmd /c "echo n| ARREGLAR.cmd"
-          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',') $((Get-Item $k).GetValueKind('UserModeDriverNameWow'))"; exit 0
+          cmd /c "ARREGLAR.cmd < nul"; Get-Content resultado.txt
+          "=== otra vez"; cmd /c "ARREGLAR.cmd < nul"
+          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',')"; exit 0
