@@ -428,7 +428,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
     if (!NucleoDirecto()) return st;
 
-    WIFI_WIFIDIRECT_CAPABILITIES w = {}; WIFI_WIFIDIRECT_CAPABILITIES_INIT(&w);
+    WIFI_WIFIDIRECT_CAPABILITIES w = {}; w.Size = sizeof(w);
     static WDI_MAC_ADDRESS papel; DOT11_AUTH_CIPHER_PAIR wu[] = { { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_WEP } };
     RtlCopyMemory(g_DirPapel, g_Dir, 6); g_DirPapel[0] |= 2; g_DirPapel[4] ^= 0x80; RtlCopyMemory(papel.Address, g_DirPapel, 6);
     w.WFDRoleCount = 1; w.ConcurrentGOCount = 0; w.ConcurrentClientCount = 1;
