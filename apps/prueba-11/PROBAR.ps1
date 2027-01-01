@@ -5,7 +5,7 @@ function Di($t) { Write-Host $t; Add-Content $sal $t -Encoding UTF8 }
 Di "Direct3D 11_0, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 if ((Get-Service T500Gpu -ErrorAction SilentlyContinue).Status -ne 'Running') { Di 'T500Gpu no esta en marcha.'; Read-Host 'Pulsa Intro'; exit 1 }
 $n0 = @(Get-Content "$env:windir\T500Gpu.log" -ErrorAction SilentlyContinue).Count; $env:T500_DICE = '1'
-$pruebas = @(@('calculo', 3, '/calculo'), @('teselado', 2, '/teselado'), @('escenas-11', 2, '/compara'), @('escenas-10', 1, '/compara'), @('escenas-windows', 0, '/compara'), @('dibujo-2d', 0, '/2d'))
+$pruebas = @(@('calculo', 3, '/calculo'), @('teselado', 2, '/teselado'), @('escenas-11', 2, '/compara'), @('escenas-10', 1, '/compara'), @('escenas-windows', 0, '/compara'), @('dibujo-2d', 0, '/2d'), @('dibujo-2d-11', 2, '/2d'))
 $i = 0
 foreach ($p in $pruebas) {
     $i++; Write-Host "Prueba $i de $($pruebas.Count): $($p[0])..." -ForegroundColor Cyan; $env:T500_DDI11 = "$($p[1])"
@@ -23,6 +23,7 @@ $r = Get-Content $sal; $malos = @($r | Where-Object { $_ -match 'NO ACABA|salida
 foreach ($q in '^DIRECT3D 11_0: \d', '^TESELADO: 0 mal', '^DIRECT2D: \d') { if (-not ($r -match $q)) { $malos++ } }
 $malos += @($r | Where-Object { $_ -match '^  11\.0 .* MAL:' -and $_ -notmatch 'logicas|\(11\.1\)' }).Count       # esas dos son del 11_1, que no se activa
 if (@($r -match '^0 escenas mal').Count -ne 3) { $malos++ }
+if (@($r -match '^DIRECT2D: [0-3] mal').Count -ne 2) { $malos++ }
 Write-Host ''
 if ($malos) { Write-Host 'Algo no ha salido bien: NO se instala nada.  Mandame resultado.zip' -ForegroundColor Yellow; Read-Host 'Pulsa Intro para cerrar'; exit }
 Write-Host 'TODO BIEN.  Se puede instalar en Windows (hay que reiniciar una vez; VOLVER.cmd pone lo de antes).' -ForegroundColor Green

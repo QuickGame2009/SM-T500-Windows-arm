@@ -9141,13 +9141,14 @@ index 3da92ee..bfd638f 100644
  /* Unfortunately WinDDK's d3d10umddi.h defines D3D10.x constants as global
   * const variables instead of preprocessor defines, causing LINK to fail due
 diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-index ea61523..0ef198d 100644
+index ea61523..f3ffef3 100644
 --- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
 +++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
-@@ -35,9 +35,13 @@
+@@ -35,12 +35,29 @@
  #include "DxgiFns.h"
  #include "Format.h"
  #include "State.h"
++#include "Once.h"
 +#include "Traza.h"
  
  #include "Debug.h"
@@ -9158,7 +9159,22 @@ index ea61523..0ef198d 100644
  #include "util/format/u_format.h"
  
  
-@@ -61,7 +65,48 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
++/* si se esta midiendo (t500_mide.c), apuntar cada imagen: cuanto se ha esperado a la GPU y cuanto tarda Windows en cogerla */
++extern "C" { extern int t500_modos; extern const char *t500_modo_nombre[4]; bool t500_mide_hay(void); void t500_fotograma(const uint64_t *c, double leer, double gdi, unsigned w, unsigned h); void t500_cuentas(struct pipe_context *p, uint64_t *v); }
++static void
++Mide(struct Device *d, Resource *r, double espera, double windows)
++{
++   if (!t500_mide_hay()) return;
++   static const char *const N[4] = { "interfaz 10.1", "nivel 10_1", "nivel 11_0", "nivel 11_1" };
++   t500_modos = 1; t500_modo_nombre[0] = N[Quiere11() & 3];
++   uint64_t v[8]; t500_cuentas(d->pipe, v);
++   t500_fotograma(v, espera, windows, r->resource->width0, r->resource->height0);
++}
++
+ /*
+  * ----------------------------------------------------------------------
+  *
+@@ -61,9 +78,57 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
     struct Device *device = CastDevice(pPresentData->hDevice);
     Resource *pSrcResource = CastResource(pPresentData->hSurfaceToPresent);
  
@@ -9166,6 +9182,7 @@ index ea61523..0ef198d 100644
 +   T5T("PRESENTA %p", pSrcResource->resource);
 +   /* que este todo mandado de verdad (freedreno manda en otro hilo): el driver de pantalla espera solo hasta el ultimo trabajo que haya */
 +   struct pipe_fence_handle *aviso = NULL;
++   double espera = 0;
 +   device->pipe->flush(device->pipe, &aviso, 0);
 +   if (aviso) {
 +      struct pipe_screen *pantalla = device->pipe->screen;
@@ -9178,6 +9195,7 @@ index ea61523..0ef198d 100644
 +         QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a);
 +         const bool ok = pantalla->fence_finish(pantalla, device->pipe, device->anterior, 1000000000ull);
 +         QueryPerformanceCounter(&b);
++         espera = (b.QuadPart - a.QuadPart) * 1e6 / f.QuadPart;
 +         if ((b.QuadPart - a.QuadPart) * 1000 / f.QuadPart >= 5) lentas++;
 +         if (!ok || InterlockedIncrement(&n) == 3000) {
 +            DebugPrintf("freno: %s; %ld de %ld imagenes han esperado a la GPU\n", ok ? "va bien" : "una imagen tarda mas de 1 s", lentas, n);
@@ -9199,7 +9217,11 @@ index ea61523..0ef198d 100644
 +      p.hDstAllocation = pPresentData->hDstResource ? CastResource(pPresentData->hDstResource)->hAlloc : 0;
 +      p.pDXGIContext = pPresentData->pDXGIContext;
 +      p.hContext = device->hContext;
++      LARGE_INTEGER t0, t1, tf;
++      QueryPerformanceFrequency(&tf); QueryPerformanceCounter(&t0);
 +      HRESULT hr = device->pDXGIBaseCallbacks->pfnPresentCb(device->hDevice, &p);
++      QueryPerformanceCounter(&t1);
++      Mide(device, pSrcResource, espera, (t1.QuadPart - t0.QuadPart) * 1e6 / tf.QuadPart);
 +      static LONG visto;
 +      if (FAILED(hr) || (hr != S_OK && InterlockedIncrement(&visto) < 20))
 +         DebugPrintf("presentar: %08lx; %ux%u, avisos %x, cada %u, a %x\n", hr, pSrcResource->resource->width0, pSrcResource->resource->height0, pPresentData->Flags.Value, (unsigned)pPresentData->FlipInterval, p.hDstAllocation);
@@ -9207,8 +9229,11 @@ index ea61523..0ef198d 100644
 +   }
     device->pipe->screen->flush_frontbuffer(device->pipe->screen, device->pipe, 
        pSrcResource->resource, 0, 0, pPresentData->pDXGIContext, 0, NULL);
++   Mide(device, pSrcResource, espera, 0);
  
-@@ -114,8 +159,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
+    return S_OK;
+ }
+@@ -114,8 +179,20 @@ _GetGammaCaps( DXGI_DDI_ARG_GET_GAMMA_CONTROL_CAPS *GetCaps )
  HRESULT APIENTRY
  _SetDisplayMode( DXGI_DDI_ARG_SETDISPLAYMODE *SetDisplayMode )
  {
@@ -9230,7 +9255,7 @@ index ea61523..0ef198d 100644
     return S_OK;
  }
  
-@@ -185,6 +242,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -185,6 +262,19 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  
     struct pipe_resource *resource0 = CastPipeResource(RotateResourceIdentities->pResources[0]);
  
@@ -9250,7 +9275,7 @@ index ea61523..0ef198d 100644
     assert(resource0);
     LOG_UNSUPPORTED(resource0->last_level);
  
-@@ -256,7 +326,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
+@@ -256,7 +346,27 @@ _RotateResourceIdentities( DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *RotateResour
  HRESULT APIENTRY
  _Blt(DXGI_DDI_ARG_BLT *Blt)
  {
@@ -10644,15 +10669,15 @@ index 0000000..1bab5d8
 +}
 diff --git a/src/gallium/frontends/d3d10umd/Once.cpp b/src/gallium/frontends/d3d10umd/Once.cpp
 new file mode 100644
-index 0000000..8d57e27
+index 0000000..e4f8856
 --- /dev/null
 +++ b/src/gallium/frontends/d3d10umd/Once.cpp
 @@ -0,0 +1,442 @@
 +/*
 + * Once.cpp - la DLL con la version 11.1 de la interfaz de Direct3D (D3D11_1DDI), sin subir de nivel: sigue siendo 10_1.
 + * Hace falta para ofrecer video (ID3D11VideoDevice).  Casi todo es lo de 10.1 con otros parametros.
-+ * Quien la usa (Quiere11): los programas de Windows, no (10.1); los de Chromium (Edge, Chrome, Steam...), con nivel 11_0, que lo exigen para el video; el resto, si.
-+ * Se puede cambiar con C:\Windows\T500Gpu\once.txt (uno por linea: programa.exe 0, 1 o 2; * = todos) o con T500_DDI11.
++ * Quien la usa (Quiere11): los programas de Windows, no (10.1); todos los demas, si, y con nivel 11_0.
++ * Se puede cambiar con C:\Windows\T500Gpu\once.txt (uno por linea: programa.exe 0, 1 o 2; * = todos menos los de Windows) o con T500_DDI11.
 + */
 +#include "DriverIncludes.h"
 +#include <stdio.h>
@@ -10684,15 +10709,15 @@ index 0000000..8d57e27
 +   const char *n = strrchr(p, '\\'); n = n ? n + 1 : p;
 +   GetWindowsDirectoryA(d, sizeof d - 24); strcat(d, "\\T500Gpu\\once.txt");
 +   const size_t w = strlen(d) - strlen("\\T500Gpu\\once.txt");
-+   if (!_strnicmp(p, d, w) && p[w] == '\\') si = 0;                   /* dwm, el explorador... */
-+   else si = strstr(GetCommandLineA(), "--type=gpu-process") ? 2 : 1;
++   const bool de_windows = !_strnicmp(p, d, w) && p[w] == '\\';      /* dwm, el explorador... */
++   si = de_windows ? 0 : 2;
 +   FILE *f = fopen(d, "r");
 +   if (!f) return si;
 +   while (fgets(l, sizeof l, f)) {      /* programa.exe [2]     el 2, con nivel 11_0 */
 +      size_t z = strlen(l); int k = 1;          /* el nombre puede llevar espacios: el numero es lo ultimo */
 +      while (z && (unsigned char)l[z - 1] <= ' ') l[--z] = 0;
 +      if (z > 2 && l[z - 2] == ' ' && l[z - 1] >= '0' && l[z - 1] <= '3') { k = l[z - 1] - '0'; l[z -= 2] = 0; }
-+      if (z && (!strcmp(l, "*") || !_stricmp(l, n))) si = k;
++      if (z && (!strcmp(l, "*") ? !de_windows : !_stricmp(l, n))) si = k;
 +   }
 +   fclose(f);
 +   return si;
@@ -11064,7 +11089,7 @@ index 0000000..8d57e27
 +#undef S
 +   CalculoTabla(t);
 +   TeselaTabla(t);
-+   if (Quiere11() >= 2) DecodPrepara();
++   if (Quiere11() >= 2 && strstr(GetCommandLineA(), "--type=gpu-process")) DecodPrepara();
 +   if (c->ppfnRetrieveSubObject) *c->ppfnRetrieveSubObject = Trozo11;
 +
 +   DXGI1_2_DDI_BASE_FUNCTIONS *d = c->DXGIBaseDDI.pDXGIDDIBaseFunctions3;

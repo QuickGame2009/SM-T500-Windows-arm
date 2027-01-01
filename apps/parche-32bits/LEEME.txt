@@ -1,0 +1,20 @@
+PARCHE DE 32 BITS PARA LA v2026.12.31 (Galaxy Tab A7 SM-T500)
+
+Los juegos y programas de 32 bits dibujaban con el procesador en vez de con la GPU e iban muy lentos.
+
+1. Descomprime este zip en la tablet.
+2. Abre PARCHE-32BITS.cmd.
+3. Si pide reiniciar, pulsa S.  Luego abrelo otra vez: tiene que decir LISTO.
+
+Si vuelves a instalar los drivers de la v2026.12.31, abrelo otra vez.
+
+
+32-BIT PATCH FOR v2026.12.31 (Galaxy Tab A7 SM-T500)
+
+32-bit games and programs were drawing with the CPU instead of the GPU, so they ran very slowly.
+
+1. Unzip this on the tablet.
+2. Open PARCHE-32BITS.cmd.
+3. If it asks to restart, press Y.  Then open it again: it should say DONE.
+
+If you reinstall the v2026.12.31 drivers, run it again.
