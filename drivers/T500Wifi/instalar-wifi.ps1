@@ -27,7 +27,8 @@ function Relevo {
   if ((Get-ItemProperty $par -ErrorAction SilentlyContinue).Relevo -ne 1) { return $false }
   $v = Aparato T500Wifi; if (-not $v) { return $false }
   Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue
-  for ($i = 0; $i -lt 40; $i++) { if ((Get-ItemProperty "$srv\T500Wifi\Sesion" -ErrorAction SilentlyContinue).Relevo) { Di '  la radio sigue en marcha: se cambia el driver sin reiniciar'; return $true }; Start-Sleep -Milliseconds 500 }
+  for ($i = 0; $i -lt 40; $i++) { if ((Get-ItemProperty "$srv\T500Wifi\Sesion" -ErrorAction SilentlyContinue).Relevo) { Copy-Item $log "$env:windir\T500Wifi-antes.log" -Force -ErrorAction SilentlyContinue; Di '  la radio sigue en marcha: se cambia el driver sin reiniciar'; return $true }; Start-Sleep -Milliseconds 500 }
+  Copy-Item $log "$env:windir\T500Wifi-antes.log" -Force -ErrorAction SilentlyContinue
   Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue       # al reiniciar tiene que estar puesto
   $false
 }
