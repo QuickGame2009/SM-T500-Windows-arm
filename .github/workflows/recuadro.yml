@@ -12,7 +12,7 @@ jobs:
           $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null; Set-Content C:\Windows\T500Wifi.log 'red: aparato de Wi-Fi Direct: 00000000 (puerto 1)'
           $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\PROBAR.ps1",[ref]$null,[ref]$e); "errores: $($e.Count)"
           $e=$null; $a=[Management.Automation.Language.Parser]::ParseFile("$pwd\drivers\T500Wifi\instalar-wifi.ps1",[ref]$null,[ref]$e); "errores instalador: $($e.Count)"
-          $srv='HKLM:\SYSTEM\CurrentControlSet\Services'; $par=$k; function Di($t) { "DICE $t" }; $global:dis=0
+          $srv='HKLM:\SYSTEM\CurrentControlSet\Services'; $par=$k; $log='C:\Windows\T500Wifi.log'; function Di($t) { "DICE $t" }; $global:dis=0
           function Aparato($s) { [pscustomobject]@{InstanceId='X'} }; function Disable-PnpDevice { $global:dis++; if ($global:bien) { New-Item "$srv\T500Wifi\Sesion" -Force | Out-Null; New-ItemProperty "$srv\T500Wifi\Sesion" Relevo -PropertyType QWord -Value 5 -Force | Out-Null } }; function Enable-PnpDevice { $global:dis+=10 }
           . ([scriptblock]::Create(($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Relevo' }, $true))[0].Extent.Text))
           "sin parametro: $(Relevo) $dis"; Set-ItemProperty $k Relevo 1 -Type DWord; "no lo deja: $(Relevo) $dis"; $global:bien=1; "lo deja: $(Relevo) $dis"
