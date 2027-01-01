@@ -9,6 +9,8 @@ $srv = 'HKLM:\SYSTEM\CurrentControlSet\Services'; $par = "$srv\T500Display\Param
 function Di($t) { Write-Host $t; Add-Content $sal $t -Encoding UTF8 -ErrorAction SilentlyContinue }
 function Aparato($s) { Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq $s | Select-Object -First 1 }
 function Pon($n, $v) { Set-ItemProperty $par $n $v -Type DWord }
+# los programas de 32 bits miran otro valor, que el driver no escribe.  Faltaba en las instalaciones nuevas: los juegos de 32 bits iban por la CPU (1-ene)
+function Pon-32 { Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DriverDesc') -eq 'Pantalla SM-T500' } | ForEach-Object { New-ItemProperty $_.PSPath UserModeDriverNameWow -PropertyType MultiString -Value 'T500D3D.dll', 'T500D3D.dll', 'T500D3D.dll' -Force | Out-Null } }
 function Acaba($t, $c, $n) { Suelta-Turno; Add-Content $sal $t -Encoding UTF8 -ErrorAction SilentlyContinue; Write-Host $t -ForegroundColor $c; exit $n }
 
 $gpu = Join-Path $Destino 'T500Gpu'; $ven = Join-Path $Destino 'T500Venus'
@@ -50,7 +52,7 @@ $dll += [pscustomobject]@{ De = "$raiz\T500Venus\T500VenusMft.dll"; A = "$env:wi
 $faltan = @($dll | Where-Object { (Get-FileHash $_.A -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash $_.De).Hash })
 $era = Get-ItemProperty $par -ErrorAction SilentlyContinue; $estreno = $era.Completa -ne 2
 $iguales = $true; foreach ($d in 'T500Gpu', 'T500Venus', 'T500Display') { if (-not (Mismo-Driver $d "$raiz\$d\$d.sys")) { $iguales = $false } }
-if (-not $faltan -and $iguales -and $era.Completa -eq 2) { Acaba 'La grafica, la pantalla y el video ya estan al dia.' Green 0 }
+if (-not $faltan -and $iguales -and $era.Completa -eq 2) { Pon-32; Acaba 'La grafica, la pantalla y el video ya estan al dia.' Green 0 }
 
 foreach ($c in Get-ChildItem "$raiz\T500Gpu\*.cer", "$raiz\T500Venus\*.cer", "$aqui\*.cer") { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
 if ($faltan -and $era.GdiCache) { Pon GdiCache 0; Start-Sleep 3 }       # con DLL y driver de versiones distintas se verian trozos viejos
@@ -84,6 +86,7 @@ if (-not (Mismo-Driver T500Display "$aqui\T500Display.sys")) {
 }
 if ($estreno) { foreach ($n in 'Paso', 'Fallos', 'CompletaCortes') { Pon $n 0 }; Pon EsperaMin 120; Pon Completa 2; Pon Arranque 2 }
 Pon GdiCache 1
+Pon-32
 foreach ($n in 'T500Gpu', 'T500Venus', 'T500Display') { if (-not (Test-Path "$srv\$n")) { Acaba "Falta $n despues de instalarlo." Red 1 } }
 
 $video = @("$raiz\..\apps\T500Video.exe", "$raiz\T500Video.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
