@@ -1,16 +1,19 @@
-name: Prueba recuadro
-on: { push: { branches: [prueba-recuadro] } }
+name: Recuadro
+on: {push: {branches: [prueba-recuadro]}}
 jobs:
   p:
     runs-on: windows-11-arm
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\medir-steam.zip C:\q; cd C:\q\medir-steam; $W = $env:windir; $env:T500_PRUEBA = '1'; $env:GALLIUM_DRIVER = 'softpipe'
-          foreach ($f in 'System32\T500D3D_arm64.dll', 'System32\T500D3D_x64.dll', 'SysWOW64\T500D3D.dll') { Set-Content $W\$f vieja; mkdir (Split-Path $W\T500Gpu\d3d-anterior\$f) -Force | Out-Null; Set-Content $W\T500Gpu\d3d-anterior\$f vieja }
-          Set-Content $W\T500Gpu\once.txt 'otro.exe 1'
-          $g = 'C:\s\steamapps\common\Mi Juego'; mkdir $g | Out-Null; Expand-Archive $env:GITHUB_WORKSPACE\dx\directx11.zip C:\d; Copy-Item C:\d\directx11\T500CuboD3D.exe "$g\Mi Juego.exe"; Copy-Item windows\System32\T500D3D_arm64.dll $g\libgallium_d3d10.dll
-          $j = Start-Job { param($g) for ($i = 0; $i -lt 3; $i++) { Start-Sleep 12; $p = Start-Process "$g\Mi Juego.exe" -ArgumentList '60' -WorkingDirectory $g -PassThru; while (-not $p.HasExited -and $p.Id) { Start-Sleep 30; try { $p.Kill() } catch {} ; break }; Start-Sleep 6 } } -ArgumentList $g
-          cmd /c "MEDIR.cmd < nul"; Expand-Archive resultado.zip C:\z; Get-ChildItem C:\z | % { "$($_.Name) $($_.Length)" }; Get-Content C:\z\*mide* | Where-Object { $_ -match '====|por fotograma|dibujos|al driver' } | Select-Object -First 12; "ONCE: $(Get-Content $W\T500Gpu\once.txt)"; Get-FileHash $W\System32\T500D3D_x64.dll, windows\System32\T500D3D_x64.dll | % Hash
+          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Parameters'; New-Item $k -Force | Out-Null
+          foreach ($c in @(3,0,0),@(0,2,0),@(0,0,0)) {
+            'Paso','FallosSens','CaidasSens' | % { $i=0 } { Set-ItemProperty $k $_ $c[$i++] -Type DWord }
+            Set-Content C:\Windows\T500Dsp.log "prueba"
+            "=== caso $c"; cmd /c "echo n| dx\arreglar-sonido.cmd"
+            $p=Get-ItemProperty $k; "queda $($p.Paso) $($p.FallosSens) $($p.CaidasSens)"
+          }
+          $z=Join-Path ([Environment]::GetFolderPath('Desktop')) 'sonido.zip'; Expand-Archive $z C:\zz; dir C:\zz | % Name; Get-Content C:\zz\resumen.txt | select -First 2
+          exit 0
