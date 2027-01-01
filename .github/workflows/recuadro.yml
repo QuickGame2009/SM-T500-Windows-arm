@@ -8,12 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\parche.zip C:\q; cd (dir C:\q).FullName; $real="$pwd\prueba-x86.exe"; Copy-Item $real C:\real.exe
-          "=== sin drivers"; cmd /c "PARCHE-32BITS.cmd < nul"
-          $k='HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'; New-Item $k | Out-Null; Set-ItemProperty $k DriverDesc 'Pantalla SM-T500'; Set-Content C:\Windows\SysWOW64\T500D3D.dll x
-          "=== no lo coge"; cmd /c "echo n| PARCHE-32BITS.cmd"
-          Copy-Item $env:GITHUB_WORKSPACE\dx\falso.exe $real -Force
-          "=== ya puesto"; cmd /c "PARCHE-32BITS.cmd < nul"
-          Remove-ItemProperty $k UserModeDriverNameWow
-          "=== de nuevas"; cmd /c "PARCHE-32BITS.cmd < nul"
-          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',')"; (dir).Name -join ' '; exit 0
+          Expand-Archive dx\wd.zip C:\q; cd C:\q\wifi-directo-1; $env:T500_PRUEBA='1'
+          Get-ChildItem drivers -Recurse -Include *.cat | % { $v = Get-AuthenticodeSignature $_.FullName; "$($_.Name) $($v.Status) $($v.SignerCertificate.Subject)" }
+          Get-ChildItem . -Recurse -Include *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) $($e.Count)" }
+          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null; Set-Content C:\Windows\T500Wifi.log 'viejo DIRECTO: fin'
+          $j = Start-Job { $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; while ((Get-ItemProperty $k).Directo -ne 1) { Start-Sleep 1 }; Add-Content C:\Windows\T500Wifi.log '17:00:00 DIRECTO: a buscar, 30 s'; Start-Sleep 4; Add-Content C:\Windows\T500Wifi.log '17:00:04 DIRECTO:   MIRACAST: PANTALLA, disponible','17:00:05 DIRECTO: fin, 1 aparatos en 3 vueltas' }
+          cmd /c "BUSCAR-TELE.cmd < nul"; Expand-Archive directo.zip C:\z; Get-Content C:\z\resultado.txt; exit 0
