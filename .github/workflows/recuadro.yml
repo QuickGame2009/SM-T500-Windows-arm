@@ -8,4 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\wr.zip C:\q; cd C:\q\wifi-recoger; cmd /c "RECOGER.cmd < nul"; (Get-Item piezas.zip).Length; Expand-Archive piezas.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\piezas.txt | select -First 60; exit 0
+          $n='HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4d36e974-e325-11ce-bfc1-08002be10318}'
+          Get-ChildItem $n | % { $p=Get-ItemProperty $_.PSPath; "$($p.ComponentId) | $($p.Characteristics) | $($p.InfPath) | $($p.InfSection)" }
+          '--- clase filtros'; Get-ChildItem $n | ? { (Get-ItemProperty $_.PSPath).ComponentId -match 'vwifi|nativewifi' } | % { reg query ($_.Name) /s | select-string 'Filter|Range|Service|Component|Inf' }
+          '--- inf'; dir C:\Windows\INF\*vwifi*, C:\Windows\INF\*nwifi* | % { $_.Name; Select-String -Path $_.FullName -Pattern 'FilterMediaTypes|LowerRange|UpperRange|FilterClass|Characteristics|StartType|FilterRunType|LowerExclude' | % { '   ' + $_.Line.Trim() } }
+          '--- optional'; Get-WindowsCapability -Online | ? Name -match 'wifi|wlan|wireless' | % { "$($_.Name) $($_.State)" }
+          exit 0
