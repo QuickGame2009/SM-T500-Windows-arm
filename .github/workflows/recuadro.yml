@@ -8,12 +8,17 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Dsp\Parameters'; New-Item $k -Force | Out-Null
-          foreach ($c in @(3,0,0),@(0,2,0),@(0,0,0)) {
-            'Paso','FallosSens','CaidasSens' | % { $i=0 } { Set-ItemProperty $k $_ $c[$i++] -Type DWord }
-            Set-Content C:\Windows\T500Dsp.log "prueba"
-            "=== caso $c"; cmd /c "echo n| dx\arreglar-sonido.cmd"
-            $p=Get-ItemProperty $k; "queda $($p.Paso) $($p.FallosSens) $($p.CaidasSens)"
-          }
-          $z=Join-Path ([Environment]::GetFolderPath('Desktop')) 'sonido.zip'; Expand-Archive $z C:\zz; dir C:\zz | % Name; Get-Content C:\zz\resumen.txt | select -First 2
+          function K($d){"HKLM:\SYSTEM\CurrentControlSet\Services\$d\Parameters"}
+          foreach ($d in 'T500Dsp','T500Display','T500Plataforma','T500Wifi','T500Pmic') { New-Item (K $d) -Force | Out-Null }
+          Set-ItemProperty (K T500Display) Completa 2 -Type DWord
+          "=== todo bien"; Set-Content C:\Windows\T500Plataforma.log "GOV: los 2 arranques anteriores; este arranque va sin el (x)","GOV: 30 s sin problemas"
+          cmd /c "echo n| dx\arreglar-protecciones.cmd"
+          "=== todo mal"
+          Set-ItemProperty (K T500Dsp) Paso 3; Set-ItemProperty (K T500Dsp) FallosSens 2; Set-ItemProperty (K T500Display) CompletaCortes 3; Set-ItemProperty (K T500Display) Completa 0
+          Set-ItemProperty (K T500Wifi) Fallos 2; Set-ItemProperty (K T500Pmic) PmicDiag 0; Set-ItemProperty (K T500Plataforma) BrilloStage 1
+          Add-Content C:\Windows\T500Plataforma.log "GOV: los 2 arranques anteriores; este arranque va sin el (x)"
+          New-Item (K T500Venus) -Force | Out-Null; Set-ItemProperty (K T500Venus) Paso 1; Set-Content C:\Windows\T500Venus.log "la vez anterior Windows se corto usando Venus: no"
+          cmd /c "echo n| dx\arreglar-protecciones.cmd"
+          foreach ($d in 'T500Dsp','T500Display','T500Plataforma','T500Wifi','T500Pmic','T500Venus') { $k=Get-Item (K $d); "$d : " + (($k.GetValueNames() | % { "$_=$($k.GetValue($_))" }) -join ' ') }
+          $z=Join-Path ([Environment]::GetFolderPath('Desktop')) 'protecciones.zip'; Expand-Archive $z C:\zz; (dir C:\zz | % Name) -join ' '; Get-Content C:\zz\resumen.txt | select -First 30
           exit 0
