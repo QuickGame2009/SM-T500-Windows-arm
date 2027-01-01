@@ -8,11 +8,4 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\wd4.zip C:\q; cd C:\q\wifi-directo-4; $env:T500_PRUEBA='1'
-          $par='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $par -Force | Out-Null; $log='C:\Windows\T500Wifi.log'; Set-Content $log 'ENSAYO'
-          foreach ($f in 'drivers\T500Wifi\instalar-wifi.ps1','drivers\T500Wifi\ensayo.ps1','PROBAR.ps1') { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\$f",[ref]$null,[ref]$e); "$f errores: $($e.Count)" }
-          $j = Start-Job { $par='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; while (1) { $e=(Get-ItemProperty $par).Ensayo; if ($e) { Start-Sleep 1; $v=$e-1; Set-ItemProperty $par EnsayoVisto 0 -Type DWord; Set-ItemProperty $par Ensayo 0 -Type DWord; Start-Sleep 1; $r = if ($v -eq 0) { 0x30009 } elseif ($v -eq 3) { 0x6002000C } else { 1 }; Set-ItemProperty $par EnsayoVisto $r -Type DWord }; Start-Sleep -Milliseconds 200 } }
-          function Di($t) { Write-Host $t }; function Aparato($s) { [pscustomobject]@{ InstanceId = 'ACPI\X\1' } }; function Acaba($t,$c,$n) { "ACABA $t" }
-          $aqui = "$pwd\drivers\T500Wifi"; Set-ItemProperty $par Ensayo 1 -Type DWord
-          . "$aqui\ensayo.ps1"; Stop-Job $j; '---'; Get-Content ensayo.txt; Get-ItemProperty $par | Format-List Directa,Variante,Ensayo
-          cmd /c "PROBAR.cmd < nul" | select -Last 4; Expand-Archive directo4.zip C:\z; (dir C:\z).Name -join ' '; exit 0
+          Expand-Archive dx\wr.zip C:\q; cd C:\q\wifi-recoger; cmd /c "RECOGER.cmd < nul"; (Get-Item piezas.zip).Length; Expand-Archive piezas.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\piezas.txt | select -First 60; exit 0
