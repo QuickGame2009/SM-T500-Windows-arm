@@ -8,17 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          function K($d){"HKLM:\SYSTEM\CurrentControlSet\Services\$d\Parameters"}
-          foreach ($d in 'T500Dsp','T500Display','T500Plataforma','T500Wifi','T500Pmic') { New-Item (K $d) -Force | Out-Null }
-          Set-ItemProperty (K T500Display) Completa 2 -Type DWord
-          "=== todo bien"; Set-Content C:\Windows\T500Plataforma.log "GOV: los 2 arranques anteriores; este arranque va sin el (x)","GOV: 30 s sin problemas"
-          cmd /c "echo n| dx\arreglar-protecciones.cmd"
-          "=== todo mal"
-          Set-ItemProperty (K T500Dsp) Paso 3; Set-ItemProperty (K T500Dsp) FallosSens 2; Set-ItemProperty (K T500Display) CompletaCortes 3; Set-ItemProperty (K T500Display) Completa 0
-          Set-ItemProperty (K T500Wifi) Fallos 2; Set-ItemProperty (K T500Pmic) PmicDiag 0; Set-ItemProperty (K T500Plataforma) BrilloStage 1
-          Add-Content C:\Windows\T500Plataforma.log "GOV: los 2 arranques anteriores; este arranque va sin el (x)"
-          New-Item (K T500Venus) -Force | Out-Null; Set-ItemProperty (K T500Venus) Paso 1; Set-Content C:\Windows\T500Venus.log "la vez anterior Windows se corto usando Venus: no"
-          cmd /c "echo n| dx\arreglar-protecciones.cmd"
-          foreach ($d in 'T500Dsp','T500Display','T500Plataforma','T500Wifi','T500Pmic','T500Venus') { $k=Get-Item (K $d); "$d : " + (($k.GetValueNames() | % { "$_=$($k.GetValue($_))" }) -join ' ') }
-          $z=Join-Path ([Environment]::GetFolderPath('Desktop')) 'protecciones.zip'; Expand-Archive $z C:\zz; (dir C:\zz | % Name) -join ' '; Get-Content C:\zz\resumen.txt | select -First 30
+          Expand-Archive dx\que-tarjeta.zip C:\q; cd C:\q\que-tarjeta; $env:T500_PRUEBA='1'
+          $g='C:\s\steamapps\common\Mi Juego'; mkdir $g | Out-Null; Copy-Item cubo-x64.exe "$g\Mi Juego.exe"
+          $j = Start-Job { Start-Sleep 35; Start-Process 'C:\s\steamapps\common\Mi Juego\Mi Juego.exe' -ArgumentList '/warp 60' -WorkingDirectory 'C:\s\steamapps\common\Mi Juego'; Start-Sleep 60 }
+          cmd /c "QUE-TARJETA.cmd < nul"
+          Expand-Archive tarjeta.zip C:\z; dir C:\z | % { "$($_.Name) $($_.Length)" }; Get-Content C:\z\resultado.txt
           exit 0
