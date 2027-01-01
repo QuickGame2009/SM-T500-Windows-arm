@@ -30,7 +30,8 @@ static const UCHAR *QCampo(UCHAR Num, ULONG *N)
     return NULL;
 }
 /* Espera a que algo pase sin dejar de atender al modem.  FALSE si pasan Ms milisegundos o el modem se cae */
-static BOOLEAN Vivo(VOID) { return !g_Can.Roto && !(Smp2pEstado() & B_FATAL) && !KeReadStateEvent(&g_Fin); }
+static BOOLEAN g_Cerrando;                      /* recogiendo para pasarle la radio al siguiente driver (relevo.h): todavia hay que esperar respuestas */
+static BOOLEAN Vivo(VOID) { return !g_Can.Roto && !(Smp2pEstado() & B_FATAL) && (g_Cerrando || !KeReadStateEvent(&g_Fin)); }
 static BOOLEAN EsperaA(volatile BOOLEAN *Que, ULONG Tope)
 {
     for (ULONG t0 = Ms(); !*Que; ) { RxTodo(); QrtrAtender(); if (*Que) break; if (!Vivo() || Ms() - t0 > Tope) return FALSE; Espera(1); }

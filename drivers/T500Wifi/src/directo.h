@@ -3,7 +3,9 @@
  * Fase 1: que admite la radio y que aparatos hay cerca (una tele con Miracast, por ejemplo).  Parameters\\Directo = 1 empieza una busqueda de unos 30 s:
  * primero todos los canales y luego, sin parar, el 1, el 6 y el 11, que es donde escuchan.  Los resultados van al registro, en lineas "DIRECTO:".
  * Fase 2: con Parameters\\Directa = 1 se le ofrece a Windows, que pide buscar (Q_DESCUBRIR) y emparejarse (Q_PEDIR: "provision discovery").
- * Entrar en el grupo todavia no: la orden se apunta y se contesta que no.
+ * Entrar en el grupo de otro (Q_CONECTAR a la tarjeta del papel): con una segunda conexion de la radio, sin soltar la red de casa.  Si estan en canales
+ * distintos, la radio se turna ella sola.  Primero con WPS (Windows recibe asi la clave) y luego otra vez, con ella.
+ * Llevar un grupo, negociar quien lo lleva y que nos encuentren: todavia no.
  * Referencia: Wi-Fi Peer-to-Peer, Wi-Fi Display y Wi-Fi Simple Configuration (Wi-Fi Alliance); documentacion WDI de Microsoft; Linux: ath10k (ISC)
  */
 #pragma once
@@ -23,6 +25,12 @@ static BOOLEAN DirectoEs(const RED *R)          /* se anuncia, pero no es una re
     ULONG k; const UCHAR *s = Ie(R->T + 36, R->N - 36, 0, &k);
     return s && k == 7 && !memcmp(s, "DIRECT-", 7);
 }
+static const UCHAR g_Tele[] = { 221, 13, 0x50, 0x6F, 0x9A, 10,  0, 0, 6, 0x00, 0x10, 0x1C, 0x44, 0, 50 };               /* mandamos imagen, disponibles, puerto 7236, 50 Mbit/s */
+static BOOLEAN PideTele(const UCHAR *D, ULONG N)  /* en la orden viene lo que anuncia el otro: es una pantalla? */
+{
+    for (ULONG i = 0; i + 13 <= N; i++) if (D[i] == 221 && D[i + 2] == 0x50 && D[i + 3] == 0x6F && D[i + 4] == 0x9A && D[i + 5] == 10 && D[i + 6] == 0 && (D[i + 10] & 3) != 0 && (D[i + 10] & 3) != 2) return TRUE;
+    return FALSE;
+}
 static ULONG DirectoCampos(UCHAR *B)            /* lo que decimos de nosotros al llamar */
 {
     static const UCHAR antes[] = { 221, 0, 0x00, 0x50, 0xF2, 0x04,
@@ -33,11 +41,10 @@ static ULONG DirectoCampos(UCHAR *B)            /* lo que decimos de nosotros al
         0x10, 0x11, 0, 7, 'S', 'M', '-', 'T', '5', '0', '0',
         0x10, 0x49, 0, 6, 0x00, 0x37, 0x2A, 0, 1, 0x20 };                                         /* WPS 2.0 */
     static const UCHAR p2p[] = { 221, 17, 0x50, 0x6F, 0x9A, 9,  2, 2, 0, 0x25, 0,  6, 5, 0, 'E', 'S', 4, 81, 6 };       /* que sabemos hacer; escuchamos en el canal 6 */
-    static const UCHAR wfd[] = { 221, 13, 0x50, 0x6F, 0x9A, 10,  0, 0, 6, 0x00, 0x10, 0x1C, 0x44, 0, 50 };               /* mandamos imagen, disponibles, puerto 7236, 50 Mbit/s */
     ULONG o = sizeof(antes);
     RtlCopyMemory(B, antes, o); B[1] = (UCHAR)(o - 2); RtlCopyMemory(B + 36, g_Mac, 6);
-    C_ASSERT(sizeof(p2p) == 19 && sizeof(wfd) == 15);
-    RtlCopyMemory(B + o, p2p, sizeof(p2p)); o += sizeof(p2p); RtlCopyMemory(B + o, wfd, sizeof(wfd)); return o + sizeof(wfd);
+    C_ASSERT(sizeof(p2p) == 19 && sizeof(g_Tele) == 15);
+    RtlCopyMemory(B + o, p2p, sizeof(p2p)); o += sizeof(p2p); RtlCopyMemory(B + o, g_Tele, sizeof(g_Tele)); return o + sizeof(g_Tele);
 }
 static VOID DirectoContar(const RED *R, const UCHAR *P, ULONG N)
 {
@@ -82,6 +89,7 @@ static VOID DirectoMirarRedes(VOID)
 /* Las conexiones de mentira que hacen falta para Wi-Fi Direct: se piden a la radio y se quitan.  No llegan a emitir */
 static VOID DirectoProbar(VOID)
 {
+    if (g_PapelAlta) return;                    /* la segunda conexion ya esta en uso */
     static const struct { ULONG Tipo, Sub; PCSTR Que; } v[] = { { 2, 1, "buscar" }, { 2, 2, "entrar en un grupo" }, { 1, 3, "llevar el grupo" } };
     for (ULONG i = 0; i < ARRAYSIZE(v); i++) {
         ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x56, 20); UCHAR m[6]; BOOLEAN ok; ULONG t0;
@@ -105,7 +113,7 @@ static VOID DirectoEmpezar(VOID)
 }
 /* ---- lo que pide Windows ---- */
 static struct {
-    BOOLEAN Va; ULONG Tx, Desde, Siguiente, Hechas, Repite, Entre, CanalN, IeN; USHORT Puerto; UCHAR Canal[12], Ie[256];
+    BOOLEAN Va; ULONG Tx, Desde, Siguiente, Hechas, Repite, Entre, CanalN, IeN; USHORT Puerto; UCHAR Canal[12], Ie[256], Nombre[32]; ULONG NombreN;
 } g_Des;                                        /* la busqueda en marcha */
 static struct { UCHAR Nombre[32], Tipo[8], Pide[200]; ULONG NombreN, PideN, Metodos; UCHAR Cap; BOOLEAN Hay; } g_Yo;     /* lo que Windows quiere que digamos de la tablet */
 static BOOLEAN LlevaWfa(const UCHAR *P, ULONG N, UCHAR Tipo) { const UCHAR *r; ULONG k; for (; (r = Ie(P, N, 221, &k)) != NULL; N -= (ULONG)(r + k - P), P = r + k) if (k >= 4 && r[0] == 0x50 && r[1] == 0x6F && r[2] == 0x9A && r[3] == Tipo) return TRUE; return FALSE; }
@@ -116,12 +124,31 @@ static VOID DescubrirCampos(VOID)
     UCHAR n[256]; ULONG o = 0, total = DirectoCampos(n);
     g_LlamarIeN = 0;
     if (g_Des.IeN + g_Yo.PideN + total > sizeof(g_LlamarIe)) return;
-    RtlCopyMemory(g_LlamarIe, g_Des.Ie, g_Des.IeN); g_LlamarIeN = g_Des.IeN;
-    RtlCopyMemory(g_LlamarIe + g_LlamarIeN, g_Yo.Pide, g_Yo.PideN); g_LlamarIeN += g_Yo.PideN;
+    /* los de esta busqueda mandan; los de siempre, solo si no trae: con las dos cosas iban dos campos WPS distintos */
+    if (g_Des.IeN) { RtlCopyMemory(g_LlamarIe, g_Des.Ie, g_Des.IeN); g_LlamarIeN = g_Des.IeN; }
+    else { RtlCopyMemory(g_LlamarIe, g_Yo.Pide, g_Yo.PideN); g_LlamarIeN = g_Yo.PideN; }
     while (o + 6 <= total) {
         const ULONG l = 2 + n[o + 1]; const BOOLEAN wps = n[o + 2] == 0;
         if (!(wps ? EsWps(g_LlamarIe, g_LlamarIeN) : LlevaWfa(g_LlamarIe, g_LlamarIeN, n[o + 5]))) { RtlCopyMemory(g_LlamarIe + g_LlamarIeN, n + o, l); g_LlamarIeN += l; }
         o += l;
+    }
+}
+/* Que nos ha llegado de cada uno: a Windows no le basta la baliza, que no lleva los datos del aparato (atributo 13) */
+static VOID DirectoTramas(const RED *R)
+{
+    static ULONG dichas; static struct { UCHAR Dir[6]; UCHAR Que; } v[8]; static ULONG vn; ULONG i; const ULONG resp = !R->Baliza ? R->N : R->OtraN, bal = R->Baliza ? R->N : R->OtraN;
+    const UCHAR *t[2] = { R->Baliza ? R->Otra : R->T, R->Baliza ? R->T : R->Otra }; const ULONG n[2] = { resp, bal }; const UCHAR que = (UCHAR)((resp > 36) | ((bal > 36) << 1) | ((R->Wps == 3) << 2));
+    for (i = 0; i < vn; i++) if (!memcmp(v[i].Dir, R->Dir, 6)) break;
+    if (i < vn && v[i].Que == que) return;
+    if (i == vn) { if (vn == ARRAYSIZE(v)) return; vn++; RtlCopyMemory(v[i].Dir, R->Dir, 6); }
+    v[i].Que = que;
+    if (dichas++ > 20) return;
+    Log("DIRECTO:   de %02X:..:%02X hay %s%s", R->Dir[0], R->Dir[5], resp > 36 ? "respuesta " : "", bal > 36 ? "baliza" : "");
+    for (ULONG x = 0; x < 2; x++) if (n[x] > 36) {
+        UCHAR c[600]; const ULONG m = CampoWfa(t[x] + 36, n[x] - 36, 9, c, sizeof(c)); CHAR s[100]; ULONG k = 0;
+        for (ULONG o = 0; o + 3 <= m && k < 90; o += 3 + L16(c + o + 1)) { if (c[o] > 9) s[k++] = (CHAR)('0' + c[o] / 10 % 10); s[k++] = (CHAR)('0' + c[o] % 10); s[k++] = ' '; }
+        s[k] = 0;
+        NucleoVuelca(x ? "DIRECTO:   su baliza" : "DIRECTO:   su respuesta", 0, R->Canal, t[x] + 24, n[x] - 24); Log("DIRECTO:   atributos: %s", s);
     }
 }
 static VOID DescubrirContar(VOID)               /* a Windows, los aparatos: los que llevan el campo de Wi-Fi Direct */
@@ -131,6 +158,7 @@ static VOID DescubrirContar(VOID)               /* a Windows, los aparatos: los 
         if (!r->Hay || r->N < 36 || (LONG)(r->Cuando - g_Des.Desde) < 0) continue;
         if (!LlevaWfa(r->T + 36, r->N - 36, 9) && !(r->OtraN > 36 && LlevaWfa(r->Otra + 36, r->OtraN - 36, 9))) continue;
         DirectoContar(r, r->T + 36, r->N - 36); if (r->OtraN > 36) DirectoContar(r, r->Otra + 36, r->OtraN - 36);
+        DirectoTramas(r);
         t = WNueva(); a = WAbre(&t, 0x8);
         WPon(&t, 0x2, r->Dir, 6);
         if (!r->Baliza) WPon(&t, 0x9, r->T + 24, r->N - 24);
@@ -161,6 +189,11 @@ static VOID Descubrir(const ENCARGO *O)
     if (p && n >= 18) { g_Des.Repite = p[13]; g_Des.Entre = L32(p + 14); if (L32(p) == 4) { static const UCHAR s[] = { 1, 6, 11 }; RtlCopyMemory(g_Des.Canal, s, 3); g_Des.CanalN = 3; } }
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0xE8, i, &n)) != NULL; i++) for (ULONG j = 0; (q = WTlv(p, n, 0x2C, j, &k)) != NULL; j++) if ((c = WTlv(q, k, 0x41, 0, &t)) != NULL)
         for (ULONG x = 0; x + 4 <= t && g_Des.CanalN < sizeof(g_Des.Canal); x += 4) { ULONG y = 0; while (y < g_Des.CanalN && g_Des.Canal[y] != (UCHAR)L32(c + x)) y++; if (y == g_Des.CanalN && MhzDe(L32(c + x))) g_Des.Canal[g_Des.CanalN++] = (UCHAR)L32(c + x); }
+    p = WTlv(O->D, O->N, 0x3B, 0, &n);
+    if (p && n > 7 && n <= 32 && !memcmp(p, "DIRECT-", 7)) {       /* a uno concreto, del que ya se sabe el canal: Windows lo repite hasta que el otro abre el boton */
+        RtlCopyMemory(g_Des.Nombre, p, n); g_Des.NombreN = n;
+        for (ULONG i = 0; i < ARRAYSIZE(g_Red) && !g_Des.CanalN; i++) { ULONG l = 0; const UCHAR *x = g_Red[i].Hay && g_Red[i].N > 36 ? Ie(g_Red[i].T + 36, g_Red[i].N - 36, 0, &l) : NULL; if (x && l == n && !memcmp(x, p, n)) { g_Des.Canal[0] = (UCHAR)g_Red[i].Canal; g_Des.CanalN = 1; } }
+    }
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x5, i, &n)) != NULL; i++) if (n <= sizeof(g_Des.Ie) - g_Des.IeN) { RtlCopyMemory(g_Des.Ie + g_Des.IeN, p, n); g_Des.IeN += n; }
     { static ULONG dichos; if (dichos++ < 40) Log("DIRECTO: Windows pide buscar: %u veces, cada %u ms, %u canales, %u bytes suyos", g_Des.Repite, g_Des.Entre, g_Des.CanalN, g_Des.IeN); }
 }
@@ -191,7 +224,7 @@ static BOOLEAN DirectoAccion(const UCHAR *D, ULONG N, ULONG Canal)
 static BOOLEAN CanalIr(ULONG Mhz, ULONG Rato)
 {
     static ULONG num; ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x4D, 100); const ULONG id = 0xA800 | (++num & 0x7FF);
-    p[0] = id; p[1] = 0xA001; p[3] = 3; p[4] = 0x11F; p[5] = p[6] = Rato; p[7] = 50; p[8] = 500; p[12] = Rato + 500;
+    p[0] = id; p[1] = 0xA001; p[2] = g_Cual; p[3] = 3; p[4] = 0x11F; p[5] = p[6] = Rato; p[7] = 50; p[8] = 500; p[12] = Rato + 500;
     p[14] = 1 | 0x20; p[15] = Rato; p[16] = 1; p[17] = 1; p[20] = 3;
     p = Tlv(&o, 0x10, 4); p[0] = Mhz; Tlv(&o, 0x13, 0); p = Tlv(&o, 0x13, 8); PonMac(p, g_Todos); Tlv(&o, 0x11, 0);
     g_BuscaFin = g_EnCanal = FALSE; g_Buscando = id;
@@ -211,9 +244,40 @@ static ULONG DirectoP2p(UCHAR *B, const UCHAR *Grupo, ULONG Gn, UCHAR CapGrupo) 
     B[1] = (UCHAR)(o - 2);
     return o;
 }
+/* Lo que dice de si uno que entra en un grupo: los datos del aparato y, si el otro es una pantalla, que queremos mandarle imagen */
+static ULONG DirectoAsociar(UCHAR *B, const ENLACE *E)
+{
+    ULONG o = 0; const RED *r = E->R;
+    if (!LlevaWfa(E->Mas, E->MasN, 9)) o = DirectoP2p(B, NULL, 0, 0);
+    if (!LlevaWfa(E->Mas, E->MasN, 10) && (LlevaWfa(r->T + 36, r->N - 36, 10) || (r->OtraN > 36 && LlevaWfa(r->Otra + 36, r->OtraN - 36, 10)))) { RtlCopyMemory(B + o, g_Tele, sizeof(g_Tele)); o += sizeof(g_Tele); }
+    return o;
+}
+/* La segunda conexion de la radio: como cliente de un grupo (estacion, subtipo 2), con la direccion que Windows le da a la tarjeta del papel */
+static BOOLEAN PapelAlta(VOID)
+{
+    ORDEN o; ULONG *p; const ULONG a = g_Cual; BOOLEAN ok; static BOOLEAN turnos;
+    if (g_PapelAlta) return TRUE;
+    /* que reparta bien el tiempo entre dos canales: Linux se lo pide al arrancar a las radios que saben */
+    if (!turnos && TieneServicio(39)) { turnos = TRUE; o = Nueva(); p = Tlv(&o, 0xCF, 4); p[0] = 1; if (!WmiMandar(&o, 0x21001)) return FALSE; }
+    RtlCopyMemory(g_MacDos, g_DirPapel, 6);
+    o = Nueva(); p = Tlv(&o, 0x56, 20); p[0] = 1; p[1] = 2; p[2] = 2; PonMac(p + 3, g_MacDos);
+    if (!WmiMandar(&o, 0x5001)) return FALSE;
+    g_PapelAlta = TRUE; g_Cual = 1;
+    ok = VdevPon(0x30, 1) && VdevPon(0x22, 1) && VdevPon(0x1, 2347);
+    g_Cual = a;
+    Log("DIRECTO: segunda conexion de la radio: %s", ok ? "dada de alta" : "NO");
+    return ok;
+}
+static VOID PapelBaja(VOID)
+{
+    ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x57, 4);
+    if (!g_PapelAlta) return;
+    p[0] = 1; g_PapelAlta = FALSE;
+    WmiMandar(&o, 0x5002);
+}
 static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con lo que se ha mandado, o el fallo */
 {
-    static UCHAR b[1400]; const UCHAR *p, *q, *r; ULONG n, k, m, o, tipo, espera, rato, mhz = 0, gn = 0; UCHAR dir[6], ficha, g[40], cap = 0; BOOLEAN salio = FALSE, alta; TIRA t; ULONG a, x, veces = 0, t0;
+    static UCHAR b[1400]; const UCHAR *p, *q, *r; ULONG n, k, m, o, tipo, espera, rato, mhz = 0, gn = 0; UCHAR dir[6], ficha, g[40], cap = 0; BOOLEAN salio = FALSE; TIRA t; ULONG a, x, veces = 0, t0;
     p = WTlv(O->D, O->N, O->Que == Q_PEDIR ? 0x8B : 0xAD, 0, &n);
     if (!p || n < 19 || !g_Lista || !g_Encendida) return MAL;
     tipo = L32(p); RtlCopyMemory(dir, p + 4, 6); ficha = p[10]; espera = min(L32(p + 11), 3000); rato = min(max(L32(p + 15), 100), 1000);
@@ -232,24 +296,30 @@ static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con l
     x = o; o += DirectoP2p(b + o, g, gn, cap);
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x5, i, &n)) != NULL; i++) if (n <= 900 - o) { RtlCopyMemory(b + o, p, n); o += n; }
     if (!EsWps(b + x, o - x)) { static const UCHAR wps[] = { 221, 10, 0x00, 0x50, 0xF2, 0x04, 0x10, 0x08, 0, 2, 0x00, 0x80 }; RtlCopyMemory(b + o, wps, sizeof(wps)); o += sizeof(wps); }        /* con el boton */
+    /* a una pantalla se le dice que queremos mandarle imagen: sin esto contesta que si, pero no abre el boton (1-ene) */
+    if (PideTele(O->D, O->N) && !LlevaWfa(b + x, o - x, 10)) { RtlCopyMemory(b + o, g_Tele, sizeof(g_Tele)); o += sizeof(g_Tele); }
     NucleoVuelca("  mandamos", tipo, 0, b + x, o - x);
     DescubrirFin(0); BusquedaFin(0); BuscarParar();
-    alta = !g_Conectado || memcmp(dir, g_Ap, 6);
-    g_Vino.Hay = FALSE; t0 = Ms();
-    if (CanalIr(mhz, min(max(espera, 300), 1500) + rato)) {
-        if (alta) PuntoOrden(0x61, 0x6001, dir, 16);
-        g_FueraMhz = mhz;
-        for (; veces < 6 && !salio && !g_Vino.Hay && (!veces || Ms() - t0 < espera) && !RedAbortar(O->Tx) && Vivo(); veces++) {
-            g_Salio = FALSE;
-            if (!GestionMandar(b, o)) break;
-            for (const ULONG t1 = Ms(); Ms() - t1 < 150 && !(g_Salio && g_SalioN == g_GestionN) && !g_Vino.Hay; ) { Vuelta(); Salir(); RedToca(); Espera(1); }
-            salio = g_Salio && g_SalioN == g_GestionN && !g_SalioMal;
-            if (!salio) Rato(20, &g_Vino.Hay);
-        }
-        g_FueraMhz = 0;
-        if (salio || g_Vino.Hay) Rato(rato, tipo == 6 ? &g_Vino.Hay : NULL);
-        if (alta) PuntoOrden(0x62, 0x6002, dir, 12);
-    } else Log("DIRECTO: la radio no va a ese canal");
+    g_Vino.Hay = FALSE;
+    /* NO se da de alta al otro en la conexion de casa: con firmware como este no hace falta (Linux, ath10k_mac_tx_frm_has_freq) y dejaba la red de casa muerta (1-ene).
+       Si asi no saliera, por la segunda conexion */
+    for (ULONG v = 0; v < 2 && !salio && !g_Vino.Hay && !RedAbortar(O->Tx) && Vivo(); v++) {
+        if (v) { BuscarParar(); Log("DIRECTO: no sale por la conexion de casa: por la segunda"); if (!PapelAlta()) break; }
+        g_Cual = v; t0 = Ms();
+        if (CanalIr(mhz, min(max(espera, 300), 1500) + rato)) {
+            g_FueraMhz = mhz;
+            for (ULONG n2 = 0; n2 < 5 && !salio && !g_Vino.Hay && (!n2 || Ms() - t0 < espera) && !RedAbortar(O->Tx) && Vivo(); n2++, veces++) {
+                g_Salio = FALSE;
+                if (!GestionMandar(b, o)) break;
+                for (const ULONG t1 = Ms(); Ms() - t1 < 150 && !(g_Salio && g_SalioN == g_GestionN) && !g_Vino.Hay; ) { Vuelta(); Salir(); RedToca(); Espera(1); }
+                salio = g_Salio && g_SalioN == g_GestionN && !g_SalioMal;
+                if (!salio) Rato(20, &g_Vino.Hay);
+            }
+            g_FueraMhz = 0;
+            if (salio || g_Vino.Hay) Rato(rato, tipo == 6 ? &g_Vino.Hay : NULL);
+        } else Log("DIRECTO: la radio no va a ese canal");
+        g_Cual = 0;
+    }
     BuscarParar();
     Log("DIRECTO: la trama %s en %u veces (%u), %s", salio ? "ha llegado" : "NO ha llegado", veces, g_SalioMal, g_Vino.Hay ? "CONTESTA" : "sin contestacion");
     if (!salio && !g_Vino.Hay) return MAL;
@@ -270,10 +340,23 @@ static VOID Anunciar(const ENCARGO *O)          /* como quiere Windows que nos p
     if ((p = WTlv(O->D, O->N, 0x84, 0, &n)) != NULL && n >= 1) { g_Yo.Cap = p[0]; g_Yo.Hay = g_Yo.Tipo[3] != 0; }
     if ((p = WTlv(O->D, O->N, 0x8A, 0, &n)) != NULL) { q = WTlv(p, n, 0x70, 0, &k); g_Yo.PideN = q && k <= sizeof(g_Yo.Pide) ? k : 0; if (g_Yo.PideN) RtlCopyMemory(g_Yo.Pide, q, k); }
 }
+static LONG Entrar(const ENCARGO *O)            /* en el grupo de otro */
+{
+    LONG r;
+    if (!g_Lista || !g_Encendida) return MAL;
+    DescubrirFin(0); BusquedaFin(0); BuscarParar();
+    if (g_SiestaVa) SiestaPoner(FALSE);         /* turnandose, que no se duerma */
+    if (!PapelAlta()) return MAL;
+    g_Cual = 1; r = Conectar(O);
+    if (!r) Log("DIRECTO: DENTRO DEL GRUPO%s, canal %u (en casa, %u)", g_En.Wps ? " para pedir la clave (WPS)" : "", g_ApCanal, g_ConectadoT[0] ? g_ApCanalT[0] : 0);
+    g_Cual = 0;
+    return r;
+}
+static VOID Salirse(VOID) { g_Cual = 1; if (g_Conectado || g_ApAlta || g_VdevVa) { Log("DIRECTO: fuera del grupo"); Soltar(TRUE, 7); } g_Cual = 0; }
 /* Las ordenes que Windows da a las dos piezas de Wi-Fi Direct */
 static VOID DirectoAtender(ENCARGO *O)
 {
-    LONG r = 0;
+    LONG r = 0; const BOOLEAN papel = O->Puerto == g_PPapel; const UCHAR *p; ULONG n;
     { static ULONG dichos; if (O->Que != Q_CLAVES && dichos++ < 80) NucleoVuelca(O->Puerto == g_PAparato ? "DIRECTO: orden al aparato" : "DIRECTO: orden al papel", O->Que, O->Puerto, O->D, O->N); }
     switch (O->Que) {
     case Q_DESCUBRIR:
@@ -282,11 +365,19 @@ static VOID DirectoAtender(ENCARGO *O)
     case Q_PEDIR: case Q_RESPONDER: r = Pedir(O); if (r) Fin(O->Que, O->Tx, O->Puerto, r); r = 0; break;
     case Q_ANUNCIAR: Anunciar(O); break;
     case Q_ESCUCHAR: break;                     /* que nos encuentren otros: todavia no */
-    case Q_CONECTAR: case Q_CAMBIAR: Log("DIRECTO: Windows quiere entrar en el grupo: todavia no se puede"); Fin(O->Que, O->Tx, O->Puerto, MAL); break;
+    case Q_CONECTAR: case Q_CAMBIAR: Fin(O->Que, O->Tx, O->Puerto, papel ? Entrar(O) : MAL); break;
+    case Q_DESCONECTAR: if (papel) Salirse(); Fin(O->Que, O->Tx, O->Puerto, 0); break;
     case Q_GRUPO: Fin(O->Que, O->Tx, O->Puerto, MAL); break;
-    case Q_CLAVES: r = MAL; RtlSecureZeroMemory(O->D, O->N); break;
+    case Q_CLAVES: r = MAL; if (papel && g_Lista) { g_Cual = 1; r = Claves(O); g_Cual = 0; } RtlSecureZeroMemory(O->D, O->N); break;
     case Q_CLAVES_FUERA: break;
-    case Q_REINICIAR: if (O->Puerto == g_PAparato) DescubrirFin(0); Fin(O->Que, O->Tx, O->Puerto, 0); break;
+    case Q_REINICIAR:
+        if (!papel) DescubrirFin(0);
+        else {
+            Salirse();
+            p = WTlv(O->D, O->N, 0x99, 0, &n);  /* con que direccion quiere Windows esta tarjeta */
+            if (p && n >= 6 && !(p[0] & 1) && memcmp(p, g_DirPapel, 6)) { Log("DIRECTO: Windows cambia la direccion de la tarjeta del grupo"); PapelBaja(); RtlCopyMemory(g_DirPapel, p, 6); }
+        }
+        Fin(O->Que, O->Tx, O->Puerto, 0); break;
     default: Fin(O->Que, O->Tx, O->Puerto, 0); break;
     }
     RedSuelta(O, r);
@@ -295,6 +386,7 @@ static VOID DirectoAtender(ENCARGO *O)
 static VOID DirectoMirar(VOID)
 {
     static const UCHAR social[] = { 1, 6, 11 };
+    if (g_PapelAlta && g_PPapel == SIN_PUERTO) { g_Cual = 1; if (g_Conectado || g_ApAlta || g_VdevVa) Desconectar(TRUE); g_Cual = 0; PapelBaja(); }       /* Windows ha quitado la tarjeta del grupo */
     if (g_Des.Va) {
         if (RedAbortar(g_Des.Tx) || !g_Encendida) { DescubrirFin(0); return; }
         if (g_Esc.Va || (LONG)(Ms() - g_Des.Siguiente) < 0) return;
@@ -304,6 +396,7 @@ static VOID DirectoMirar(VOID)
         if (!g_Esc.Va) { DescubrirFin(0); return; }
         g_Esc.Directo = TRUE;
         RtlZeroMemory(g_Llamar[0].S, 32); RtlCopyMemory(g_Llamar[0].S, "DIRECT-", 7); g_Llamar[0].N = 7; g_LlamarN = 1;
+        if (g_Des.NombreN) { RtlCopyMemory(g_Llamar[0].S, g_Des.Nombre, g_Des.NombreN); g_Llamar[0].N = g_Des.NombreN; }
         DescubrirCampos();
         if (g_Des.CanalN) { RtlCopyMemory(g_Solo, g_Des.Canal, g_Des.CanalN); g_SoloN = g_Des.CanalN; }
         else if (g_Des.Hechas & 3) { RtlCopyMemory(g_Solo, social, sizeof(social)); g_SoloN = sizeof(social); }
@@ -327,6 +420,6 @@ static VOID DirectoMirar(VOID)
 }
 static VOID DirectoBusqueda(VOID)
 {
-    if (g_Des.Va) { DescubrirContar(); g_LlamarN = g_LlamarIeN = 0; g_Des.Siguiente = Ms() + (g_Des.CanalN || !(g_Des.Hechas & 3) ? min(g_Des.Entre, 5000) : 100); return; }
+    if (g_Des.Va) { DescubrirContar(); g_LlamarN = g_LlamarIeN = 0; g_Des.Siguiente = Ms() + (g_Des.NombreN ? 400 : g_Des.CanalN || !(g_Des.Hechas & 3) ? min(g_Des.Entre, 5000) : 100); return; }
     DirectoMirarRedes(); g_LlamarN = g_LlamarIeN = 0; g_Dir.Siguiente = Ms() + 150;        /* ha acabado una vuelta */
 }

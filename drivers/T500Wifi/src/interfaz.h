@@ -24,9 +24,10 @@ ENCARGO *RedEncargo(BOOLEAN Sae);                                       /* sigui
 VOID RedSuelta(ENCARGO *E, LONG Estado);                                /* acabada: contesta si hay Req, y libera */
 VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado, const UCHAR *D, ULONG N);
 BOOLEAN RedAbortar(ULONG Tx);                                           /* ha pedido Windows dejarla? */
-ULONG RedSaca(UCHAR *B, ULONG Cabe);                                    /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
-VOID RedSacado(VOID);                                                   /* ese ya esta */
-BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma);   /* un paquete que llega: cabecera y resto; FALSE si no habia sitio.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
+/* Cual: 0 = la tarjeta de siempre, 1 = la del grupo de Wi-Fi Direct */
+ULONG RedSaca(ULONG Cual, UCHAR *B, ULONG Cabe);                                 /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
+VOID RedSacado(ULONG Cual);                                              /* ese ya esta */
+BOOLEAN RedMete(ULONG Cual, const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma);   /* un paquete que llega: cabecera y resto; FALSE si no habia sitio.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
 VOID RedToca(VOID);                                                     /* despertar a Windows si hay algo hecho */
 
 /* Del nucleo, las usa red.cpp */
@@ -38,7 +39,10 @@ extern volatile BOOLEAN g_PantallaFuera;
 /* Wi-Fi Direct: numeros que Windows da a sus dos piezas.  El aparato busca y se empareja; el papel es la tarjeta que entra en un grupo */
 #define SIN_PUERTO 0xFFFF
 extern volatile USHORT g_PAparato, g_PPapel;
-extern UCHAR g_DirPapel[6];                                             /* la direccion de esa tarjeta */
+extern volatile LONG g_Llegan; extern ULONG g_Dicho[400];                   /* ordenes de Windows: numero y puerto de las primeras */
+extern ULONG g_Variante;                                                 /* con que datos se ofrece Wi-Fi Direct; 0 = no se ofrece */
+extern volatile LONG g_Buscadas;                                        /* busquedas que ha pedido Windows */
+extern UCHAR g_DirPapel[6], g_DirAparato[6];                                             /* la direccion de esa tarjeta */
 BOOLEAN NucleoDirecto(VOID);                                            /* hay que ofrecer Wi-Fi Direct a Windows? */
 VOID NucleoVuelca(PCSTR Que, ULONG Id, ULONG Puerto, const UCHAR *D, ULONG N);
 NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */

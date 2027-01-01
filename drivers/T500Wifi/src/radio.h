@@ -286,8 +286,14 @@ static ULONG g_Serv1[32], g_VdevMal, g_ReqN, g_VerHtt, g_Buscando; static struct
 static UCHAR g_Mac[6]; static ULONG g_Rd, g_HtCap, g_VhtCap, g_VhtMcs, g_Cadenas, g_Tx2, g_Bajo2, g_Alto2, g_Bajo5, g_Alto5;
 #define TieneServicio(s) ((g_Serv1[(s) / 4] >> ((s) % 4)) & 1)
 
+/* Dos conexiones a la vez: 0 = la red de casa, 1 = el grupo de Wi-Fi Direct.  Es tambien su numero en la radio (vdev).  Casi todo lo de una conexion esta
+   repetido, y los nombres de siempre son los de la que toca: g_Cual.  Lo que llega se mira de quien es, y se cambia mientras se atiende */
+static ULONG g_Cual;
+static ULONG DeQuien(const UCHAR *Punto);                                     /* redes.h */
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm);     /* redes.h: una trama de gestion */
-static ULONG g_SinBalizas;                  /* cuando dejo de oirse el punto de acceso, o 0 */
+static ULONG g_SinBalizasT[2];
+#define g_SinBalizas g_SinBalizasT[g_Cual]
+                                /* cuando dejo de oirse el punto de acceso, o 0 */
 static VOID SeCorto(ULONG Por);                                               /* el punto de acceso se ha ido */
 
 static VOID WmiLlega(const UCHAR *D, ULONG N)
@@ -330,9 +336,9 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5001: p = Marca(D, N, 0x28, 0, &t); g_VdevMal = p && t >= 16 ? L32(p + 12) : 99; g_VdevEmpezo = TRUE; break;
     case 0x5002: g_VdevParo = TRUE; break;
     case 0x5003: g_ClavePuesta = TRUE; break;
-    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizas = Ms() | 1; break;
+    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizasT[L32(p) == 1] = Ms() | 1; break;
     case 0x7006: p = Marca(D, N, 0x1A7, 0, &t); if (p && t >= 8) { g_SalioN = L32(p); g_SalioMal = L32(p + 4); g_Salio = TRUE; } break;      /* una trama de gestion ha salido: 0 = y han dicho que la tienen */
-    case 0x6001: Log("WMI: el punto de acceso no contesta"); SeCorto(1); break;
+    case 0x6001: { const ULONG a = g_Cual; p = Marca(D, N, 0x2B, 0, &t); if (p && t >= 6) g_Cual = DeQuien(p); Log("WMI: el punto de acceso no contesta (%u)", g_Cual); SeCorto(1); g_Cual = a; break; }
     case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7007: case 0x1D00A: break;
     default: { static ULONG vistos; if (vistos++ < 30) Log("WMI: aviso %X, %u bytes", id, N); break; }
     }
@@ -361,7 +367,7 @@ static BOOLEAN WmiIniciar(VOID)
     return WmiMandar(&o, 0x1);
 }
 static BOOLEAN PdevPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x52, 12); p[1] = Id; p[2] = V; return WmiMandar(&o, 0x4003); }
-static BOOLEAN VdevPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5F, 12); p[1] = Id; p[2] = V; return WmiMandar(&o, 0x5008); }
+static BOOLEAN VdevPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5F, 12); p[0] = g_Cual; p[1] = Id; p[2] = V; return WmiMandar(&o, 0x5008); }
 
 /* ---------------- HTT ---------------- */
 #define RX_N    2048u                       /* anillo */
@@ -369,7 +375,10 @@ static BOOLEAN VdevPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o
 #define RX_CAB  356u                        /* lo que pone la radio delante de cada paquete */
 static volatile BOOLEAN g_EquipoHay;
 static MEMO g_RxAn, g_RxIdx, g_RxB[RX_BUF], g_TxB[N_ENVIOS], g_TxCab, g_TxFrag;
-static LONG g_Dbm;                         /* fuerza de lo ultimo que ha llegado del punto de acceso */
+static UCHAR g_TxDe[N_ENVIOS]; static ULONG g_TxVan[2];      /* de que conexion es cada paquete que esta saliendo, y cuantos hay de cada una */
+static LONG g_DbmT[2];
+#define g_Dbm g_DbmT[g_Cual]
+                        /* fuerza de lo ultimo que ha llegado del punto de acceso */
 static USHORT g_TxLibre[N_ENVIOS]; static ULONG g_TxLibres, g_RxPone;
 static ULONG64 g_RxPaq, g_TxPaq, g_TxMal, g_RxMal;
 
@@ -407,7 +416,7 @@ static VOID HttLlega(const UCHAR *D, ULONG N)
         if (N < 4) break;
         n = min(D[2], (N - 4) / 2);
         if (D[1] & 7) g_TxMal += n;
-        for (ULONG i = 0; i < n; i++) { ULONG id = L16(D + 4 + 2 * i); if (id < N_ENVIOS && g_TxLibres < N_ENVIOS) g_TxLibre[g_TxLibres++] = (USHORT)id; }
+        for (ULONG i = 0; i < n; i++) { ULONG id = L16(D + 4 + 2 * i); if (id < N_ENVIOS && g_TxLibres < N_ENVIOS) { g_TxLibre[g_TxLibres++] = (USHORT)id; if (g_TxVan[g_TxDe[id] & 1]) g_TxVan[g_TxDe[id] & 1]--; } }
         if (n) DatosSalieron();
         break;
     }
@@ -421,7 +430,7 @@ static VOID HttLlega(const UCHAR *D, ULONG N)
             if (!b) { g_RxMal++; if (g_RxMal < 5) Log("HTT: buffer desconocido %llX", f); continue; }
             CacheVacia(b, RX_CAB + min(tam, 2048 - RX_CAB));
             at = *(volatile ULONG *)b;
-            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_Dbm = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam, SumaBien(at, L32(b + 32))); } else g_RxMal++;
+            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_DbmT[DeQuien(b + RX_CAB + 10)] = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam, SumaBien(at, L32(b + 32))); } else g_RxMal++;
             *(volatile ULONG *)b = 0; CacheVacia(b, 4);
             ((volatile ULONG64 *)g_RxAn.V)[g_RxPone] = f; g_RxPone = (g_RxPone + 1) & (RX_N - 1);
         }
@@ -437,14 +446,14 @@ static BOOLEAN HttMandar(const UCHAR *A, ULONG Na, const UCHAR *B, ULONG Nb, ULO
 {
     ULONG id, n = Na + Nb, pre; PUCHAR c, f; ULONG64 fis;
     if (!g_TxLibres || n > 1664 || CeLibres(4) < 4) return FALSE;
-    id = g_TxLibre[--g_TxLibres];
+    id = g_TxLibre[--g_TxLibres]; g_TxDe[id] = (UCHAR)g_Cual; g_TxVan[g_Cual]++;
     RtlCopyMemory(g_TxB[id].V, A, Na); if (Nb) RtlCopyMemory(g_TxB[id].V + Na, B, Nb);
     fis = g_TxB[id].F;
     f = g_TxFrag.V + 72 * id; RtlZeroMemory(f, 72);
     *(ULONG *)(f + 24) = (ULONG)fis; *(USHORT *)(f + 28) = (USHORT)(fis >> 32); *(USHORT *)(f + 30) = (USHORT)n;
     pre = (min(n, 50) + 3) & ~3u;
     c = g_TxCab.V + 44 * id; {
-        UCHAR h[28]; const USHORT m1 = (USHORT)((Tid << 6) | 0x800); const ULONG64 df = Gestion ? fis : g_TxFrag.F + 72 * id; const ULONG nadie = 0xFFFF;
+        UCHAR h[28]; const USHORT m1 = (USHORT)((Tid << 6) | 0x800 | g_Cual); const ULONG64 df = Gestion ? fis : g_TxFrag.F + 72 * id; const ULONG nadie = 0xFFFF;
         RtlZeroMemory(h, sizeof(h));
         h[0] = g_EpHtt; h[2] = (UCHAR)(20 + pre);
         h[8] = 1; h[9] = (UCHAR)(1 | ((Gestion ? 3 : 1) << 5) | (SinCifrar ? 4 : 0)); RtlCopyMemory(h + 10, &m1, 2); h[12] = (UCHAR)n; h[13] = (UCHAR)(n >> 8); h[14] = (UCHAR)id; h[15] = (UCHAR)(id >> 8);
