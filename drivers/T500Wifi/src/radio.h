@@ -305,6 +305,7 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
         if (r) { g_Rd = L32(r); g_Bajo2 = L32(r + 20); g_Alto2 = L32(r + 24); g_Bajo5 = L32(r + 28); g_Alto5 = L32(r + 32); Log("WMI: pais %X, de %u a %u y de %u a %u MHz", g_Rd, g_Bajo2, g_Alto2, g_Bajo5, g_Alto5); }
         q = Marca(D, N, 0x10, 0, &t);
         if (q) RtlCopyMemory(g_Serv1, q, min(t, sizeof(g_Serv1)));
+        { CHAR s[33]; for (ULONG i = 0; i < 32; i++) s[i] = "0123456789ABCDEF"[g_Serv1[i] & 15]; s[32] = 0; Log("WMI: servicios %s (cuatro por cifra, el primero en el bit 0)", s); }
         q = Marca(D, N, 0x12, 0, &t); g_ReqN = 0;
         if (q) for (ULONG i = 0; g_ReqN < ARRAYSIZE(g_Req); i++) { ULONG k; const UCHAR *m = Marca(q, t, 0x22, i, &k); if (!m || k < 16) break; g_Req[g_ReqN].Id = L32(m); g_Req[g_ReqN].Tam = L32(m + 4); g_Req[g_ReqN].Info = L32(m + 8); g_Req[g_ReqN++].Uds = L32(m + 12); }
         g_ServListo = TRUE;

@@ -134,6 +134,15 @@ static void CacheLinea(ULONG64 a){for(ULONG i=0;i<16;i++)if(g_RxCacho[i].V&&a>=(
 static UCHAR*Radio(ULONG64 f){for(ULONG i=0;i<g_RxCachoN;i++)if(f>=g_RxCacho[i].F&&f<g_RxCacho[i].F+CACHO)return sombra[i]+(f-g_RxCacho[i].F);assert(0);return 0;}
 static void DatoRx(const UCHAR*f,ULONG n){ULONG w=*(ULONG*)(size_t)idx;assert(rxlee!=w);ULONG64 b=((ULONG64*)(size_t)anillo)[rxlee];rxlee=(rxlee+1)&2047;{UCHAR*z=Radio(b);assert(*(ULONG*)z==0);*(ULONG*)z=0x80000000;*(ULONG*)(z+32)=0x1400;memcpy(z+356,f,n);}UCHAR m[20]={0x12,0,1,0,0,0,1,0};memcpy(m+8,&b,8);m[16]=n;m[17]=n>>8;Htc(1,1,m,20,0);}
 static int vuelve,vueltos,solo;
+static int p2p,p2pv,nvdev;
+static void Busca2(const UCHAR*d,ULONG n){ULONG t,k;const ULONG*p=(void*)Marca(d,n,0x4d,0,&t);const ULONG*c=(void*)Marca(d,n,0x10,0,&k);assert(p2pv++?p[16]==3&&c[0]==2412&&c[1]==2437&&c[2]==2462:p[16]==37);assert(p[18]==2);
+  const ULONG*s=(void*)Marca(d,n,0x13,0,&t);assert(t==72&&s[0]==7&&!memcmp(s+1,"DIRECT-",7)&&!s[9]);const UCHAR*ie=(void*)Marca(d,n,0x11,0,&t);ULONG L=p[19],o=0;assert(L<=t);while(o<L){assert(ie[o]==221);o+=2+ie[o+1];}assert(o==L);
+  ULONG q=6,w=ie[1]+2;while(q<w)q+=4+(ie[q+2]<<8|ie[q+3]);assert(q==w&&EsWps(ie,L));UCHAR b[99];assert(CampoWfa(ie,L,9,b,99)==13&&CampoWfa(ie,L,10,b,99)==9);
+  static UCHAR f[900];UCHAR tv[6]={0x6a,1,2,3,4,5};ULONG z=Baliza(f,tv,"DIRECT-",0x50,6);memcpy(f+4,YOM,6);
+  static const UCHAR a[]={221,45,0x50,0x6f,0x9a,9,2,2,0,0x25,0,13,31,0,0x6a,1,2,3,4,5,1,0x88,0,7,0,0x50,0xf2,4,0,1,0,0x10,0x11,0,7,'J','V','C',' ','%','s','4', 0,0,0,0,0};
+  memcpy(f+z,a,42);f[z+1]=40;f[z+12]=28;z+=42;if(p2pv>1){static const UCHAR v[]={221,13,0x50,0x6f,0x9a,10,0,0,6,1,0x11,0x1c,0x44,0,200};memcpy(f+z,v,15);z+=15;}Gest(f,z,6);
+  {UCHAR m[6]={0x6a,9,9,9,9,9};static const UCHAR mal[]={221,12,0x50,0x6f,0x9a,9,13,0xff,0xff,1,2,3,4,5};z=Baliza(f,m,"DIRECT-xy",0x50,11);memcpy(f+z,mal,14);Gest(f,z+14,11);}
+  E0(0x3001);((ULONG*)T(0x24,24))[0]=2;E1();}
 static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;const ULONG*p;UCHAR f[1200];
   // comprobar que los campos cuadran
   {ULONG o=0;while(o<n){assert(o+4<=n);ULONG l=d[o]|d[o+1]<<8;assert(l%4==0);o+=4+l;}assert(o==n);}
@@ -141,8 +150,8 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
   case 1:p=(void*)Marca(d,n,0x4a,0,&t);assert(p&&t==28&&p[6]==2);p=(void*)Marca(d,n,0x4b,0,&t);assert(t==176&&p[28]==512&&p[43]==0x200&&p[13]==1&&p[2]==4);p=(void*)Marca(d,n,0x12,0,&t);assert(t==40&&p[3]==34*100&&p[8]==5*64);E0(2);p=T(0x23,36);memcpy((UCHAR*)p+24,YOM,6);E1();break;
   case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x3002:break; case 0x9001:p=(void*)Marca(d,n,0x6c,0,&t);assert(t==8&&!p[0]);duerme=p[1];break; case 0x9002:p=(void*)Marca(d,n,0x6d,0,&t);assert(t==12&&!p[0]&&p[1]==3&&p[2]==200);inact++;break;
   case 0x3003:p=(void*)Marca(d,n,0x4f,0,&t);assert(p[0]==37);p=(void*)Marca(d,n,0x12,0,&t);assert(t==37*28&&p[1]==2412&&p[2]==2412&&p[4]==0x1801);break;
-  case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);assert(t==20&&!memcmp(p+3,YOM,6));break;
-  case 0x3001:{p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==(solo?3:37));p=(void*)Marca(d,n,0x10,0,&t);assert(solo?t==12&&p[0]==5180&&p[1]==5260&&p[2]==5500:t==148&&p[0]==2412&&p[32]==5745);UCHAR a2[6]={2,2,2,2,2,2},a3[6]={2,3,3,3,3,3};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,a3,"movil",0x80,149);Gest(f,k,149);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
+  case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);assert(t==20&&(p[0]?p[0]==1&&memcmp(p+3,YOM,6)&&!nvdev++:!memcmp(p+3,YOM,6)));break; case 0x5002:p=(void*)Marca(d,n,0x57,0,&t);assert(t==4&&p[0]==1&&nvdev--==1);break;
+  case 0x3001:{if(p2p){Busca2(d,n);break;}p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==(solo?3:37));p=(void*)Marca(d,n,0x10,0,&t);assert(solo?t==12&&p[0]==5180&&p[1]==5260&&p[2]==5500:t==148&&p[0]==2412&&p[32]==5745);UCHAR a2[6]={2,2,2,2,2,2},a3[6]={2,3,3,3,3,3};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,a3,"movil",0x80,149);Gest(f,k,149);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
   case 0x5003:{p=(void*)Marca(d,n,0x58,0,&t);assert(t==72);p=(void*)Marca(d,n,0x50,0,&t);assert(t==24);printf("   [radio] canal %u centro %u modo %u marcas %X\n",p[0],p[1],p[3]&255,p[3]);modoch=p[3]&63;E0(0x5001);p=T(0x28,16);E1();break;}
   case 0x6001:{UCHAR m[12]={3,0,0,1,0};memcpy(m+5,(UCHAR*)Marca(d,n,0x61,0,&t)+4,6);assert(t==16&&!memcmp(m+5,AP,6));Htc(1,1,m,12,0);break;}
   case 0x7008:{p=(void*)Marca(d,n,0x1a6,0,&t);assert(t==28);const UCHAR*g=(void*)(size_t)p[3];ULONG k=p[5];assert(!memcmp(g,(void*)Marca(d,n,0x11,0,&t2),p[6]>k?k:p[6]));
@@ -234,6 +243,10 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
   g_Meneo=Ms()-900;assert(RedRitmo(FALSE)==10);g_Meneo=Ms()-6000;assert(RedRitmo(FALSE)==25);g_PantallaFuera=1;assert(RedRitmo(FALSE)==40);g_PantallaFuera=0;
   g_Prisa=2;volt(1);assert(!duerme);g_Prisa=1;volt(1);assert(duerme&&inact==2);g_Ahorro=0;volt(1);assert(!duerme&&RedRitmo(FALSE)==5);g_Ahorro=1;volt(1);assert(duerme);
   int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_SinBalizas=1;volt(1);assert(!duerme&&g_Conectado);volt(2);assert(!duerme);puts("   siesta, bien");}
+ // Wi-Fi Direct: buscar una tele
+ {int d=avn;p2p=1;p2pv=0;DirectoEmpezar();assert(g_Dir.Va);for(int i=0;i<12;i++){volt(2);usleep(60000);}assert(p2pv>=3&&g_Dir.N==2&&g_Dir.A[1].Tele&&g_Conectado);assert(busca(A_MEJOR,d)<0);
+  for(int i=d;i<avn;i++)if(av[i].a==A_REDES){ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,8,0,&n),*q=WTlv(p,n,9,0,&m);if(q){const UCHAR*s=Ie(q+12,m-12,0,&m);assert(!(m==7&&!memcmp(s,"DIRECT-",7)));}}
+  g_Dir.Desde=Ms()-DIRECTO_MS-1;volt(3);assert(!g_Dir.Va&&!nvdev&&g_Conectado);p2p=0;int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,95,0,tr,tt.N);volt(3);assert(busca(A_FIN,d)>0&&!g_LlamarIeN&&!g_SoloN);puts("   Wi-Fi Direct, bien");}
  // en 2,4 GHz, avisar de que esta la de 5
  {fuerza=45;int d=avn;ULONG z=g_En.R->Mhz;((RED*)g_En.R)->Mhz=2412;g_En.Entrada=0;g_En.Entrada=Ms()-31000;MirarCinco(FALSE);assert(!g_Esc.Va);MirarCinco(TRUE);assert(g_Esc.Va&&g_SoloN==3);solo=1;volt(4);solo=0;int i=busca(A_MEJOR,d);assert(i>0&&av[i].n==8&&L32(av[i].d+4)==10&&!g_Esc.Va&&!g_SoloN);((RED*)g_En.R)->Mhz=z;fuerza=20;puts("   aviso de 5 GHz, bien");}
  // la de 5 GHz con buena senal, la primera; las dos clases de trama a Windows

@@ -10,7 +10,8 @@
  * Al encender la tablet arranca el ADSP (una sola vez) y deja puestos los ajustes y las protecciones de los cuatro amplificadores, apagados.
  * La tarjeta de sonido de Windows es otro driver, T500Audio, que le da el sonido (common/t500dsp.h).  Altavoces, reloj y pines se encienden cuando
  * algo suena, y se apagan a los 8 segundos de silencio.
- * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi y no se repite hasta ponerlo a 0.
+ * Parameters\Paso: el paso en el que va el arranque; si al encender no es 0, la vez anterior se corto ahi.  Cortes: cuantas van seguidas.  Con una se vuelve
+ * a intentar (lo normal es que se apagara la tablet mientras encendia); con 2, 3 o 4 se salta este encendido y se intenta en el siguiente; con 5, hasta poner Cortes a 0.
  * Parameters\Volumen: tope de los amplificadores, 255 = 0 dB (de serie, como Samsung), 0,375 dB por paso.
  * Parameters\Giro: con que lado arriba se empieza (0, el de siempre): que altavoces hacen de izquierda.  Luego sigue a la tablet, si el giro de
  * Windows no esta bloqueado.  Parameters\GiroFijo = 1: no seguirla.
@@ -227,6 +228,7 @@ static VOID Hilo(PVOID C)
     listo = Preparar();
     KeRevertToUserGroupAffinityThread(&antes);
     ParamPon(L"Paso", 0);
+    if (ParamLee(L"Cortes", 0)) ParamPon(L"Cortes", 0);
     ParamPon(L"Hecho", listo ? 1 : 2);
     Log("==== %s", listo ? "LISTO" : "sin sonido");
     g_LogOpc = 0;
@@ -319,6 +321,15 @@ static VOID Hilo(PVOID C)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* Sin el ADSP: que el reloj del sonido siga andando.  Parado, los videos y los juegos se quedan esperandolo */
+static VOID HiloMudo(PVOID C)
+{
+    LARGE_INTEGER d;
+    UNREFERENCED_PARAMETER(C);
+    do { ClienteFinge(); d.QuadPart = -10000ll * (g_Cli.Corre || g_Gra.Corre ? 10 : 50); } while (KeWaitForSingleObject(&g_Fin, Executive, KernelMode, FALSE, &d) == STATUS_TIMEOUT);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
 static const T500DSP_SONIDO g_Sonido = { T500DSP_VERSION, { CliAbrir, CliCerrar, CliMarcha, CliAlPrincipio, CliPosicion }, { GraAbrir, GraCerrar, GraMarcha, GraAlPrincipio, GraPosicion } };
 static VOID EvtInterna(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG Orden)
 {
@@ -330,17 +341,23 @@ static VOID EvtInterna(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULON
 
 static NTSTATUS EvtPrepare(WDFDEVICE D, WDFCMRESLIST A, WDFCMRESLIST B)
 {
-    HANDLE h; OBJECT_ATTRIBUTES oa; ULONG p;
+    HANDLE h; OBJECT_ATTRIBUTES oa; ULONG p, c; static BOOLEAN saltado;      /* el intento, uno por encendido: Windows puede pedir esto varias veces */
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(A); UNREFERENCED_PARAMETER(B);
     if (g_Hilo) return STATUS_SUCCESS;
     Log("======== T500Dsp");
     p = ParamLee(L"Paso", 0);
-    if (p) { Log("la vez anterior se corto en el paso %u: no se arranca el ADSP (poner Parameters\\Paso a 0 para volver a probar)", p); return STATUS_SUCCESS; }
+    c = ParamLee(L"Cortes", 0);
+    if (p) {
+        c = min(c + 1, 5); ParamApunta(L"Cortes", c); ParamApunta(L"Paso", 0);
+        Log("la vez anterior se corto en el paso %u (van %u seguidas): %s", p, c, c == 1 ? "se intenta otra vez" : c < 5 ? "este encendido, sin el ADSP; el siguiente se intenta" : "no se arranca mas (poner Parameters\\Cortes a 0)");
+    }
+    if (c >= 5 || (p && c > 1)) saltado = TRUE;
+    if (saltado) Log("este encendido va sin sonido, giro ni brillo automatico");
     g_Volumen = min(ParamLee(L"Volumen", 0xFF), 0xFF);
     g_Giro = g_Arriba = ParamLee(L"Giro", 0) & 3;
     KeClearEvent(&g_Fin);
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Hilo, NULL))) {
+    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, saltado ? HiloMudo : Hilo, NULL))) {
         if (!NT_SUCCESS(ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_Hilo, NULL))) g_Hilo = NULL;
         ZwClose(h);
     }

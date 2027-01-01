@@ -9,6 +9,8 @@
  *   redes.h                          buscar redes y conectarse
  *   wdi.h                            las ordenes de Windows, que llegan por red.cpp (interfaz.h)
  *
+ *   directo.h                        Wi-Fi Direct: de momento, buscar aparatos (Parameters\Directo = 1)
+ *
  * Un solo hilo.  El modem solo se puede arrancar una vez por encendido.
  * Parameters\Hecho: 0 en marcha, 2 fallo, 4 la radio va.  Paso: por donde iba.  Fallos: con 2 cuelgues seguidos no se vuelve a arrancar.  Ahorro: 0 = la radio siempre despierta.
  * Particiones de ajustes (IMEI, calibracion): SOLO SE LEEN, a una copia en RAM.  Registro: C:\Windows\T500Wifi.log
@@ -248,7 +250,7 @@ static VOID Hilo(PVOID C)
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
-        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); }
+        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } }
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);
         if (movida && !fino) {

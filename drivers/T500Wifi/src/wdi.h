@@ -29,7 +29,7 @@ static VOID WPon(TIRA *T, ULONG Que, const VOID *D, ULONG N) { const ULONG a = W
 #define WDI_MEJOR 0x55
 static USHORT g_Puerto;                         /* el de Windows para esta tarjeta */
 static BOOLEAN g_Lista, g_Encendida = TRUE;     /* la radio ya anda; el usuario la tiene encendida */
-static struct { BOOLEAN Va, Lanzada, Siempre, Nuestra; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
+static struct { BOOLEAN Va, Lanzada, Siempre, Nuestra, Directo; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
 static ULONG g_CalidadDicha, g_CalidadCuando;
 
 static VOID Avisar(ULONG Aviso, TIRA *T) { if (T->Mal) Log("WDI: el aviso %u no cabe", Aviso); else RedAviso(Aviso, 0, 0, g_Puerto, 0, T->B, T->N); }
@@ -38,12 +38,14 @@ static VOID Fin(ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado) { RedAviso(A_FI
 static ULONG Calidad(LONG Dbm) { return Dbm <= -100 ? 0 : Dbm >= -50 ? 100 : (ULONG)(2 * (Dbm + 100)); }
 
 /* ---- redes encontradas ---- */
+static BOOLEAN DirectoEs(const RED *R);
 static VOID RedesContar(VOID)
 {
     for (ULONG i = 0; i < ARRAYSIZE(g_Red); i++) {
         RED *r = &g_Red[i]; TIRA t; ULONG a; LONG v[2];
         if (!r->Hay || !r->Nueva) continue;
         r->Nueva = FALSE;
+        if (DirectoEs(r)) continue;             /* un aparato que se anuncia por Wi-Fi Direct no es una red */
         t = WNueva(); a = WAbre(&t, 0x8);
         WPon(&t, 0x2, r->Dir, 6);
         /* las dos clases de trama, si las hay: el WPS solo dice todo lo suyo en la respuesta */
@@ -75,12 +77,14 @@ static VOID Mejor(VOID)                         /* hemos mirado los canales de 5
         return;
     }
 }
+static VOID DirectoBusqueda(VOID);              /* directo.h */
 static VOID BusquedaFin(LONG Estado)
 {
     if (!g_Esc.Va) return;
     if (g_Lista) { RedesContar(); if (g_Esc.Lanzada && !g_BuscaFin) BuscarParar(); }
     g_Esc.Va = FALSE;
     if (!g_Esc.Nuestra) Fin(Q_BUSCAR, g_Esc.Tx, g_Esc.Puerto, Estado);
+    else if (g_Esc.Directo) DirectoBusqueda();
     else if (g_SoloN) Mejor();
     g_SoloN = 0;
 }
@@ -440,6 +444,8 @@ static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma)
 }
 static VOID DatosSalieron(VOID) { g_Meneo = Ms(); }
 
+#include "directo.h"
+
 /* ---- repartir ---- */
 static VOID Atender(ENCARGO *O)
 {
@@ -512,7 +518,7 @@ static BOOLEAN RedVuelta(VOID)
     if (!g_Lista) { RedSinRadio(); return FALSE; }
     if (Salir()) g_Meneo = Ms();
     while ((e = RedEncargo(FALSE)) != NULL) { Atender(e); RedToca(); if (Salir()) g_Meneo = Ms(); }
-    BusquedaMirar();
+    BusquedaMirar(); DirectoMirar();
     if (g_Conectado) {
         const ULONG a = Ms();
         SiestaMirar();
