@@ -33,7 +33,7 @@ static BOOLEAN RelevoRecoger(VOID)
     ULONG usadas = 0;
     g_Des.Va = g_Dir.Va = FALSE;
     if (g_Esc.Va) { g_Esc.Va = FALSE; }
-    BuscarParar();
+    BuscarParar(); PuntoCerrar(7);
     for (g_Cual = 2; g_Cual-- > 0; ) if (g_Conectado || g_ApAlta || g_VdevVa) Desconectar(TRUE);
     g_Cual = 0;
     PapelBaja();
