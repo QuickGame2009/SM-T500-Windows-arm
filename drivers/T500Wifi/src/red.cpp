@@ -50,8 +50,9 @@ struct ANILLOS {
     NETPACKETQUEUE Q; NET_RING_COLLECTION const *R; NET_EXTENSION Va;
     KSPIN_LOCK L; BOOLEAN Anda; UINT32 P, F, FinP, FinF, Vez, VeP, VeF; volatile LONG Avisa; EX_RUNDOWN_REF Usa;     /* P y F: siguiente paquete y siguiente trozo; VeP y VeF: hasta donde se ensena a Windows */
 };
-static ANILLOS g_Tx, g_Rx;
-static NET_EXTENSION g_RxSuma; static volatile BOOLEAN g_SumaIp = TRUE, g_SumaTcp = TRUE;      /* sumas comprobadas por la radio */
+/* dos juegos: la tarjeta de siempre y la del grupo de Wi-Fi Direct */
+static ANILLOS g_TxT[2], g_RxT[2];
+static NET_EXTENSION g_RxSumaT[2]; static volatile BOOLEAN g_SumaIp = TRUE, g_SumaTcp = TRUE;      /* sumas comprobadas por la radio */
 
 static VOID AnilloEmpieza(ANILLOS *A)
 {
@@ -72,7 +73,7 @@ static BOOLEAN AnilloAvanza(ANILLOS *A)                 /* devolver lo hecho y c
 {
     KIRQL i; BOOLEAN hay = FALSE; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
     KeAcquireSpinLock(&A->L, &i);
-    if (A == &g_Tx) { A->VeP = A->P; A->VeF = A->F; }   /* lo que llega, en cambio, se ensena por tandas (RedToca): asi Windows puede unir los paquetes */
+    if (A == &g_TxT[0] || A == &g_TxT[1]) { A->VeP = A->P; A->VeF = A->F; }   /* lo que llega, en cambio, se ensena por tandas (RedToca): asi Windows puede unir los paquetes */
     if (A->Anda) { p->BeginIndex = A->VeP; f->BeginIndex = A->VeF; A->FinP = p->EndIndex; A->FinF = f->EndIndex; hay = A->P != A->FinP; }
     KeReleaseSpinLock(&A->L, i);
     return hay;
@@ -82,7 +83,7 @@ static VOID AnilloCancela(ANILLOS *A)                   /* devolverlo todo ya */
     KIRQL i; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
     KeAcquireSpinLock(&A->L, &i);
     A->Vez++;
-    if (A == &g_Rx) for (UINT32 k = A->P; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
+    if (A == &g_RxT[0] || A == &g_RxT[1]) for (UINT32 k = A->P; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
     p->BeginIndex = A->P = A->VeP = A->FinP = p->EndIndex; f->BeginIndex = A->F = A->VeF = A->FinF = f->EndIndex;
     KeReleaseSpinLock(&A->L, i);
 }
@@ -100,12 +101,15 @@ static BOOLEAN AnilloToca(ANILLOS *A)
 }
 extern "C" VOID RedToca(VOID)
 {
-    if (AnilloToca(&g_Tx)) { NetTxQueueNotifyMoreCompletedPacketsAvailable(g_Tx.Q); ExReleaseRundownProtection(&g_Tx.Usa); }
-    if (AnilloToca(&g_Rx)) { NetRxQueueNotifyMoreReceivedPacketsAvailable(g_Rx.Q); ExReleaseRundownProtection(&g_Rx.Usa); }
+    for (ULONG k = 0; k < 2; k++) {
+        if (AnilloToca(&g_TxT[k])) { NetTxQueueNotifyMoreCompletedPacketsAvailable(g_TxT[k].Q); ExReleaseRundownProtection(&g_TxT[k].Usa); }
+        if (AnilloToca(&g_RxT[k])) { NetRxQueueNotifyMoreReceivedPacketsAvailable(g_RxT[k].Q); ExReleaseRundownProtection(&g_RxT[k].Usa); }
+    }
 }
-static UINT32 g_SacaVez;
-extern "C" ULONG RedSaca(UCHAR *B, ULONG Cabe)
+static UINT32 g_SacaVezT[2];
+extern "C" ULONG RedSaca(ULONG Cual, UCHAR *B, ULONG Cabe)
 {
+    ANILLOS &g_Tx = g_TxT[Cual];
     KIRQL i; ULONG n = 0;
     KeAcquireSpinLock(&g_Tx.L, &i);
     if (g_Tx.Anda) {
@@ -121,24 +125,26 @@ extern "C" ULONG RedSaca(UCHAR *B, ULONG Cabe)
             if (!n) n = Cabe + 1;
             break;
         }
-        g_SacaVez = g_Tx.Vez;
+        g_SacaVezT[Cual] = g_Tx.Vez;
     }
     KeReleaseSpinLock(&g_Tx.L, i);
     return n;
 }
-extern "C" VOID RedSacado(VOID)
+extern "C" VOID RedSacado(ULONG Cual)
 {
+    ANILLOS &g_Tx = g_TxT[Cual];
     KIRQL i;
     KeAcquireSpinLock(&g_Tx.L, &i);
-    if (g_Tx.Anda && g_SacaVez == g_Tx.Vez && g_Tx.P != g_Tx.FinP) {
+    if (g_Tx.Anda && g_SacaVezT[Cual] == g_Tx.Vez && g_Tx.P != g_Tx.FinP) {
         NET_RING *p = NetRingCollectionGetPacketRing(g_Tx.R); NET_PACKET const *q = NetRingGetPacketAtIndex(p, g_Tx.P);
         g_Tx.F = NetRingAdvanceIndex(NetRingCollectionGetFragmentRing(g_Tx.R), q->FragmentIndex, q->FragmentCount);
         g_Tx.P = NetRingIncrementIndex(p, g_Tx.P);
     }
     KeReleaseSpinLock(&g_Tx.L, i);
 }
-extern "C" BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma)
+extern "C" BOOLEAN RedMete(ULONG Cual, const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma)
 {
+    ANILLOS &g_Rx = g_RxT[Cual]; NET_EXTENSION &g_RxSuma = g_RxSumaT[Cual];
     KIRQL i; BOOLEAN ok = FALSE;
     KeAcquireSpinLock(&g_Rx.L, &i);
     if (g_Rx.Anda && g_Rx.P != g_Rx.FinP && g_Rx.F != g_Rx.FinF) {
@@ -168,68 +174,41 @@ static BOOLEAN Pendiente(ANILLOS *A)                    /* hay algo hecho que Wi
     KeAcquireSpinLock(&A->L, &i); hay = A->Anda && A->P != NetRingCollectionGetPacketRing(A->R)->BeginIndex; KeReleaseSpinLock(&A->L, i);
     return hay;
 }
-static VOID EvtTxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Tx); }
-static VOID EvtTxPara(NETPACKETQUEUE)    { AnilloPara(&g_Tx); }
-static VOID EvtTxAvanza(NETPACKETQUEUE)  { if (AnilloAvanza(&g_Tx) && !g_Denso) KeSetEvent(&g_Trabajo, 0, FALSE); }
-static VOID EvtTxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Tx); }
-static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Tx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Tx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
-static VOID EvtRxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Rx); }
-static VOID EvtRxPara(NETPACKETQUEUE)    { AnilloPara(&g_Rx); }
-static VOID EvtRxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_Rx); }
-static VOID EvtRxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Rx); }
-static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Rx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Rx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtTxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxPara(NETPACKETQUEUE)    { AnilloPara(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxAvanza(NETPACKETQUEUE)  { if (AnilloAvanza(&g_TxT[K]) && !g_Denso) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtTxCancela(NETPACKETQUEUE) { AnilloCancela(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_TxT[K].Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_TxT[K])) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtRxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxPara(NETPACKETQUEUE)    { AnilloPara(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxCancela(NETPACKETQUEUE) { AnilloCancela(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_RxT[K].Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_RxT[K])) KeSetEvent(&g_Trabajo, 0, FALSE); }
 
 static VOID Extension(NET_EXTENSION_QUERY *Q) { NET_EXTENSION_QUERY_INIT(Q, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_NAME, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_VERSION_1, NetExtensionTypeFragment); }
 
-static NTSTATUS EvtCrearTx(NETADAPTER, NETTXQUEUE_INIT *Init)
+template <ULONG K> static NTSTATUS EvtCrearTx(NETADAPTER, NETTXQUEUE_INIT *Init)
 {
     NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q; NTSTATUS st; NET_EXTENSION_QUERY e;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtTxAvanza, EvtTxAvisa, EvtTxCancela); c.EvtStart = EvtTxEmpieza; c.EvtStop = EvtTxPara;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtTxAvanza<K>, EvtTxAvisa<K>, EvtTxCancela<K>); c.EvtStart = EvtTxEmpieza<K>; c.EvtStop = EvtTxPara<K>;
     st = NetTxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
     if (!NT_SUCCESS(st)) { NucleoLog("red: cola de salida: %08X", (ULONG)st, 0); return st; }
-    g_Tx.Q = q; g_Tx.R = NetTxQueueGetRingCollection(q);
-    Extension(&e); NetTxQueueGetExtension(q, &e, &g_Tx.Va);
+    g_TxT[K].Q = q; g_TxT[K].R = NetTxQueueGetRingCollection(q);
+    Extension(&e); NetTxQueueGetExtension(q, &e, &g_TxT[K].Va);
     return STATUS_SUCCESS;
 }
-static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
+template <ULONG K> static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
 {
     NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q; NTSTATUS st; NET_EXTENSION_QUERY e;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtRxAvanza, EvtRxAvisa, EvtRxCancela); c.EvtStart = EvtRxEmpieza; c.EvtStop = EvtRxPara;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtRxAvanza<K>, EvtRxAvisa<K>, EvtRxCancela<K>); c.EvtStart = EvtRxEmpieza<K>; c.EvtStop = EvtRxPara<K>;
     st = NetRxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
     if (!NT_SUCCESS(st)) { NucleoLog("red: cola de entrada: %08X", (ULONG)st, 0); return st; }
-    g_Rx.Q = q; g_Rx.R = NetRxQueueGetRingCollection(q);
-    Extension(&e); NetRxQueueGetExtension(q, &e, &g_Rx.Va);
+    g_RxT[K].Q = q; g_RxT[K].R = NetRxQueueGetRingCollection(q);
+    Extension(&e); NetRxQueueGetExtension(q, &e, &g_RxT[K].Va);
     NET_EXTENSION_QUERY_INIT(&e, NET_PACKET_EXTENSION_CHECKSUM_NAME, NET_PACKET_EXTENSION_CHECKSUM_VERSION_1, NetExtensionTypePacket);
-    NetRxQueueGetExtension(q, &e, &g_RxSuma);
-    NucleoLog("red: sumas %u", g_RxSuma.Enabled, 0);
+    NetRxQueueGetExtension(q, &e, &g_RxSumaT[K]);
+    NucleoLog("red: sumas %u", g_RxSumaT[K].Enabled, 0);
     return STATUS_SUCCESS;
-}
-
-/* La tarjeta de Wi-Fi Direct: de momento no lleva paquetes.  Lo que Windows mande se devuelve en el acto */
-static VOID MudaTx(NETPACKETQUEUE Q)
-{
-    NET_RING_COLLECTION const *r = NetTxQueueGetRingCollection(Q); NET_RING *p = NetRingCollectionGetPacketRing(r), *f = NetRingCollectionGetFragmentRing(r);
-    p->BeginIndex = p->EndIndex; f->BeginIndex = f->EndIndex;
-}
-static VOID MudaRxFuera(NETPACKETQUEUE Q)
-{
-    NET_RING_COLLECTION const *r = NetRxQueueGetRingCollection(Q); NET_RING *p = NetRingCollectionGetPacketRing(r), *f = NetRingCollectionGetFragmentRing(r);
-    for (UINT32 k = p->BeginIndex; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
-    p->BeginIndex = p->EndIndex; f->BeginIndex = f->EndIndex;
-}
-static VOID MudaNada(NETPACKETQUEUE) { }
-static VOID MudaAvisa(NETPACKETQUEUE, BOOLEAN) { }
-static NTSTATUS EvtMudaTx(NETADAPTER, NETTXQUEUE_INIT *Init)
-{
-    NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, MudaTx, MudaAvisa, MudaTx);
-    return NetTxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
-}
-static NTSTATUS EvtMudaRx(NETADAPTER, NETRXQUEUE_INIT *Init)
-{
-    NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, MudaNada, MudaAvisa, MudaRxFuera);
-    return NetRxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
 }
 
 /* ---------------- avisos a Windows ---------------- */
@@ -254,7 +233,7 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
         }
         break;
     case A_REDES: id = WDI_INDICATION_BSS_ENTRY_LIST; break;
-    case A_ASOCIADO: id = WDI_INDICATION_ASSOCIATION_RESULT; if (N >= 14) RtlCopyMemory(g_Suyo, D + 8, 6); break;
+    case A_ASOCIADO: id = WDI_INDICATION_ASSOCIATION_RESULT; if (N >= 14 && Puerto != g_PPapel) RtlCopyMemory(g_Suyo, D + 8, 6); break;
     case A_DESASOCIADO: id = WDI_INDICATION_DISASSOCIATION; break;
     case A_ENLACE: id = WDI_INDICATION_LINK_STATE_CHANGE; break;
     case A_RADIO: id = WDI_INDICATION_RADIO_STATUS; break;
@@ -479,7 +458,7 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
     NET_ADAPTER_DATAPATH_CALLBACKS cb; WDF_OBJECT_ATTRIBUTES a; NETADAPTER t; NTSTATUS st;
     const WIFI_ADAPTER_TYPE clase = WifiAdapterInitGetType(Init); const BOOLEAN papel = clase == WIFI_ADAPTER_WIFI_DIRECT_ROLE;
     if (clase != WIFI_ADAPTER_EXTENSIBLE_STATION && !papel) { NucleoLog("red: Windows pide una tarjeta de clase %u: no", clase, 0); return STATUS_NOT_SUPPORTED; }
-    if (papel) { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtMudaTx, EvtMudaRx); } else { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx); }
+    if (papel) { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx<1>, EvtCrearRx<1>); } else { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx<0>, EvtCrearRx<0>); }
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = papel ? EvtPapelFuera : EvtTarjetaFuera;
     st = NetAdapterCreate(Init, &a, &t);
@@ -571,7 +550,7 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
 extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG c;
-    KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeSpinLock(&g_Llave); KeInitializeSpinLock(&g_Tx.L); KeInitializeSpinLock(&g_Rx.L); InitializeListHead(&g_Cola);
+    KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeSpinLock(&g_Llave); for (ULONG k = 0; k < 2; k++) { KeInitializeSpinLock(&g_TxT[k].L); KeInitializeSpinLock(&g_RxT[k].L); } InitializeListHead(&g_Cola);
     WDF_DRIVER_CONFIG_INIT(&c, EvtNuevo);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &c, WDF_NO_HANDLE);
 }

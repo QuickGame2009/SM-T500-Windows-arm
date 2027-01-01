@@ -65,6 +65,27 @@ static BOOLEAN DiscoLee(PCSTR r,PUCHAR*D,ULONG*N){if(strcmp(r,"bdwlan.bin"))retu
 #include "redes.h"
 #include "interfaz.h"
 #include "wdi.h"
+#define WDI_RELEVO
+#define RTL_CONSTANT_STRING(x) 0
+#define UNICODE_STRING int
+#define OBJECT_ATTRIBUTES int
+#define InitializeObjectAttributes(a,b,c,d,e) (void)0
+#define OBJ_KERNEL_HANDLE 0
+#define OBJ_CASE_INSENSITIVE 0
+#define NT_SUCCESS(s) ((s)>=0)
+#define REG_QWORD 11
+#define KeyValuePartialInformation 2
+#define KEY_READ 0
+#define KEY_WRITE 0
+#define POOL_FLAG_NON_PAGED 0
+#define FW_SESION L"T500Wifi"
+typedef struct{ULONG TitleIndex,Type,DataLength;UCHAR Data[1];}KEY_VALUE_PARTIAL_INFORMATION;
+static ULONG64 relevo_;static int MmIsAddressValid(void*p){return p!=0;}
+static int ZwOpenKey(HANDLE*h,int a,int*o){*h=(HANDLE)1;return 0;}static int ZwClose(HANDLE h){return 0;}
+static int ZwSetValueKey(HANDLE h,int*n,int t,int ty,void*d,ULONG k){assert(k==8);memcpy(&relevo_,d,8);return 0;}static int ZwDeleteValueKey(HANDLE h,int*n){relevo_=0;return 0;}
+static int ZwQueryValueKey(HANDLE h,int*n,int c,void*v,ULONG k,ULONG*r){if(!relevo_)return -1;KEY_VALUE_PARTIAL_INFORMATION*i=v;i->DataLength=8;memcpy(i->Data,&relevo_,8);return 0;}
+static PUCHAR g_Smem,g_Mutex,g_Part,g_Meta;static ULONG g_PartTam,g_PartLinea,g_MetaTam;static BOOLEAN g_Pas,g_EnMarcha;static ULONG*g_Sal,*g_Ent;
+#include "relevo.h"
 // ---- modem fingido: lee f1 (desc[1] cabeza, desc[0] cola), escribe f2 (desc[3], desc[2])
 static ULONG mh(void){return (desc[1]-desc[0])&0x3fff;}
 static void mir(void*d,ULONG o,ULONG n){for(ULONG i=0;i<n;i++)((UCHAR*)d)[i]=f1[(desc[0]+o+i)&0x3fff];}
@@ -134,7 +155,7 @@ static void CacheLinea(ULONG64 a){for(ULONG i=0;i<16;i++)if(g_RxCacho[i].V&&a>=(
 static UCHAR*Radio(ULONG64 f){for(ULONG i=0;i<g_RxCachoN;i++)if(f>=g_RxCacho[i].F&&f<g_RxCacho[i].F+CACHO)return sombra[i]+(f-g_RxCacho[i].F);assert(0);return 0;}
 static void DatoRx(const UCHAR*f,ULONG n){ULONG w=*(ULONG*)(size_t)idx;assert(rxlee!=w);ULONG64 b=((ULONG64*)(size_t)anillo)[rxlee];rxlee=(rxlee+1)&2047;{UCHAR*z=Radio(b);assert(*(ULONG*)z==0);*(ULONG*)z=0x80000000;*(ULONG*)(z+32)=0x1400;memcpy(z+356,f,n);}UCHAR m[20]={0x12,0,1,0,0,0,1,0};memcpy(m+8,&b,8);m[16]=n;m[17]=n>>8;Htc(1,1,m,20,0);}
 static int vuelve,vueltos,solo;
-static int p2p,p2pv,nvdev,roc,pd,pdmudo;
+static int p2p,p2pv,nvdev,roc,pd,pdmudo,gvdev,gcanal,gpeer,gup,gclaves,gaso,ocs,intrusos;static const UCHAR GO[6]={0x32,1,2,3,4,0xa1},YO2[6]={0x8e,0xe5,1,2,0x83,4};static UCHAR gasof[900];static ULONG gason;static int gwpa;
 static void Busca2(const UCHAR*d,ULONG n){ULONG t,k;const ULONG*p=(void*)Marca(d,n,0x4d,0,&t);const ULONG*c=(void*)Marca(d,n,0x10,0,&k);assert(p2pv++?p[16]==3&&c[0]==2412&&c[1]==2437&&c[2]==2462:p[16]==37);assert(p[18]==1);
   const ULONG*s=(void*)Marca(d,n,0x13,0,&t);assert(t==36&&p[18]==1&&(p[14]&8)&&s[0]==7&&!memcmp(s+1,"DIRECT-",7));const UCHAR*ie=(void*)Marca(d,n,0x11,0,&t);ULONG L=p[19],o=0;assert(L<=t);while(o<L){assert(ie[o]==221);o+=2+ie[o+1];}assert(o==L);
   ULONG q=6,w=ie[1]+2;while(q<w)q+=4+(ie[q+2]<<8|ie[q+3]);assert(q==w&&EsWps(ie,L));UCHAR b[99];assert(CampoWfa(ie,L,9,b,99)==13&&CampoWfa(ie,L,10,b,99)==9);
@@ -148,13 +169,15 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
   {ULONG o=0;while(o<n){assert(o+4<=n);ULONG l=d[o]|d[o+1]<<8;assert(l%4==0);o+=4+l;}assert(o==n);}
   switch(id){
   case 1:p=(void*)Marca(d,n,0x4a,0,&t);assert(p&&t==28&&p[6]==2);p=(void*)Marca(d,n,0x4b,0,&t);assert(t==176&&p[28]==512&&p[43]==0x200&&p[13]==1&&p[2]==4);p=(void*)Marca(d,n,0x12,0,&t);assert(t==40&&p[3]==34*100&&p[8]==5*64);E0(2);p=T(0x23,36);memcpy((UCHAR*)p+24,YOM,6);E1();break;
-  case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x3002:break; case 0x9001:p=(void*)Marca(d,n,0x6c,0,&t);assert(t==8&&!p[0]);duerme=p[1];break; case 0x9002:p=(void*)Marca(d,n,0x6d,0,&t);assert(t==12&&!p[0]&&p[1]==3&&p[2]==200);inact++;break;
+  case 0x4001:case 0x4003:case 0x5008:case 0x6004:case 0x3002:break; case 0x9001:p=(void*)Marca(d,n,0x6c,0,&t);if(p[0]==1){assert(!p[1]);break;}assert(t==8&&!p[0]);duerme=p[1];break; case 0x9002:p=(void*)Marca(d,n,0x6d,0,&t);assert(t==12&&!p[0]&&p[1]==3&&p[2]==200);inact++;break;
   case 0x3003:p=(void*)Marca(d,n,0x4f,0,&t);assert(p[0]==37);p=(void*)Marca(d,n,0x12,0,&t);assert(t==37*28&&p[1]==2412&&p[2]==2412&&p[4]==0x1801);break;
-  case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);assert(t==20&&(p[0]?p[0]==1&&memcmp(p+3,YOM,6)&&!nvdev++:!memcmp(p+3,YOM,6)));break; case 0x5002:p=(void*)Marca(d,n,0x57,0,&t);assert(t==4&&p[0]==1&&nvdev--==1);break;
+  case 0x21001:p=(void*)Marca(d,n,0xcf,0,&t);assert(t==4&&p[0]==1);ocs++;break;
+  case 0x5001:p=(void*)Marca(d,n,0x56,0,&t);if(p[0]==1&&p[1]==2&&p[2]==2&&!p2p){assert(t==20&&!gvdev&&!memcmp(p+3,YO2,6));gvdev=1;break;}assert(t==20&&(p[0]?p[0]==1&&memcmp(p+3,YOM,6)&&!nvdev++:!memcmp(p+3,YOM,6)));break; case 0x5002:p=(void*)Marca(d,n,0x57,0,&t);if(gvdev){assert(p[0]==1&&!gpeer&&!gcanal);gvdev=0;break;}assert(t==4&&p[0]==1&&nvdev--==1);break;
   case 0x3001:{p=(void*)Marca(d,n,0x4d,0,&t);if(p[14]&1){assert(t==100&&p[16]==1&&p[18]==0&&p[15]==p[5]);p=(void*)Marca(d,n,0x10,0,&t);assert(t==4&&p[0]==2437);roc++;E0(0x3001);((ULONG*)T(0x24,24))[0]=8;E1();break;}if(p2p){Busca2(d,n);break;}p=(void*)Marca(d,n,0x4d,0,&t);assert(t==100&&p[16]==(solo?3:37));p=(void*)Marca(d,n,0x10,0,&t);assert(solo?t==12&&p[0]==5180&&p[1]==5260&&p[2]==5500:t==148&&p[0]==2412&&p[32]==5745);UCHAR a2[6]={2,2,2,2,2,2},a3[6]={2,3,3,3,3,3};ULONG k=Baliza(f,a2,"vecino",0x80,6);Gest(f,k,6);k=Baliza(f,a3,"movil",0x80,149);Gest(f,k,149);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);k=Baliza(f,AP,"mi casa",0x50,36);Gest(f,k,36);k=Baliza(f,AP,"",0x80,36);Gest(f,k,36);E0(0x3001);p=T(0x24,24);((ULONG*)p)[0]=2;E1();break;}
-  case 0x5003:{p=(void*)Marca(d,n,0x58,0,&t);assert(t==72);p=(void*)Marca(d,n,0x50,0,&t);assert(t==24);printf("   [radio] canal %u centro %u modo %u marcas %X\n",p[0],p[1],p[3]&255,p[3]);modoch=p[3]&63;E0(0x5001);p=T(0x28,16);E1();break;}
-  case 0x6001:{UCHAR m[12]={3,0,0,1,0};memcpy(m+5,(UCHAR*)Marca(d,n,0x61,0,&t)+4,6);assert(t==16);if(m[5]==0x6a)break;assert(!memcmp(m+5,AP,6));Htc(1,1,m,12,0);break;}
+  case 0x5003:{p=(void*)Marca(d,n,0x58,0,&t);assert(t==72);{int k=p[0];p=(void*)Marca(d,n,0x50,0,&t);if(k){assert(k==1&&gvdev&&p[0]==2437&&p[2]==0);gcanal=1;E0(0x5001);T(0x28,16)[0]=1;E1();break;}}assert(t==24);printf("   [radio] canal %u centro %u modo %u marcas %X\n",p[0],p[1],p[3]&255,p[3]);modoch=p[3]&63;E0(0x5001);p=T(0x28,16);E1();break;}
+  case 0x6001:{UCHAR m[12]={3,0,0,1,0};memcpy(m+5,(UCHAR*)Marca(d,n,0x61,0,&t)+4,6);assert(t==16);if(m[5]==0x6a){intrusos++;break;}{const ULONG*z=(void*)Marca(d,n,0x61,0,&t);if(z[0]==1){assert(gcanal&&!memcmp(m+5,GO,6));gpeer=1;}else assert(!memcmp(m+5,AP,6));}Htc(1,1,m,12,0);break;}
   case 0x7008:{p=(void*)Marca(d,n,0x1a6,0,&t);assert(t==28);const UCHAR*g=(void*)(size_t)p[3];ULONG k=p[5];assert(!memcmp(g,(void*)Marca(d,n,0x11,0,&t2),p[6]>k?k:p[6]));
+    if(p[0]==1&&g[0]!=0xd0){assert(gpeer&&!memcmp(g+4,GO,6)&&!memcmp(g+10,YO2,6)&&!memcmp(g+16,GO,6)&&!p[2]);UCHAR r[200]={0};memcpy(r+4,YO2,6);memcpy(r+10,GO,6);memcpy(r+16,GO,6);if(g[0]==0xb0){r[0]=0xb0;r[26]=2;Gest(r,30,6);}else if(g[0]==0){gaso++;gason=k;memcpy(gasof,g,k);r[0]=0x10;r[24]=0x11;r[28]=7;r[29]=0xc0;static const UCHAR v[]={1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c};memcpy(r+30,v,10);Gest(r,40,6);}else assert(g[0]==0xc0);break;}
     if(g[0]==0x40){llamadas++;assert(!memcmp(g+4,AP,6)&&k==24+9+10);}
     if(g[0]==0xd0&&g[24]==4){static const UCHAR tv[6]={0x6a,1,2,3,4,5};assert(roc&&p[2]==2437&&!memcmp(g+4,tv,6)&&g[30]==7);assert(EsWps(g+32,k-32));UCHAR c9[300];ULONG w9=CampoWfa(g+32,k-32,9,c9,300),o9=0;while(o9<w9)o9+=3+(c9[o9+1]|c9[o9+2]<<8);assert(o9==w9&&w9>20);
       {ULONG desc=p[1];E0(0x7006);ULONG*q9=T(0x1A7,20);q9[0]=desc;q9[1]=pdmudo?1:0;E1();}pd++;if(!pdmudo){UCHAR r[60]={0xd0};memcpy(r+4,YOM,6);memcpy(r+10,tv,6);memcpy(r+16,tv,6);memcpy(r+24,g+24,8);r[30]=8;static const UCHAR w8[]={221,10,0,0x50,0xf2,4,0x10,8,0,2,0,0x80};memcpy(r+32,w8,12);Gest(r,44,6);}break;}
@@ -162,11 +185,11 @@ static void Orden(const UCHAR*d,ULONG n){ULONG id=*(ULONG*)d,t,t2;d+=4;n-=4;cons
     if(g[0]==0&&vuelve){vuelve=0;vueltos++;UCHAR r[37]={0x10};memcpy(r+4,YOM,6);memcpy(r+10,AP,6);memcpy(r+16,AP,6);r[24]=0x11;r[26]=30;r[30]=56;r[31]=5;r[32]=3;r[33]=100;Gest(r,37,36);break;}
     if(g[0]==0){ultason=k;memcpy(ultaso,g,k);UCHAR r[400];ULONG z=Baliza(f,AP,"mi casa",0x80,36);memset(r,0,30);r[0]=0x10;memcpy(r+4,YOM,6);memcpy(r+10,AP,6);memcpy(r+16,AP,6);r[24]=0x11;r[28]=5;r[29]=0xc0;ULONG q=45;memcpy(r+30,f+q,z-q);Gest(r,30+z-q,36);}
     break;}
-  case 0x6005:{p=(void*)Marca(d,n,0x65,0,&t);assert(t==76&&p[4]==5&&p[14]==modoch&&p[17]==8&&p[18]==8&&!memcmp(p,AP,6));printf("   [radio] acordado: marcas %X vel %X ht %X vht %X mpdu %u dens %u\n",p[5],p[11],p[8],p[13],p[9],p[10]);p=(void*)Marca(d,n,0x66,0,&t);assert(t==16);printf("   [radio] vht %X %X\n",p[1],p[3]);break;}
-  case 0x5005:p=(void*)Marca(d,n,0x5c,0,&t);assert(p[1]==5);arr=1;break;
-  case 0x5009:{p=(void*)Marca(d,n,0x60,0,&t);const UCHAR*k=(void*)Marca(d,n,0x11,0,&t);if(tkip&&p[5]==2){assert(t==32&&p[3]==2&&p[4]==1&&k[5]==5&&k[16]==0x88&&k[24]==0x80);tkip=3;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}assert(p[20]==16&&p[5]==4);assert(t==16&&k[3]==0x33);claves++;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}
-  case 0x5007:arr=0;break; case 0x6002:break; case 0x5006:E0(0x5002);T(0x29,4);E1();break;
-  case 0x500D:p=(void*)Marca(d,n,0xc7,0,&t);assert(t==116&&p[0]==0&&p[2]==15&&p[3]==1023&&p[4]>=2);break;
+  case 0x6005:{p=(void*)Marca(d,n,0x65,0,&t);if(p[2]==1){assert(t==76&&!memcmp(p,GO,6)&&p[4]==7&&p[17]==8);break;}assert(t==76&&p[4]==5&&p[14]==modoch&&p[17]==8&&p[18]==8&&!memcmp(p,AP,6));printf("   [radio] acordado: marcas %X vel %X ht %X vht %X mpdu %u dens %u\n",p[5],p[11],p[8],p[13],p[9],p[10]);p=(void*)Marca(d,n,0x66,0,&t);assert(t==16);printf("   [radio] vht %X %X\n",p[1],p[3]);break;}
+  case 0x5005:p=(void*)Marca(d,n,0x5c,0,&t);if(p[0]==1){assert(p[1]==7&&!memcmp(p+2,GO,6));gup=1;break;}assert(p[1]==5);arr=1;break;
+  case 0x5009:{p=(void*)Marca(d,n,0x60,0,&t);if(p[0]==1){assert(!memcmp(p+1,GO,6)&&p[5]==4);gclaves++;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}const UCHAR*k=(void*)Marca(d,n,0x11,0,&t);if(tkip&&p[5]==2){assert(t==32&&p[3]==2&&p[4]==1&&k[5]==5&&k[16]==0x88&&k[24]==0x80);tkip=3;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}assert(p[20]==16&&p[5]==4);assert(t==16&&k[3]==0x33);claves++;UCHAR m[28]={0xb,1};Htc(1,1,m,28,0);break;}
+  case 0x5007:p=(void*)Marca(d,n,0x5e,0,&t);if(p[0]==1)gup=0;else arr=0;break; case 0x6002:p=(void*)Marca(d,n,0x62,0,&t);if(p[0]==1){assert(!gup);gpeer=0;}break; case 0x5006:p=(void*)Marca(d,n,0x5d,0,&t);if(p[0]==1){assert(!gpeer);gcanal=0;}E0(0x5002);T(0x29,4);E1();break;
+  case 0x500D:p=(void*)Marca(d,n,0xc7,0,&t);assert(t==116&&p[0]<=1&&p[2]==15&&p[3]==1023&&p[4]>=2);break;
  default:printf("   [radio] orden %X\n",id);assert(0);}
 }
 static int saludo;
@@ -174,11 +197,11 @@ static void Mira(ULONG c){ULONG b=0x240000+0x1000*c,w=reg[g_Sombra[c]/4],N=reg[(
   while(cp_[c]!=w){CED*r=(CED*)(size_t)reg[b/4]+cp_[c];ULONG64 f=r->Dir&0x7ffffffffull;memcpy(m+n,(void*)(size_t)f,r->Bytes);n+=r->Bytes;int mas=r->Dir>>63;cp_[c]=(cp_[c]+1)&(N-1);((ULONG*)(size_t)reg[0x24c004/4])[c]=cp_[c];if(mas)continue;
     ULONG l=m[2]|m[3]<<8;assert(l==n-8);UCHAR*d=m+8;n=0;
     if(m[0]==0){ULONG id=d[0];if(id==2){static int e;UCHAR r2[8]={3,0,d[2],d[3],0,0,0,8};ULONG s=d[2]|d[3]<<8;r2[5]=s==0x300?1:s==0x100?2:3;assert(s==0x100?(d[4]==0&&d[5]==1):d[4]==8);if(s==0x600)r2[4]=1;Htc(2,0,r2,8,0);}
-      else if(id==5){assert(l==12);E0(1);ULONG*p=T(0x20,184);p[1]=0x01000000;p[2]=53;p[9]=1;p[10]=0x0843|0x2;p[11]=0x339a79b2;p[12]=0xfffe;p[18]=2;p=T(0x21,36);p[0]=0x6c;p[5]=2312;p[6]=2732;p[7]=4912;p[8]=6100;p=T(0x10,128);p[16]=2;p[19]=1;ULONG o=en;T(0x12,40);p=(ULONG*)(ev+o+4);p[0]=16|0x22<<16;p[1]=1;p[2]=98;p[3]=2;p[4]=0;p[5]=16|0x22<<16;p[6]=2;p[7]=64;p[8]=1;p[9]=0;E1();}}
+      else if(id==5){assert(l==12);E0(1);ULONG*p=T(0x20,184);p[1]=0x01000000;p[2]=53;p[9]=1;p[10]=0x0843|0x2;p[11]=0x339a79b2;p[12]=0xfffe;p[18]=2;p=T(0x21,36);p[0]=0x6c;p[5]=2312;p[6]=2732;p[7]=4912;p[8]=6100;p=T(0x10,128);p[9]=8;p[16]=2;p[19]=1;ULONG o=en;T(0x12,40);p=(ULONG*)(ev+o+4);p[0]=16|0x22<<16;p[1]=1;p[2]=98;p[3]=2;p[4]=0;p[5]=16|0x22<<16;p[6]=2;p[7]=64;p[8]=1;p[9]=0;E1();}}
     else if(m[0]==2){assert(m[1]&1);UCHAR z=0;static UCHAR cpia[2048];memcpy(cpia,d,l);UCHAR vac[4]={0};E0(0x1D004);Htc(2,2,ev,4,1);Orden(cpia,l);}
     else if(m[0]==1){if(d[0]==0){UCHAR v[4]={0,94,3};Htc(1,1,v,4,0);}else if(d[0]==6){assert(l==64&&d[3]==72);USHORT x;memcpy(&x,d+38,2);assert(x==511);}else if(d[0]==2){assert(l==48);memcpy(&idx,d+4,8);memcpy(&anillo,d+12,8);USHORT h[4];memcpy(h,d+20,8);assert(h[0]==2048&&h[1]==2048&&h[2]==0xffff&&h[3]==1023);memcpy(h,d+28,8);assert(h[0]==73&&h[1]==89);}else if(d[0]==5){}
-      else if(d[0]==1){USHORT f1,ln,id2;ULONG64 fr;memcpy(&f1,d+2,2);memcpy(&ln,d+4,2);memcpy(&id2,d+6,2);memcpy(&fr,d+8,8);assert(id2<512&&(d[1]>>5)==1);ULONG*e=(ULONG*)(size_t)fr;UCHAR*pl=(UCHAR*)(size_t)e[6];assert((e[7]>>16)==ln);datos++;assert(l==20+((min(ln,50)+3)&~3));UCHAR ec[1700];memcpy(ec,pl,ln);assert(!memcmp(d+20,pl,min(ln,50)));
-        UCHAR c2[6]={7,0,1,0,id2,id2>>8};Htc(5,1,c2,6,0);memcpy(ec+4,YOM,6);memcpy(ec+10,AP,6);ec[1]=2;DatoRx(ec,ln);} else assert(0);}
+      else if(d[0]==1){USHORT f1,ln,id2;ULONG64 fr;memcpy(&f1,d+2,2);int vd=f1&63;assert(vd<2&&(!vd||gup));memcpy(&ln,d+4,2);memcpy(&id2,d+6,2);memcpy(&fr,d+8,8);assert(id2<512&&(d[1]>>5)==1);ULONG*e=(ULONG*)(size_t)fr;UCHAR*pl=(UCHAR*)(size_t)e[6];assert((e[7]>>16)==ln);datos++;assert(l==20+((min(ln,50)+3)&~3));UCHAR ec[1700];memcpy(ec,pl,ln);assert(!memcmp(d+20,pl,min(ln,50)));
+        UCHAR c2[6]={7,0,1,0,id2,id2>>8};Htc(5,1,c2,6,0);memcpy(ec+4,vd?YO2:YOM,6);memcpy(ec+10,vd?GO:AP,6);ec[1]=2;DatoRx(ec,ln);} else assert(0);}
   }}
 static ULONG R32(void*b,ULONG o){if(b==g_W)return reg[o/4];if(b==g_Smmu){if(o==0x20)return 60;if(o==0x24)return 0x50000000|0x20;}return *(ULONG*)((char*)b+o);}
 static VOID W32(void*b,ULONG o,ULONG v){if(b!=g_W){if(b==g_Smmu)*(ULONG*)((char*)b+o)=v;return;}reg[o/4]=v;
@@ -197,9 +220,10 @@ VOID RedAviso(ULONG A,ULONG Q,ULONG Tx,USHORT P,LONG St,const UCHAR*D,ULONG N){a
   if(A==A_SAE){ULONG n;ULONG t=L32(WTlv(D,N,0x14B,0,&n));printf("   [win] SAE pide %u\n",t);UCHAR z[96];memset(z,0x5a,96);TIRA o=tt;tn();WPon(&tt,2,AP,6);ULONG r=t==0?0:t==1||t==4?1:t==2?3:9;if(t==1){const UCHAR*f=WTlv(D,N,0x14D,0,&n);assert(f&&L16(f)==3&&L16(f+2)==1);}if(t==2){const UCHAR*f=WTlv(D,N,0x14E,0,&n);assert(f&&L16(f+2)==2);}
     if(r==9)return;WPon(&tt,0x14F,&r,4);if(r==0){ULONG a=WAbre(&tt,0x150);USHORT g=19;WPon(&tt,0x152,&g,2);WPon(&tt,0x153,z,32);WPon(&tt,0x154,z,64);WCierra(&tt,a);}if(r==1){ULONG a=WAbre(&tt,0x151);USHORT g=1;WPon(&tt,0x156,&g,2);WPon(&tt,0x157,z,32);WCierra(&tt,a);}Orden_(Q_SAE,0,0,tr,tt.N);tt=o;}}
 BOOLEAN RedAbortar(ULONG Tx){return Tx&&aborta==Tx;}
-ULONG RedSaca(UCHAR*B,ULONG C){if(txa==txb)return 0;if(txn[txa]<=C)memcpy(B,txq[txa],txn[txa]);return txn[txa];}
-VOID RedSacado(VOID){assert(txa!=txb);txa=(txa+1)%400;}
-BOOLEAN RedMete(const UCHAR*H,ULONG Nh,const UCHAR*D,ULONG N,ULONG Suma){rxc++;assert(Nh==24&&Suma==3);memcpy(rxu,H,Nh);memcpy(rxu+Nh,D,N);rxun=Nh+N;return 1;}
+static UCHAR gtx[1700];static ULONG gtxn;static int grx;static UCHAR grxu[1700];
+ULONG RedSaca(ULONG K,UCHAR*B,ULONG C){if(K){if(gtxn)memcpy(B,gtx,gtxn);return gtxn;}if(txa==txb)return 0;if(txn[txa]<=C)memcpy(B,txq[txa],txn[txa]);return txn[txa];}
+VOID RedSacado(ULONG K){if(K){gtxn=0;return;}assert(txa!=txb);txa=(txa+1)%400;}
+BOOLEAN RedMete(ULONG K,const UCHAR*H,ULONG Nh,const UCHAR*D,ULONG N,ULONG Suma){if(K){grx++;memcpy(grxu,H,Nh);memcpy(grxu+Nh,D,N);return 1;}rxc++;assert(Nh==24&&Suma==3);memcpy(rxu,H,Nh);memcpy(rxu+Nh,D,N);rxun=Nh+N;return 1;}
 VOID RedToca(VOID){}
 volatile ULONG64 g_Cuenta[6];volatile BOOLEAN g_Denso,g_PantallaFuera;volatile USHORT g_PAparato=SIN_PUERTO,g_PPapel=SIN_PUERTO;UCHAR g_DirPapel[6];VOID NucleoVuelca(PCSTR q,ULONG i,ULONG p,const UCHAR*d,ULONG n){printf("   %s: %u, puerto %u, %u bytes:",q,i,p,n);for(ULONG k=0;k<n;k++)printf("%02X",d[k]);puts("");}volatile ULONG g_Prisa;
 static void volt(int n){for(int i=0;i<n;i++){Modem();RxTodo();QrtrAtender();if(g_Lista)RadioMirar(i&1);RedVuelta();}}
@@ -250,13 +274,29 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
   for(int i=d;i<avn;i++)if(av[i].a==A_REDES){ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,8,0,&n),*q=WTlv(p,n,9,0,&m);if(q){const UCHAR*s=Ie(q+12,m-12,0,&m);assert(!(m==7&&!memcmp(s,"DIRECT-",7)));}}
   g_Dir.Desde=Ms()-DIRECTO_MS-1;volt(3);assert(!g_Dir.Va&&!nvdev&&g_Conectado);p2p=0;int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);tn();WPon(&tt,0x3b,"",0);Orden_(Q_BUSCAR,95,0,tr,tt.N);volt(3);assert(busca(A_FIN,d)>0&&!g_LlamarIeN&&!g_SoloN);puts("   Wi-Fi Direct, bien");}
  // lo mismo, pedido por Windows
- {g_PAparato=9;g_PPapel=10;int d=avn;tn();{ULONG a=WAbre(&tt,0x96);ULONG b=WAbre(&tt,0x86);WMas(&tt,YOM,6);USHORT m=0x188,c=1,z=9;WMas(&tt,&m,2);WMas(&tt,&c,2);static const UCHAR ou[4]={0,0x50,0xf2,4};WMas(&tt,ou,4);WMas(&tt,&z,2);WCierra(&tt,b);WPon(&tt,0x92,"TABLET",6);WCierra(&tt,a);UCHAR c3[6]={0x25,0x25,1};WPon(&tt,0x84,c3,6);}
+ {g_PAparato=9;g_PPapel=10;memcpy(g_DirPapel,YO2,6);int d=avn;tn();{ULONG a=WAbre(&tt,0x96);ULONG b=WAbre(&tt,0x86);WMas(&tt,YOM,6);USHORT m=0x188,c=1,z=9;WMas(&tt,&m,2);WMas(&tt,&c,2);static const UCHAR ou[4]={0,0x50,0xf2,4};WMas(&tt,ou,4);WMas(&tt,&z,2);WCierra(&tt,b);WPon(&tt,0x92,"TABLET",6);WCierra(&tt,a);UCHAR c3[6]={0x25,0x25,1};WPon(&tt,0x84,c3,6);}
   Orden_(Q_ANUNCIAR,0,(void*)1,tr,tt.N);eq[eb-1]->Puerto=9;int nr=nreq;volt(1);assert(nreq==nr+1&&!ultreq&&g_Yo.NombreN==6&&g_Yo.Tipo[1]==1&&g_Yo.Tipo[7]==9&&g_Yo.Metodos==0x188);
   p2p=1;p2pv=0;tn();{UCHAR m[18]={3};m[5]=1;m[9]=1;m[13]=1;WPon(&tt,0xA9,m,18);}Orden_(Q_DESCUBRIR,300,0,tr,tt.N);eq[eb-1]->Puerto=9;volt(2);assert(g_Des.Va);for(int i=0;i<14;i++){volt(2);usleep(60000);}p2p=0;assert(!g_Des.Va&&p2pv==4);
   int f=busca(A_FIN,d),n1=0;assert(f>0&&av[f].q==Q_DESCUBRIR&&av[f].tx==300);for(int i=d;i<f;i++)if(av[i].a==A_REDES)n1++;assert(n1>=4);assert(g_Conectado&&g_Puerto==3);
   for(int v=0;v<2;v++){pdmudo=v;pd=0;d=avn;tn();ULONG a=WAbre(&tt,0x8B);static const UCHAR tv[6]={0x6a,1,2,3,4,5};W32b(&tt,6);WMas(&tt,tv,6);W8b(&tt,77);W32b(&tt,200);W32b(&tt,100);WCierra(&tt,a);a=WAbre(&tt,0x83);UCHAR gc[2]={0};WPon(&tt,0x85,gc,2);ULONG b=WAbre(&tt,0x75);WPon(&tt,0x91,tv,6);WPon(&tt,0x3b,"DIRECT-xy",9);WCierra(&tt,b);WCierra(&tt,a);
-   Orden_(Q_PEDIR,301+v,0,tr,tt.N);eq[eb-1]->Puerto=9;volt(1);f=busca(A_FIN,d);assert(f>=0&&av[f].q==Q_PEDIR&&av[f].tx==301+v&&(v?av[f].st!=0&&pd>1:!av[f].st&&av[f].n>40&&pd==1));if(!v){int i=busca(A_ACCION,d);assert(i>=0&&i<f);ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,0x79,0,&n);p=WTlv(p,n,0x7a,0,&m);assert(m==11&&L32(p)==7&&p[10]==77);}assert(!g_FueraMhz&&g_Conectado);}
-  d=avn;Orden_(Q_CONECTAR,310,0,tr,0);eq[eb-1]->Puerto=10;volt(1);assert(av[busca(A_FIN,d)].st&&g_Conectado&&g_Puerto==3);int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_PAparato=g_PPapel=SIN_PUERTO;puts("   Wi-Fi Direct por Windows, bien");}
+   Orden_(Q_PEDIR,301+v,0,tr,tt.N);eq[eb-1]->Puerto=9;volt(1);f=busca(A_FIN,d);assert(f>=0&&av[f].q==Q_PEDIR&&av[f].tx==301+v&&(v?av[f].st!=0&&pd>1:!av[f].st&&av[f].n>40&&pd==1));if(v){assert(gvdev);PapelBaja();}if(!v){int i=busca(A_ACCION,d);assert(i>=0&&i<f);ULONG n,m;const UCHAR*p=WTlv(av[i].d,av[i].n,0x79,0,&n);p=WTlv(p,n,0x7a,0,&m);assert(m==11&&L32(p)==7&&p[10]==77);}assert(!g_FueraMhz&&g_Conectado);}
+  assert(!intrusos&&!gvdev);   /* el otro no se da de alta en la conexion de casa */
+  d=avn;Orden_(Q_CONECTAR,310,0,tr,0);eq[eb-1]->Puerto=10;volt(1);assert(av[busca(A_FIN,d)].st&&g_Conectado&&g_Puerto==3);
+  {static UCHAR f[900];memset(f,0,36);f[0]=0x50;memcpy(f+4,YOM,6);memcpy(f+10,GO,6);memcpy(f+16,GO,6);f[32]=100;f[34]=0x31;f[35]=4;ULONG z=36;static const UCHAR ies[]={0,9,'D','I','R','E','C','T','-','x','y',1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,3,1,6,48,20,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,4,1,0,0,0xf,0xac,2,0xc,0,
+     221,16,0,0x50,0xf2,4,0x10,0x4a,0,1,0x10,0x10,0x41,0,1,1,0,0,221,13,0x50,0x6f,0x9a,10,0,0,6,1,0x11,0x1c,0x44,0,200};memcpy(f+z,ies,46);z+=46;memcpy(f+z,ies+46,16);f[z+1]=14;z+=16;memcpy(f+z,ies+64,15);z+=15;
+   for(int v=0;v<2;v++){Gest(f,z,6);volt(1);d=avn;gwpa=v;tn();ULONG c=WAbre(&tt,0x33),al=v?7:1,ci=v?4:0x101;UCHAR s[14]={0};WPon(&tt,0x3f,s,14);WPon(&tt,0x3b,"DIRECT-xy",9);WPon(&tt,0x3c,&al,4);WPon(&tt,0x3d,&ci,4);WPon(&tt,0x3e,&ci,4);
+    static const UCHAR w[]={221,14,0,0x50,0xf2,4,0x10,0x4a,0,1,0x10,0x10,0x3a,0,1,1};if(!v)WPon(&tt,0x40,w,16);WCierra(&tt,c);c=WAbre(&tt,0x34);WPon(&tt,2,GO,6);WCierra(&tt,c);int g0=gaso,x0=grx,r1=rxc,m0=avn;
+    Orden_(Q_CONECTAR,320+v,0,tr,tt.N);eq[eb-1]->Puerto=10;volt(2);int i=busca(A_FIN,d);assert(i>0&&av[i].q==Q_CONECTAR&&!av[i].st&&av[i].tx==320+v&&g_ConectadoT[0]&&g_ConectadoT[1]&&!g_Cual&&gaso==g0+1&&gup&&ocs==1&&g_Puerto==3);
+    ULONG k;const UCHAR*q=gasof+28,*b;assert(EsWps(q,gason-28)==!v&&!!Ie(q,gason-28,48,&k)==v&&LlevaWfa(q,gason-28,9)&&LlevaWfa(q,gason-28,10)&&(gasof[24]&0x10));UCHAR cc[200];k=CampoWfa(q,gason-28,9,cc,200);ULONG o=0;while(o<k)o+=3+(cc[o+1]|cc[o+2]<<8);assert(o==k);
+    if(v){tn();ULONG id=0;for(int g=0;g<2;g++){c=WAbre(&tt,0x52);WPon(&tt,0x4c,GO,6);id=g;WPon(&tt,0x4d,&id,4);ULONG a=WAbre(&tt,0x4e);W32b(&tt,4);W32b(&tt,3);W8b(&tt,0);W32b(&tt,g?2:1);WCierra(&tt,a);UCHAR kk[16];memset(kk,0x44,16);WPon(&tt,0x50,kk,16);WCierra(&tt,c);}Orden_(Q_CLAVES,0,(void*)1,tr,tt.N);eq[eb-1]->Puerto=10;volt(1);assert(!ultreq&&gclaves==2&&g_ClaveParT[1]);}
+    /* datos por las dos a la vez, cada uno a su tarjeta */
+    memset(gtx,0,24);gtx[0]=8;gtx[1]=1;memcpy(gtx+4,GO,6);memcpy(gtx+10,YO2,6);for(int j=0;j<90;j++)gtx[24+j]=j*3;gtxn=114;manda(100);volt(3);assert(grx==x0+1&&rxc==r1+1&&!memcmp(grxu+4,YO2,6)&&!memcmp(grxu+24,gtx+24,90)&&!memcmp(rxu+4,YOM,6)&&!g_TxVan[0]&&!g_TxVan[1]);
+    /* el dueno nos echa: la de casa sigue */
+    UCHAR y[26]={0xc0};memcpy(y+4,YO2,6);memcpy(y+10,GO,6);memcpy(y+16,GO,6);y[24]=3;if(!v){Gest(y,26,6);volt(2);i=busca(A_DESASOCIADO,m0);assert(i>0&&!memcmp(av[i].d+4,GO,6));}
+    else{Orden_(Q_DESCONECTAR,330,0,tr,0);eq[eb-1]->Puerto=10;volt(1);}assert(!g_ConectadoT[1]&&g_ConectadoT[0]&&!gcanal&&!gpeer&&!g_Cual);
+   }
+   g_PPapel=SIN_PUERTO;volt(1);assert(!gvdev&&!g_PapelAlta);g_PPapel=10;puts("   entrar en el grupo de una pantalla, con la red de casa puesta: bien");}
+int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_PAparato=g_PPapel=SIN_PUERTO;puts("   Wi-Fi Direct por Windows, bien");}
  // en 2,4 GHz, avisar de que esta la de 5
  {fuerza=45;int d=avn;ULONG z=g_En.R->Mhz;((RED*)g_En.R)->Mhz=2412;g_En.Entrada=0;g_En.Entrada=Ms()-31000;MirarCinco(FALSE);assert(!g_Esc.Va);MirarCinco(TRUE);assert(g_Esc.Va&&g_SoloN==3);solo=1;volt(4);solo=0;int i=busca(A_MEJOR,d);assert(i>0&&av[i].n==8&&L32(av[i].d+4)==10&&!g_Esc.Va&&!g_SoloN);((RED*)g_En.R)->Mhz=z;fuerza=20;puts("   aviso de 5 GHz, bien");}
  // la de 5 GHz con buena senal, la primera; las dos clases de trama a Windows
@@ -286,6 +326,12 @@ int main(){setvbuf(stdout,0,_IONBF,0);g_W=(void*)reg;g_Smmu=smmu;g_Fin.x=0;asser
   avn=0;Orden_(Q_CONECTAR,901,0,of_conectar,sizeof of_conectar);volt(3);assert(g_Conectado&&!av[busca(A_FIN,0)].st&&g_En.ConPmkid&&g_En.MasN==4&&g_En.Pmkid[2]==3);
   // las claves de Microsoft: la de TKIP lleva sus mitades al reves
   extern int tkip;tkip=1;Orden_(Q_CLAVES,0,(void*)1,of_claves,sizeof of_claves);volt(2);assert(!ultreq&&tkip==3&&g_ClavePar);tkip=0;avn=0;}
+ // otro driver recoge la radio en marcha: aqui, todo lo suyo a basura y a seguir
+ {UCHAR on=1;tn();WPon(&tt,0xa0,&on,1);Orden_(Q_RADIO,1,0,tr,tt.N);volt(1);akm=2;for(int i=0;i<80;i++)g_Red[i].Hay=0;Orden_(Q_BUSCAR,2,0,tr,0);volt(3);ciclo(400,7,0,0);
+  for(int v=0;v<3;v++){static UCHAR cop[64][20000];g_Cerrando=1;assert(RelevoRecoger());RelevoDejar();g_Cerrando=0;assert(relevo_&&!g_Conectado&&!arr);for(ULONG k=0;k<ARRAYSIZE(g_Cosas);k++)memset(g_Cosas[k].Donde,0xA5,g_Cosas[k].Tam);RtlZeroMemory(g_Red,sizeof(g_Red));
+   if(v==2){((UCHAR*)relevo_)[200]^=1;ULONG64 z=relevo_;RELEVO*q=(void*)z;ULONG n=q->Tam;UCHAR*c=malloc(n);memcpy(c,(void*)z,n);assert(!RelevoCoger()&&!relevo_);c[200]^=1;((RELEVO*)c)->Yo=c;relevo_=(ULONG64)c;vivos++;}
+   assert(RelevoCoger()&&!relevo_);g_Lista=TRUE;BusquedaNuestra();volt(3);ciclo(401+v,7,0,0);}
+  puts("   relevo, bien");}
  // la radio se muere
  {UCHAR on=1;tn();WPon(&tt,0xa0,&on,1);Orden_(Q_RADIO,1,0,tr,tt.N);volt(1);akm=0;for(int i=0;i<80;i++)g_Red[i].Hay=0;avn=0;Orden_(Q_BUSCAR,2,0,tr,0);volt(3);ciclo(3,1,0,0);avn=0;g_Can.Roto=1;volt(2);assert(busca(A_DESASOCIADO,0)>=0&&!g_Lista);}
  printf("TODO BIEN, %d paquetes\n",rxc);}

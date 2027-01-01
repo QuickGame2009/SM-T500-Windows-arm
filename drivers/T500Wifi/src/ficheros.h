@@ -57,7 +57,8 @@ static VOID Contesta(RESP *R, const PAQ *P)
 }
 
 /* ---------------- rmtfs ---------------- */
-static struct { PCSTR Ruta; PCWSTR Particion; PUCHAR D; ULONG N, Lee, Escribe; } g_Parti[] = {
+typedef struct { PCSTR Ruta; PCWSTR Particion; PUCHAR D; ULONG N, Lee, Escribe; } PARTIDA;
+static PARTIDA g_Parti[] = {
     { "/boot/modem_fs1", L"modemst1" }, { "/boot/modem_fs2", L"modemst2" }, { "/boot/modem_fsg", L"fsg" }, { "/boot/modem_fsc", L"fsc" },
 };
 static PUCHAR g_Rm; static ULONG64 g_RmFis; static ULONG g_RmCuantas;

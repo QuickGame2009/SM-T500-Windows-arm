@@ -30,9 +30,11 @@ static VOID WPon(TIRA *T, ULONG Que, const VOID *D, ULONG N) { const ULONG a = W
 static USHORT g_Puerto;                         /* el de Windows para esta tarjeta */
 static BOOLEAN g_Lista, g_Encendida = TRUE;     /* la radio ya anda; el usuario la tiene encendida */
 static struct { BOOLEAN Va, Lanzada, Siempre, Nuestra, Directo; ULONG Tx, Desde, Conto; USHORT Puerto; } g_Esc;
-static ULONG g_CalidadDicha, g_CalidadCuando;
+static ULONG g_CalidadDichaT[2], g_CalidadCuandoT[2];
+#define g_CalidadDicha  g_CalidadDichaT[g_Cual]
+#define g_CalidadCuando g_CalidadCuandoT[g_Cual]
 
-static VOID Avisar(ULONG Aviso, TIRA *T) { if (T->Mal) Log("WDI: el aviso %u no cabe", Aviso); else RedAviso(Aviso, 0, 0, g_Puerto, 0, T->B, T->N); }
+static VOID Avisar(ULONG Aviso, TIRA *T) { if (T->Mal) Log("WDI: el aviso %u no cabe", Aviso); else RedAviso(Aviso, 0, 0, g_Cual ? g_PPapel : g_Puerto, 0, T->B, T->N); }
 static VOID Fin(ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado) { RedAviso(A_FIN, Que, Tx, Puerto, Estado, NULL, 0); }
 #define MAL ((LONG)0xC0000001)
 static ULONG Calidad(LONG Dbm) { return Dbm <= -100 ? 0 : Dbm >= -50 ? 100 : (ULONG)(2 * (Dbm + 100)); }
@@ -98,7 +100,7 @@ static VOID BusquedaNuestra(VOID)
 static VOID MirarCinco(BOOLEAN Quieto)
 {
     static const UCHAR fijos[] = { 36, 52, 100 }; const ULONG a = Ms(); ULONG n = 0; UCHAR c[12];
-    if (!g_En.R || g_En.R->Mhz > 5000 || g_En.Wps || g_En.Entrada + 30000 > a || g_Esc.Va) return;
+    if (g_PapelAlta || !g_En.R || g_En.R->Mhz > 5000 || g_En.Wps || g_En.Entrada + 30000 > a || g_Esc.Va) return;
     if (!Quieto || (g_MejorCuando && a - g_MejorCuando < 60000 * min(g_MejorVeces, 10))) return;
     for (ULONG i = 0; i < ARRAYSIZE(g_Red) && n < 8; i++) if (Hermana(&g_Red[i])) { ULONG j = 0; while (j < n && c[j] != g_Red[i].Canal) j++; if (j == n) c[n++] = (UCHAR)g_Red[i].Canal; }
     g_MejorCuando = a; g_MejorVeces++;
@@ -125,7 +127,9 @@ static VOID BusquedaMirar(VOID)
 }
 
 /* ---- conectarse ---- */
-static RED g_Elegida;                           /* copia: la lista puede cambiar mientras */
+static RED g_ElegidaT[2];
+#define g_Elegida g_ElegidaT[g_Cual]
+                         /* copia: la lista puede cambiar mientras */
 static struct { ULONG Grupo, Parejas, Akms, Caps; } g_Rsn;             /* lo que admite el punto de acceso, un bit por numero */
 
 static BOOLEAN RsnLeer(const RED *R)
@@ -282,7 +286,7 @@ static VOID EnlaceContar(VOID)
     WMas(&t, g_En.Dir, 6); W32b(&t, v); W32b(&t, v); W8b(&t, (UCHAR)c); WCierra(&t, a);
     if (g_En.R) {                               /* los detalles, que desde WiFiCx son obligatorios */
         const ULONG b = WAbre(&t, 0x204), mcs = g_En.Modo >= 8 ? 9 : 7;
-        W32b(&t, 0); WMas(&t, g_Mac, 6); WMas(&t, g_En.Dir, 6); W32b(&t, g_En.R->Canal); W32b(&t, g_En.R->Mhz < 5000 ? 1 : 2); W32b(&t, (ULONG)g_Dbm); W32b(&t, g_En.Ancho); W32b(&t, mcs); W32b(&t, mcs);
+        W32b(&t, 0); WMas(&t, Yo(), 6); WMas(&t, g_En.Dir, 6); W32b(&t, g_En.R->Canal); W32b(&t, g_En.R->Mhz < 5000 ? 1 : 2); W32b(&t, (ULONG)g_Dbm); W32b(&t, g_En.Ancho); W32b(&t, mcs); W32b(&t, mcs);
         WCierra(&t, b);
     }
     g_CalidadDicha = c; g_CalidadCuando = Ms();
@@ -309,7 +313,9 @@ static VOID DesasociadoContar(const UCHAR *Dir, ULONG Estado)
     WMas(&t, Dir, 6); W32b(&t, Estado); WCierra(&t, a);
     Avisar(A_DESASOCIADO, &t);
 }
-static ULONG g_Llamado;                         /* veces que se ha llamado al punto de acceso porque no se le oia */
+static ULONG g_LlamadoT[2];
+#define g_Llamado g_LlamadoT[g_Cual]
+                       /* veces que se ha llamado al punto de acceso porque no se le oia */
 /* Si estabamos conectados, se corta y se dice */
 static VOID Soltar(BOOLEAN Despedirse, ULONG Estado)
 {
@@ -400,18 +406,21 @@ static LONG Claves(const ENCARGO *O)
 }
 
 /* ---- paquetes ---- */
-static ULONG Salir(VOID)                        /* de Windows a la radio; devuelve cuantos */
+static ULONG SalirDe(VOID)                      /* de Windows a la radio, los de la conexion que toca; devuelve cuantos */
 {
+    /* turnandose entre dos canales, los de uno esperan mientras la radio esta en el otro: que no se queden con todos los sitios */
+    const ULONG tope = g_VdevVaT[0] && g_VdevVaT[1] ? N_ENVIOS / 2 : N_ENVIOS;
     static UCHAR b[1664]; ULONG n, van = 0;
-    while (van < 256 && g_TxLibres && CeLibres(4) >= 4 && (n = RedSaca(b, sizeof(b))) != 0) {
+    while (van < 256 && g_TxLibres && CeLibres(4) >= 4 && g_TxVan[g_Cual] < tope && (n = RedSaca(g_Cual, b, sizeof(b))) != 0) {
         if (g_Conectado && n >= 32 && n <= sizeof(b)) {
             if (!HttMandar(b, n, NULL, 0, g_En.Wmm ? 0 : 16, !g_ClavePar, FALSE)) break;
             g_Cuenta[0]++; g_Cuenta[4] += n;
         } else g_Cuenta[2]++;
-        RedSacado(); van++;
+        RedSacado(g_Cual); van++;
     }
     return van;
 }
+static ULONG Salir(VOID) { const ULONG a = g_Cual; ULONG van = 0; for (g_Cual = 0; g_Cual < 2; g_Cual++) van += SalirDe(); g_Cual = a; return van; }
 static ULONG g_Ahorro = 1;                      /* Parameters\\Ahorro: 0 = como antes, la radio siempre despierta y mirando mas a menudo */
 static ULONG g_Meneo;                           /* ultima vez que hubo paquetes */
 static ULONG g_VueltaMax, g_LibresMin = N_ENVIOS;
@@ -432,16 +441,18 @@ static VOID TraficoContar(VOID)
     for (ULONG i = 0; i < 6; i++) c[i] = g_Cuenta[i];
     mal = g_RxMal; sale = g_TxMal; t0 = a; g_VueltaMax = 0; g_LibresMin = N_ENVIOS; g_Ocupado = 0; g_Vueltas = g_Sumas = 0;
 }
-static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma)
+static VOID DatosDe(const UCHAR *D, ULONG N, ULONG Suma)
 {
     UCHAR b[24]; const ULONG h = N && (D[0] & 0x80) ? 26 : 24;
     if (!g_Conectado || N < h + 8 || N > 2048 || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return;     /* solo datos, y con algo dentro */
     g_OyoAlgo = Ms(); if (!(D[4] & 1) || !g_Ahorro) g_Meneo = Ms();        /* los avisos a todos, que no paran, no son motivo para correr */
-    if (!memcmp(D + 16, g_Mac, 6)) return;      /* nuestro propio aviso a todos, que el punto de acceso repite */
+    if (!memcmp(D + 16, Yo(), 6)) return;      /* nuestro propio aviso a todos, que el punto de acceso repite */
     RtlCopyMemory(b, D, 24);
     b[0] &= 0x0F; b[1] &= ~0x40;                /* sin prioridad en la cabecera, y ya descifrado */
-    if (RedMete(b, 24, D + h, N - h, Suma)) { g_Cuenta[1]++; g_Cuenta[5] += N; if (Suma & 2) g_Sumas++; } else g_Cuenta[3]++;
+    if (RedMete(g_Cual, b, 24, D + h, N - h, Suma)) { g_Cuenta[1]++; g_Cuenta[5] += N; if (Suma & 2) g_Sumas++; } else g_Cuenta[3]++;
 }
+static VOID DatosLlegan(const UCHAR *D, ULONG N, ULONG Suma) { const ULONG a = g_Cual; if (N < 24) return; g_Cual = DeQuien(D + 10); if (!memcmp(D + 10, g_Ap, 6)) DatosDe(D, N, Suma); g_Cual = a; }
+static VOID Salirse(VOID);                      /* directo.h: dejar el grupo de Wi-Fi Direct */
 static VOID DatosSalieron(VOID) { g_Meneo = Ms(); }
 
 #include "directo.h"
@@ -471,7 +482,7 @@ static VOID Atender(ENCARGO *O)
         TIRA t = WNueva(); UCHAR e[2] = { 1, 1 };
         p = WTlv(O->D, O->N, 0xA0, 0, &n); if (p && n) e[1] = p[0] != 0;
         Log("WDI: Wi-Fi %s", e[1] ? "encendido" : "apagado");
-        if (!e[1]) { BusquedaFin(0); Soltar(TRUE, 3); }
+        if (!e[1]) { BusquedaFin(0); Salirse(); Soltar(TRUE, 3); }
         if (g_Encendida != e[1]) { g_Encendida = e[1]; WPon(&t, 0xA1, e, 2); Avisar(A_RADIO, &t); }
         Fin(O->Que, O->Tx, O->Puerto, 0);
         break;
@@ -496,7 +507,7 @@ static VOID SiestaMirar(VOID)
     if (prisa != g_Prisa) { prisa = g_Prisa; if (dichos++ < 60) Log("ahorro: Windows pide %u", prisa); }
     if (g_SiestaVa && g_SinBalizas) { castigo = TRUE; cuando = a; malas++; Log("ahorro: se pierden balizas durmiendo (%u veces): despierta %s", malas, malas < 5 ? "un minuto" : "hasta reiniciar"); }
     if (castigo && malas < 5 && a - cuando > 60000) castigo = FALSE;
-    si = g_Ahorro && !castigo && g_Prisa <= 1 && !g_En.Wps && (g_ClavePar || !g_En.Akm) && a - g_En.Entrada > 10000;
+    si = g_Ahorro && !g_VdevVaT[1] && !castigo && g_Prisa <= 1 && !g_En.Wps && (g_ClavePar || !g_En.Akm) && a - g_En.Entrada > 10000;
     if (si != g_SiestaVa) { SiestaPoner(si); if (dichos++ < 60) Log("ahorro: la radio %s", g_SiestaVa ? "duerme cuando no hay nada" : "siempre despierta"); }
 }
 /* Cuanto esperar hasta la siguiente vuelta, en ms.  Lo que sale despierta al hilo en el acto; esto es lo que puede tardar en verse algo que llega sin haberlo pedido */
@@ -511,28 +522,33 @@ static ULONG RedRitmo(BOOLEAN Movida)
 static BOOLEAN RedVuelta(VOID)
 {
     ENCARGO *e;
+    g_Cual = 0;
     if (g_Lista && (!Vivo() || !g_Wlfw)) {
         Log("WDI: la radio ha dejado de contestar");
-        if (g_Conectado) { g_Conectado = FALSE; DesasociadoContar(g_Ap, 62); }
+        for (g_Cual = 0; g_Cual < 2; g_Cual++) if (g_Conectado) { g_Conectado = FALSE; DesasociadoContar(g_Ap, 62); }
+        g_Cual = 0;
         g_Lista = FALSE; BusquedaFin(MAL);
     }
     if (!g_Lista) { RedSinRadio(); return FALSE; }
     if (Salir()) g_Meneo = Ms();
     while ((e = RedEncargo(FALSE)) != NULL) { Atender(e); RedToca(); if (Salir()) g_Meneo = Ms(); }
     BusquedaMirar(); DirectoMirar();
-    if (g_Conectado) {
+    for (g_Cual = 0; g_Cual < 2; g_Cual++) if (g_Conectado) {
         const ULONG a = Ms();
-        SiestaMirar();
+        if (!g_Cual) SiestaMirar();
         if (g_SinBalizas) {                     /* la radio dice que no lo oye: se le llama, y solo si calla 4 s se da por perdido */
-            static ULONG desde, dichos;
+            static ULONG desdeT[2], dichos;
+#define desde desdeT[g_Cual]
             if (!g_Llamado) { desde = a; if (g_OyoAlgo == a) g_OyoAlgo = a - 1; }
             if (g_Llamado && (LONG)(g_OyoAlgo - desde) >= 0) { if (dichos++ < 20) Log("WDI: el punto de acceso sigue ahi (llamado %u veces)", g_Llamado); g_SinBalizas = g_Llamado = 0; }
             else if (a - desde > 4000) { g_Corte = TRUE; g_CorteMotivo = 0; g_SinBalizas = g_Llamado = 0; }
             else if (a - desde >= g_Llamado * 500) { g_Llamado++; Llamarlo(&g_En); }
+#undef desde
         }
-        if (g_Corte) { Log("WDI: conexion cortada (motivo %u)", g_CorteMotivo); Soltar(FALSE, g_CorteMotivo ? 13 : 62); }
+        if (g_Corte) { Log("WDI: conexion %u cortada (motivo %u)", g_Cual, g_CorteMotivo); Soltar(FALSE, g_CorteMotivo ? 13 : 62); }
         else if (a - g_CalidadCuando > 2000) { const LONG d = (LONG)Calidad(g_Dbm) - (LONG)g_CalidadDicha; if (d >= 5 || d <= -5) EnlaceContar(); else g_CalidadCuando = a; }
     }
+    g_Cual = 0;
     RedToca();
     if (g_Conectado) {
         static ULONG t0; static ULONG64 antes; static BOOLEAN quieto; const ULONG a = Ms(); const ULONG64 c = g_Cuenta[0] + g_Cuenta[1];

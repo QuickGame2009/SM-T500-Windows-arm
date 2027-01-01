@@ -24,9 +24,10 @@ ENCARGO *RedEncargo(BOOLEAN Sae);                                       /* sigui
 VOID RedSuelta(ENCARGO *E, LONG Estado);                                /* acabada: contesta si hay Req, y libera */
 VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado, const UCHAR *D, ULONG N);
 BOOLEAN RedAbortar(ULONG Tx);                                           /* ha pedido Windows dejarla? */
-ULONG RedSaca(UCHAR *B, ULONG Cabe);                                    /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
-VOID RedSacado(VOID);                                                   /* ese ya esta */
-BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma);   /* un paquete que llega: cabecera y resto; FALSE si no habia sitio.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
+/* Cual: 0 = la tarjeta de siempre, 1 = la del grupo de Wi-Fi Direct */
+ULONG RedSaca(ULONG Cual, UCHAR *B, ULONG Cabe);                                 /* copia el siguiente paquete que sale; 0 = no hay; > Cabe = no cabe */
+VOID RedSacado(ULONG Cual);                                              /* ese ya esta */
+BOOLEAN RedMete(ULONG Cual, const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma);   /* un paquete que llega: cabecera y resto; FALSE si no habia sitio.  Suma: 1 = la de IP esta bien, 2 = la de TCP o UDP */
 VOID RedToca(VOID);                                                     /* despertar a Windows si hay algo hecho */
 
 /* Del nucleo, las usa red.cpp */

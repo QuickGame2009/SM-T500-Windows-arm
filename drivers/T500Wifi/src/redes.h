@@ -41,12 +41,28 @@ static UCHAR WpsEstado(const UCHAR *P, ULONG N)
     return 0;
 }
 /* ---- lo que llega de gestion ---- */
-static struct { volatile BOOLEAN Hay; ULONG N; UCHAR T[1600]; } g_Resp;      /* autenticacion o asociacion de nuestro punto de acceso */
-static UCHAR g_Ap[6]; static ULONG g_ApCanal; static volatile BOOLEAN g_Conectado, g_Corte; static ULONG g_CorteMotivo;
+static struct { volatile BOOLEAN Hay; ULONG N; UCHAR T[1600]; } g_RespT[2];
+#define g_Resp g_RespT[g_Cual]
+       /* autenticacion o asociacion de nuestro punto de acceso */
+static UCHAR g_ApT[2][6]; static ULONG g_ApCanalT[2]; static volatile BOOLEAN g_ConectadoT[2], g_CorteT[2]; static ULONG g_CorteMotivoT[2];
+#define g_Ap          g_ApT[g_Cual]
+#define g_ApCanal     g_ApCanalT[g_Cual]
+#define g_Conectado   g_ConectadoT[g_Cual]
+#define g_Corte       g_CorteT[g_Cual]
+#define g_CorteMotivo g_CorteMotivoT[g_Cual]
+static UCHAR g_MacDos[6]; static BOOLEAN g_PapelAlta;                   /* la direccion de la segunda conexion; si esta dada de alta en la radio */
+static const UCHAR *Yo(VOID) { return g_Cual ? g_MacDos : g_Mac; }
+static ULONG DeQuien(const UCHAR *Punto) { return !memcmp(Punto, g_ApT[1], 6) ? 1 : !memcmp(Punto, g_ApT[0], 6) ? 0 : g_Cual; }
 static ULONG g_Balizas;
-static BOOLEAN g_ClavePar;                      /* ya esta puesta nuestra clave: lo que salga, cifrado */
-static ULONG g_OyoAlgo;                         /* ultima vez que se oyo al punto de acceso */
-static BOOLEAN g_Mfp;                           /* gestion protegida acordada */
+static BOOLEAN g_ClaveParT[2];
+#define g_ClavePar g_ClaveParT[g_Cual]
+                    /* ya esta puesta nuestra clave: lo que salga, cifrado */
+static ULONG g_OyoAlgoT[2];
+#define g_OyoAlgo g_OyoAlgoT[g_Cual]
+                       /* ultima vez que se oyo al punto de acceso */
+static BOOLEAN g_MfpT[2];
+#define g_Mfp g_MfpT[g_Cual]
+                         /* gestion protegida acordada */
 static VOID GestionResponder(const UCHAR *D, ULONG N);
 static BOOLEAN DirectoAccion(const UCHAR *D, ULONG N, ULONG Canal);          /* directo.h */
 
@@ -58,6 +74,7 @@ static ULONG CanalDicho(const UCHAR *Ies, ULONG N)
     p = Ie(Ies, N, 3, &k);
     return p && k == 1 && MhzDe(p[0]) ? p[0] : 0;
 }
+static VOID GestionPunto(const UCHAR *D, ULONG N, UCHAR tipo);
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
 {
     const UCHAR tipo = N ? D[0] & 0xFC : 0;
@@ -66,7 +83,7 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         ULONG i, viejo = 0; RED *r;
         if (N < 36) return;
         g_Balizas++;
-        if (g_Conectado && !memcmp(D + 16, g_Ap, 6)) g_OyoAlgo = Ms();
+        for (i = 0; i < 2; i++) if (g_ConectadoT[i] && !memcmp(D + 16, g_ApT[i], 6)) g_OyoAlgoT[i] = Ms();
         for (i = 0; i < ARRAYSIZE(g_Red); i++) { if (g_Red[i].Hay && !memcmp(g_Red[i].Dir, D + 16, 6)) break; if (!g_Red[i].Hay || (g_Red[viejo].Hay && g_Red[i].Cuando < g_Red[viejo].Cuando)) viejo = i; }
         r = &g_Red[i < ARRAYSIZE(g_Red) ? i : viejo];
         {
@@ -86,7 +103,10 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         return;
     }
     if (tipo == 0xD0 && DirectoAccion(D, N, Canal)) return;
-    if (memcmp(D + 10, g_Ap, 6)) return;
+    { const ULONG antes = g_Cual; g_Cual = DeQuien(D + 10); if (!memcmp(D + 10, g_Ap, 6)) GestionPunto(D, N, tipo); g_Cual = antes; }
+}
+static VOID GestionPunto(const UCHAR *D, ULONG N, UCHAR tipo)          /* del punto de acceso de la conexion que toca */
+{
     g_OyoAlgo = Ms();
     if (tipo == 0xB0 || tipo == 0x10 || tipo == 0x30) { if (!g_Resp.Hay) { g_Resp.N = min(N, sizeof(g_Resp.T)); RtlCopyMemory(g_Resp.T, D, g_Resp.N); g_Resp.Hay = TRUE; } }
     else if (tipo == 0xD0) GestionResponder(D, N);
@@ -168,8 +188,11 @@ typedef struct {
     UCHAR Mas[512]; ULONG MasN;                 /* lo que Windows quiera anadir a la peticion */
     UCHAR Pide[1300], Contesta[1500]; ULONG PideN, ContestaN; ULONG Aid, Estado; ULONG Ancho, Centro, Modo; BOOLEAN Wmm, Wps; ULONG WpsPareja, WpsGrupo, Entrada;      /* Wps: sin clave todavia, solo para que el router nos la de */
 } ENLACE;
-static ENLACE g_En;
-static BOOLEAN g_VdevVa, g_ApAlta;
+static ENLACE g_EnT[2];
+#define g_En g_EnT[g_Cual]
+static BOOLEAN g_VdevVaT[2], g_ApAltaT[2];
+#define g_VdevVa g_VdevVaT[g_Cual]
+#define g_ApAlta g_ApAltaT[g_Cual]
 static ULONG g_FueraMhz, g_GestionN;            /* para mandar en otro canal (directo.h); numero de la ultima que se mando */
 static USHORT g_Num;                            /* numero de secuencia de lo que mandamos */
 
@@ -180,13 +203,13 @@ static BOOLEAN GestionMandar(const UCHAR *D, ULONG N)
     if (N > 1600 || (!m->V && !Dma(m, 1664))) return FALSE;
     if (!TieneServicio(0x4C)) return HttMandar(D, N, NULL, 0, 17, !(D[1] & 0x40), TRUE);
     RtlCopyMemory(m->V, D, N); Dsb();
-    o = Nueva(); p = Tlv(&o, 0x1A6, 28); p[0] = 0; p[1] = g_GestionN = (v - 1) & 3; p[2] = g_FueraMhz; p[3] = (ULONG)m->F; p[4] = (ULONG)(m->F >> 32); p[5] = N; p[6] = k;
+    o = Nueva(); p = Tlv(&o, 0x1A6, 28); p[0] = g_Cual; p[1] = g_GestionN = (v - 1) & 3; p[2] = g_FueraMhz; p[3] = (ULONG)m->F; p[4] = (ULONG)(m->F >> 32); p[5] = N; p[6] = k;
     p = Tlv(&o, 0x11, k); RtlCopyMemory(p, D, min(N, k));
     return WmiMandar(&o, 0x7008);
 }
 static ULONG Cabecera(UCHAR *B, UCHAR Tipo, const UCHAR *A)
 {
-    RtlZeroMemory(B, 24); B[0] = Tipo; RtlCopyMemory(B + 4, A, 6); RtlCopyMemory(B + 10, g_Mac, 6); RtlCopyMemory(B + 16, A, 6);
+    RtlZeroMemory(B, 24); B[0] = Tipo; RtlCopyMemory(B + 4, A, 6); RtlCopyMemory(B + 10, Yo(), 6); RtlCopyMemory(B + 16, A, 6);
     g_Num++; B[22] = (UCHAR)(g_Num << 4); B[23] = (UCHAR)(g_Num >> 4);
     return 24;
 }
@@ -263,6 +286,7 @@ static ULONG VhtMeter(UCHAR *B)
     B[0] = 191; B[1] = 12; RtlCopyMemory(B + 2, &c, 4); RtlCopyMemory(B + 6, &m, 2); B[8] = B[9] = 0; RtlCopyMemory(B + 10, &m, 2); B[12] = B[13] = 0;
     return 14;
 }
+static ULONG DirectoAsociar(UCHAR *B, const ENLACE *E);       /* directo.h: lo que dice de si uno que entra en un grupo */
 static BOOLEAN AsocMandar(ENLACE *E)
 {
     static UCHAR b[1300]; const UCHAR *ies = E->R->T + 36, *r; const ULONG n = E->R->N - 36; ULONG o, k, cap, t = 0; UCHAR vel[32];
@@ -287,6 +311,7 @@ static BOOLEAN AsocMandar(ENLACE *E)
     if (E->Modo >= 8) o += VhtMeter(b + o);
     { static const UCHAR wmm[] = { 221, 7, 0x00, 0x50, 0xF2, 0x02, 0x00, 0x01, 0x00 }; RtlCopyMemory(b + o, wmm, sizeof(wmm)); o += sizeof(wmm); }
     if (o + E->MasN <= sizeof(b)) { RtlCopyMemory(b + o, E->Mas, E->MasN); o += E->MasN; }
+    if (g_Cual && o + 200 <= sizeof(b)) o += DirectoAsociar(b + o, E);
     E->PideN = o - 24; RtlCopyMemory(E->Pide, b + 24, E->PideN);
     return GestionMandar(b, o);
 }
@@ -294,7 +319,7 @@ static BOOLEAN VdevEmpezar(const ENLACE *E)
 {
     ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x58, 72); ULONG modo = 2, dbm = 20;
     for (ULONG i = 0; i < ARRAYSIZE(g_Canales); i++) if (g_Canales[i].Mhz == E->R->Mhz) { modo = g_Canales[i].Modo; dbm = g_Canales[i].Dbm; }
-    p[0] = 0; p[2] = 100; p[3] = 1; p[4] = E->Mfp ? 2 : 0;
+    p[0] = g_Cual; p[2] = 100; p[3] = 1; p[4] = E->Mfp ? 2 : 0;
     p = Tlv(&o, 0x50, 24); CanalPon(p, E->R->Mhz, E->Centro, E->Modo, (E->Modo >= 4 ? 0x800 : 0) | (E->Modo >= 8 ? 0x1000 : 0) | (modo == 2 ? 0x400 : 0), dbm);
     if (E->Centro > E->R->Mhz) p[3] |= 0x40;
     Tlv(&o, 0x12, 0);
@@ -304,8 +329,8 @@ static BOOLEAN VdevEmpezar(const ENLACE *E)
     if (!RadioEspera(&g_VdevEmpezo, 5000) || g_VdevMal) { Log("WMI: el canal no arranca (%u)", g_VdevEmpezo ? g_VdevMal : 999); return FALSE; }
     return TRUE;
 }
-static BOOLEAN PuntoOrden(ULONG Tipo, ULONG Id, const UCHAR *A, ULONG N) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, Tipo, N); p[0] = 0; PonMac(p + 1, A); return WmiMandar(&o, Id); }
-static BOOLEAN PuntoPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x64, 20); p[0] = 0; PonMac(p + 1, g_Ap); p[3] = Id; p[4] = V; return WmiMandar(&o, 0x6004); }
+static BOOLEAN PuntoOrden(ULONG Tipo, ULONG Id, const UCHAR *A, ULONG N) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, Tipo, N); p[0] = g_Cual; PonMac(p + 1, A); return WmiMandar(&o, Id); }
+static BOOLEAN PuntoPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x64, 20); p[0] = g_Cual; PonMac(p + 1, g_Ap); p[3] = Id; p[4] = V; return WmiMandar(&o, 0x6004); }
 
 /* Turnos para salir segun la prioridad (WMM), los que manda el punto de acceso; si no dice nada, los normales */
 static VOID TurnosPoner(const UCHAR *Ies, ULONG N)
@@ -317,18 +342,19 @@ static VOID TurnosPoner(const UCHAR *Ies, ULONG N)
             for (ULONG i = 0; i < 4; i++) { const UCHAR *a = r + 8 + 4 * i; const ULONG c = (a[0] >> 5) & 3; if ((a[0] & 15) < 2) continue; t[c][0] = a[0] & 15; t[c][1] = (1u << (a[1] & 15)) - 1; t[c][2] = (1u << (a[1] >> 4)) - 1; t[c][3] = L16(a + 2); }
             break;
         }
-    p = Tlv(&o, 0xC7, 116); p[0] = 0;
+    p = Tlv(&o, 0xC7, 116); p[0] = g_Cual;
     for (ULONG i = 0; i < 4; i++) { ULONG *a = p + 1 + 7 * i; a[1] = t[i][1]; a[2] = t[i][2]; a[3] = t[i][0]; a[4] = t[i][3] * 32; }
     WmiMandar(&o, 0x500D);
 }
 /* La siesta: sin nada que mandar ni recibir durante SIESTA_MS, la radio se apaga entre baliza y baliza.  Lo hace ella sola: en cuanto sale algo se despierta,
    y si llega algo, el punto de acceso lo guarda y lo dice en la siguiente baliza.  Los mismos dos avisos que da Linux */
 #define SIESTA_MS 200
-static BOOLEAN g_SiestaVa;
+static BOOLEAN g_SiestaVaT[2];
+#define g_SiestaVa g_SiestaVaT[g_Cual]
 static VOID SiestaPoner(BOOLEAN Si)
 {
-    if (Si) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6D, 12); p[0] = 0; p[1] = 3; p[2] = SIESTA_MS; if (!WmiMandar(&o, 0x9002)) return; }
-    { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6C, 8); p[0] = 0; p[1] = Si ? 1 : 0; if (WmiMandar(&o, 0x9001)) g_SiestaVa = Si; }
+    if (Si) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6D, 12); p[0] = g_Cual; p[1] = 3; p[2] = SIESTA_MS; if (!WmiMandar(&o, 0x9002)) return; }
+    { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x6C, 8); p[0] = g_Cual; p[1] = Si ? 1 : 0; if (WmiMandar(&o, 0x9001)) g_SiestaVa = Si; }
 }
 /* "Sigues ahi?": llamar a nuestro punto de acceso por su nombre.  Contesta con sus datos y eso cuenta como oirlo */
 static VOID Llamarlo(const ENLACE *E)
@@ -363,7 +389,7 @@ static BOOLEAN PuntoContar(ENLACE *E)
     if (E->Mfp) marcas |= 0x8000000;
     caps = L16(E->Contesta);
     o = Nueva(); p = Tlv(&o, 0x65, 76);
-    PonMac(p, E->Dir); p[2] = 0; p[3] = 1; p[4] = E->Aid; p[5] = marcas; p[6] = caps; p[7] = 1; p[8] = ht; p[9] = mpdu; p[10] = h ? ((h[2] >> 2) & 7 ? 1u << (((h[2] >> 2) & 7) > 3 ? ((h[2] >> 2) & 7) - 3 : 0) : 0) : 0; p[11] = vel; p[12] = 1;
+    PonMac(p, E->Dir); p[2] = g_Cual; p[3] = 1; p[4] = E->Aid; p[5] = marcas; p[6] = caps; p[7] = 1; p[8] = ht; p[9] = mpdu; p[10] = h ? ((h[2] >> 2) & 7 ? 1u << (((h[2] >> 2) & 7) > 3 ? ((h[2] >> 2) & 7) - 3 : 0) : 0) : 0; p[11] = vel; p[12] = 1;
     p[13] = vht; p[14] = E->Modo; p[17] = nl; p[18] = h ? 8 : 0;
     p = Tlv(&o, 0x11, (nl + 3) & ~3u); RtlCopyMemory(p, lv, nl);
     p = Tlv(&o, 0x11, h ? 8 : 0); if (h) for (UCHAR i = 0; i < 8; i++) ((UCHAR *)p)[i] = i;
@@ -378,10 +404,10 @@ static VOID Desconectar(BOOLEAN Avisar)
         if (g_Mfp && g_ClavePar) GestionProtegida(0xC0, b + 24, 2); else GestionMandar(b, 26);
         for (ULONG i = 0; i < 20; i++) { Vuelta(); Espera(1); }
     }
-    if (g_Conectado) { o = Nueva(); p = Tlv(&o, 0x5E, 4); p[0] = 0; WmiMandar(&o, 0x5007); }
+    if (g_Conectado) { o = Nueva(); p = Tlv(&o, 0x5E, 4); p[0] = g_Cual; WmiMandar(&o, 0x5007); }
     g_Conectado = g_ClavePar = g_Mfp = FALSE;
     if (g_ApAlta) { PuntoOrden(0x62, 0x6002, g_Ap, 12); g_ApAlta = FALSE; }
-    if (g_VdevVa) { g_VdevParo = FALSE; o = Nueva(); p = Tlv(&o, 0x5D, 4); p[0] = 0; WmiMandar(&o, 0x5006); RadioEspera(&g_VdevParo, 3000); g_VdevVa = FALSE; }
+    if (g_VdevVa) { g_VdevParo = FALSE; o = Nueva(); p = Tlv(&o, 0x5D, 4); p[0] = g_Cual; WmiMandar(&o, 0x5006); RadioEspera(&g_VdevParo, 3000); g_VdevVa = FALSE; }
     RtlZeroMemory(g_Ap, 6);
 }
 /* Hasta el canal y el punto de acceso dado de alta */
@@ -415,7 +441,7 @@ static BOOLEAN AutAbierta(ENLACE *E)
     for (ULONG v = 0; v < 3; v++) {
         g_Resp.Hay = FALSE;
         if (!AutMandar(0, 1, 0, NULL, 0)) return FALSE;
-        if (!EsperaGestion(0xB0, 400)) continue;
+        if (!EsperaGestion(0xB0, g_Cual ? 800 : 400)) continue;
         E->Estado = g_Resp.N >= 30 ? L16(g_Resp.T + 28) : 1;
         if (E->Estado) Log("802.11: autenticacion rechazada (%u)", E->Estado);
         return E->Estado == 0;
@@ -429,7 +455,7 @@ static BOOLEAN Asociar(ENLACE *E)
     for (ULONG v = 0; v < 3; v++) {
         g_Resp.Hay = FALSE;
         if (!AsocMandar(E)) return FALSE;
-        if (!EsperaGestion(0x10, 600)) continue;
+        if (!EsperaGestion(0x10, g_Cual ? 1000 : 600)) continue;
         if (g_Resp.N < 30) return FALSE;
         E->ContestaN = min(g_Resp.N - 24, sizeof(E->Contesta)); RtlCopyMemory(E->Contesta, g_Resp.T + 24, E->ContestaN);
         E->Estado = L16(E->Contesta + 2); E->Aid = L16(E->Contesta + 4) & 0x3FFF;
@@ -442,7 +468,7 @@ static BOOLEAN Asociar(ENLACE *E)
         }
         if (E->Estado) { Log("802.11: asociacion rechazada (%u)", E->Estado); return FALSE; }
         if (!PuntoContar(E)) return FALSE;
-        { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5C, 16); p[0] = 0; p[1] = E->Aid; PonMac(p + 2, E->Dir); if (!WmiMandar(&o, 0x5005)) return FALSE; }
+        { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x5C, 16); p[0] = g_Cual; p[1] = E->Aid; PonMac(p + 2, E->Dir); if (!WmiMandar(&o, 0x5005)) return FALSE; }
         PuntoPon(0xFF, 1);
         if (E->Wmm) TurnosPoner(E->Contesta + 6, E->ContestaN - 6);
         SiestaPoner(FALSE);                     /* despierta hasta que la conexion este hecha del todo */
@@ -460,7 +486,7 @@ static BOOLEAN ClavePoner(BOOLEAN Grupo, ULONG Indice, ULONG Cifrado, const UCHA
     ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x60, 92); UCHAR b[32] = { 0 }; BOOLEAN ok;
     if (N > 32 || !N) return FALSE;
     RtlCopyMemory(b, K, N);
-    p[0] = 0; PonMac(p + 1, g_Ap); p[3] = Indice; p[4] = Grupo ? 1 : 0; p[5] = Cifrado; p[20] = N; if (Cifrado == 2) p[21] = p[22] = 8;
+    p[0] = g_Cual; PonMac(p + 1, g_Ap); p[3] = Indice; p[4] = Grupo ? 1 : 0; p[5] = Cifrado; p[20] = N; if (Cifrado == 2) p[21] = p[22] = 8;
     p = Tlv(&o, 0x11, (N + 3) & ~3u); RtlCopyMemory(p, b, (N + 3) & ~3u);
     RtlSecureZeroMemory(b, sizeof(b));
     g_ClavePuesta = FALSE;
