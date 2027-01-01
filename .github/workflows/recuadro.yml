@@ -16,5 +16,4 @@ jobs:
           function Aparato($s) { [pscustomobject]@{InstanceId='X'} }; function Disable-PnpDevice { $global:dis++; if ($global:bien) { New-Item "$srv\T500Wifi\Sesion" -Force | Out-Null; New-ItemProperty "$srv\T500Wifi\Sesion" Relevo -PropertyType QWord -Value 5 -Force | Out-Null } }; function Enable-PnpDevice { $global:dis+=10 }
           . ([scriptblock]::Create(($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Relevo' }, $true))[0].Extent.Text))
           "sin parametro: $(Relevo) $dis"; Set-ItemProperty $k Relevo 1 -Type DWord; "no lo deja: $(Relevo) $dis"; $global:bien=1; "lo deja: $(Relevo) $dis"
-          schtasks /query /tn T500Wifi-terminar 2>$null; "tarea: $LASTEXITCODE"
           cmd /c "PROBAR.cmd < nul"; Expand-Archive directo8.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\resultado.txt | select -First 40; exit 0
