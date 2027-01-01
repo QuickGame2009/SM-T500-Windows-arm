@@ -3,14 +3,14 @@ on: {push: {branches: [prueba-recuadro]}}
 jobs:
   p:
     runs-on: windows-11-arm
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\que-tarjeta.zip C:\q; cd C:\q\que-tarjeta; $env:T500_PRUEBA='1'
-          $g='C:\s\steamapps\common\Mi Juego'; mkdir $g | Out-Null; Copy-Item cubo-x64.exe "$g\Mi Juego.exe"
-          $j = Start-Job { Start-Sleep 35; Start-Process 'C:\s\steamapps\common\Mi Juego\Mi Juego.exe' -ArgumentList '/warp 60' -WorkingDirectory 'C:\s\steamapps\common\Mi Juego'; Start-Sleep 60 }
-          cmd /c "QUE-TARJETA.cmd < nul"
-          Expand-Archive tarjeta.zip C:\z; dir C:\z | % { "$($_.Name) $($_.Length)" }; Get-Content C:\z\resultado.txt
-          exit 0
+          $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\dx\instalar-gpu.ps1",[ref]$null,[ref]$e); "errores de sintaxis: $($e.Count)"
+          Expand-Archive dx\arreglar-32bits.zip C:\q; cd C:\q\arreglar-32bits
+          $k='HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'; New-Item $k | Out-Null; Set-ItemProperty $k DriverDesc 'Pantalla SM-T500'
+          Set-Content C:\Windows\SysWOW64\T500D3D.dll x
+          cmd /c "echo n| ARREGLAR.cmd"
+          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',') $((Get-Item $k).GetValueKind('UserModeDriverNameWow'))"; exit 0
