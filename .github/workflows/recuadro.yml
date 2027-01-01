@@ -8,7 +8,7 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\wd8.zip C:\q; cd C:\q\wifi-directo-8; $env:T500_PRUEBA='1'
+          Expand-Archive dx\wd9.zip C:\q; cd C:\q\wifi-9; $env:T500_PRUEBA='1'
           $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null; Set-Content C:\Windows\T500Wifi.log 'red: aparato de Wi-Fi Direct: 00000000 (puerto 1)'
           $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\PROBAR.ps1",[ref]$null,[ref]$e); "errores: $($e.Count)"
           $e=$null; $a=[Management.Automation.Language.Parser]::ParseFile("$pwd\drivers\T500Wifi\instalar-wifi.ps1",[ref]$null,[ref]$e); "errores instalador: $($e.Count)"
@@ -16,4 +16,4 @@ jobs:
           function Aparato($s) { [pscustomobject]@{InstanceId='X'} }; function Disable-PnpDevice { $global:dis++; if ($global:bien) { New-Item "$srv\T500Wifi\Sesion" -Force | Out-Null; New-ItemProperty "$srv\T500Wifi\Sesion" Relevo -PropertyType QWord -Value 5 -Force | Out-Null } }; function Enable-PnpDevice { $global:dis+=10 }
           . ([scriptblock]::Create(($a.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Relevo' }, $true))[0].Extent.Text))
           "sin parametro: $(Relevo) $dis"; Set-ItemProperty $k Relevo 1 -Type DWord; "no lo deja: $(Relevo) $dis"; $global:bien=1; "lo deja: $(Relevo) $dis"
-          cmd /c "PROBAR.cmd < nul"; Expand-Archive directo8.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\resultado.txt | select -First 40; exit 0
+          cmd /c "PROBAR.cmd < nul"; Expand-Archive wifi9.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\resultado.txt | select -First 60; exit 0
