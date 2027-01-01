@@ -373,15 +373,22 @@ static VOID Llamarlo(const ENLACE *E)
     GestionMandar(b, o);
 }
 
-/* Lo que hemos acordado con el punto de acceso */
+/* Lo que hemos acordado con el punto de acceso, o con un cliente cuando el punto de acceso somos nosotros.  Un cliente dice todo lo que sabe hacer: a la
+   radio solo se le cuenta lo que sabemos los dos, como mac80211 */
 static BOOLEAN PuntoContar(ENLACE *E)
 {
+    const BOOLEAN cliente = g_Cual && g_PtoVa;
     const UCHAR *ies = E->Contesta + 6, *h = NULL, *v = NULL, *r, *w; const ULONG n = E->ContestaN - 6; ULONG k, marcas = 1, vel = 0, caps = 0, ht = 0, vht = 0, mpdu = 0xFFFF, nl = 0; UCHAR lv[32]; ORDEN o; ULONG *p; USHORT m1 = 0, m2 = 0, x1 = 0, x2 = 0;
     E->Wmm = FALSE;
     for (ULONG i = 0; i < 2; i++) { r = Ie(ies, n, i ? 50 : 1, &k); for (ULONG j = 0; r && j < k && nl < sizeof(lv); j++) lv[nl++] = r[j]; }
     w = ies; for (ULONG q = n; (r = Ie(w, q, 221, &k)) != NULL; ) { if (k >= 4 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 2) { marcas |= 2; E->Wmm = TRUE; break; } q -= (ULONG)(r + k - w); w = r + k; }
     if (E->Modo >= 4 && (h = Ie(ies, n, 45, &k)) != NULL && k >= 26) {
-        marcas |= 0x1002; E->Wmm = TRUE; ht = L16(h); vel = 8; mpdu = (1u << (13 + (h[2] & 3))) - 1;
+        marcas |= 0x1002; E->Wmm = TRUE; ht = L16(h);
+        if (cliente) {
+            UCHAR m[28]; ULONG yo; HtMeter(m, E); yo = L16(m + 2);
+            ht &= yo | ~0x1073u; if (!(yo & 0x80)) ht &= ~0x300u; if (!(yo & 0x300)) ht &= ~0x80u;
+        }
+        vel = 8; mpdu = (1u << (13 + (h[2] & 3))) - 1;
         if ((ht & 1) && (g_HtCap & 0x40)) marcas |= 0x10000;
         if (E->Ancho >= 40) { marcas |= 0x2000; vel |= 2; }
         if (ht & 0x60) vel |= 4;
@@ -392,10 +399,18 @@ static BOOLEAN PuntoContar(ENLACE *E)
         marcas |= 0x2000000; vht = L32(v); mpdu = max(mpdu, (1u << (13 + ((vht >> 23) & 7))) - 1);
         x1 = (USHORT)L16(v + 6); m1 = (USHORT)L16(v + 4); x2 = (USHORT)L16(v + 10); m2 = (USHORT)L16(v + 8);
         if (E->Ancho == 80) marcas |= 0x4000000;
+        if (cliente) {
+            UCHAR m[14]; ULONG yo; VhtMeter(m); yo = L32(m + 2);
+            vht = (vht & 0x3FE00010) | min(vht & 3, yo & 3) | (vht & yo & 0x20) | (yo & 0x80 ? vht & 0x700 : 0) | (yo & 0x700 ? vht & 0x80 : 0);
+            m1 |= 0xFFFC; m2 |= 0xFFFC;
+        }
     }
-    if (E->Akm) marcas |= 4;
+    /* 4 = no le dejes pasar hasta que tenga clave.  A un cliente no se le pone, igual que Linux: junto con el permiso (1), la radio le quiere poner ya una
+       clave que todavia no existe y se cae (wal_peer_set_param:2100).  Hasta que la tiene, lo que no sea el saludo lo tiran PuntoDatos y Windows */
+    if (E->Akm && !cliente) marcas |= 4;
     if (E->Mfp) marcas |= 0x8000000;
     caps = L16(E->Contesta);
+    if (cliente) Log("PUNTO: con %02X:..:%02X: marcas %X, HT %X, VHT %X", E->Dir[0], E->Dir[5], marcas, ht, vht);
     o = Nueva(); p = Tlv(&o, 0x65, 76);
     PonMac(p, E->Dir); p[2] = g_Cual; p[3] = 1; p[4] = E->Aid; p[5] = marcas; p[6] = caps; p[7] = 1; p[8] = ht; p[9] = mpdu; p[10] = h ? ((h[2] >> 2) & 7 ? 1u << (((h[2] >> 2) & 7) > 3 ? ((h[2] >> 2) & 7) - 3 : 0) : 0) : 0; p[11] = vel; p[12] = 1;
     p[13] = vht; p[14] = E->Modo; p[17] = nl; p[18] = h ? 8 : 0;

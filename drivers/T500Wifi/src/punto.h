@@ -284,6 +284,7 @@ static BOOLEAN PuntoDatos(const UCHAR *D, ULONG N, ULONG Suma)          /* de un
 {
     UCHAR b[24]; const ULONG h = D[0] & 0x80 ? 26 : 24; CLIENTE *c = Cliente(D + 10);
     if (!c || !c->Aso || N < h + 8 || N > 2048 || (D[0] & 0x0C) != 0x08 || (D[0] & 0x40)) return FALSE;
+    if (g_Pto.Segura && !c->Clave && (D[h + 6] != 0x88 || D[h + 7] != 0x8E)) return TRUE;      /* sin clave solo pasa el saludo */
     c->Cuando = g_Meneo = Ms();
     RtlCopyMemory(b, D, 24); b[0] &= 0x0F; b[1] &= ~0x40;
     if (RedMete(1, b, 24, D + h, N - h, Suma)) { g_Cuenta[1]++; g_Cuenta[5] += N; if (Suma & 2) g_Sumas++; } else g_Cuenta[3]++;
