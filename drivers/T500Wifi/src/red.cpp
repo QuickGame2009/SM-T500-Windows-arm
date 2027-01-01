@@ -304,6 +304,8 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     UINT entra = 0, sale = 0; UCHAR *b = static_cast<UCHAR *>(WifiRequestGetInOutBuffer(Req, &entra, &sale)); const UINT16 id = WifiRequestGetMessageId(Req);
     ULONG que = Q_NADA; BOOLEAN tarea = TRUE, cerrada; ENCARGO *e; KIRQL i; UINT n;
     if (!b || entra < CABE) { WifiRequestComplete(Req, STATUS_INVALID_PARAMETER, 0); return; }
+    if (id == WDI_TASK_SCAN) InterlockedIncrement(&g_Buscadas);
+    if (id != WDI_GET_STATISTICS) { static volatile LONG dichas; if (InterlockedIncrement(&dichas) <= 60) NucleoLog("WDI: llega la orden %u, puerto %u", id, reinterpret_cast<PWDI_MESSAGE_HEADER>(b)->PortId); }
     switch (id) {
     case WDI_TASK_SCAN: que = Q_BUSCAR; break;
     case WDI_TASK_CONNECT: que = Q_CONECTAR; break;
@@ -426,6 +428,11 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
     if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
+    /* cada pieza de Wi-Fi Direct es otra conexion para Windows: el .inf tiene que decir que caben */
+    { WDFKEY k; ULONG cuantas = 0; DECLARE_CONST_UNICODE_STRING(num, L"NumberOfNetworkInterfaces");
+      if (NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { (void)WdfRegistryQueryULong(k, &num, &cuantas); WdfRegistryClose(k); }
+      NucleoLog("red: conexiones que admite la tarjeta: %u", cuantas, 0);
+      if (cuantas < 2) return st; }
     if (!NucleoDirecto()) return st;
 
     WIFI_WIFIDIRECT_CAPABILITIES w = {}; w.Size = sizeof(w);
@@ -452,7 +459,7 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
 {
     NET_ADAPTER_DATAPATH_CALLBACKS cb; WDF_OBJECT_ATTRIBUTES a; NETADAPTER t; NTSTATUS st;
     const WIFI_ADAPTER_TYPE clase = WifiAdapterInitGetType(Init); const BOOLEAN papel = clase == WIFI_ADAPTER_WIFI_DIRECT_ROLE;
-    if (clase != WIFI_ADAPTER_EXTENSIBLE_STATION && !papel) return STATUS_NOT_SUPPORTED;
+    if (clase != WIFI_ADAPTER_EXTENSIBLE_STATION && !papel) { NucleoLog("red: Windows pide una tarjeta de clase %u: no", clase, 0); return STATUS_NOT_SUPPORTED; }
     if (papel) { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtMudaTx, EvtMudaRx); } else { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx); }
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = papel ? EvtPapelFuera : EvtTarjetaFuera;

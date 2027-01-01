@@ -38,6 +38,7 @@ extern volatile BOOLEAN g_PantallaFuera;
 /* Wi-Fi Direct: numeros que Windows da a sus dos piezas.  El aparato busca y se empareja; el papel es la tarjeta que entra en un grupo */
 #define SIN_PUERTO 0xFFFF
 extern volatile USHORT g_PAparato, g_PPapel;
+extern volatile LONG g_Buscadas;                                        /* busquedas que ha pedido Windows */
 extern UCHAR g_DirPapel[6];                                             /* la direccion de esa tarjeta */
 BOOLEAN NucleoDirecto(VOID);                                            /* hay que ofrecer Wi-Fi Direct a Windows? */
 VOID NucleoVuelca(PCSTR Que, ULONG Id, ULONG Puerto, const UCHAR *D, ULONG N);

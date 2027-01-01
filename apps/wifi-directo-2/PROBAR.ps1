@@ -13,8 +13,9 @@ Apunta "Directa $($k.Directa) DirectaVa $($k.DirectaVa) Hecho $($k.Hecho) Fallos
 $n0 = [Math]::Max(0, @(Lineas $log).Count - 1)
 $red = Test-Connection 1.1.1.1 -Count 2 -Quiet; Di "Internet: $(if ($red) { 'bien' } else { 'NO' })"
 Apunta '#### adaptadores'; Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'Direct|T500|Wi-Fi' } | ForEach-Object { Apunta "  $($_.Name) | $($_.InterfaceDescription) | $($_.Status) | oculto $($_.Hidden)" }
+$q = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object Service -eq T500Wifi | Select-Object -First 1; if ($q) { Apunta "#### driver $((Get-PnpDeviceProperty -InstanceId $q.InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data), estado $($q.Status) $($q.Problem)"; $cl = (Get-PnpDeviceProperty -InstanceId $q.InstanceId -KeyName DEVPKEY_Device_Driver -ErrorAction SilentlyContinue).Data; Apunta "  conexiones: $((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$cl" -ErrorAction SilentlyContinue).NumberOfNetworkInterfaces)" }
 Apunta '#### netsh'; netsh wlan show wirelesscapabilities | ForEach-Object { Apunta "  $_" }
-$v = @(Lineas $log | Where-Object { $_ -match 'Wi-Fi Direct ofrecido|aparato de Wi-Fi Direct|tarjeta de Wi-Fi Direct' } | Select-Object -Last 3); $v | ForEach-Object { Di "  $_" }
+$v = @(Lineas $log | Where-Object { $_ -match 'Wi-Fi Direct ofrecido|conexiones que admite|Windows lo usa|no lo usa|aparato de Wi-Fi Direct|tarjeta de Wi-Fi Direct' } | Select-Object -Last 5); $v | ForEach-Object { Di "  $_" }
 if ($v -match 'aparato de Wi-Fi Direct: 00000000') { Di 'WINDOWS TIENE WI-FI DIRECT' Green } else { Di 'Windows no tiene Wi-Fi Direct' Red }
 if (-not $env:T500_PRUEBA) { Write-Host ''; Write-Host 'En el PC, abre la app Conectar y dejala esperando.  Si al probar sale un aviso, en el PC o aqui, aceptalo.' -ForegroundColor Yellow; Read-Host 'Cuando este, pulsa Intro' | Out-Null }
 $lista = @()
@@ -38,5 +39,6 @@ Di "Peticion enviada: $(if ($l -match 'DIRECTO: la trama ha llegado') { 'SI' } e
 Di "Internet al acabar: $(if ($red2) { 'bien' } else { 'NO' })"
 Lineas $log | Select-Object -Last 4000 | Set-Content "$t\T500Wifi.log" -Encoding UTF8
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WLAN-AutoConfig/Operational'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\wlan.txt" -Encoding UTF8
+Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'NDIS|WiFi|Wlan|NetAdapter|PnP|T500|Service Control' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\sistema.txt" -Encoding UTF8
 Compress-Archive "$t\*" $zip -Force; Remove-Item $t -Recurse -Force
 Write-Host ''; Write-Host 'LISTO.  Mandame directo2.zip, de esta misma carpeta.' -ForegroundColor Green

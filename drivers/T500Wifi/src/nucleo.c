@@ -169,7 +169,7 @@ static BOOLEAN Preparar(VOID)
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
 volatile BOOLEAN g_Denso, g_PantallaFuera;
-volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6]; static BOOLEAN g_ConDirecto;
+volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6]; static BOOLEAN g_ConDirecto; volatile LONG g_Buscadas;
 volatile ULONG g_Prisa;
 static PVOID g_AvisoPantalla;
 static NTSTATUS PantallaCambia(LPCGUID G, PVOID V, ULONG N, PVOID C)
@@ -246,7 +246,13 @@ static VOID Hilo(PVOID C)
            seguidos la dejaban apagada: al apagar, Windows no llama a NucleoApagar (29-dic) */
         if (g_Lista && !lista) lista = Ms();
         if (intento == 1 && ((g_Lista && !caido && Ms() - lista > 10000) || Ms() - t0 > 90000)) { intento = 2; ParamPon(L"Fallos", 0); }
-        if (intento == 2 && g_ConDirecto && Ms() - t0 > 30000) { intento = 3; ParamPon(L"DirectaVa", 0); }        /* con Wi-Fi Direct puesto, y sin cuelgues */
+        /* Con Wi-Fi Direct puesto y sin cuelgues.  Si Windows no ha creado la pieza, o no pide ni una busqueda, el Wi-Fi normal no va: se quita para el siguiente encendido */
+        if (intento == 2 && g_ConDirecto && g_Lista && Ms() - lista > 45000) {
+            const BOOLEAN va2 = g_PAparato != SIN_PUERTO && (g_Buscadas || !g_Encendida);
+            intento = 3; ParamPon(L"DirectaVa", 0);
+            if (!va2) ParamPon(L"Directa", 0);
+            Log("DIRECTO: %s (pieza %X, %u busquedas)", va2 ? "Windows lo usa bien" : "Windows no lo usa: quitado, el siguiente encendido va como siempre", g_PAparato, (ULONG)g_Buscadas);
+        }
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
         { const BOOLEAN quiere = movida && (!reloj || !g_Ahorro); if (quiere != fino) { ExSetTimerResolution(quiere ? 10000 : 0, quiere); fino = quiere; } }
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
