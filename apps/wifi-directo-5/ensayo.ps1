@@ -15,12 +15,12 @@ function Mira($v) {          # hasta 20 s; si Windows sigue adelante se nota ens
   $x = "  variante $v`: pieza $(if ($r -band 0x40000000) { 'SI' } else { 'no' }), tarjeta $(if ($r -band 0x20000000) { 'SI' } else { 'no' }), $($r -band 0xFFFF) ordenes, $(($r -shr 16) -band 0xFF) busquedas"
   Di $x; Add-Content $nota $x -Encoding UTF8; return $r
 }
-Write-Host 'Probando formas de ofrecer Wi-Fi Direct: unos 4 minutos, sin Wi-Fi mientras.  No cierres la ventana.' -ForegroundColor Yellow
+Write-Host 'Probando formas de ofrecer Wi-Fi Direct: de uno a tres minutos, sin Wi-Fi mientras.  No cierres la ventana.' -ForegroundColor Yellow
 for ($i = 0; $i -lt 60 -and (Get-ItemProperty $par).Ensayo; $i++) { Start-Sleep -Milliseconds 500 }
 if ((Get-ItemProperty $par).Ensayo) { $roto = -not (Recarga) }
 if (-not $roto) {
   Mira 0 | Out-Null
-  foreach ($v in 1..10) {
+  foreach ($v in 1..5) {
     Set-ItemProperty $par Ensayo ($v + 1) -Type DWord
     if (-not (Recarga)) { $roto = $true; Add-Content $nota "  variante $v`: Windows no vuelve a cargar el driver" -Encoding UTF8; break }
     $r = Mira $v; if (($r -band 0x40000000) -and (($r -shr 16) -band 0xFF)) { $vale = $v; break }

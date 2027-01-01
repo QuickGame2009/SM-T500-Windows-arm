@@ -378,19 +378,19 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
 }
 
 /* ---------------- lo que sabe hacer la tarjeta ---------------- */
-/* Wi-Fi Direct no se ofrece de una sola manera valida, y Windows no dice que le molesta: acepta los datos y luego se queda callado (1-ene).
-   Cada variante es un juego de datos; ensayo.ps1 las prueba sin encender la radio y deja puesta la primera con la que Windows sigue adelante. */
-static const struct { UCHAR Papeles, Duenos, Clientes, Local, Dirs, Servicios, Filtro, Tabla, Claves, Antes, Accion; USHORT Campos; } VARIANTE[] = {
-    { 1, 1, 1, 1, 1, 0, 2, 2, 1, 0, 0, 255 },   /* 1 */
-    { 1, 1, 1, 1, 1, 1, 2, 2, 1, 0, 1, 255 },   /* 2: como el ejemplo WDI de Microsoft */
-    { 2, 1, 1, 1, 2, 0, 2, 2, 1, 0, 1, 255 },   /* 3: una tarjeta para cada papel */
-    { 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },     /* 4: el trozo de la documentacion, tal cual */
-    { 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 },     /* 5: lo minimo con direcciones */
-    { 2, 1, 1, 1, 2, 0, 2, 2, 1, 1, 1, 255 },   /* 6: la 3, dicho antes que lo demas */
-    { 4, 1, 1, 1, 4, 0, 8, 8, 1, 0, 1, 255 },   /* 7 */
-    { 2, 1, 1, 1, 2, 1, 8, 8, 2, 0, 1, 255 },   /* 8: solo WPA2 */
-    { 1, 0, 1, 1, 1, 0, 8, 1, 1, 0, 1, 256 },   /* 9: sin dueno, con otra direccion */
-    { 1, 0, 1, 0, 1, 0, 8, 1, 1, 0, 0, 256 },   /* 10: la de wifi-directo-3, que no va */
+/* Que le tiene que gustar a Windows.  WiFiCx acepta cualquier cosa, pero luego nwifi.sys repasa los datos al engancharse a la tarjeta y, si algo no cumple,
+   no se engancha y tampoco hay Wi-Fi normal, sin avisar (visto en nwifi.sys 10.0.22621.1 el 1-ene; no esta en la documentacion):
+     - hay que poder llevar un grupo y entrar en uno: ConcurrentGOCount y ConcurrentClientCount, las dos, 1 o mas
+     - una direccion de interfaz por lo menos
+     - ScanSSIDListSize 4 o mas; DesiredSSIDListSize y PrivacyExemptionListSize, 1 o mas; AssociationTableSize de 1 a 2006; DefaultKeyTableSize 4 o mas
+     - si entre los cifrados hay WEP, WEPKeyValueMaxLength 13 o mas
+   ensayo.ps1 prueba las variantes sin encender la radio y deja puesta la primera con la que Windows sigue adelante */
+static const struct { UCHAR Papeles, Local, Dirs, Servicios, Tabla; } VARIANTE[] = {
+    { 1, 1, 1, 0, 4 },      /* 1 */
+    { 2, 1, 2, 0, 4 },      /* 2: una tarjeta para cada papel */
+    { 2, 1, 2, 1, 4 },      /* 3: y servicios, como el ejemplo WDI de Microsoft */
+    { 1, 0, 1, 0, 4 },      /* 4: la direccion de siempre */
+    { 4, 1, 4, 1, 8 },      /* 5 */
 };
 static VOID Ofrecer(WDFDEVICE D)
 {
@@ -400,27 +400,25 @@ static VOID Ofrecer(WDFDEVICE D)
     /* cada pieza de Wi-Fi Direct es otra conexion para Windows: el .inf tiene que decir que caben */
     if (NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { (void)WdfRegistryQueryULong(k, &num, &cuantas); WdfRegistryClose(k); }
     if (cuantas < 2) { NucleoLog("red: la tarjeta solo admite %u conexiones: sin Wi-Fi Direct", cuantas, 0); return; }
-    const auto &v = VARIANTE[g_Variante - 1]; const ULONG nc = v.Claves == 2 ? 1 : v.Claves ? ARRAYSIZE(cl) : 0;
+    const auto &v = VARIANTE[g_Variante - 1]; const ULONG nc = ARRAYSIZE(cl);
     RtlCopyMemory(w.DeviceAddress, g_Dir, 6); if (v.Local) w.DeviceAddress[0] |= 2;
     for (ULONG j = 0; j < ARRAYSIZE(dirs); j++) { RtlCopyMemory(dirs[j].Address, g_Dir, 6); dirs[j].Address[0] |= 2; dirs[j].Address[4] ^= (UCHAR)(0x80 + j); }
     RtlCopyMemory(g_DirAparato, w.DeviceAddress, 6); RtlCopyMemory(g_DirPapel, dirs[0].Address, 6);
-    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.ConcurrentGOCount = v.Duenos; w.ConcurrentClientCount = v.Clientes;
+    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.ConcurrentGOCount = 1; w.ConcurrentClientCount = 1;
     if (v.Servicios) { w.ServiceDiscoverySupported = w.ServiceNameDiscoverySupported = w.ServiceInformationDiscoverySupported = TRUE; w.ServiceNameAdvertisementsMaxBytesSupported = 500; w.ServiceInformationAdvertisementsMaxBytesSupported = 5000; }
-    w.DiscoveryFilterListSize = v.Filtro; w.GOClientTableSize = v.Tabla; w.MaxVendorSpecificExtensionIESize = v.Campos;
-    if (v.Claves) { w.ScanSSIDListSize = 1; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = v.Tabla; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20; }
-    w.NumSupportedUnicastAlgorithms = nc; w.UnicastAlgorithms = nc ? cl : NULL; w.NumSupportedMulticastDataAlgorithms = nc; w.MulticastDataAlgorithms = nc ? cl : NULL;
-    w.NumInterfaceAddresses = v.Dirs; w.InterfaceAddressList = v.Dirs ? dirs : NULL;
+    w.DiscoveryFilterListSize = 2; w.GOClientTableSize = v.Tabla; w.MaxVendorSpecificExtensionIESize = 255;
+    w.ScanSSIDListSize = 4; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = v.Tabla; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20;
+    w.NumSupportedUnicastAlgorithms = nc; w.UnicastAlgorithms = cl; w.NumSupportedMulticastDataAlgorithms = nc; w.MulticastDataAlgorithms = cl;
+    w.NumInterfaceAddresses = v.Dirs; w.InterfaceAddressList = dirs;
     const NTSTATUS st = WifiDeviceSetWiFiDirectCapabilities(D, &w);
     NucleoLog("red: Wi-Fi Direct ofrecido a Windows, variante %u: %08X", g_Variante, (ULONG)st);      /* si no lo quiere, se sigue sin el */
 }
 static NTSTATUS Capacidades(WDFDEVICE D)
 {
-    NTSTATUS st; BOOLEAN antes, accion;
+    NTSTATUS st;
     if (!NucleoDirecto()) g_Variante = 0;
-    antes = g_Variante && g_Variante <= ARRAYSIZE(VARIANTE) && VARIANTE[g_Variante - 1].Antes; accion = g_Variante && g_Variante <= ARRAYSIZE(VARIANTE) && VARIANTE[g_Variante - 1].Accion;
-    if (antes) Ofrecer(D);
     WIFI_DEVICE_CAPABILITIES d = {}; d.Size = sizeof(d);
-    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = accion;
+    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = g_Variante != 0;
     RtlCopyMemory(d.FirmwareVersion, "HL.3.2.4", sizeof("HL.3.2.4"));
     d.NumRxStreams = 1; d.NumTxStreams = 1; d.SAEAuthenticationSupported = TRUE;
     d.BluetoothCoexistenceSupport = WDI_BLUETOOTH_COEXISTENCE_PERFORMANCE_MAINTAINED;
@@ -466,7 +464,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
     if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
-    if (!antes) Ofrecer(D);
+    Ofrecer(D);
     return st;
 }
 
