@@ -189,7 +189,7 @@ static VOID Descubrir(const ENCARGO *O)
     p = WTlv(O->D, O->N, 0x3B, 0, &n);
     if (p && n > 7 && n <= 32 && !memcmp(p, "DIRECT-", 7)) {       /* a uno concreto, del que ya se sabe el canal: Windows lo repite hasta que el otro abre el boton */
         RtlCopyMemory(g_Des.Nombre, p, n); g_Des.NombreN = n;
-        for (ULONG i = 0; i < ARRAYSIZE(g_Red) && !g_Des.CanalN; i++) { ULONG l; const UCHAR *x = g_Red[i].Hay && g_Red[i].N > 36 ? Ie(g_Red[i].T + 36, g_Red[i].N - 36, 0, &l) : NULL; if (x && l == n && !memcmp(x, p, n)) { g_Des.Canal[0] = (UCHAR)g_Red[i].Canal; g_Des.CanalN = 1; } }
+        for (ULONG i = 0; i < ARRAYSIZE(g_Red) && !g_Des.CanalN; i++) { ULONG l = 0; const UCHAR *x = g_Red[i].Hay && g_Red[i].N > 36 ? Ie(g_Red[i].T + 36, g_Red[i].N - 36, 0, &l) : NULL; if (x && l == n && !memcmp(x, p, n)) { g_Des.Canal[0] = (UCHAR)g_Red[i].Canal; g_Des.CanalN = 1; } }
     }
     for (ULONG i = 0; (p = WTlv(O->D, O->N, 0x5, i, &n)) != NULL; i++) if (n <= sizeof(g_Des.Ie) - g_Des.IeN) { RtlCopyMemory(g_Des.Ie + g_Des.IeN, p, n); g_Des.IeN += n; }
     { static ULONG dichos; if (dichos++ < 40) Log("DIRECTO: Windows pide buscar: %u veces, cada %u ms, %u canales, %u bytes suyos", g_Des.Repite, g_Des.Entre, g_Des.CanalN, g_Des.IeN); }
