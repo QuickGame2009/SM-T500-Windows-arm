@@ -8,9 +8,12 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\arreglar-32bits.zip C:\q; Copy-Item dx\falso.exe C:\q\arreglar-32bits\cubo-x86.exe -Force; cd C:\q\arreglar-32bits
-          $k='HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'; New-Item $k | Out-Null; Set-ItemProperty $k DriverDesc 'Pantalla SM-T500'
-          Set-Content C:\Windows\SysWOW64\T500D3D.dll x
-          cmd /c "ARREGLAR.cmd < nul"; Get-Content resultado.txt
-          "=== otra vez"; cmd /c "ARREGLAR.cmd < nul"
-          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',')"; exit 0
+          Expand-Archive dx\parche.zip C:\q; cd (dir C:\q).FullName; $real="$pwd\prueba-x86.exe"; Copy-Item $real C:\real.exe
+          "=== sin drivers"; cmd /c "PARCHE-32BITS.cmd < nul"
+          $k='HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'; New-Item $k | Out-Null; Set-ItemProperty $k DriverDesc 'Pantalla SM-T500'; Set-Content C:\Windows\SysWOW64\T500D3D.dll x
+          "=== no lo coge"; cmd /c "echo n| PARCHE-32BITS.cmd"
+          Copy-Item $env:GITHUB_WORKSPACE\dx\falso.exe $real -Force
+          "=== ya puesto"; cmd /c "PARCHE-32BITS.cmd < nul"
+          Remove-ItemProperty $k UserModeDriverNameWow
+          "=== de nuevas"; cmd /c "PARCHE-32BITS.cmd < nul"
+          "queda: $((Get-Item $k).GetValue('UserModeDriverNameWow') -join ',')"; (dir).Name -join ' '; exit 0
