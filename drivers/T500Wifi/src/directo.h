@@ -329,7 +329,7 @@ static ULONG AtAparato(UCHAR *B, ULONG O)      /* quienes somos */
 static ULONG DirectoTrato(UCHAR *B, const ENCARGO *O, ULONG Tipo, ULONG *Mhz)
 {
     static const struct { USHORT Todo, Datos, Min; } t[6] = { { 0 }, { 0x6D, 0x6E, 14 }, { 0x6F, 0x71, 15 }, { 0x88, 0xAA, 3 }, { 0x7B, 0x7C, 6 }, { 0x7E, 0x80, 5 } }; static UCHAR suyo[700];
-    const UCHAR *q, *d, *c, *lista = NULL, *op = NULL, *g, *x; ULONG k, n, m, o = 6, ln = 0, on = 0, sn = 0, canal; UCHAR grupo[40]; ULONG gn = 0, v[2]; const UCHAR cap = g_Yo.Hay ? g_Yo.Cap : 0x25;
+    const UCHAR *q, *d, *c, *lista = NULL, *op = NULL, *g, *x; ULONG k, n = 0, m, o = 6, ln = 0, on = 0, sn = 0, canal; UCHAR grupo[40]; ULONG gn = 0, v[2]; const UCHAR cap = g_Yo.Hay ? g_Yo.Cap : 0x25;
     q = WTlv(O->D, O->N, t[Tipo].Todo, 0, &k); d = q ? WTlv(q, k, t[Tipo].Datos, 0, &n) : NULL;
     if (!d || n < t[Tipo].Min) return 0;
     c = WTlv(q, k, 0x82, 0, &m); if (c && m >= 8 && MhzDe(L32(c + 4)) && (Tipo == 1 || Tipo == 3)) *Mhz = MhzDe(L32(c + 4));        /* donde escucha el otro */

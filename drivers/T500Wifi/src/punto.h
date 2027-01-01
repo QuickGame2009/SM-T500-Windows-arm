@@ -181,7 +181,7 @@ static VOID LuegoMirar(VOID)
 /* Windows ha decidido si entra */
 static VOID PuntoContestar(const ENCARGO *O)
 {
-    static UCHAR b[1400]; static ENLACE e; static RED r; const UCHAR *p, *q, *v; ULONG n, k, o, t, motivo = 0, pares; CLIENTE *c = NULL; BOOLEAN si; TIRA w; ULONG x;
+    static UCHAR b[1400]; static ENLACE e; static RED r; const UCHAR *p, *q, *v; ULONG n, k = 0, o, t, motivo = 0, pares; CLIENTE *c = NULL; BOOLEAN si; TIRA w; ULONG x;
     p = WTlv(O->D, O->N, 0x8F, 0, &n); q = p ? WTlv(p, n, 0x7D, 0, &k) : NULL; if (q && k >= 6) c = Cliente(q);
     p = WTlv(O->D, O->N, 0x97, 0, &n); si = p && n >= 1 && p[0]; if (p && n >= 3) motivo = L16(p + 1);
     if (!c || !c->Pide || !g_PtoVa || c->Fuera) { Log("PUNTO: contestar a alguien que ya no esta"); if (c) c->Pide = FALSE; Fin(O->Que, O->Tx, O->Puerto, MAL); return; }
