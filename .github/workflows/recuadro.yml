@@ -3,14 +3,11 @@ on: {push: {branches: [prueba-recuadro]}}
 jobs:
   p:
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\wd.zip C:\q; cd C:\q\wifi-directo-1; $env:T500_PRUEBA='1'
-          Get-ChildItem drivers -Recurse -Include *.cat | % { $v = Get-AuthenticodeSignature $_.FullName; "$($_.Name) $($v.Status) $($v.SignerCertificate.Subject)" }
-          Get-ChildItem . -Recurse -Include *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) $($e.Count)" }
-          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null; Set-Content C:\Windows\T500Wifi.log 'viejo DIRECTO: fin'
-          $j = Start-Job { $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; while ((Get-ItemProperty $k).Directo -ne 1) { Start-Sleep 1 }; Add-Content C:\Windows\T500Wifi.log '17:00:00 DIRECTO: a buscar, 30 s'; Start-Sleep 4; Add-Content C:\Windows\T500Wifi.log '17:00:04 DIRECTO:   MIRACAST: PANTALLA, disponible','17:00:05 DIRECTO: fin, 1 aparatos en 3 vueltas' }
-          cmd /c "BUSCAR-TELE.cmd < nul"; Expand-Archive directo.zip C:\z; Get-Content C:\z\resultado.txt; exit 0
+          Expand-Archive dx\wd2.zip C:\q; cd C:\q\wifi-directo-2; $env:T500_PRUEBA='1'
+          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null; Set-Content C:\Windows\T500Wifi.log 'red: aparato de Wi-Fi Direct: 00000000 (puerto 1)'
+          cmd /c "PROBAR.cmd < nul"; Expand-Archive directo2.zip C:\z; (dir C:\z).Name -join ' '; Get-Content C:\z\resultado.txt | select -First 40; exit 0
