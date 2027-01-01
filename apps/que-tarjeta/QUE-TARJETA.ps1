@@ -22,7 +22,7 @@ foreach ($a in 'arm64', 'x64', 'x86') {
     $q = Start-Process "$aqui\cubo-$a.exe" -ArgumentList "/tarjeta /prueba t\$a.txt" -WorkingDirectory $aqui -PassThru -RedirectStandardError "$t\$a.err"; $null = $q.Handle
     if (-not $q.WaitForExit(60000)) { $q.Kill(); Di "  $a`: NO ACABA" }
     $l = @(Get-Content "$t\$a.txt" -ErrorAction SilentlyContinue)
-    Di "  programas $a`: $(if ($l -match 'DIRECT3D EN LA ADRENO') { 'con la GPU' } else { 'SIN LA GPU' }) (salida $($q.ExitCode))"
+    Di "  programas $a`: $(if ($l -cmatch '^DIRECT3D EN LA ADRENO: nivel') { 'con la GPU' } else { 'SIN LA GPU' }) (salida $($q.ExitCode))"
     $l + @(Get-Content "$t\$a.err" -ErrorAction SilentlyContinue) | ForEach-Object { Apunta "      $_" }
 }
 Remove-Item Env:\T500_DICE

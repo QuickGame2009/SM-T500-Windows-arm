@@ -5,7 +5,7 @@ function Mira {
     Remove-Item "$aqui\x86.*" -ErrorAction SilentlyContinue; $env:T500_DICE = '1'
     $q = Start-Process "$aqui\cubo-x86.exe" -ArgumentList '/tarjeta /prueba x86.txt' -WorkingDirectory $aqui -PassThru -RedirectStandardError "$aqui\x86.err"; $null = $q.Handle
     if (-not $q.WaitForExit(90000)) { $q.Kill(); Di '  la prueba no acaba' }
-    $l = @(Get-Content "$aqui\x86.txt", "$aqui\x86.err" -ErrorAction SilentlyContinue); $l | ForEach-Object { Add-Content $sal "    $_" -Encoding UTF8 }; [bool]($l -match 'DIRECT3D EN LA ADRENO')
+    $l = @(Get-Content "$aqui\x86.txt", "$aqui\x86.err" -ErrorAction SilentlyContinue); $l | ForEach-Object { Add-Content $sal "    $_" -Encoding UTF8 }; [bool]($l -cmatch '^DIRECT3D EN LA ADRENO: nivel')
 }
 Di "PROGRAMAS DE 32 BITS, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 $c = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DriverDesc') -eq 'Pantalla SM-T500' } | Select-Object -First 1
