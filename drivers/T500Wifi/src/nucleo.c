@@ -169,7 +169,7 @@ static BOOLEAN Preparar(VOID)
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
 volatile BOOLEAN g_Denso, g_PantallaFuera;
-volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6]; static BOOLEAN g_ConDirecto; volatile LONG g_Buscadas;
+volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6], g_DirAparato[6]; volatile LONG g_Llegan; ULONG g_Dicho[96], g_Variante; static ULONG g_Ensayo; static BOOLEAN g_ConDirecto; volatile LONG g_Buscadas;
 volatile ULONG g_Prisa;
 static PVOID g_AvisoPantalla;
 static NTSTATUS PantallaCambia(LPCGUID G, PVOID V, ULONG N, PVOID C)
@@ -204,6 +204,20 @@ static BOOLEAN Encender(VOID)
     else if (!MacBuena(g_Mac)) { const ULONG64 t = (ULONG64)KeQueryPerformanceCounter(NULL).QuadPart * 0x9E3779B97F4A7C15ull; g_Mac[0] = 0x02; RtlCopyMemory(g_Mac + 1, &t, 5); Log("la radio no tiene direccion: se inventa una"); }
     return Paso(9, "canales") && RadioPreparar();
 }
+static VOID OrdenesDecir(VOID) { static LONG van; const LONG n = min(g_Llegan, (LONG)ARRAYSIZE(g_Dicho)); while (van < n && g_Dicho[van]) { Log("WDI: llego la orden %u, puerto %u", g_Dicho[van] >> 16, g_Dicho[van] & 0xFFFF); van++; } }
+/* Parameters\Ensayo = n: esta vez, sin radio; solo se ve como reacciona Windows a la variante n - 1 (0 = sin Wi-Fi Direct).  Lo usa ensayo.ps1 */
+static VOID Ensayar(VOID)
+{
+    ULONG antes = ~0u;
+    Log("ENSAYO: variante %u, sin encender la radio", g_Ensayo - 1);
+    while (!KeReadStateEvent(&g_Fin)) {
+        const ULONG ahora = (g_PAparato != SIN_PUERTO ? 1u << 30 : 0) | (g_PPapel != SIN_PUERTO ? 1u << 29 : 0) | (min((ULONG)g_Buscadas, 255) << 16) | min((ULONG)g_Llegan, 0xFFFF);
+        RedSinRadio(); OrdenesDecir();
+        if (ahora != antes) { antes = ahora; ParamPon(L"EnsayoVisto", ahora); }
+        Espera(50);
+    }
+    Log("ENSAYO: fin, %u ordenes, %u busquedas, pieza %X, papel %X", (ULONG)g_Llegan, (ULONG)g_Buscadas, g_PAparato, g_PPapel);
+}
 static VOID Hilo(PVOID C)
 {
     GROUP_AFFINITY una = { 0 }, antes; LARGE_INTEGER d; ULONG estado = 0, t0, lista = 0, intento = 0, vueltas = 0, leido = 0; BOOLEAN caido = FALSE, fino = FALSE, version = FALSE, bien = FALSE; PVOID que[3] = { &g_Fin, &g_Trabajo, NULL };
@@ -211,6 +225,7 @@ static VOID Hilo(PVOID C)
     PEX_TIMER reloj = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
     UNREFERENCED_PARAMETER(C);
     que[2] = reloj;
+    if (g_Ensayo) { if (reloj) ExDeleteTimer(reloj, TRUE, TRUE, NULL); Ensayar(); PsTerminateSystemThread(STATUS_SUCCESS); }
     MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
     while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
@@ -258,6 +273,7 @@ static VOID Hilo(PVOID C)
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
+        OrdenesDecir();
         if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } }
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);
@@ -295,6 +311,8 @@ NTSTATUS NucleoEmpezar(UCHAR Mac[6])
     if (g_Hilo) return STATUS_SUCCESS;
     if (!ya) { ya = TRUE; KeInitializeEvent(&g_Fin, NotificationEvent, FALSE); KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeEvent(&g_Sabida, NotificationEvent, FALSE); }
     LogRecorta(); Log("======== T500Wifi");
+    g_Ensayo = ParamLee(L"Ensayo", 0);
+    if (g_Ensayo) { ParamPon(L"EnsayoVisto", 0); ParamPon(L"Ensayo", 0); }      /* vale una vez: pase lo que pase, la siguiente es de verdad */
     f = ParamLee(L"Fallos", 0);
     if (f >= 2) { Log("se ha colgado %u veces seguidas al arrancar (paso %u): no se vuelve a intentar hasta instalarlo otra vez", f, ParamLee(L"Paso", 0)); return STATUS_UNSUCCESSFUL; }
     g_FallosVa = f + 1;                         /* lo apunta el hilo, justo antes de arrancar */
@@ -327,7 +345,8 @@ VOID NucleoLog(PCSTR Que, ULONG A, ULONG B) { Log(Que, A, B); }
 BOOLEAN NucleoDirecto(VOID)
 {
     g_PAparato = g_PPapel = SIN_PUERTO; g_ConDirecto = FALSE;
-    if (!ParamLee(L"Directa", 0)) return FALSE;
+    if (g_Ensayo) { g_Variante = g_Ensayo - 1; return g_Variante != 0; }
+    if (!ParamLee(L"Directa", 0) || !(g_Variante = ParamLee(L"Variante", 0))) return FALSE;
     if (ParamLee(L"DirectaVa", 0)) { Log("DIRECTO: la vez anterior se corto: este encendido, sin Wi-Fi Direct"); ParamPon(L"DirectaVa", 0); return FALSE; }
     ParamPon(L"DirectaVa", 1); g_ConDirecto = TRUE;
     return TRUE;

@@ -81,11 +81,14 @@ if (Test-Path $par) {
   DirDeFabrica
 }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
+$ens = Test-Path "$aqui\ensayo.ps1"      # paquete de pruebas: antes de encender la radio se mira que Wi-Fi Direct acepta Windows
+if ($ens) { if (-not (Test-Path $par)) { New-Item $par -Force | Out-Null }; Set-ItemProperty $par Ensayo 1 -Type DWord }
 Di '  instalando; la primera vez tarda uno o dos minutos'
 Instala-Driver T500Wifi "$aqui\T500Wifi.inf" $inst | ForEach-Object { Di "  $_" }
 sc.exe config T500Wifi start= demand | Out-Null
 $v = Aparato T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
 if (-not (Test-Path $par)) { Acaba 'El driver del Wi-Fi no se ha instalado.' Red 1 }
+if ($ens) { . "$aqui\ensayo.ps1" }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 DirDeFabrica       # la primera vez no habia donde apuntarla: vale desde el siguiente encendido
 if ($h -eq 4) { Acaba 'WI-FI INSTALADO.  Conectate desde el icono de red de Windows.' Green 0 }

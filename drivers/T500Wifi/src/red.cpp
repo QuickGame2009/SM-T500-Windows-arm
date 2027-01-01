@@ -305,7 +305,7 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     ULONG que = Q_NADA; BOOLEAN tarea = TRUE, cerrada; ENCARGO *e; KIRQL i; UINT n;
     if (!b || entra < CABE) { WifiRequestComplete(Req, STATUS_INVALID_PARAMETER, 0); return; }
     if (id == WDI_TASK_SCAN) InterlockedIncrement(&g_Buscadas);
-    if (id != WDI_GET_STATISTICS) { static volatile LONG dichas; if (InterlockedIncrement(&dichas) <= 60) NucleoLog("WDI: llega la orden %u, puerto %u", id, reinterpret_cast<PWDI_MESSAGE_HEADER>(b)->PortId); }
+    if (id != WDI_GET_STATISTICS) { const LONG k = InterlockedIncrement(&g_Llegan) - 1; if (k < ARRAYSIZE(g_Dicho)) g_Dicho[k] = ((ULONG)id << 16) | reinterpret_cast<PWDI_MESSAGE_HEADER>(b)->PortId; }     /* lo apunta el hilo: aqui puede ser DISPATCH */
     switch (id) {
     case WDI_TASK_SCAN: que = Q_BUSCAR; break;
     case WDI_TASK_CONNECT: que = Q_CONECTAR; break;
@@ -378,11 +378,49 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
 }
 
 /* ---------------- lo que sabe hacer la tarjeta ---------------- */
+/* Wi-Fi Direct no se ofrece de una sola manera valida, y Windows no dice que le molesta: acepta los datos y luego se queda callado (1-ene).
+   Cada variante es un juego de datos; ensayo.ps1 las prueba sin encender la radio y deja puesta la primera con la que Windows sigue adelante. */
+static const struct { UCHAR Papeles, Duenos, Clientes, Local, Dirs, Servicios, Filtro, Tabla, Claves, Antes, Accion; USHORT Campos; } VARIANTE[] = {
+    { 1, 1, 1, 1, 1, 0, 2, 2, 1, 0, 0, 255 },   /* 1 */
+    { 1, 1, 1, 1, 1, 1, 2, 2, 1, 0, 1, 255 },   /* 2: como el ejemplo WDI de Microsoft */
+    { 2, 1, 1, 1, 2, 0, 2, 2, 1, 0, 1, 255 },   /* 3: una tarjeta para cada papel */
+    { 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },     /* 4: el trozo de la documentacion, tal cual */
+    { 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 },     /* 5: lo minimo con direcciones */
+    { 2, 1, 1, 1, 2, 0, 2, 2, 1, 1, 1, 255 },   /* 6: la 3, dicho antes que lo demas */
+    { 4, 1, 1, 1, 4, 0, 8, 8, 1, 0, 1, 255 },   /* 7 */
+    { 2, 1, 1, 1, 2, 1, 8, 8, 2, 0, 1, 255 },   /* 8: solo WPA2 */
+    { 1, 0, 1, 1, 1, 0, 8, 1, 1, 0, 1, 256 },   /* 9: sin dueno, con otra direccion */
+    { 1, 0, 1, 0, 1, 0, 8, 1, 1, 0, 0, 256 },   /* 10: la de wifi-directo-3, que no va */
+};
+static VOID Ofrecer(WDFDEVICE D)
+{
+    static WDI_MAC_ADDRESS dirs[4]; static DOT11_AUTH_CIPHER_PAIR cl[] = { { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_WEP } };
+    WIFI_WIFIDIRECT_CAPABILITIES w = {}; WDFKEY k; ULONG cuantas = 0; DECLARE_CONST_UNICODE_STRING(num, L"NumberOfNetworkInterfaces");
+    if (!g_Variante || g_Variante > ARRAYSIZE(VARIANTE)) return;
+    /* cada pieza de Wi-Fi Direct es otra conexion para Windows: el .inf tiene que decir que caben */
+    if (NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { (void)WdfRegistryQueryULong(k, &num, &cuantas); WdfRegistryClose(k); }
+    if (cuantas < 2) { NucleoLog("red: la tarjeta solo admite %u conexiones: sin Wi-Fi Direct", cuantas, 0); return; }
+    const auto &v = VARIANTE[g_Variante - 1]; const ULONG nc = v.Claves == 2 ? 1 : v.Claves ? ARRAYSIZE(cl) : 0;
+    RtlCopyMemory(w.DeviceAddress, g_Dir, 6); if (v.Local) w.DeviceAddress[0] |= 2;
+    for (ULONG j = 0; j < ARRAYSIZE(dirs); j++) { RtlCopyMemory(dirs[j].Address, g_Dir, 6); dirs[j].Address[0] |= 2; dirs[j].Address[4] ^= (UCHAR)(0x80 + j); }
+    RtlCopyMemory(g_DirAparato, w.DeviceAddress, 6); RtlCopyMemory(g_DirPapel, dirs[0].Address, 6);
+    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.ConcurrentGOCount = v.Duenos; w.ConcurrentClientCount = v.Clientes;
+    if (v.Servicios) { w.ServiceDiscoverySupported = w.ServiceNameDiscoverySupported = w.ServiceInformationDiscoverySupported = TRUE; w.ServiceNameAdvertisementsMaxBytesSupported = 500; w.ServiceInformationAdvertisementsMaxBytesSupported = 5000; }
+    w.DiscoveryFilterListSize = v.Filtro; w.GOClientTableSize = v.Tabla; w.MaxVendorSpecificExtensionIESize = v.Campos;
+    if (v.Claves) { w.ScanSSIDListSize = 1; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = v.Tabla; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20; }
+    w.NumSupportedUnicastAlgorithms = nc; w.UnicastAlgorithms = nc ? cl : NULL; w.NumSupportedMulticastDataAlgorithms = nc; w.MulticastDataAlgorithms = nc ? cl : NULL;
+    w.NumInterfaceAddresses = v.Dirs; w.InterfaceAddressList = v.Dirs ? dirs : NULL;
+    const NTSTATUS st = WifiDeviceSetWiFiDirectCapabilities(D, &w);
+    NucleoLog("red: Wi-Fi Direct ofrecido a Windows, variante %u: %08X", g_Variante, (ULONG)st);      /* si no lo quiere, se sigue sin el */
+}
 static NTSTATUS Capacidades(WDFDEVICE D)
 {
-    NTSTATUS st;
+    NTSTATUS st; BOOLEAN antes, accion;
+    if (!NucleoDirecto()) g_Variante = 0;
+    antes = g_Variante && g_Variante <= ARRAYSIZE(VARIANTE) && VARIANTE[g_Variante - 1].Antes; accion = g_Variante && g_Variante <= ARRAYSIZE(VARIANTE) && VARIANTE[g_Variante - 1].Accion;
+    if (antes) Ofrecer(D);
     WIFI_DEVICE_CAPABILITIES d = {}; d.Size = sizeof(d);
-    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = FALSE;
+    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = accion;
     RtlCopyMemory(d.FirmwareVersion, "HL.3.2.4", sizeof("HL.3.2.4"));
     d.NumRxStreams = 1; d.NumTxStreams = 1; d.SAEAuthenticationSupported = TRUE;
     d.BluetoothCoexistenceSupport = WDI_BLUETOOTH_COEXISTENCE_PERFORMANCE_MAINTAINED;
@@ -428,24 +466,7 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
     if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
-    /* cada pieza de Wi-Fi Direct es otra conexion para Windows: el .inf tiene que decir que caben */
-    { WDFKEY k; ULONG cuantas = 0; DECLARE_CONST_UNICODE_STRING(num, L"NumberOfNetworkInterfaces");
-      if (NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { (void)WdfRegistryQueryULong(k, &num, &cuantas); WdfRegistryClose(k); }
-      NucleoLog("red: conexiones que admite la tarjeta: %u", cuantas, 0);
-      if (cuantas < 2) return st; }
-    if (!NucleoDirecto()) return st;
-
-    WIFI_WIFIDIRECT_CAPABILITIES w = {}; w.Size = sizeof(w);
-    static WDI_MAC_ADDRESS papel; DOT11_AUTH_CIPHER_PAIR wu[] = { { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_WEP } };
-    RtlCopyMemory(g_DirPapel, g_Dir, 6); g_DirPapel[0] |= 2; g_DirPapel[4] ^= 0x80; RtlCopyMemory(papel.Address, g_DirPapel, 6);
-    w.WFDRoleCount = 1; w.ConcurrentGOCount = 0; w.ConcurrentClientCount = 1;
-    RtlCopyMemory(w.DeviceAddress, g_Dir, 6);
-    w.DiscoveryFilterListSize = 8; w.GOClientTableSize = 1; w.MaxVendorSpecificExtensionIESize = 256;
-    w.ScanSSIDListSize = 1; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = 1; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20;
-    w.NumSupportedUnicastAlgorithms = ARRAYSIZE(wu); w.UnicastAlgorithms = wu; w.NumSupportedMulticastDataAlgorithms = ARRAYSIZE(wu); w.MulticastDataAlgorithms = wu;
-    w.NumInterfaceAddresses = 1; w.InterfaceAddressList = &papel;
-    const NTSTATUS sw = WifiDeviceSetWiFiDirectCapabilities(D, &w);
-    NucleoLog("red: Wi-Fi Direct ofrecido a Windows: %08X", (ULONG)sw, 0);      /* si no lo quiere, se sigue sin el */
+    if (!antes) Ofrecer(D);
     return st;
 }
 
@@ -498,6 +519,7 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
 }
 static NTSTATUS EvtCrearDirecto(WDFDEVICE, WIFIDIRECT_DEVICE_INIT *Init)
 {
+    NucleoLog("red: Windows pide la pieza de Wi-Fi Direct", 0, 0);
     WDF_OBJECT_ATTRIBUTES a; WIFIDIRECTDEVICE w; NTSTATUS st;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, APARATO); a.EvtCleanupCallback = EvtAparatoFuera;
     st = WifiDirectDeviceCreate(Init, &a, &w);

@@ -17,6 +17,8 @@ extern "C" int Probar()
 {
     static UINT8 d[70000]; ULONG h[2];
     Di("version %x\n", WDI_VERSION_LATEST);
+#define NUM(x) Di("numero %s = %d\n", #x, (int)x)
+    NUM(WDI_SET_ADAPTER_CONFIGURATION); NUM(WDI_TASK_SET_RADIO_STATE); NUM(WDI_TASK_SCAN); NUM(WDI_TASK_DOT11_RESET); NUM(WDI_SET_P2P_LISTEN_STATE); NUM(WDI_SET_ADVERTISEMENT_INFORMATION); NUM(WDI_TASK_CHANGE_OPERATION_MODE); NUM(WDI_SET_POWER_STATE);
     while (Lee(h, 8)) {
         const ULONG n = h[1]; Lee(d, n);
         const ULONG vs[] = { WDI_VERSION_LATEST };
