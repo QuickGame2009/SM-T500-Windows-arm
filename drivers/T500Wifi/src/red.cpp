@@ -31,6 +31,9 @@ C_ASSERT(WDI_ASSOC_STATUS_DISASSOCIATED_BY_HOST == 7 && WDI_ASSOC_STATUS_PEER_DE
 struct TARJETA { PVOID Triage; WDFDEVICE Dev; };        /* NetAdapterCx quiere esto lo primero */
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TARJETA, LaTarjeta);
 
+struct APARATO { ULONG Nada; };                           /* la pieza de Wi-Fi Direct que busca y se empareja */
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(APARATO, ElAparato);
+
 struct ADAPTADOR { ULONG Nada; };                         /* sin un tipo de contexto, NetAdapterCreate no admite atributos: C0000033 */
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ADAPTADOR, ElAdaptador);
 
@@ -202,6 +205,33 @@ static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
     return STATUS_SUCCESS;
 }
 
+/* La tarjeta de Wi-Fi Direct: de momento no lleva paquetes.  Lo que Windows mande se devuelve en el acto */
+static VOID MudaTx(NETPACKETQUEUE Q)
+{
+    NET_RING_COLLECTION const *r = NetTxQueueGetRingCollection(Q); NET_RING *p = NetRingCollectionGetPacketRing(r), *f = NetRingCollectionGetFragmentRing(r);
+    p->BeginIndex = p->EndIndex; f->BeginIndex = f->EndIndex;
+}
+static VOID MudaRxFuera(NETPACKETQUEUE Q)
+{
+    NET_RING_COLLECTION const *r = NetRxQueueGetRingCollection(Q); NET_RING *p = NetRingCollectionGetPacketRing(r), *f = NetRingCollectionGetFragmentRing(r);
+    for (UINT32 k = p->BeginIndex; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
+    p->BeginIndex = p->EndIndex; f->BeginIndex = f->EndIndex;
+}
+static VOID MudaNada(NETPACKETQUEUE) { }
+static VOID MudaAvisa(NETPACKETQUEUE, BOOLEAN) { }
+static NTSTATUS EvtMudaTx(NETADAPTER, NETTXQUEUE_INIT *Init)
+{
+    NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, MudaTx, MudaAvisa, MudaTx);
+    return NetTxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
+}
+static NTSTATUS EvtMudaRx(NETADAPTER, NETRXQUEUE_INIT *Init)
+{
+    NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, MudaNada, MudaAvisa, MudaRxFuera);
+    return NetRxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
+}
+
 /* ---------------- avisos a Windows ---------------- */
 extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG Estado, const UCHAR *D, ULONG N)
 {
@@ -216,6 +246,10 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
         case Q_REINICIAR: id = WDI_INDICATION_DOT11_RESET_COMPLETE; break;
         case Q_RADIO: id = WDI_INDICATION_SET_RADIO_STATE_COMPLETE; break;
         case Q_MODO: id = WDI_INDICATION_CHANGE_OPERATION_MODE_COMPLETE; break;
+        case Q_DESCUBRIR: id = WDI_INDICATION_P2P_DISCOVERY_COMPLETE; break;
+        case Q_PEDIR: id = WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE; break;
+        case Q_RESPONDER: id = WDI_INDICATION_P2P_SEND_RESPONSE_ACTION_FRAME_COMPLETE; break;
+        case Q_GRUPO: id = WDI_INDICATION_START_AP_COMPLETE; break;
         default: return;
         }
         break;
@@ -226,6 +260,7 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
     case A_RADIO: id = WDI_INDICATION_RADIO_STATUS; break;
     case A_SAE: id = WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED; break;
     case A_MEJOR: id = WDI_INDICATION_ROAMING_NEEDED; break;
+    case A_ACCION: id = WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED; break;
     default: return;
     }
     if (!g_Ada && Aviso != A_FIN) return;
@@ -278,6 +313,20 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     case WDI_TASK_SET_RADIO_STATE: que = Q_RADIO; break;
     case WDI_TASK_CHANGE_OPERATION_MODE: que = Q_MODO; break;
     case WDI_SET_SAE_AUTH_PARAMS: que = Q_SAE; break;
+    /* Wi-Fi Direct */
+    case WDI_TASK_P2P_DISCOVER: que = Q_DESCUBRIR; break;
+    case WDI_TASK_P2P_SEND_REQUEST_ACTION_FRAME: que = Q_PEDIR; break;
+    case WDI_TASK_P2P_SEND_RESPONSE_ACTION_FRAME: que = Q_RESPONDER; break;
+    case WDI_TASK_START_AP: que = Q_GRUPO; break;
+    case WDI_SET_P2P_LISTEN_STATE: que = Q_ESCUCHAR; tarea = FALSE; break;
+    case WDI_SET_ADVERTISEMENT_INFORMATION: que = Q_ANUNCIAR; tarea = FALSE; break;
+    case WDI_SET_P2P_WPS_ENABLED: WifiRequestComplete(Req, STATUS_SUCCESS, CABE); return;
+    case WDI_GET_NEXT_ACTION_FRAME_DIALOG_TOKEN: {
+        static volatile LONG ficha; const UCHAR t[5] = { 0xE1, 0, 1, 0, (UCHAR)(1 + (ULONG)InterlockedIncrement(&ficha) % 250) };
+        if (sale < CABE + 5) { WifiRequestSetBytesNeeded(Req, CABE + 5); WifiRequestComplete(Req, STATUS_BUFFER_OVERFLOW, CABE); return; }
+        RtlCopyMemory(b + CABE, t, 5); WifiRequestComplete(Req, STATUS_SUCCESS, CABE + 5);
+        return;
+    }
     case WDI_SET_ADD_CIPHER_KEYS: que = Q_CLAVES; tarea = FALSE; break;
     case WDI_SET_DELETE_CIPHER_KEYS: que = Q_CLAVES_FUERA; tarea = FALSE; break;
     case WDI_ABORT_TASK:
@@ -376,27 +425,43 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     }
     WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
-    if (!NT_SUCCESS(st)) NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0);
+    if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
+    if (!NucleoDirecto()) return st;
+
+    WIFI_WIFIDIRECT_CAPABILITIES w = {}; WIFI_WIFIDIRECT_CAPABILITIES_INIT(&w);
+    static WDI_MAC_ADDRESS papel; DOT11_AUTH_CIPHER_PAIR wu[] = { { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_WEP } };
+    RtlCopyMemory(g_DirPapel, g_Dir, 6); g_DirPapel[0] |= 2; g_DirPapel[4] ^= 0x80; RtlCopyMemory(papel.Address, g_DirPapel, 6);
+    w.WFDRoleCount = 1; w.ConcurrentGOCount = 0; w.ConcurrentClientCount = 1;
+    RtlCopyMemory(w.DeviceAddress, g_Dir, 6);
+    w.DiscoveryFilterListSize = 8; w.GOClientTableSize = 1; w.MaxVendorSpecificExtensionIESize = 256;
+    w.ScanSSIDListSize = 1; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = 1; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20;
+    w.NumSupportedUnicastAlgorithms = ARRAYSIZE(wu); w.UnicastAlgorithms = wu; w.NumSupportedMulticastDataAlgorithms = ARRAYSIZE(wu); w.MulticastDataAlgorithms = wu;
+    w.NumInterfaceAddresses = 1; w.InterfaceAddressList = &papel;
+    const NTSTATUS sw = WifiDeviceSetWiFiDirectCapabilities(D, &w);
+    NucleoLog("red: Wi-Fi Direct ofrecido a Windows: %08X", (ULONG)sw, 0);      /* si no lo quiere, se sigue sin el */
     return st;
 }
 
 static VOID EvtSumas(NETADAPTER, NETOFFLOAD O) { g_SumaIp = NetOffloadIsRxChecksumIPv4Enabled(O); g_SumaTcp = NetOffloadIsRxChecksumTcpEnabled(O) && NetOffloadIsRxChecksumUdpEnabled(O); }
 static VOID EvtFiltro(NETADAPTER, NETRECEIVEFILTER) { }     /* a la radio solo llega lo nuestro y lo de todos: filtra Windows */
 static VOID EvtTarjetaFuera(WDFOBJECT A) { if (g_Ada == static_cast<NETADAPTER>(A)) g_Ada = NULL; }
+static VOID EvtPapelFuera(WDFOBJECT) { g_PPapel = SIN_PUERTO; }
+static VOID EvtAparatoFuera(WDFOBJECT) { g_PAparato = SIN_PUERTO; }
 
 static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
 {
     NET_ADAPTER_DATAPATH_CALLBACKS cb; WDF_OBJECT_ATTRIBUTES a; NETADAPTER t; NTSTATUS st;
-    if (WifiAdapterInitGetType(Init) != WIFI_ADAPTER_EXTENSIBLE_STATION) return STATUS_NOT_SUPPORTED;
-    NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx);
+    const WIFI_ADAPTER_TYPE clase = WifiAdapterInitGetType(Init); const BOOLEAN papel = clase == WIFI_ADAPTER_WIFI_DIRECT_ROLE;
+    if (clase != WIFI_ADAPTER_EXTENSIBLE_STATION && !papel) return STATUS_NOT_SUPPORTED;
+    if (papel) { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtMudaTx, EvtMudaRx); } else { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx); }
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = EvtTarjetaFuera;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = papel ? EvtPapelFuera : EvtTarjetaFuera;
     st = NetAdapterCreate(Init, &a, &t);
     if (!NT_SUCCESS(st)) { NucleoLog("red: crear la tarjeta: %08X", (ULONG)st, 0); return st; }
     st = WifiAdapterInitialize(t);
     if (!NT_SUCCESS(st)) { NucleoLog("red: WifiAdapterInitialize: %08X", (ULONG)st, 0); return st; }
 
-    NET_ADAPTER_LINK_LAYER_ADDRESS dir; NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&dir, 6, g_Dir);
+    NET_ADAPTER_LINK_LAYER_ADDRESS dir; NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&dir, 6, papel ? g_DirPapel : g_Dir);
     NetAdapterSetPermanentLinkLayerAddress(t, &dir); NetAdapterSetCurrentLinkLayerAddress(t, &dir);
     NET_ADAPTER_LINK_LAYER_CAPABILITIES l; NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&l, 433300000ull, 433300000ull);
     NetAdapterSetLinkLayerCapabilities(t, &l); NetAdapterSetLinkLayerMtuSize(t, 1500);
@@ -412,13 +477,28 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
     NetAdapterOffloadSetRxChecksumCapabilities(t, &sumas);
     NET_ADAPTER_LINK_STATE e; NET_ADAPTER_LINK_STATE_INIT(&e, 433300000ull, MediaConnectStateConnected, MediaDuplexStateFull, NetAdapterPauseFunctionTypeUnsupported, NetAdapterAutoNegotiationFlagNone);
     NetAdapterSetLinkState(t, &e);              /* en Wi-Fi siempre "conectada": si hay red o no lo dice WiFiCx */
+    if (papel) {
+        g_PPapel = (USHORT)WifiAdapterGetPortId(t);
+        st = NetAdapterStart(t);
+        NucleoLog("red: tarjeta de Wi-Fi Direct: %08X (puerto %u)", (ULONG)st, g_PPapel);
+        return st;
+    }
     g_Ada = t;
     st = NetAdapterStart(t);
     if (!NT_SUCCESS(st)) g_Ada = NULL;
     NucleoLog("red: tarjeta en marcha: %08X (puerto %u)", (ULONG)st, WifiAdapterGetPortId(t));
     return st;
 }
-static NTSTATUS EvtCrearDirecto(WDFDEVICE, WIFIDIRECT_DEVICE_INIT *) { return STATUS_NOT_SUPPORTED; }      /* Wi-Fi Direct: no */
+static NTSTATUS EvtCrearDirecto(WDFDEVICE, WIFIDIRECT_DEVICE_INIT *Init)
+{
+    WDF_OBJECT_ATTRIBUTES a; WIFIDIRECTDEVICE w; NTSTATUS st;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, APARATO); a.EvtCleanupCallback = EvtAparatoFuera;
+    st = WifiDirectDeviceCreate(Init, &a, &w);
+    if (NT_SUCCESS(st)) st = WifiDirectDeviceInitialize(w);
+    if (NT_SUCCESS(st)) g_PAparato = (USHORT)WifiDirectDeviceGetPortId(w);
+    NucleoLog("red: aparato de Wi-Fi Direct: %08X (puerto %u)", (ULONG)st, g_PAparato);
+    return st;
+}
 
 /* ---------------- arranque ---------------- */
 static NTSTATUS EvtPreparar(WDFDEVICE D, WDFCMRESLIST, WDFCMRESLIST)

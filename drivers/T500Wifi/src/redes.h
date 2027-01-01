@@ -48,6 +48,7 @@ static BOOLEAN g_ClavePar;                      /* ya esta puesta nuestra clave:
 static ULONG g_OyoAlgo;                         /* ultima vez que se oyo al punto de acceso */
 static BOOLEAN g_Mfp;                           /* gestion protegida acordada */
 static VOID GestionResponder(const UCHAR *D, ULONG N);
+static BOOLEAN DirectoAccion(const UCHAR *D, ULONG N, ULONG Canal);          /* directo.h */
 
 /* El canal que dice la propia red (0 si no lo dice): una que llega muy fuerte se oye tambien desde los canales de al lado */
 static ULONG CanalDicho(const UCHAR *Ies, ULONG N)
@@ -84,6 +85,7 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         { const UCHAR w = WpsEstado(r->T + 36, r->N - 36); static ULONG dichos; if ((w == 3) != (r->Wps == 3) && dichos++ < 40) Log("WPS: el punto %02X:..:%02X (canal %u) %s", r->Dir[0], r->Dir[5], r->Canal, w == 3 ? "ESPERA A ALGUIEN: le han dado al boton" : "ya no espera"); r->Wps = w; }
         return;
     }
+    if (tipo == 0xD0 && DirectoAccion(D, N, Canal)) return;
     if (memcmp(D + 10, g_Ap, 6)) return;
     g_OyoAlgo = Ms();
     if (tipo == 0xB0 || tipo == 0x10 || tipo == 0x30) { if (!g_Resp.Hay) { g_Resp.N = min(N, sizeof(g_Resp.T)); RtlCopyMemory(g_Resp.T, D, g_Resp.N); g_Resp.Hay = TRUE; } }
@@ -120,7 +122,7 @@ static BOOLEAN RadioPreparar(VOID)              /* una vez: pais, canales y nues
     if (!WmiMandar(&o, 0x5001)) return FALSE;
     return VdevPon(0x30, 1) /* salen tramas nativas */ && VdevPon(0x22, 1) /* una antena */ && VdevPon(0x1, 2347);
 }
-static UCHAR g_LlamarIe[256]; static ULONG g_LlamarIeN;       /* lo que Windows quiere anadir a la llamada (por ejemplo, el WPS) */
+static UCHAR g_LlamarIe[640]; static ULONG g_LlamarIeN;       /* lo que Windows quiere anadir a la llamada (por ejemplo, el WPS) */
 static struct { ULONG N; UCHAR S[32]; } g_Llamar[4]; static ULONG g_LlamarN;         /* ademas de a todas, llamar a estas (para las ocultas) */
 /* Las redes se van apuntando en g_Red */
 static UCHAR g_Solo[12]; static ULONG g_SoloN;                    /* si hay, solo estos canales */
@@ -165,6 +167,7 @@ typedef struct {
 } ENLACE;
 static ENLACE g_En;
 static BOOLEAN g_VdevVa, g_ApAlta;
+static ULONG g_FueraMhz, g_GestionN;            /* para mandar en otro canal (directo.h); numero de la ultima que se mando */
 static USHORT g_Num;                            /* numero de secuencia de lo que mandamos */
 
 /* Una trama de gestion.  La radio la lee de un buffer nuestro */
@@ -174,7 +177,7 @@ static BOOLEAN GestionMandar(const UCHAR *D, ULONG N)
     if (N > 1600 || (!m->V && !Dma(m, 1664))) return FALSE;
     if (!TieneServicio(0x4C)) return HttMandar(D, N, NULL, 0, 17, !(D[1] & 0x40), TRUE);
     RtlCopyMemory(m->V, D, N); Dsb();
-    o = Nueva(); p = Tlv(&o, 0x1A6, 28); p[0] = 0; p[1] = (v - 1) & 3; p[2] = 0; p[3] = (ULONG)m->F; p[4] = (ULONG)(m->F >> 32); p[5] = N; p[6] = k;
+    o = Nueva(); p = Tlv(&o, 0x1A6, 28); p[0] = 0; p[1] = g_GestionN = (v - 1) & 3; p[2] = g_FueraMhz; p[3] = (ULONG)m->F; p[4] = (ULONG)(m->F >> 32); p[5] = N; p[6] = k;
     p = Tlv(&o, 0x11, k); RtlCopyMemory(p, D, min(N, k));
     return WmiMandar(&o, 0x7008);
 }

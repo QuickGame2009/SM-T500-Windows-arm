@@ -169,6 +169,7 @@ static BOOLEAN Preparar(VOID)
 KEVENT g_Trabajo;
 volatile ULONG64 g_Cuenta[6];
 volatile BOOLEAN g_Denso, g_PantallaFuera;
+volatile USHORT g_PAparato = SIN_PUERTO, g_PPapel = SIN_PUERTO; UCHAR g_DirPapel[6]; static BOOLEAN g_ConDirecto;
 volatile ULONG g_Prisa;
 static PVOID g_AvisoPantalla;
 static NTSTATUS PantallaCambia(LPCGUID G, PVOID V, ULONG N, PVOID C)
@@ -245,6 +246,7 @@ static VOID Hilo(PVOID C)
            seguidos la dejaban apagada: al apagar, Windows no llama a NucleoApagar (29-dic) */
         if (g_Lista && !lista) lista = Ms();
         if (intento == 1 && ((g_Lista && !caido && Ms() - lista > 10000) || Ms() - t0 > 90000)) { intento = 2; ParamPon(L"Fallos", 0); }
+        if (intento == 2 && g_ConDirecto && Ms() - t0 > 30000) { intento = 3; ParamPon(L"DirectaVa", 0); }        /* con Wi-Fi Direct puesto, y sin cuelgues */
         if (g_Lista || !bien || intento) movida = RedVuelta(); else RedSinRadio();
         { const BOOLEAN quiere = movida && (!reloj || !g_Ahorro); if (quiere != fino) { ExSetTimerResolution(quiere ? 10000 : 0, quiere); fino = quiere; } }
         /* con mucho trafico se deja juntar: caben 1023 paquetes y en 2 ms no llegan ni cien.  Asi Windows los recibe en tandas y los une */
@@ -315,3 +317,20 @@ VOID NucleoParar(VOID)
 }
 VOID NucleoApagar(VOID) { ParamPon(L"Fallos", 0); }     /* la tablet se apaga: no es un cuelgue */
 VOID NucleoLog(PCSTR Que, ULONG A, ULONG B) { Log(Que, A, B); }
+/* Parameters\Directa = 1: Windows tiene Wi-Fi Direct.  Si la vez anterior se corto al ponerlo (DirectaVa), este encendido va sin el */
+BOOLEAN NucleoDirecto(VOID)
+{
+    g_PAparato = g_PPapel = SIN_PUERTO; g_ConDirecto = FALSE;
+    if (!ParamLee(L"Directa", 0)) return FALSE;
+    if (ParamLee(L"DirectaVa", 0)) { Log("DIRECTO: la vez anterior se corto: este encendido, sin Wi-Fi Direct"); ParamPon(L"DirectaVa", 0); return FALSE; }
+    ParamPon(L"DirectaVa", 1); g_ConDirecto = TRUE;
+    return TRUE;
+}
+/* Los datos de una orden, en hexadecimal, para entender que pide Windows */
+VOID NucleoVuelca(PCSTR Que, ULONG Id, ULONG Puerto, const UCHAR *D, ULONG N)
+{
+    static const CHAR h[] = "0123456789ABCDEF"; CHAR s[129]; static ULONG dichas;
+    if (dichas > 400) return;
+    Log("%s: %u, puerto %u, %u bytes", Que, Id, Puerto, N);
+    for (ULONG o = 0; o < min(N, 1024); o += 64) { ULONG k = 0; for (; k < 64 && o + k < N; k++) { s[2 * k] = h[D[o + k] >> 4]; s[2 * k + 1] = h[D[o + k] & 15]; } s[2 * k] = 0; Log("    %s", s); dichas++; }
+}

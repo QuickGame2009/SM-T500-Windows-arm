@@ -450,6 +450,7 @@ static VOID DatosSalieron(VOID) { g_Meneo = Ms(); }
 static VOID Atender(ENCARGO *O)
 {
     LONG r = 0; ULONG n; const UCHAR *p;
+    if (O->Puerto != SIN_PUERTO && (O->Puerto == g_PAparato || O->Puerto == g_PPapel)) { DirectoAtender(O); return; }
     g_Puerto = O->Puerto;
     switch (O->Que) {
     case Q_BUSCAR:

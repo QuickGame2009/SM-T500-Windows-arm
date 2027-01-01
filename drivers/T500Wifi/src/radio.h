@@ -281,7 +281,7 @@ static const UCHAR *Marca(const UCHAR *D, ULONG N, ULONG Que, ULONG K, ULONG *Ta
     return NULL;
 }
 
-static volatile BOOLEAN g_ServListo, g_RadioVa, g_VersionHtt, g_VdevEmpezo, g_VdevParo, g_ClavePuesta, g_BuscaFin;
+static volatile BOOLEAN g_ServListo, g_RadioVa, g_VersionHtt, g_VdevEmpezo, g_VdevParo, g_ClavePuesta, g_BuscaFin, g_EnCanal, g_Salio; static ULONG g_SalioN, g_SalioMal;
 static ULONG g_Serv1[32], g_VdevMal, g_ReqN, g_VerHtt, g_Buscando; static struct { ULONG Id, Tam, Info, Uds; } g_Req[16];
 static UCHAR g_Mac[6]; static ULONG g_Rd, g_HtCap, g_VhtCap, g_VhtMcs, g_Cadenas, g_Tx2, g_Bajo2, g_Alto2, g_Bajo5, g_Alto5;
 #define TieneServicio(s) ((g_Serv1[(s) / 4] >> ((s) % 4)) & 1)
@@ -319,7 +319,7 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x3: break;
     case 0x3001:    /* como va la busqueda */
         p = Marca(D, N, 0x24, 0, &t);
-        if (p && t >= 24) { const ULONG e = L32(p); if (e & 0x52) { Log("WMI: busqueda acabada (%X, %u)", e, L32(p + 4)); g_BuscaFin = TRUE; g_Buscando = 0; } }
+        if (p && t >= 24) { const ULONG e = L32(p); if (e & 0x0C) g_EnCanal = TRUE; if (e & 0x52) { Log("WMI: busqueda acabada (%X, %u)", e, L32(p + 4)); g_BuscaFin = TRUE; g_Buscando = 0; } }
         break;
     case 0x7001: {  /* tramas de gestion */
         const UCHAR *f = Marca(D, N, 0x11, 0, &t); ULONG k = t;
@@ -331,8 +331,9 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5002: g_VdevParo = TRUE; break;
     case 0x5003: g_ClavePuesta = TRUE; break;
     case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizas = Ms() | 1; break;
+    case 0x7006: p = Marca(D, N, 0x1A7, 0, &t); if (p && t >= 8) { g_SalioN = L32(p); g_SalioMal = L32(p + 4); g_Salio = TRUE; } break;      /* una trama de gestion ha salido: 0 = y han dicho que la tienen */
     case 0x6001: Log("WMI: el punto de acceso no contesta"); SeCorto(1); break;
-    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7006: case 0x7007: case 0x1D00A: break;
+    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7007: case 0x1D00A: break;
     default: { static ULONG vistos; if (vistos++ < 30) Log("WMI: aviso %X, %u bytes", id, N); break; }
     }
 }
