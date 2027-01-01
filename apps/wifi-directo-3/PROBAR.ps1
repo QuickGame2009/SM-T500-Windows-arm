@@ -1,5 +1,5 @@
 ﻿# Comprueba que Windows ve el Wi-Fi Direct, busca pantallas con el y pide emparejarse con una.  No instala nada ni reinicia.
-$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\directo2.zip"; $sal = "$t\resultado.txt"
+$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\directo3.zip"; $sal = "$t\resultado.txt"
 Remove-Item $t, $zip -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $t -Force | Out-Null
 function Di($x, $c = 'Gray') { Write-Host $x -ForegroundColor $c; Add-Content $sal $x -Encoding UTF8 }
 function Apunta($x) { Add-Content $sal $x -Encoding UTF8 }
@@ -7,7 +7,7 @@ function Lineas($f) { try { $s = New-Object IO.FileStream $f, 'Open', 'Read', 'R
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $global:asTask = ([WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Espera($op, $tipo, $seg) { $k = $global:asTask.MakeGenericMethod($tipo).Invoke($null, @($op)); if (-not $k.Wait($seg * 1000)) { throw "no acaba en $seg s" }; $k.Result }
-Di "WI-FI DIRECT 2, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+Di "WI-FI DIRECT 3, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 $k = Get-ItemProperty $par -ErrorAction SilentlyContinue
 Apunta "Directa $($k.Directa) DirectaVa $($k.DirectaVa) Hecho $($k.Hecho) Fallos $($k.Fallos)"
 $n0 = [Math]::Max(0, @(Lineas $log).Count - 1)
@@ -41,4 +41,4 @@ Lineas $log | Select-Object -Last 4000 | Set-Content "$t\T500Wifi.log" -Encoding
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WLAN-AutoConfig/Operational'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\wlan.txt" -Encoding UTF8
 Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'NDIS|WiFi|Wlan|NetAdapter|PnP|T500|Service Control' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\sistema.txt" -Encoding UTF8
 Compress-Archive "$t\*" $zip -Force; Remove-Item $t -Recurse -Force
-Write-Host ''; Write-Host 'LISTO.  Mandame directo2.zip, de esta misma carpeta.' -ForegroundColor Green
+Write-Host ''; Write-Host 'LISTO.  Mandame directo3.zip, de esta misma carpeta.' -ForegroundColor Green
