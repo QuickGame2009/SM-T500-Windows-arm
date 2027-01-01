@@ -5,8 +5,8 @@ Windows 11 Pro ARM64 (22631.7714) instalado directamente en una Samsung Galaxy T
 **👉 Guía de instalación desde cero: [docs/TUTORIAL.md](docs/TUTORIAL.md)** · *English quick start at the end of the guide.*
 **Descargas:** UEFI y drivers en [Releases](../../releases) o en [binarios/](binarios/).
 
-**¿Ya tienes la v2026.12.31?** Los juegos y programas de 32 bits van muy lentos porque no usan la GPU. Se arregla con [este parche](binarios/SM-T500-parche-32bits-2027-01-01.zip): abre `PARCHE-32BITS.cmd` en la tablet.
-*Already on v2026.12.31? 32-bit games and programs run very slowly because they are not using the GPU. [This patch](binarios/SM-T500-parche-32bits-2027-01-01.zip) fixes it: open `PARCHE-32BITS.cmd` on the tablet.*
+**Si instalas o ya tienes la v2026.12.31, pasa después este parche.** Sin él, los juegos y programas de 32 bits van muy lentos porque no usan la GPU. [Descárgalo](binarios/SM-T500-parche-32bits-2027-01-01.zip) y abre `PARCHE-32BITS.cmd` en la tablet.
+*If you install or already have v2026.12.31, run this patch afterwards. Without it, 32-bit games and programs run very slowly because they are not using the GPU. [Download it](binarios/SM-T500-parche-32bits-2027-01-01.zip) and open `PARCHE-32BITS.cmd` on the tablet.*
 
 > ⚠️ Se borra Android y todos los datos de la tablet. Desbloquear el bootloader activa Knox para siempre. Proyecto experimental: lo haces bajo tu responsabilidad.
 
