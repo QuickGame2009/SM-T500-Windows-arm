@@ -31,6 +31,9 @@ C_ASSERT(WDI_ASSOC_STATUS_DISASSOCIATED_BY_HOST == 7 && WDI_ASSOC_STATUS_PEER_DE
 struct TARJETA { PVOID Triage; WDFDEVICE Dev; };        /* NetAdapterCx quiere esto lo primero */
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TARJETA, LaTarjeta);
 
+struct APARATO { ULONG Nada; };                           /* la pieza de Wi-Fi Direct que busca y se empareja */
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(APARATO, ElAparato);
+
 struct ADAPTADOR { ULONG Nada; };                         /* sin un tipo de contexto, NetAdapterCreate no admite atributos: C0000033 */
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ADAPTADOR, ElAdaptador);
 
@@ -47,8 +50,9 @@ struct ANILLOS {
     NETPACKETQUEUE Q; NET_RING_COLLECTION const *R; NET_EXTENSION Va;
     KSPIN_LOCK L; BOOLEAN Anda; UINT32 P, F, FinP, FinF, Vez, VeP, VeF; volatile LONG Avisa; EX_RUNDOWN_REF Usa;     /* P y F: siguiente paquete y siguiente trozo; VeP y VeF: hasta donde se ensena a Windows */
 };
-static ANILLOS g_Tx, g_Rx;
-static NET_EXTENSION g_RxSuma; static volatile BOOLEAN g_SumaIp = TRUE, g_SumaTcp = TRUE;      /* sumas comprobadas por la radio */
+/* dos juegos: la tarjeta de siempre y la del grupo de Wi-Fi Direct */
+static ANILLOS g_TxT[2], g_RxT[2];
+static NET_EXTENSION g_RxSumaT[2]; static volatile BOOLEAN g_SumaIp = TRUE, g_SumaTcp = TRUE;      /* sumas comprobadas por la radio */
 
 static VOID AnilloEmpieza(ANILLOS *A)
 {
@@ -69,7 +73,7 @@ static BOOLEAN AnilloAvanza(ANILLOS *A)                 /* devolver lo hecho y c
 {
     KIRQL i; BOOLEAN hay = FALSE; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
     KeAcquireSpinLock(&A->L, &i);
-    if (A == &g_Tx) { A->VeP = A->P; A->VeF = A->F; }   /* lo que llega, en cambio, se ensena por tandas (RedToca): asi Windows puede unir los paquetes */
+    if (A == &g_TxT[0] || A == &g_TxT[1]) { A->VeP = A->P; A->VeF = A->F; }   /* lo que llega, en cambio, se ensena por tandas (RedToca): asi Windows puede unir los paquetes */
     if (A->Anda) { p->BeginIndex = A->VeP; f->BeginIndex = A->VeF; A->FinP = p->EndIndex; A->FinF = f->EndIndex; hay = A->P != A->FinP; }
     KeReleaseSpinLock(&A->L, i);
     return hay;
@@ -79,7 +83,7 @@ static VOID AnilloCancela(ANILLOS *A)                   /* devolverlo todo ya */
     KIRQL i; NET_RING *p = NetRingCollectionGetPacketRing(A->R), *f = NetRingCollectionGetFragmentRing(A->R);
     KeAcquireSpinLock(&A->L, &i);
     A->Vez++;
-    if (A == &g_Rx) for (UINT32 k = A->P; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
+    if (A == &g_RxT[0] || A == &g_RxT[1]) for (UINT32 k = A->P; k != p->EndIndex; k = NetRingIncrementIndex(p, k)) NetRingGetPacketAtIndex(p, k)->Ignore = 1;
     p->BeginIndex = A->P = A->VeP = A->FinP = p->EndIndex; f->BeginIndex = A->F = A->VeF = A->FinF = f->EndIndex;
     KeReleaseSpinLock(&A->L, i);
 }
@@ -97,12 +101,15 @@ static BOOLEAN AnilloToca(ANILLOS *A)
 }
 extern "C" VOID RedToca(VOID)
 {
-    if (AnilloToca(&g_Tx)) { NetTxQueueNotifyMoreCompletedPacketsAvailable(g_Tx.Q); ExReleaseRundownProtection(&g_Tx.Usa); }
-    if (AnilloToca(&g_Rx)) { NetRxQueueNotifyMoreReceivedPacketsAvailable(g_Rx.Q); ExReleaseRundownProtection(&g_Rx.Usa); }
+    for (ULONG k = 0; k < 2; k++) {
+        if (AnilloToca(&g_TxT[k])) { NetTxQueueNotifyMoreCompletedPacketsAvailable(g_TxT[k].Q); ExReleaseRundownProtection(&g_TxT[k].Usa); }
+        if (AnilloToca(&g_RxT[k])) { NetRxQueueNotifyMoreReceivedPacketsAvailable(g_RxT[k].Q); ExReleaseRundownProtection(&g_RxT[k].Usa); }
+    }
 }
-static UINT32 g_SacaVez;
-extern "C" ULONG RedSaca(UCHAR *B, ULONG Cabe)
+static UINT32 g_SacaVezT[2];
+extern "C" ULONG RedSaca(ULONG Cual, UCHAR *B, ULONG Cabe)
 {
+    ANILLOS &g_Tx = g_TxT[Cual];
     KIRQL i; ULONG n = 0;
     KeAcquireSpinLock(&g_Tx.L, &i);
     if (g_Tx.Anda) {
@@ -118,24 +125,26 @@ extern "C" ULONG RedSaca(UCHAR *B, ULONG Cabe)
             if (!n) n = Cabe + 1;
             break;
         }
-        g_SacaVez = g_Tx.Vez;
+        g_SacaVezT[Cual] = g_Tx.Vez;
     }
     KeReleaseSpinLock(&g_Tx.L, i);
     return n;
 }
-extern "C" VOID RedSacado(VOID)
+extern "C" VOID RedSacado(ULONG Cual)
 {
+    ANILLOS &g_Tx = g_TxT[Cual];
     KIRQL i;
     KeAcquireSpinLock(&g_Tx.L, &i);
-    if (g_Tx.Anda && g_SacaVez == g_Tx.Vez && g_Tx.P != g_Tx.FinP) {
+    if (g_Tx.Anda && g_SacaVezT[Cual] == g_Tx.Vez && g_Tx.P != g_Tx.FinP) {
         NET_RING *p = NetRingCollectionGetPacketRing(g_Tx.R); NET_PACKET const *q = NetRingGetPacketAtIndex(p, g_Tx.P);
         g_Tx.F = NetRingAdvanceIndex(NetRingCollectionGetFragmentRing(g_Tx.R), q->FragmentIndex, q->FragmentCount);
         g_Tx.P = NetRingIncrementIndex(p, g_Tx.P);
     }
     KeReleaseSpinLock(&g_Tx.L, i);
 }
-extern "C" BOOLEAN RedMete(const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma)
+extern "C" BOOLEAN RedMete(ULONG Cual, const UCHAR *H, ULONG Nh, const UCHAR *D, ULONG N, ULONG Suma)
 {
+    ANILLOS &g_Rx = g_RxT[Cual]; NET_EXTENSION &g_RxSuma = g_RxSumaT[Cual];
     KIRQL i; BOOLEAN ok = FALSE;
     KeAcquireSpinLock(&g_Rx.L, &i);
     if (g_Rx.Anda && g_Rx.P != g_Rx.FinP && g_Rx.F != g_Rx.FinF) {
@@ -165,40 +174,40 @@ static BOOLEAN Pendiente(ANILLOS *A)                    /* hay algo hecho que Wi
     KeAcquireSpinLock(&A->L, &i); hay = A->Anda && A->P != NetRingCollectionGetPacketRing(A->R)->BeginIndex; KeReleaseSpinLock(&A->L, i);
     return hay;
 }
-static VOID EvtTxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Tx); }
-static VOID EvtTxPara(NETPACKETQUEUE)    { AnilloPara(&g_Tx); }
-static VOID EvtTxAvanza(NETPACKETQUEUE)  { if (AnilloAvanza(&g_Tx) && !g_Denso) KeSetEvent(&g_Trabajo, 0, FALSE); }
-static VOID EvtTxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Tx); }
-static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Tx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Tx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
-static VOID EvtRxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_Rx); }
-static VOID EvtRxPara(NETPACKETQUEUE)    { AnilloPara(&g_Rx); }
-static VOID EvtRxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_Rx); }
-static VOID EvtRxCancela(NETPACKETQUEUE) { AnilloCancela(&g_Rx); }
-static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_Rx.Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_Rx)) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtTxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxPara(NETPACKETQUEUE)    { AnilloPara(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxAvanza(NETPACKETQUEUE)  { if (AnilloAvanza(&g_TxT[K]) && !g_Denso) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtTxCancela(NETPACKETQUEUE) { AnilloCancela(&g_TxT[K]); }
+template <ULONG K> static VOID EvtTxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_TxT[K].Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_TxT[K])) KeSetEvent(&g_Trabajo, 0, FALSE); }
+template <ULONG K> static VOID EvtRxEmpieza(NETPACKETQUEUE) { AnilloEmpieza(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxPara(NETPACKETQUEUE)    { AnilloPara(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxAvanza(NETPACKETQUEUE)  { AnilloAvanza(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxCancela(NETPACKETQUEUE) { AnilloCancela(&g_RxT[K]); }
+template <ULONG K> static VOID EvtRxAvisa(NETPACKETQUEUE, BOOLEAN Si) { InterlockedExchange(&g_RxT[K].Avisa, Si ? 1 : 0); if (Si && Pendiente(&g_RxT[K])) KeSetEvent(&g_Trabajo, 0, FALSE); }
 
 static VOID Extension(NET_EXTENSION_QUERY *Q) { NET_EXTENSION_QUERY_INIT(Q, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_NAME, NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_VERSION_1, NetExtensionTypeFragment); }
 
-static NTSTATUS EvtCrearTx(NETADAPTER, NETTXQUEUE_INIT *Init)
+template <ULONG K> static NTSTATUS EvtCrearTx(NETADAPTER, NETTXQUEUE_INIT *Init)
 {
     NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q; NTSTATUS st; NET_EXTENSION_QUERY e;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtTxAvanza, EvtTxAvisa, EvtTxCancela); c.EvtStart = EvtTxEmpieza; c.EvtStop = EvtTxPara;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtTxAvanza<K>, EvtTxAvisa<K>, EvtTxCancela<K>); c.EvtStart = EvtTxEmpieza<K>; c.EvtStop = EvtTxPara<K>;
     st = NetTxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
     if (!NT_SUCCESS(st)) { NucleoLog("red: cola de salida: %08X", (ULONG)st, 0); return st; }
-    g_Tx.Q = q; g_Tx.R = NetTxQueueGetRingCollection(q);
-    Extension(&e); NetTxQueueGetExtension(q, &e, &g_Tx.Va);
+    g_TxT[K].Q = q; g_TxT[K].R = NetTxQueueGetRingCollection(q);
+    Extension(&e); NetTxQueueGetExtension(q, &e, &g_TxT[K].Va);
     return STATUS_SUCCESS;
 }
-static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
+template <ULONG K> static NTSTATUS EvtCrearRx(NETADAPTER, NETRXQUEUE_INIT *Init)
 {
     NET_PACKET_QUEUE_CONFIG c; NETPACKETQUEUE q; NTSTATUS st; NET_EXTENSION_QUERY e;
-    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtRxAvanza, EvtRxAvisa, EvtRxCancela); c.EvtStart = EvtRxEmpieza; c.EvtStop = EvtRxPara;
+    NET_PACKET_QUEUE_CONFIG_INIT(&c, EvtRxAvanza<K>, EvtRxAvisa<K>, EvtRxCancela<K>); c.EvtStart = EvtRxEmpieza<K>; c.EvtStop = EvtRxPara<K>;
     st = NetRxQueueCreate(Init, WDF_NO_OBJECT_ATTRIBUTES, &c, &q);
     if (!NT_SUCCESS(st)) { NucleoLog("red: cola de entrada: %08X", (ULONG)st, 0); return st; }
-    g_Rx.Q = q; g_Rx.R = NetRxQueueGetRingCollection(q);
-    Extension(&e); NetRxQueueGetExtension(q, &e, &g_Rx.Va);
+    g_RxT[K].Q = q; g_RxT[K].R = NetRxQueueGetRingCollection(q);
+    Extension(&e); NetRxQueueGetExtension(q, &e, &g_RxT[K].Va);
     NET_EXTENSION_QUERY_INIT(&e, NET_PACKET_EXTENSION_CHECKSUM_NAME, NET_PACKET_EXTENSION_CHECKSUM_VERSION_1, NetExtensionTypePacket);
-    NetRxQueueGetExtension(q, &e, &g_RxSuma);
-    NucleoLog("red: sumas %u", g_RxSuma.Enabled, 0);
+    NetRxQueueGetExtension(q, &e, &g_RxSumaT[K]);
+    NucleoLog("red: sumas %u", g_RxSumaT[K].Enabled, 0);
     return STATUS_SUCCESS;
 }
 
@@ -216,19 +225,28 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
         case Q_REINICIAR: id = WDI_INDICATION_DOT11_RESET_COMPLETE; break;
         case Q_RADIO: id = WDI_INDICATION_SET_RADIO_STATE_COMPLETE; break;
         case Q_MODO: id = WDI_INDICATION_CHANGE_OPERATION_MODE_COMPLETE; break;
+        case Q_DESCUBRIR: id = WDI_INDICATION_P2P_DISCOVERY_COMPLETE; break;
+        case Q_PEDIR: id = WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE; break;
+        case Q_RESPONDER: id = WDI_INDICATION_P2P_SEND_RESPONSE_ACTION_FRAME_COMPLETE; break;
+        case Q_GRUPO: id = WDI_INDICATION_START_AP_COMPLETE; break;
+        case Q_CERRAR: id = WDI_INDICATION_STOP_AP_COMPLETE; break;
+        case Q_DEJAR_ENTRAR: id = WDI_INDICATION_SEND_AP_ASSOCIATION_RESPONSE_COMPLETE; break;
         default: return;
         }
         break;
     case A_REDES: id = WDI_INDICATION_BSS_ENTRY_LIST; break;
-    case A_ASOCIADO: id = WDI_INDICATION_ASSOCIATION_RESULT; if (N >= 14) RtlCopyMemory(g_Suyo, D + 8, 6); break;
+    case A_ASOCIADO: id = WDI_INDICATION_ASSOCIATION_RESULT; if (N >= 14 && Puerto != g_PPapel) RtlCopyMemory(g_Suyo, D + 8, 6); break;
     case A_DESASOCIADO: id = WDI_INDICATION_DISASSOCIATION; break;
     case A_ENLACE: id = WDI_INDICATION_LINK_STATE_CHANGE; break;
     case A_RADIO: id = WDI_INDICATION_RADIO_STATUS; break;
     case A_SAE: id = WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED; break;
     case A_MEJOR: id = WDI_INDICATION_ROAMING_NEEDED; break;
+    case A_ACCION: id = WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED; break;
+    case A_PIDE_ENTRAR: id = WDI_INDICATION_AP_ASSOCIATION_REQUEST_RECEIVED; break;
+    case A_CANAL: id = WDI_INDICATION_P2P_GROUP_OPERATING_CHANNEL; break;
     default: return;
     }
-    if (!g_Ada && Aviso != A_FIN) return;
+    if (g_Cerrada || (!g_Ada && Aviso != A_FIN)) return;      /* quitando el driver ya no hay a quien avisar */
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = g_Dev;
     if (!NT_SUCCESS(WdfMemoryCreate(&a, NonPagedPoolNx, ETIQ, CABE + N, &m, &b))) return;
     RtlZeroMemory(b, CABE);
@@ -269,6 +287,8 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     UINT entra = 0, sale = 0; UCHAR *b = static_cast<UCHAR *>(WifiRequestGetInOutBuffer(Req, &entra, &sale)); const UINT16 id = WifiRequestGetMessageId(Req);
     ULONG que = Q_NADA; BOOLEAN tarea = TRUE, cerrada; ENCARGO *e; KIRQL i; UINT n;
     if (!b || entra < CABE) { WifiRequestComplete(Req, STATUS_INVALID_PARAMETER, 0); return; }
+    if (id == WDI_TASK_SCAN) InterlockedIncrement(&g_Buscadas);
+    if (id != WDI_GET_STATISTICS) { const LONG k = InterlockedIncrement(&g_Llegan) - 1; if (k < ARRAYSIZE(g_Dicho)) g_Dicho[k] = ((ULONG)id << 16) | reinterpret_cast<PWDI_MESSAGE_HEADER>(b)->PortId; }     /* lo apunta el hilo: aqui puede ser DISPATCH */
     switch (id) {
     case WDI_TASK_SCAN: que = Q_BUSCAR; break;
     case WDI_TASK_CONNECT: que = Q_CONECTAR; break;
@@ -278,6 +298,22 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     case WDI_TASK_SET_RADIO_STATE: que = Q_RADIO; break;
     case WDI_TASK_CHANGE_OPERATION_MODE: que = Q_MODO; break;
     case WDI_SET_SAE_AUTH_PARAMS: que = Q_SAE; break;
+    /* Wi-Fi Direct */
+    case WDI_TASK_P2P_DISCOVER: que = Q_DESCUBRIR; break;
+    case WDI_TASK_P2P_SEND_REQUEST_ACTION_FRAME: que = Q_PEDIR; break;
+    case WDI_TASK_P2P_SEND_RESPONSE_ACTION_FRAME: que = Q_RESPONDER; break;
+    case WDI_TASK_START_AP: que = Q_GRUPO; break;
+    case WDI_TASK_STOP_AP: que = Q_CERRAR; break;
+    case WDI_TASK_SEND_AP_ASSOCIATION_RESPONSE: que = Q_DEJAR_ENTRAR; break;
+    case WDI_SET_P2P_LISTEN_STATE: que = Q_ESCUCHAR; tarea = FALSE; break;
+    case WDI_SET_ADVERTISEMENT_INFORMATION: que = Q_ANUNCIAR; tarea = FALSE; break;
+    case WDI_SET_P2P_WPS_ENABLED: WifiRequestComplete(Req, STATUS_SUCCESS, CABE); return;
+    case WDI_GET_NEXT_ACTION_FRAME_DIALOG_TOKEN: {
+        static volatile LONG ficha; const UCHAR t[5] = { 0xE1, 0, 1, 0, (UCHAR)(1 + (ULONG)InterlockedIncrement(&ficha) % 250) };
+        if (sale < CABE + 5) { WifiRequestSetBytesNeeded(Req, CABE + 5); WifiRequestComplete(Req, STATUS_BUFFER_OVERFLOW, CABE); return; }
+        RtlCopyMemory(b + CABE, t, 5); WifiRequestComplete(Req, STATUS_SUCCESS, CABE + 5);
+        return;
+    }
     case WDI_SET_ADD_CIPHER_KEYS: que = Q_CLAVES; tarea = FALSE; break;
     case WDI_SET_DELETE_CIPHER_KEYS: que = Q_CLAVES_FUERA; tarea = FALSE; break;
     case WDI_ABORT_TASK:
@@ -327,11 +363,47 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
 }
 
 /* ---------------- lo que sabe hacer la tarjeta ---------------- */
+/* Que le tiene que gustar a Windows.  WiFiCx acepta cualquier cosa, pero luego nwifi.sys repasa los datos al engancharse a la tarjeta y, si algo no cumple,
+   no se engancha y tampoco hay Wi-Fi normal, sin avisar (visto en nwifi.sys 10.0.22621.1 el 1-ene; no esta en la documentacion):
+     - hay que poder llevar un grupo y entrar en uno: ConcurrentGOCount y ConcurrentClientCount, las dos, 1 o mas
+     - una direccion de interfaz por lo menos
+     - ScanSSIDListSize 4 o mas; DesiredSSIDListSize y PrivacyExemptionListSize, 1 o mas; AssociationTableSize de 1 a 2006; DefaultKeyTableSize 4 o mas
+     - si entre los cifrados hay WEP, WEPKeyValueMaxLength 13 o mas
+   ensayo.ps1 prueba las variantes sin encender la radio y deja puesta la primera con la que Windows sigue adelante */
+static const struct { UCHAR Papeles, Local, Dirs, Servicios, Tabla; } VARIANTE[] = {
+    { 1, 1, 1, 0, 4 },      /* 1 */
+    { 2, 1, 2, 0, 4 },      /* 2: una tarjeta para cada papel */
+    { 2, 1, 2, 1, 4 },      /* 3: y servicios, como el ejemplo WDI de Microsoft */
+    { 1, 0, 1, 0, 8 },      /* 4: la direccion de siempre, y hasta 8 clientes */
+    { 4, 1, 4, 1, 8 },      /* 5 */
+};
+static VOID Ofrecer(WDFDEVICE D)
+{
+    static WDI_MAC_ADDRESS dirs[4]; static DOT11_AUTH_CIPHER_PAIR cl[] = { { DOT11_AUTH_ALGO_RSNA_PSK, DOT11_CIPHER_ALGO_CCMP }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_NONE }, { DOT11_AUTH_ALGO_80211_OPEN, DOT11_CIPHER_ALGO_WEP } };
+    WIFI_WIFIDIRECT_CAPABILITIES w = {}; WDFKEY k; ULONG cuantas = 0; DECLARE_CONST_UNICODE_STRING(num, L"NumberOfNetworkInterfaces");
+    if (!g_Variante || g_Variante > ARRAYSIZE(VARIANTE)) return;
+    /* cada pieza de Wi-Fi Direct es otra conexion para Windows: el .inf tiene que decir que caben */
+    if (NT_SUCCESS(WdfDeviceOpenRegistryKey(D, PLUGPLAY_REGKEY_DRIVER, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &k))) { (void)WdfRegistryQueryULong(k, &num, &cuantas); WdfRegistryClose(k); }
+    if (cuantas < 2) { NucleoLog("red: la tarjeta solo admite %u conexiones: sin Wi-Fi Direct", cuantas, 0); return; }
+    const auto &v = VARIANTE[g_Variante - 1]; const ULONG nc = ARRAYSIZE(cl);
+    RtlCopyMemory(w.DeviceAddress, g_Dir, 6); if (v.Local) w.DeviceAddress[0] |= 2;
+    for (ULONG j = 0; j < ARRAYSIZE(dirs); j++) { RtlCopyMemory(dirs[j].Address, g_Dir, 6); dirs[j].Address[0] |= 2; dirs[j].Address[4] ^= (UCHAR)(0x80 + j); }
+    RtlCopyMemory(g_DirAparato, w.DeviceAddress, 6); RtlCopyMemory(g_DirPapel, dirs[0].Address, 6);
+    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.GOon5GHzBandSupported = TRUE; w.ConcurrentGOCount = 1; w.ConcurrentClientCount = 1;
+    if (v.Servicios) { w.ServiceDiscoverySupported = w.ServiceNameDiscoverySupported = w.ServiceInformationDiscoverySupported = TRUE; w.ServiceNameAdvertisementsMaxBytesSupported = 500; w.ServiceInformationAdvertisementsMaxBytesSupported = 5000; }
+    w.DiscoveryFilterListSize = 2; w.GOClientTableSize = v.Tabla; w.MaxVendorSpecificExtensionIESize = 255;
+    w.ScanSSIDListSize = 4; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = v.Tabla; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20;
+    w.NumSupportedUnicastAlgorithms = nc; w.UnicastAlgorithms = cl; w.NumSupportedMulticastDataAlgorithms = nc; w.MulticastDataAlgorithms = cl;
+    w.NumInterfaceAddresses = v.Dirs; w.InterfaceAddressList = dirs;
+    const NTSTATUS st = WifiDeviceSetWiFiDirectCapabilities(D, &w);
+    NucleoLog("red: Wi-Fi Direct ofrecido a Windows, variante %u: %08X", g_Variante, (ULONG)st);      /* si no lo quiere, se sigue sin el */
+}
 static NTSTATUS Capacidades(WDFDEVICE D)
 {
     NTSTATUS st;
+    if (!NucleoDirecto()) g_Variante = 0;
     WIFI_DEVICE_CAPABILITIES d = {}; d.Size = sizeof(d);
-    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = FALSE;
+    d.HardwareRadioState = TRUE; d.SoftwareRadioState = TRUE; d.ActionFramesSupported = g_Variante != 0;
     RtlCopyMemory(d.FirmwareVersion, "HL.3.2.4", sizeof("HL.3.2.4"));
     d.NumRxStreams = 1; d.NumTxStreams = 1; d.SAEAuthenticationSupported = TRUE;
     d.BluetoothCoexistenceSupport = WDI_BLUETOOTH_COEXISTENCE_PERFORMANCE_MAINTAINED;
@@ -376,27 +448,31 @@ static NTSTATUS Capacidades(WDFDEVICE D)
     }
     WIFI_PHY_CAPABILITIES p = {}; p.Size = sizeof(p); p.NumPhyTypes = ARRAYSIZE(t); p.PhyInfoList = fi;
     st = WifiDeviceSetPhyCapabilities(D, &p);
-    if (!NT_SUCCESS(st)) NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0);
+    if (!NT_SUCCESS(st)) { NucleoLog("red: capacidades (4): %08X", (ULONG)st, 0); return st; }
+    Ofrecer(D);
     return st;
 }
 
 static VOID EvtSumas(NETADAPTER, NETOFFLOAD O) { g_SumaIp = NetOffloadIsRxChecksumIPv4Enabled(O); g_SumaTcp = NetOffloadIsRxChecksumTcpEnabled(O) && NetOffloadIsRxChecksumUdpEnabled(O); }
 static VOID EvtFiltro(NETADAPTER, NETRECEIVEFILTER) { }     /* a la radio solo llega lo nuestro y lo de todos: filtra Windows */
 static VOID EvtTarjetaFuera(WDFOBJECT A) { if (g_Ada == static_cast<NETADAPTER>(A)) g_Ada = NULL; }
+static VOID EvtPapelFuera(WDFOBJECT) { g_PPapel = SIN_PUERTO; }
+static VOID EvtAparatoFuera(WDFOBJECT) { g_PAparato = SIN_PUERTO; }
 
 static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
 {
     NET_ADAPTER_DATAPATH_CALLBACKS cb; WDF_OBJECT_ATTRIBUTES a; NETADAPTER t; NTSTATUS st;
-    if (WifiAdapterInitGetType(Init) != WIFI_ADAPTER_EXTENSIBLE_STATION) return STATUS_NOT_SUPPORTED;
-    NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx, EvtCrearRx);
+    const WIFI_ADAPTER_TYPE clase = WifiAdapterInitGetType(Init); const BOOLEAN papel = clase == WIFI_ADAPTER_WIFI_DIRECT_ROLE;
+    if (clase != WIFI_ADAPTER_EXTENSIBLE_STATION && !papel) { NucleoLog("red: Windows pide una tarjeta de clase %u: no", clase, 0); return STATUS_NOT_SUPPORTED; }
+    if (papel) { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx<1>, EvtCrearRx<1>); } else { NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&cb, EvtCrearTx<0>, EvtCrearRx<0>); }
     NetAdapterInitSetDatapathCallbacks(Init, &cb);
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = EvtTarjetaFuera;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, ADAPTADOR); a.EvtCleanupCallback = papel ? EvtPapelFuera : EvtTarjetaFuera;
     st = NetAdapterCreate(Init, &a, &t);
     if (!NT_SUCCESS(st)) { NucleoLog("red: crear la tarjeta: %08X", (ULONG)st, 0); return st; }
     st = WifiAdapterInitialize(t);
     if (!NT_SUCCESS(st)) { NucleoLog("red: WifiAdapterInitialize: %08X", (ULONG)st, 0); return st; }
 
-    NET_ADAPTER_LINK_LAYER_ADDRESS dir; NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&dir, 6, g_Dir);
+    NET_ADAPTER_LINK_LAYER_ADDRESS dir; NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&dir, 6, papel ? g_DirPapel : g_Dir);
     NetAdapterSetPermanentLinkLayerAddress(t, &dir); NetAdapterSetCurrentLinkLayerAddress(t, &dir);
     NET_ADAPTER_LINK_LAYER_CAPABILITIES l; NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&l, 433300000ull, 433300000ull);
     NetAdapterSetLinkLayerCapabilities(t, &l); NetAdapterSetLinkLayerMtuSize(t, 1500);
@@ -412,13 +488,29 @@ static NTSTATUS EvtCrearTarjeta(WDFDEVICE, NETADAPTER_INIT *Init)
     NetAdapterOffloadSetRxChecksumCapabilities(t, &sumas);
     NET_ADAPTER_LINK_STATE e; NET_ADAPTER_LINK_STATE_INIT(&e, 433300000ull, MediaConnectStateConnected, MediaDuplexStateFull, NetAdapterPauseFunctionTypeUnsupported, NetAdapterAutoNegotiationFlagNone);
     NetAdapterSetLinkState(t, &e);              /* en Wi-Fi siempre "conectada": si hay red o no lo dice WiFiCx */
+    if (papel) {
+        g_PPapel = (USHORT)WifiAdapterGetPortId(t);
+        st = NetAdapterStart(t);
+        NucleoLog("red: tarjeta de Wi-Fi Direct: %08X (puerto %u)", (ULONG)st, g_PPapel);
+        return st;
+    }
     g_Ada = t;
     st = NetAdapterStart(t);
     if (!NT_SUCCESS(st)) g_Ada = NULL;
     NucleoLog("red: tarjeta en marcha: %08X (puerto %u)", (ULONG)st, WifiAdapterGetPortId(t));
     return st;
 }
-static NTSTATUS EvtCrearDirecto(WDFDEVICE, WIFIDIRECT_DEVICE_INIT *) { return STATUS_NOT_SUPPORTED; }      /* Wi-Fi Direct: no */
+static NTSTATUS EvtCrearDirecto(WDFDEVICE, WIFIDIRECT_DEVICE_INIT *Init)
+{
+    NucleoLog("red: Windows pide la pieza de Wi-Fi Direct", 0, 0);
+    WDF_OBJECT_ATTRIBUTES a; WIFIDIRECTDEVICE w; NTSTATUS st;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, APARATO); a.EvtCleanupCallback = EvtAparatoFuera;
+    st = WifiDirectDeviceCreate(Init, &a, &w);
+    if (NT_SUCCESS(st)) st = WifiDirectDeviceInitialize(w);
+    if (NT_SUCCESS(st)) g_PAparato = (USHORT)WifiDirectDeviceGetPortId(w);
+    NucleoLog("red: aparato de Wi-Fi Direct: %08X (puerto %u)", (ULONG)st, g_PAparato);
+    return st;
+}
 
 /* ---------------- arranque ---------------- */
 static NTSTATUS EvtPreparar(WDFDEVICE D, WDFCMRESLIST, WDFCMRESLIST)
@@ -455,6 +547,9 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA); a.EvtCleanupCallback = EvtFuera;
     if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora", 0, 0); return STATUS_DEVICE_ALREADY_ATTACHED; }
     st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) { InterlockedExchange(&g_Una, 0); return st; }
+    if (NucleoRelevo()) {       /* para pruebas: Windows da por imprescindible un dispositivo ACPI y no deja pararlo, asi que no se podia cambiar de driver sin reiniciar */
+        WDF_DEVICE_STATE e; WDF_DEVICE_STATE_INIT(&e); e.NotDisableable = WdfFalse; WdfDeviceSetDeviceState(d, &e);
+    }
     LaTarjeta(d)->Triage = WdfGetTriageInfo(); LaTarjeta(d)->Dev = d; g_Dev = d;
     WIFI_DEVICE_CONFIG_INIT(&c, WDI_VERSION_LATEST, EvtOrden, EvtCrearTarjeta, EvtCrearDirecto);
     st = WifiDeviceInitialize(d, &c);
@@ -464,7 +559,7 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
 extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG c;
-    KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeSpinLock(&g_Llave); KeInitializeSpinLock(&g_Tx.L); KeInitializeSpinLock(&g_Rx.L); InitializeListHead(&g_Cola);
+    KeInitializeEvent(&g_Trabajo, SynchronizationEvent, FALSE); KeInitializeSpinLock(&g_Llave); for (ULONG k = 0; k < 2; k++) { KeInitializeSpinLock(&g_TxT[k].L); KeInitializeSpinLock(&g_RxT[k].L); } InitializeListHead(&g_Cola);
     WDF_DRIVER_CONFIG_INIT(&c, EvtNuevo);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &c, WDF_NO_HANDLE);
 }

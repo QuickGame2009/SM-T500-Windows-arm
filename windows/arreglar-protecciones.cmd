@@ -21,7 +21,7 @@ function Di($que,$salta,$texto,$poner){
 $enc=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 Write-Host "`nProtecciones de los drivers`n" -ForegroundColor Cyan
 $n=Lee T500Dsp Paso
-Di @('Sonido','T500Dsp') ($n -ne 0) "se corto en el paso $n.  Sin sonido, giro ni brillo automatico" @(,@('Paso',0))
+Di @('Sonido','T500Dsp') ($n -ne 0 -or (Lee T500Dsp Cortes) -ge 2) "se corto en el paso $n.  Sin sonido, giro ni brillo automatico" @(@('Paso',0),@('Cortes',0))
 Di @('Giro y brillo automatico','T500Dsp') ((Lee T500Dsp FallosSens) -ge 2 -or (Lee T500Dsp CaidasSens) -ge 3) 'apagados' @(@('FallosSens',0),@('CaidasSens',0))
 $n=Lee T500Display CompletaCortes; $f=Lee T500Display Fallos
 $p=@(@('CompletaCortes',0),@('Fallos',0)); if($n -ge 3){$p+=,@('Completa',2)}

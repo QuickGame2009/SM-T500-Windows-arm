@@ -22,6 +22,27 @@ function Despues($porque) {       # dejar el Wi-Fi sin arrancar en el siguiente 
   Acaba "$porque  REINICIA la tablet y ejecuta otra vez instalar.cmd T500Wifi." Yellow 0
 }
 
+# Parameters\Relevo = 1 (solo para pruebas): al parar el driver, la radio se queda en marcha para el siguiente y no hace falta reiniciar
+function Relevo {
+  if ((Get-ItemProperty $par -ErrorAction SilentlyContinue).Relevo -ne 1) { return $false }
+  $v = Aparato T500Wifi; if (-not $v) { return $false }
+  $dice = "$env:windir\T500Wifi-relevo.log"; "RELEVO $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-File $dice -Encoding utf8
+  $va = $false
+  # si Windows no deja parar el driver a la primera, otra vez sin el servicio de Wi-Fi, que es quien lo usa
+  . { foreach ($como in 'normal', 'sin el servicio de Wi-Fi') {
+    if ($como -ne 'normal') { Stop-Service WlanSvc -Force -ErrorAction SilentlyContinue }
+    "== $como"; pnputil /disable-device "$($v.InstanceId)" 2>&1; "codigo $LASTEXITCODE"
+    for ($i = 0; $i -lt 30 -and -not $va; $i++) { if ((Get-ItemProperty "$srv\T500Wifi\Sesion" -ErrorAction SilentlyContinue).Relevo) { $va = $true } else { Start-Sleep -Milliseconds 500 } }
+    $w = Get-PnpDevice -InstanceId $v.InstanceId -ErrorAction SilentlyContinue; "estado $($w.Status) $($w.Problem), la radio $(if ($va) { 'queda en marcha' } else { 'no se ha dejado' })"
+    if ($va) { break }
+    pnputil /enable-device "$($v.InstanceId)" 2>&1       # al reiniciar tiene que estar puesto
+    if ($w.Problem -match 'DISABLED') { break }           # se ha parado, pero sin dejar la radio: ya no hay nada que repetir
+  } } *>&1 | Out-File $dice -Append -Encoding utf8
+  Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue | Where-Object ProviderName -match 'PnP' | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($_.Message)" } | Out-File $dice -Append -Encoding utf8
+  Copy-Item $log "$env:windir\T500Wifi-antes.log" -Force -ErrorAction SilentlyContinue
+  if ($va) { Di '  la radio sigue en marcha: se cambia el driver sin reiniciar' } else { Start-Service WlanSvc -ErrorAction SilentlyContinue }
+  $va
+}
 . (Join-Path (Split-Path $aqui) 'android.ps1')       # leer las particiones de Android
 
 function Ficheros {
@@ -68,7 +89,7 @@ try { $ErrorActionPreference = 'Stop'; Ficheros } catch {
 } finally { $ErrorActionPreference = 'Continue' }
 
 # el modem solo se puede arrancar una vez por encendido, y Windows guarda las contrasenas por tarjeta: no se quita, se actualiza encima
-if (Test-Path "$srv\T500Wifi\Sesion") { Despues 'El Wi-Fi esta en marcha y no se puede cambiar sin reiniciar.' }
+if ((Test-Path "$srv\T500Wifi\Sesion") -and -not (Relevo)) { Despues 'El Wi-Fi esta en marcha y no se puede cambiar sin reiniciar.' }
 
 foreach ($c in Get-ChildItem "$rpm\*.cer", "$aqui\*.cer" -ErrorAction SilentlyContinue) { certutil -f -addstore Root $c.FullName | Out-Null; certutil -f -addstore TrustedPublisher $c.FullName | Out-Null }
 if (-not (Aparato T500Rpm)) { pnputil /add-driver "$rpm\T500Rpm.inf" /install | Out-Null; Start-Sleep 2 }
@@ -81,11 +102,14 @@ if (Test-Path $par) {
   DirDeFabrica
 }
 Set-Service WlanSvc -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WlanSvc -ErrorAction SilentlyContinue
+$ens = Test-Path "$aqui\ensayo.ps1"      # paquete de pruebas: antes de encender la radio se mira que Wi-Fi Direct acepta Windows
+if ($ens) { if (-not (Test-Path $par)) { New-Item $par -Force | Out-Null }; Set-ItemProperty $par Ensayo 1 -Type DWord }
 Di '  instalando; la primera vez tarda uno o dos minutos'
 Instala-Driver T500Wifi "$aqui\T500Wifi.inf" $inst | ForEach-Object { Di "  $_" }
 sc.exe config T500Wifi start= demand | Out-Null
 $v = Aparato T500Wifi; if ($v -and "$($v.Problem)" -match 'DISABLED') { Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue; Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
 if (-not (Test-Path $par)) { Acaba 'El driver del Wi-Fi no se ha instalado.' Red 1 }
+if ($ens) { . "$aqui\ensayo.ps1" }
 $t = [Diagnostics.Stopwatch]::StartNew(); while (-not ($h = (Get-ItemProperty $par).Hecho) -and $t.Elapsed.TotalSeconds -lt 150) { Start-Sleep 1 }
 DirDeFabrica       # la primera vez no habia donde apuntarla: vale desde el siguiente encendido
 if ($h -eq 4) { Acaba 'WI-FI INSTALADO.  Conectate desde el icono de red de Windows.' Green 0 }

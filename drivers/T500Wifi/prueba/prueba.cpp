@@ -17,6 +17,8 @@ extern "C" int Probar()
 {
     static UINT8 d[70000]; ULONG h[2];
     Di("version %x\n", WDI_VERSION_LATEST);
+#define NUM(x) Di("numero %s = %d\n", #x, (int)x)
+    NUM(WDI_SET_ADAPTER_CONFIGURATION); NUM(WDI_TASK_SET_RADIO_STATE); NUM(WDI_TASK_SCAN); NUM(WDI_TASK_DOT11_RESET); NUM(WDI_SET_P2P_LISTEN_STATE); NUM(WDI_SET_ADVERTISEMENT_INFORMATION); NUM(WDI_TASK_CHANGE_OPERATION_MODE); NUM(WDI_SET_POWER_STATE);
     while (Lee(h, 8)) {
         const ULONG n = h[1]; Lee(d, n);
         const ULONG vs[] = { WDI_VERSION_LATEST };
@@ -30,6 +32,12 @@ extern "C" int Probar()
             MIRA(5, WDI_INDICATION_RADIO_STATUS_PARAMETERS, ParseWdiIndicationRadioStatusFromIhv, CleanupParsedWdiIndicationRadioStatusFromIhv)
             MIRA(6, WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED_PARAMETERS, ParseWdiIndicationSaeAuthParamsNeededFromIhv, CleanupParsedWdiIndicationSaeAuthParamsNeededFromIhv)
             MIRA(8, WDI_INDICATION_ROAMING_NEEDED_PARAMETERS, ParseWdiIndicationRoamingNeededFromIhv, CleanupParsedWdiIndicationRoamingNeededFromIhv)
+            MIRA(14, WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2pSendRequestActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2pSendRequestActionFrameCompleteFromIhv)
+            MIRA(2000, WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED_PARAMETERS, ParseWdiIndicationP2pActionFrameReceivedFromIhv, CleanupParsedWdiIndicationP2pActionFrameReceivedFromIhv)
+            MIRA(15, WDI_INDICATION_P2P_SEND_RESPONSE_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2pSendResponseActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2pSendResponseActionFrameCompleteFromIhv)
+            MIRA(18, WDI_INDICATION_SEND_AP_ASSOCIATION_RESPONSE_COMPLETE_PARAMETERS, ParseWdiIndicationSendApAssociationResponseCompleteFromIhv, CleanupParsedWdiIndicationSendApAssociationResponseCompleteFromIhv)
+            MIRA(2100, WDI_INDICATION_AP_ASSOCIATION_REQUEST_PARAMETERS, ParseWdiIndicationApAssociationRequestReceivedFromIhv, CleanupParsedWdiIndicationApAssociationRequestReceivedFromIhv)
+            MIRA(2200, WDI_INDICATION_P2P_GROUP_OPERATING_CHANNEL_PARAMETERS, ParseWdiIndicationP2pGroupOperatingChannelFromIhv, CleanupParsedWdiIndicationP2pGroupOperatingChannelFromIhv)
             MIRA(7, WDI_GET_STATISTICS_PARAMETERS, ParseWdiGetStatisticsFromIhv, CleanupParsedWdiGetStatisticsFromIhv)
             }
             Di("aviso %lu, %lu bytes, version %lx: %08lx\n", h[0], n, v, (ULONG)nd);
