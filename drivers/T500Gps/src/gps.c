@@ -15,7 +15,7 @@
 #include "../../common/t500gps.h"
 #include "sesiones.h"
 
-static WDFDEVICE g_Dev; static WDFQUEUE g_Cola[S_CLASES], g_Oyen; static WDFWAITLOCK g_L; static WDFTIMER g_Reloj;
+static WDFDEVICE g_Dev; static WDFQUEUE g_Cola[S_CLASES], g_Oyen, g_Ayuda; static WDFWAITLOCK g_L; static WDFTIMER g_Reloj;
 static PCALLBACK_OBJECT g_Obj; static PVOID g_Reg; static BOOLEAN g_Activado = TRUE, g_Listo; static ULONG g_Dichas, g_Fijas, g_Corto;
 
 static ULONG Ms(VOID) { return (ULONG)(KeQueryInterruptTime() / 10000); }
@@ -50,6 +50,8 @@ static VOID Cerrar(LONG I)
     while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(g_Cola[I], &r))) WdfRequestComplete(r, STATUS_CANCELLED);
 }
 static VOID Receptor(BOOLEAN Antes) { const BOOLEAN ahora = SesEncendido(); if (ahora != Antes) Avisa(ahora ? T500GPS_EMPEZAR : T500GPS_PARAR); }
+
+#include "ayuda.h"
 
 /* De T500Wifi, en su hilo.  Los avisos nuestros tambien pasan por aqui: se dejan pasar sin coger el turno */
 static VOID Oye(PVOID C, PVOID Que, PVOID Dato)
@@ -97,7 +99,7 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         st = WdfRequestRetrieveOutputBuffer(R, sizeof(GNSS_DEVICE_CAPABILITY), &p, &n);
         if (NT_SUCCESS(st)) {
             GNSS_DEVICE_CAPABILITY *c = (GNSS_DEVICE_CAPABILITY *)p;
-            RtlZeroMemory(c, sizeof(*c)); c->Size = sizeof(*c); c->Version = GNSS_DRIVER_VERSION_5; c->SupportContinuousTracking = TRUE;
+            RtlZeroMemory(c, sizeof(*c)); c->Size = sizeof(*c); c->Version = GNSS_DRIVER_VERSION_5; c->SupportContinuousTracking = TRUE; c->RequireAGnssInjection = TRUE; c->AgnssFormatSupported = ORB_FORMATOS; c->AgnssFormatPreferred = GNSS_AGNSSFORMAT_XTRA3;
             info = sizeof(*c);
         }
         break;
@@ -148,12 +150,19 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         if (i < 0) st = STATUS_INVALID_DEVICE_STATE; else { st = WdfRequestForwardToIoQueue(R, g_Cola[i]); if (NT_SUCCESS(st)) { Repartir(); Deja(); return; } }
         Deja();
         break;
-    case IOCTL_GNSS_LISTEN_AGNSS: case IOCTL_GNSS_LISTEN_ERROR: case IOCTL_GNSS_LISTEN_NI: case IOCTL_GNSS_LISTEN_NMEA: case IOCTL_GNSS_LISTEN_GEOFENCE_ALERT:
+    case IOCTL_GNSS_LISTEN_AGNSS:
+        st = WdfRequestForwardToIoQueue(R, g_Ayuda);
+        if (NT_SUCCESS(st)) { Coge(); AyudaPedir(); Deja(); return; }
+        break;
+    case IOCTL_GNSS_LISTEN_ERROR: case IOCTL_GNSS_LISTEN_NI: case IOCTL_GNSS_LISTEN_NMEA: case IOCTL_GNSS_LISTEN_GEOFENCE_ALERT:
     case IOCTL_GNSS_LISTEN_GEOFENCES_TRACKINGSTATUS: case IOCTL_GNSS_LISTEN_DRIVER_REQUEST: case IOCTL_GNSS_LISTEN_BREADCRUMBING_ALERT:
         st = WdfRequestForwardToIoQueue(R, g_Oyen);         /* no tenemos nada que contarle: se queda esperando */
         if (NT_SUCCESS(st)) return;
         break;
-    case IOCTL_GNSS_INJECT_AGNSS: break;
+    case IOCTL_GNSS_INJECT_AGNSS:
+        st = WdfRequestRetrieveInputBuffer(R, FIELD_OFFSET(GNSS_AGNSS_INJECT, Time), &p, &n);
+        if (NT_SUCCESS(st)) AyudaLlega((const GNSS_AGNSS_INJECT *)p, n);
+        break;
     default: st = STATUS_NOT_SUPPORTED;
     }
     WdfRequestCompleteWithInformation(R, st, NT_SUCCESS(st) ? info : 0);
@@ -202,9 +211,9 @@ static NTSTATUS Crear(PWDFDEVICE_INIT I)
     st = WdfWaitLockCreate(&a, &g_L); if (!NT_SUCCESS(st)) return st;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel); qc.EvtIoDeviceControl = EvtPide; qc.PowerManaged = WdfFalse;
     st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, NULL); if (!NT_SUCCESS(st)) return st;
-    for (LONG i = 0; i <= S_CLASES; i++) {
+    for (LONG i = 0; i <= S_CLASES + 1; i++) {
         WDF_IO_QUEUE_CONFIG_INIT(&qc, WdfIoQueueDispatchManual); qc.PowerManaged = WdfFalse;
-        st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, i < S_CLASES ? &g_Cola[i] : &g_Oyen); if (!NT_SUCCESS(st)) return st;
+        st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, i < S_CLASES ? &g_Cola[i] : i == S_CLASES ? &g_Oyen : &g_Ayuda); if (!NT_SUCCESS(st)) return st;
     }
     WDF_TIMER_CONFIG_INIT(&tc, EvtReloj); tc.AutomaticSerialization = FALSE; tc.TolerableDelay = 500;       /* a PASSIVE no puede ser periodico: se vuelve a poner el solo */
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = d; a.ExecutionLevel = WdfExecutionLevelPassive;
