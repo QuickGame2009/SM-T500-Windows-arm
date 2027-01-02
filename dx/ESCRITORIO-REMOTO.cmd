@@ -11,7 +11,7 @@ $u = $env:USERNAME
 Add-Type -Namespace T500 -Name Clave -MemberDefinition @'
 [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool LogonUser(string u, string d, string p, int t, int v, out IntPtr h);
 '@
-function SinClave { $h = [IntPtr]::Zero; $ok = [T500.Clave]::LogonUser($u, '.', '', 3, 0, [ref]$h); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $ok -or $e -eq 1327 }
+function SinClave { $h = [IntPtr]::Zero; $ok = [T500.Clave]::LogonUser($u, '.', '', 3, 0, [ref]$h); $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error(); $script:cod = $e; $ok -or $e -in 1327, 1907 }
 function Texto($s) { [Net.NetworkCredential]::new('', $s).Password }
 $datos = @()
 try {

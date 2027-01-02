@@ -18,4 +18,4 @@ jobs:
           net accounts /minpwlen:0 | Out-Null
           New-LocalUser vacio -NoPassword | Out-Null; New-LocalUser lleno -Password (ConvertTo-SecureString 'Xy9!prueba77' -AsPlainText -Force) | Out-Null
           $s = $t.Substring($t.LastIndexOf('#INICIO#')); iex ($s.Substring(0, $s.IndexOf('function Texto')))
-          $u = 'vacio'; "vacio: $(SinClave)"; $u = 'lleno'; "lleno: $(SinClave)"; exit 0
+          $u = 'vacio'; "vacio: $(SinClave) $cod"; net user vacio /logonpasswordchg:no | Out-Null; "vacio2: $(SinClave) $cod"; net user vacio3 /add | Out-Null; $u = 'vacio3'; "vacio3: $(SinClave) $cod"; $u = 'lleno'; "lleno: $(SinClave) $cod"; exit 0
