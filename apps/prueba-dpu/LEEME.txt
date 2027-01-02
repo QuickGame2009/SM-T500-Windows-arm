@@ -1,0 +1,18 @@
+VIDEO EN LA PANTALLA POR HARDWARE - pruebas por fases
+
+Copia la carpeta a la tablet y ejecuta, de uno en uno y en orden (doble clic):
+
+  1-imagen.cmd            una imagen fija
+  2-rotador.cmd           el rotador, con la imagen y con el escritorio
+  3-video-completo.cmd    video a pantalla completa
+  4-video-ventana.cmd     video en ventana y el reproductor
+
+Tras cada una, manda resultado.txt.  Si una falla, para ahi.
+
+Los drivers de prueba solo duran hasta reiniciar: al reiniciar vuelven los de siempre.
+Si la pantalla se queda mal: espera 5 segundos; si no vuelve, manten pulsado el boton de encendido para apagar.
+
+5-instalar-reproductor.cmd  (cuando vaya bien) lo pone en "Abrir con".
+
+Teclas: espacio pausa; flechas saltan 10 s y cambian el volumen; F pantalla completa; S subtitulos; R repetir; M sin sonido.
+Subtitulos: un .srt con el mismo nombre que el video, al lado; o suelta el .srt en la ventana.

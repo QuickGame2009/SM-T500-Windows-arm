@@ -1,0 +1,78 @@
+; T500Wifi.inf - el Wi-Fi del SM-T500 como tarjeta de red de Windows (WiFiCx).
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = T500Wifi.cat
+DriverVer = 01/02/2027,18.52.18.589
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+T500Wifi.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTarm64.10.0...22000
+
+[Std.NTarm64.10.0...22000]
+%DevDesc% = Wifi_Inst, ACPI\SMTA0010    ; UEFI del 29-dic en adelante
+%DevDesc% = Wifi_Inst, ROOT\T500Wifi    ; UEFI anteriores: lo crea T500Instalar
+
+[Wifi_Inst.NT]
+CopyFiles           = Wifi_Files
+Characteristics     = 0x84      ; NCF_HAS_UI | NCF_PHYSICAL
+BusType             = 0
+AddReg              = Wifi_Reg
+*IfType             = 71        ; IF_TYPE_IEEE80211
+*MediaType          = 16        ; NdisMediumNative802_11
+*PhysicalMediaType  = 9         ; NdisPhysicalMediumNative802_11
+
+[Wifi_Files]
+T500Wifi.sys
+
+[Wifi_Reg]
+HKR, Ndi,              Service,    0, "T500Wifi"
+HKR, Ndi\Interfaces,   UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces,   LowerRange, 0, "wlan,ethernet"
+HKR, NetworkInterface, *IfConnectorPresent, 0x00010001, 1
+HKR, NetworkInterface, *ConnectionType,     0x00010001, 1
+HKR, NetworkInterface, *DirectionType,      0x00010001, 0
+HKR, NetworkInterface, *AccessType,         0x00010001, 2
+HKR, NetworkInterface, *HardwareLoopback,   0x00010001, 0
+; la tarjeta, el aparato de Wi-Fi Direct y sus papeles.  Con 1, Windows no puede crear las piezas de Wi-Fi Direct y el Wi-Fi normal se queda esperando (1-ene)
+HKR, , NumberOfNetworkInterfaces, 0x00010001, 5
+; que Windows una los paquetes seguidos de una misma descarga (RSC).  La radio no sabe: con estas claves lo hace NetAdapterCx
+HKR, , *RscIPv4, 0, "1"
+HKR, , *RscIPv6, 0, "1"
+
+[Wifi_Inst.NT.Services]
+AddService = T500Wifi, 0x00000002, Wifi_Service
+
+[Wifi_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\T500Wifi.sys
+AddReg        = Wifi_Params
+
+[Wifi_Params]
+HKR,Parameters,"Paso",0x00010001,0
+HKR,Parameters,"Fallos",0x00010001,0
+
+[Wifi_Inst.NT.Wdf]
+KmdfService = T500Wifi, Wifi_wdfsect
+
+[Wifi_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov    = "SM-T500 WoA"
+Disk    = "T500Wifi"
+DevDesc = "Wi-Fi SM-T500 WCN3950"

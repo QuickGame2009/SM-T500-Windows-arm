@@ -1,0 +1,27 @@
+WI-FI DE LA SM-T500, 2-1-2027 (version previa)
+
+Hace falta tener ya la v2026.12.31 o posterior en la tablet.
+
+1. Extrae el zip entero en la tablet, por ejemplo en C:\T500.
+2. Abre INSTALAR.cmd y acepta el permiso de administrador.
+3. Reinicia.  Al entrar en Windows termina solo.  Hasta entonces te quedas sin Wi-Fi y no se puede borrar la carpeta.
+
+Compartir internet: Configuracion, Red e Internet, Zona con cobertura inalambrica movil, compartir por Wi-Fi.
+Si da problemas: QUITAR-WIFI-DIRECT.cmd y reiniciar.  Deja solo el Wi-Fi normal.
+
+El firmware no va incluido: se saca de tu propia tablet.
+El registro C:\Windows\T500Wifi.log lleva nombres de redes y aparatos: miralo antes de publicarlo.
+
+---- English ----
+
+Requires v2026.12.31 or later already installed on the tablet.
+
+1. Extract the whole zip on the tablet, e.g. to C:\T500.
+2. Run INSTALAR.cmd and accept the administrator prompt.
+3. Restart.  It finishes by itself after you sign in.  Until then there is no Wi-Fi and the folder must stay there.
+
+Share your connection: Settings, Network & internet, Mobile hotspot, share over Wi-Fi.
+If anything goes wrong: QUITAR-WIFI-DIRECT.cmd, then restart.  Only normal Wi-Fi stays on.
+
+Firmware is not included: it is taken from your own tablet.
+C:\Windows\T500Wifi.log contains network and device names: check it before sharing it.

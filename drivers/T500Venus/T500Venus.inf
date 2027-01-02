@@ -1,0 +1,64 @@
+; T500Venus.inf - descodificador de video por hardware (Venus) del SM-T500.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = T500Venus.cat
+DriverVer   = 12/25/2026,1.5.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+T500Venus.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTarm64
+
+[Std.NTarm64]
+%DevDesc% = Venus_Inst, ACPI\SMTA0011    ; UEFI del 29-dic en adelante
+%DevDesc% = Venus_Inst, ROOT\T500Venus    ; UEFI anteriores: lo crea T500Instalar
+
+[Venus_Inst.NT]
+CopyFiles = Venus_Files
+
+[Venus_Files]
+T500Venus.sys
+
+[Venus_Inst.NT.Services]
+AddService = T500Venus, 0x00000002, Venus_Service
+
+[Venus_Service]
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\T500Venus.sys
+AddReg        = Venus_Params
+
+[Venus_Params]
+HKR,Parameters,"Paso",0x00010001,0
+HKR,Parameters,"Detalle",0x00010001,0
+
+; Lo pueden usar los programas normales (solo leer) y las aplicaciones de la Tienda, como el Reproductor multimedia (AC)
+[Venus_Inst.NT.HW]
+AddReg = Venus_Seguridad
+
+[Venus_Seguridad]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;WD)(A;;GR;;;AC)(A;;GR;;;S-1-15-2-2)(A;;GR;;;RC)"
+
+[Venus_Inst.NT.Wdf]
+KmdfService = T500Venus, Venus_wdfsect
+
+[Venus_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov    = "SM-T500 WoA"
+Disk    = "T500Venus"
+DevDesc = "Venus, video por hardware (SM-T500)"

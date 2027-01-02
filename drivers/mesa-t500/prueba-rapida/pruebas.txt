@@ -1,0 +1,4 @@
+once-soft2d softpipe 1 /2d
+once-fd2d freedreno 1 /2d
+once-video softpipe 1 /video
+diez-soft2d softpipe 0 /2d
