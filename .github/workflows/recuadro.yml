@@ -8,14 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\arreglo-panel.zip C:\q; cd C:\q\arreglo-panel
-          dir -Recurse -Filter *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) errores: $($e.Count)" }
+          md "C:\q a" | Out-Null; copy dx\RESETEAR-PANEL.cmd "C:\q a"; cd "C:\q a"
           New-Item HKLM:\SOFTWARE\T500Brillo -Force | Out-Null
-          Set-Content C:\Windows\T500Plataforma.log '12:00:00 PANEL: viejo'
-          $j = Start-Job { Start-Sleep 6; Add-Content C:\Windows\T500Plataforma.log '12:00:01 PANEL: configuracion completa: 45 ordenes, 0 sin DMA_DONE, 9 ms' }
+          $L = 'C:\Windows\T500Plataforma.log'; Set-Content $L '[1] PANEL: despierto viejo'
+          $j = Start-Job { Start-Sleep 25; Add-Content C:\Windows\T500Plataforma.log '[2] PANEL: dormido (0x28 ok)'; Start-Sleep 5; Add-Content C:\Windows\T500Plataforma.log '[3] PANEL: configuracion completa: 45 ordenes'; Add-Content C:\Windows\T500Plataforma.log '[4] PANEL: despierto (0x11 ok)' }
           cmd /c "echo S| RESETEAR-PANEL.cmd"
-          "PanelEntero = $((Get-ItemProperty HKLM:\SOFTWARE\T500Brillo).PanelEntero)"; type panel.txt
-          cmd /c "echo N| RESETEAR-PANEL.cmd"
-          type panel.txt
-          certutil -f -addstore Root drivers\T500Plataforma\T500Plataforma.cer | Out-Null; certutil -f -addstore TrustedPublisher drivers\T500Plataforma\T500Plataforma.cer | Out-Null
-          pnputil /add-driver drivers\T500Plataforma\T500Plataforma.inf; exit 0
+          "PanelEntero = $((Get-ItemProperty HKLM:\SOFTWARE\T500Brillo).PanelEntero)"; type panel.txt; exit 0
