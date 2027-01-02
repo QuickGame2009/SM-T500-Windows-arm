@@ -37,7 +37,7 @@ Los detalles de cada chip están en el [mapa del hardware](docs/mapa-hardware-sm
 | Recuperación de Windows (WinRE) | ✅ | Con táctil y USB |
 | Bluetooth | ✅ | Teclado, ratón, altavoces e Internet desde el móvil |
 | Ranura microSD | ✅ | Unos 22 MB/s de lectura y 9 de escritura, con cambio de tarjeta en marcha |
-| Wi-Fi | ✅ | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona desde el asistente de Windows |
+| Wi-Fi | ✅ | 2,4 y 5 GHz hasta 433 Mbit/s de enlace, WPA2, WPA3 y botón WPS. Funciona desde el asistente de Windows. Con [`SM-T500-wifi-2027-01-02.zip`](binarios/SM-T500-wifi-2027-01-02.zip), también zona con cobertura inalámbrica y Wi-Fi Direct (a prueba) |
 | Sonido de la tablet | ✅ | Los cuatro altavoces, en estéreo. Faltan los auriculares con cable. |
 | Giro automático | ✅ | Con el acelerómetro. Los altavoces izquierdo y derecho también giran |
 | Brillo automático | ✅ | Con el sensor de luz |
