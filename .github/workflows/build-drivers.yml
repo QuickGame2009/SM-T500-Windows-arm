@@ -98,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           $mal = @()
-          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
+          foreach ($d in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Gps', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
             Write-Host "== $d"
             msbuild "drivers/$d/$d.sln" /p:Configuration=Debug /p:Platform=ARM64 /p:WindowsTargetPlatformVersion=10.0.22621.0 /m /v:m
             if ($LASTEXITCODE) { $mal += $d }
@@ -166,7 +166,7 @@ jobs:
           New-Item -ItemType Directory -Force $d, $pdb | Out-Null
           $st = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin","C:\toolchain-cache" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1).FullName
           certutil -f -addstore Root "$env:RUNNER_TEMP\t500.cer" | Out-Null       # solo en esta maquina, para comprobar los .cat
-          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
+          foreach ($n in 'HimaxSpiTouch', 'T500Pmic', 'T500Plataforma', 'T500UsbC', 'T500Pep', 'T500Rpm', 'T500Dsp', 'T500Wifi', 'T500Gps', 'T500Audio', 'T500Bt', 'T500Sd', 'T500Pantalla', 'T500Display', 'T500Venus', 'T500Gpu', 'T500Dibujo') {
             New-Item -ItemType Directory -Force "$d\$n" | Out-Null
             $sal = Get-ChildItem "drivers/$n" -Recurse -File | Where-Object FullName -match '\\ARM64\\Debug\\'
             $sal | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object { Copy-Item $_.FullName "$d\$n\" -Force }

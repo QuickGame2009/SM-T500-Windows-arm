@@ -338,7 +338,7 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5002: g_VdevParo = TRUE; break;
     case 0x5006: g_VdevFuera = TRUE; break;
     case 0x5003: g_ClavePuesta = TRUE; break;
-    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizasT[L32(p) == 1] = Ms() | 1; break;
+    case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) { const ULONG a = Ms(); g_SinBalizasT[L32(p) == 1] = a ? a : 1; } break;      /* antes, | 1: la mitad de las veces salia 1 ms del futuro y se daba la red por perdida al momento */
     case 0x7006: p = Marca(D, N, 0x1A7, 0, &t); if (p && t >= 8) { g_SalioN = L32(p); g_SalioMal = L32(p + 4); g_Salio = TRUE; } break;      /* una trama de gestion ha salido: 0 = y han dicho que la tienen */
     case 0x6001: p = Marca(D, N, 0x2B, 0, &t); if (p && t >= 6) NoContesta(p); else SeCorto(1); break;
     case 0x6007: g_EquipoFuera = TRUE; break;

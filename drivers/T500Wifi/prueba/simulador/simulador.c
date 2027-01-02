@@ -90,7 +90,17 @@ static PUCHAR g_Smem,g_Mutex,g_Part,g_Meta;static ULONG g_PartTam,g_PartLinea,g_
 static struct{char n[24];ULONG v;}par[40];static ULONG*Par(const uint16_t*n){char s[24];int i=0;do s[i]=n[i];while(n[i++]&&i<23);for(i=0;par[i].n[0]&&strcmp(par[i].n,s);i++);strcpy(par[i].n,s);return&par[i].v;}
 static BOOLEAN ParamPon(const uint16_t*n,ULONG v){*Par(n)=v;return 1;}
 #define KeQuerySystemTime(t) ((t)->QuadPart=(time(0)+11644473600ll)*10000000ll)
+typedef struct{void(*f)(void*,void*,void*);}CALLBACK_OBJECT,*PCALLBACK_OBJECT;static CALLBACK_OBJECT cbo;static int avisos[3];static double glat=39.4913,glon=-0.4627;static ULONG avd,avsat,avus;static void GpsMira(ULONG q,void*d);
+#define ExCreateCallback(a,b,c,d) (*(a)=&cbo,0)
+#define ExRegisterCallback(a,b,c) ((a)->f=(void*)(b),(void*)1)
+#define ExUnregisterCallback(x) (void)0
+#define ObDereferenceObject(x) (void)0
+#define ExNotifyCallback(a,b,c) GpsMira((ULONG)(size_t)(b),c)
+#define OBJ_PERMANENT 0
+#define KeSetEvent(a,b,c) (void)0
+#define ULONG_PTR size_t
 #include "gps.h"
+static void GpsMira(ULONG q,void*d){assert(q>=0x10&&q<=0x12);avisos[q-0x10]++;if(q==0x12){T500GPS_DATO*x=d;double la;assert(x->Tam==sizeof*x);memcpy(&la,&x->Lat,8);assert(la==glat&&x->Vale==TG_DUDA);avd=x->Final;avsat=x->N;avus=0;for(ULONG i=0;i<x->N;i++)avus+=x->Sat[i].Usado;}}
 // ---- modem fingido: lee f1 (desc[1] cabeza, desc[0] cola), escribe f2 (desc[3], desc[2])
 static ULONG mh(void){return (desc[1]-desc[0])&0x3fff;}
 static void mir(void*d,ULONG o,ULONG n){for(ULONG i=0;i<n;i++)((UCHAR*)d)[i]=f1[(desc[0]+o+i)&0x3fff];}
@@ -126,16 +136,16 @@ static UCHAR bdf[30000];static ULONG bdfn;static int encendida,trozos;
 static ULONG tl(UCHAR*b,ULONG o,UCHAR t,const void*d,ULONG n){b[o]=t;b[o+1]=n;b[o+2]=n>>8;memcpy(b+o+3,d,n);return o+3+n;}
 static void aviso(ULONG port,ULONG ord){UCHAR a[7]={4,1,0,ord,ord>>8,0,0};Manda(0x77,port,a,7);}
 static const UCHAR*cam(const UCHAR*p,ULONG n,UCHAR t,ULONG*l){ULONG o=7;while(o+3<=n){ULONG k=p[o+1]|p[o+2]<<8;if(p[o]==t){*l=k;return p+o+3;}o+=3+k;}return 0;}
-static int gpsn,gpsmal;static ULONG gpsord[20];static double glat=39.4913,glon=-0.4627;static ULONG gport;
+static int gpsn,gpsmal;static ULONG gpsord[20];static ULONG gport;
 static ULONG gav(UCHAR*a,ULONG ord,ULONG o){a[0]=4;a[1]=1;a[2]=0;a[3]=ord;a[4]=ord>>8;a[5]=o-7;a[6]=(o-7)>>8;return o;}
 static void GpsDa(int est,int con){UCHAR a[900];ULONG o=7,e=est,t=1;UCHAR s=1;float d=12.5f;o=tl(a,o,1,&e,4);o=tl(a,o,2,&s,1);if(con){o=tl(a,o,0x10,&glat,8);o=tl(a,o,0x11,&glon,8);o=tl(a,o,0x12,&d,4);o=tl(a,o,0x23,&t,4);UCHAR u[11]={5,1,0,2,0,3,0,4,0,5,0};o=tl(a,o,0x2c,u,11);}Manda(0x88,gport,a,gav(a,0x24,o));}
 static void GpsSat(int n){UCHAR a[900],l[600];l[0]=n;for(int i=0;i<n;i++){UCHAR*q=l+1+28*i;ULONG v=0xff,s=i%2?5:1,t=i<3?2:1;USHORT id=i+1;float f=i<3?30.5f+i:0;memset(q,0,28);memcpy(q,&v,4);memcpy(q+4,&s,4);memcpy(q+8,&id,2);q[10]=1;memcpy(q+11,&t,4);memcpy(q+24,&f,4);}ULONG o=7;UCHAR z=0;o=tl(a,o,1,&z,1);o=tl(a,o,0x10,l,1+28*n);Manda(0x88,gport,a,gav(a,0x25,o));}
 static void Recibe(UCHAR*d,ULONG n){ULONG q[8];memcpy(q,d,32);UCHAR*p=d+32;
+  if(q[4]){MS*m=cola[cu++]=calloc(1,sizeof(MS));ULONG r[13]={1,7,0,q[7],0,20,1,q[3],7,0,q[7]};memcpy(m->d,r,52);m->n=52;}
   if(q[1]==1&&q[7]==0x88||q[1]==1&&q[7]==0x99){gport=q[3];assert((p[5]|p[6]<<8)==q[5]-7);ULONG ord=p[3]|p[4]<<8,k;gpsord[gpsn++]=ord;const UCHAR*c=cam(p,q[5],1,&k);
    if(ord==0x21)assert(k==8&&*(ULONG64*)c==0x1f3);if(ord==0x22){assert(k==1&&c[0]==1);c=cam(p,q[5],0x13,&k);assert(k==4&&*(ULONG*)c==1000);}if(ord==0x38){assert(k==8);LONGLONG x=*(LONGLONG*)c-(LONGLONG)time(0)*1000;assert(x>-2000&&x<2000);}if(ord==0x3a)assert(*(ULONG*)c==1);
    if(ord==0x4a&&gpsmal)return;UCHAR r[60]={2};memcpy(r+1,p+1,4);USHORT ok[2]={0,0};ULONG o=tl(r,7,2,ok,4);if(ord==0x2d){UCHAR z=1;o=tl(r,o,1,&z,1);}r[5]=o-7;Manda(q[7],q[3],r,o);return;}
   if(q[1]==4&&*(ULONG*)(p+4)==64){MS*m=cola[cu++]=calloc(1,sizeof(MS));ULONG r[13]={1,4,0,0xfffffffe,0,20,1,0xfffffffe,4,69,1,0,0x77};memcpy(m->d,r,52);m->n=52;return;}
-  if(q[4]){MS*m=cola[cu++]=calloc(1,sizeof(MS));ULONG r[13]={1,7,0,q[7],0,20,1,q[3],7,0,q[7]};memcpy(m->d,r,52);m->n=52;}
   if(q[1]!=1)return;assert(q[7]==0x77&&(p[5]|p[6]<<8)==q[5]-7);
   ULONG ord=p[3]|p[4]<<8,k,o;UCHAR r[300];USHORT ok[2]={0,0};const UCHAR*c;r[0]=2;memcpy(r+1,p+1,4);
   if(ord==0x34){c=cam(p,q[5],0x10,&k);if(k==4){ok[0]=1;ok[1]=1;}}
@@ -384,12 +394,18 @@ int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);g_PAparato=g_PPapel=SIN_PUERTO;p
   extern int tkip;tkip=1;Orden_(Q_CLAVES,0,(void*)1,of_claves,sizeof of_claves);volt(2);assert(!ultreq&&tkip==3&&g_ClavePar);tkip=0;avn=0;}
  // la posicion: con el Wi-Fi en marcha
  {assert(GpsMil(0x41480000)==12500&&GpsMil(0xc1480000)==-12500&&!GpsMil(0)&&GpsMil(0x3a83126f)==1);double z[]={39.4913,-0.4627,0,179.9999999,-180};LONG w[]={394913000,-4627000,0,1799999999,-1800000000};for(int i=0;i<5;i++){LONG x=GpsGrados((void*)&z[i])-w[i];assert(x>=-1&&x<=1);}
-  GpsEmpezar(600);assert(!g_Gps.Va&&*Par(L"GpsEstado")==9);g_Serv[g_ServN].Servicio=16;g_Serv[g_ServN++].Puerto=0x88;g_Serv[g_ServN].Servicio=2;g_Serv[g_ServN++].Puerto=0x99;
-  for(int v=0;v<2;v++){gpsmal=v;gpsn=0;GpsEmpezar(600);assert(g_Gps.Va);for(int i=0;i<20;i++){GpsVuelta();volt(2);if(v&&g_Gps.Orden==0x4a&&g_Gps.Espera)g_Gps.Mando-=3001;}
+  GpsAbrir();GpsVuelta(1);assert(!g_GpsDicho&&!avisos[0]);GpsEmpezar(600);assert(!g_Gps.Va&&*Par(L"GpsEstado")==9);g_Serv[g_ServN].Servicio=16;g_Serv[g_ServN++].Puerto=0x88;g_Serv[g_ServN].Servicio=2;g_Serv[g_ServN++].Puerto=0x99;
+  for(int v=0;v<2;v++){gpsmal=v;gpsn=0;GpsEmpezar(600);assert(g_Gps.Va);for(int i=0;i<20;i++){GpsVuelta(1);volt(2);if(v&&g_Gps.Orden==0x4a&&g_Gps.Espera)g_Gps.Mando-=3001;}
    static const ULONG es[]={0x21,0x2d,0x3b,0x3a,0x4a,0x38,0x22};assert(gpsn==7&&!memcmp(gpsord,es,28)&&g_Gps.Paso==GPS_EN_MARCHA);
    GpsSat(9);volt(2);assert(*Par(L"GpsVistos")==9&&*Par(L"GpsSats")==3&&*Par(L"GpsFuerza")==32);GpsDa(1,0);volt(2);assert(*Par(L"GpsEstado")==1);GpsDa(0,1);volt(2);assert(*Par(L"GpsEstado")==2&&*Par(L"GpsDuda")==12&&*Par(L"GpsUsados")==5&&(LONG)*Par(L"GpsLon")<0);
    {UCHAR a[7];Manda(0x88,gport,a,gav(a,0x28,7));volt(2);assert(gpsn==8&&gpsord[7]==0x38);a[0]=4;Manda(0x88,gport,a,3);GpsSat(0);UCHAR b[40]={0};ULONG o=tl(b,7,0x10,"\x09xx",3);Manda(0x88,gport,b,gav(b,0x25,o));volt(3);}
-   g_Gps.Dura=0;usleep(2000);GpsVuelta();volt(2);assert(!g_Gps.Va&&gpsn==9&&gpsord[8]==0x23&&*Par(L"GpsEstado")==3);GpsDa(0,1);volt(2);}
+   g_Gps.Dura=0;usleep(2000);GpsVuelta(1);volt(2);assert(!g_Gps.Va&&gpsn==9&&gpsord[8]==0x23&&*Par(L"GpsEstado")==3);GpsDa(0,1);volt(2);}
+  // y pedida por Windows
+  assert(avisos[0]==1&&!avisos[2]);cbo.f(0,(void*)3,0);GpsVuelta(1);assert(avisos[0]==2);gpsmal=0;gpsn=0;*Par(L"GpsLat")=0;*Par(L"GpsEstado")=0;cbo.f(0,(void*)1,0);for(int i=0;i<20;i++){GpsVuelta(1);volt(2);}assert(g_Gps.Va&&!g_Gps.Prueba&&gpsn==7&&g_Gps.Paso==GPS_EN_MARCHA);
+  GpsSat(9);volt(1);GpsDa(0,1);volt(2);assert(avisos[2]==1&&avd&&avsat==9&&avus==3&&!*Par(L"GpsLat")&&!*Par(L"GpsEstado"));GpsDa(1,1);volt(2);assert(avisos[2]==2&&!avd);GpsDa(1,0);volt(2);assert(avisos[2]==2);
+  GpsEmpezar(60);assert(g_Gps.Prueba&&gpsn==7);GpsDa(0,1);volt(2);assert(*Par(L"GpsEstado")==2&&*Par(L"GpsLat")&&avisos[2]==3);g_Gps.Dura=0;usleep(2000);GpsVuelta(1);assert(g_Gps.Va&&!g_Gps.Prueba&&*Par(L"GpsEstado")==3);
+  cbo.f(0,(void*)2,0);GpsVuelta(1);assert(g_Gps.Va&&g_GpsSobra);cbo.f(0,(void*)1,0);GpsVuelta(1);assert(!g_GpsSobra);cbo.f(0,(void*)2,0);GpsVuelta(1);g_GpsSobra=Ms()-5001;GpsVuelta(1);volt(2);assert(!g_Gps.Va&&gpsn==8&&gpsord[7]==0x23);
+  cbo.f(0,(void*)1,0);GpsVuelta(1);assert(g_Gps.Va);GpsVuelta(0);assert(!g_Gps.Va&&avisos[1]==1);GpsVuelta(0);assert(avisos[1]==1);GpsVuelta(1);assert(avisos[0]==3&&!g_Gps.Va);g_GpsOtra=Ms()-10001;GpsVuelta(1);assert(g_Gps.Va);GpsFin(4);GpsCerrar();assert(avisos[1]==2&&!g_GpsQuiere);volt(3);
   assert(g_Conectado);int r0=rxc;manda(100);volt(3);assert(rxc==r0+1);puts("   posicion, bien");}
  // otro driver recoge la radio en marcha: aqui, todo lo suyo a basura y a seguir
  {UCHAR on=1;tn();WPon(&tt,0xa0,&on,1);Orden_(Q_RADIO,1,0,tr,tt.N);volt(1);akm=2;for(int i=0;i<80;i++)g_Red[i].Hay=0;Orden_(Q_BUSCAR,2,0,tr,0);volt(3);ciclo(400,7,0,0);

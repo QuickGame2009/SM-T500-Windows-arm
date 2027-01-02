@@ -251,6 +251,7 @@ static VOID Hilo(PVOID C)
         else { g_Lista = TRUE; g_Meneo = Ms(); BusquedaNuestra(); ParamPon(L"Hecho", 4); Log("==== RADIO LISTA por relevo"); }
         ParamPon(L"Paso", 0); KeSetEvent(&g_Sabida, 0, FALSE);
     }
+    GpsAbrir();
     for (t0 = Ms(); ; vueltas++) {
         const BOOLEAN todo = !g_Denso || !(vueltas & 7);        /* con mucho trafico, lo que casi nunca cambia se mira una de cada ocho */
         const ULONG64 antes7 = g_Cuenta[0] + g_Cuenta[1]; const LONGLONG q0 = KeQueryPerformanceCounter(NULL).QuadPart;
@@ -286,8 +287,8 @@ static VOID Hilo(PVOID C)
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
         OrdenesDecir();
-        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } { const ULONG s = ParamLee(L"Gps", 0); if (s) { ParamPon(L"Gps", 0); if (g_Gps.Va) GpsFin(g_Gps.Fijado ? 3 : 4); else if (g_Lista && !caido) GpsEmpezar(s); } } }
-        if (bien && !caido && !g_Can.Roto) GpsVuelta(); else g_Gps.Va = FALSE;
+        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } { const ULONG s = ParamLee(L"Gps", 0); if (s) { ParamPon(L"Gps", 0); if (g_Gps.Prueba) g_Gps.Dura = 0; else if (g_Lista && !caido) GpsEmpezar(s); } } }
+        GpsVuelta(bien && g_Lista && !caido && !g_Can.Roto);
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);
         if (movida && !fino) {
@@ -301,6 +302,7 @@ static VOID Hilo(PVOID C)
     if (reloj) ExDeleteTimer(reloj, TRUE, TRUE, NULL);
     if (g_AvisoPantalla) { PoUnregisterPowerSettingCallback(g_AvisoPantalla); g_AvisoPantalla = NULL; }
     if (!caido && !g_Can.Roto) GpsFin(4);
+    GpsCerrar();
     if (g_Lista && !caido && ParamLee(L"Relevo", 0)) { g_Cerrando = TRUE; if (RelevoRecoger()) RelevoDejar(); g_Cerrando = FALSE; g_Lista = FALSE; }
     if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }
     if (fino) ExSetTimerResolution(0, FALSE);
