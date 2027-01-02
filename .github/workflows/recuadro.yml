@@ -8,6 +8,5 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\directo-movil.zip C:\q; cd C:\q\directo-movil; $env:T500_PRUEBA='1'; Set-Content C:\Windows\T500Wifi.log 'x'
-          $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile("$pwd\PROBAR.ps1",[ref]$null,[ref]$e); "errores: $($e.Count)"; $e
-          cmd /c "PROBAR.cmd < nul"; exit 0
+          Expand-Archive dx\recoger-arranque.zip C:\q; cd C:\q\recoger-arranque; $env:T500_PRUEBA='1'
+          cmd /c "ARRANQUE.cmd < nul"; Expand-Archive arranque.zip C:\z; dir C:\z | select Name,Length; exit 0
