@@ -211,7 +211,9 @@ static VOID PuntoContestar(const ENCARGO *O)
     if (GestionMandar(b, o)) for (const ULONG t0 = Ms(); Ms() - t0 < 300 && !(g_Salio && g_SalioN == g_GestionN) && Vivo(); ) { Vuelta(); RedToca(); Espera(1); }
     Log("PUNTO: %02X:..:%02X %s (%u), modo %u, %u MHz, respuesta %s", c->Dir[0], c->Dir[5], si ? "DENTRO" : "no entra", motivo, e.Modo, e.Ancho, g_Salio && !g_SalioMal ? "recibida" : "sin confirmar");
     w = WNueva(); x = WAbre(&w, 0x76); WMas(&w, c->Dir, 6); W8b(&w, c->Re); W8b(&w, c->Re); W32b(&w, g_Pto.Segura ? 7 : 1); W32b(&w, g_Pto.Segura ? 4 : 0); W32b(&w, g_Pto.Segura ? 4 : 0); WCierra(&w, x);
-    WPon(&w, 0x2F, b + 24, o - 24); WPon(&w, 0x78, g_Pto.Bal + 12, g_Pto.BalN - 12); { const ULONG fis = e.Modo >= 8 ? 8 : e.Modo >= 4 ? 7 : g_Pto.Canal > 14 ? 4 : 6; WPon(&w, 0x19, &fis, 4); }
+    WPon(&w, 0x2F, b + 24, o - 24);
+    WPon(&w, 0x78, g_Pto.Bal, g_Pto.BalN);      /* la documentacion dice solo los campos, pero Windows se salta 12 bytes para buscar el RSN: con ellos fuera no lo encuentra y echa al cliente */
+    { const ULONG fis = e.Modo >= 8 ? 8 : e.Modo >= 4 ? 7 : g_Pto.Canal > 14 ? 4 : 6; WPon(&w, 0x19, &fis, 4); }
     if (si) { c->Aso = TRUE; RedAviso(A_FIN, O->Que, O->Tx, O->Puerto, 0, w.B, w.N); }
     else { if (c->Alta) EquipoBaja(c->Dir); RtlZeroMemory(c, sizeof(*c)); RedAviso(A_FIN, O->Que, O->Tx, O->Puerto, 0, w.B, w.N); }
     g_Cual = 0;

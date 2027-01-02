@@ -547,6 +547,9 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA); a.EvtCleanupCallback = EvtFuera;
     if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora", 0, 0); return STATUS_DEVICE_ALREADY_ATTACHED; }
     st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) { InterlockedExchange(&g_Una, 0); return st; }
+    if (NucleoRelevo()) {       /* para pruebas: Windows da por imprescindible un dispositivo ACPI y no deja pararlo, asi que no se podia cambiar de driver sin reiniciar */
+        WDF_DEVICE_STATE e; WDF_DEVICE_STATE_INIT(&e); e.NotDisableable = WdfFalse; WdfDeviceSetDeviceState(d, &e);
+    }
     LaTarjeta(d)->Triage = WdfGetTriageInfo(); LaTarjeta(d)->Dev = d; g_Dev = d;
     WIFI_DEVICE_CONFIG_INIT(&c, WDI_VERSION_LATEST, EvtOrden, EvtCrearTarjeta, EvtCrearDirecto);
     st = WifiDeviceInitialize(d, &c);

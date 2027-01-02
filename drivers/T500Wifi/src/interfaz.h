@@ -46,7 +46,7 @@ extern UCHAR g_DirPapel[6], g_DirAparato[6];                                    
 BOOLEAN NucleoDirecto(VOID);                                            /* hay que ofrecer Wi-Fi Direct a Windows? */
 VOID NucleoVuelca(PCSTR Que, ULONG Id, ULONG Puerto, const UCHAR *D, ULONG N);
 NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */
-VOID NucleoParar(VOID);
+VOID NucleoParar(VOID); BOOLEAN NucleoRelevo(VOID);
 VOID NucleoApagar(VOID);
 VOID NucleoLog(PCSTR Que, ULONG A, ULONG B);
 #ifdef __cplusplus
