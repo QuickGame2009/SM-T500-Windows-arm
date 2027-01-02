@@ -15,16 +15,17 @@
 #include "../../common/t500gps.h"
 #include "sesiones.h"
 
-static WDFDEVICE g_Dev; static WDFQUEUE g_Cola[S_CLASES], g_Oyen; static WDFWAITLOCK g_L; static WDFTIMER g_Reloj;
+static WDFDEVICE g_Dev; static WDFQUEUE g_Cola[S_CLASES], g_Oyen, g_Ayuda; static WDFWAITLOCK g_L; static WDFTIMER g_Reloj;
 static PCALLBACK_OBJECT g_Obj; static PVOID g_Reg; static BOOLEAN g_Activado = TRUE, g_Listo; static ULONG g_Dichas, g_Fijas, g_Corto;
 
 static ULONG Ms(VOID) { return (ULONG)(KeQueryInterruptTime() / 10000); }
 #ifdef GPS_FALSO                                 /* solo para probar en GitHub: sin modem, con una posicion inventada */
-static VOID Falso(ULONG Que);
-#define Avisa Falso
+static VOID Falso(ULONG Que, PVOID Dato);
+#define AvisaCon Falso
 #else
-static VOID Avisa(ULONG Que) { if (g_Obj) ExNotifyCallback(g_Obj, (PVOID)(ULONG_PTR)Que, NULL); }
+static VOID AvisaCon(ULONG Que, PVOID Dato) { if (g_Obj) ExNotifyCallback(g_Obj, (PVOID)(ULONG_PTR)Que, Dato); }
 #endif
+static VOID Avisa(ULONG Que) { AvisaCon(Que, NULL); }
 static VOID Coge(VOID) { WdfWaitLockAcquire(g_L, NULL); }
 static VOID Deja(VOID) { WdfWaitLockRelease(g_L); }
 
@@ -51,6 +52,8 @@ static VOID Cerrar(LONG I)
 }
 static VOID Receptor(BOOLEAN Antes) { const BOOLEAN ahora = SesEncendido(); if (ahora != Antes) Avisa(ahora ? T500GPS_EMPEZAR : T500GPS_PARAR); }
 
+#include "ayuda.h"
+
 /* De T500Wifi, en su hilo.  Los avisos nuestros tambien pasan por aqui: se dejan pasar sin coger el turno */
 static VOID Oye(PVOID C, PVOID Que, PVOID Dato)
 {
@@ -59,6 +62,8 @@ static VOID Oye(PVOID C, PVOID Que, PVOID Dato)
     if (q < T500GPS_LISTO) return;
     if (q == T500GPS_POSICION) { const T500GPS_DATO *d = (const T500GPS_DATO *)Dato; if (!d || d->Tam != sizeof(*d)) return; Coge(); if (g_Activado) { SesLlega(d, Ms()); Repartir(); } Deja(); return; }
     Coge();
+    if (q == T500GPS_PIDE) { AyudaSeguir(); Deja(); return; }
+    if (q == T500GPS_LISTO && !g_Listo) for (ULONG i = 0; i < TA_CLASES; i++) AyudaDar(i);
     if (q == T500GPS_LISTO) pide = SesEncendido();             /* T500Wifi acaba de (volver a) arrancar: no sabe que lo queremos */
     if ((q == T500GPS_LISTO) != g_Listo) { g_Listo = q == T500GPS_LISTO; Log("receptor %s", g_Listo ? "disponible" : "no disponible"); } else if (q == T500GPS_NO_ESTA) { Deja(); return; }
     Deja();
@@ -79,7 +84,7 @@ static VOID EvtInventa(WDFTIMER T)
     Oye(NULL, (PVOID)T500GPS_POSICION, &d);
     WdfTimerStart(T, WDF_REL_TIMEOUT_IN_SEC(1));
 }
-static VOID Falso(ULONG Que) { Log("falso: %u", Que); if (Que == T500GPS_PARAR) { g_InvVa = FALSE; return; } if (Que == T500GPS_EMPEZAR) { g_InvVa = TRUE; g_InvN = 0; } WdfTimerStart(g_Inventa, WDF_REL_TIMEOUT_IN_SEC(1)); }
+static VOID Falso(ULONG Que, PVOID Dato) { if (Que == T500GPS_AYUDA) { const T500GPS_AYUDAS *a = (const T500GPS_AYUDAS *)Dato; Log("falso: ayuda %u, %u bytes", a->Clase, a->N); return; } if (Que != T500GPS_EMPEZAR || !g_InvVa) Log("falso: %u", Que); if (Que == T500GPS_PARAR) { g_InvVa = FALSE; return; } if (Que == T500GPS_EMPEZAR) { g_InvVa = TRUE; g_InvN = 0; } WdfTimerStart(g_Inventa, WDF_REL_TIMEOUT_IN_SEC(1)); }
 #endif
 static BOOLEAN g_RelojVa;
 static VOID EvtReloj(WDFTIMER T) { Coge(); if (SesReloj(Ms())) Repartir(); if (g_RelojVa && !g_Ses[S_SEGUIDO].Va) g_RelojVa = FALSE; if (g_RelojVa) WdfTimerStart(T, WDF_REL_TIMEOUT_IN_SEC(1)); Deja(); }
@@ -97,7 +102,7 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         st = WdfRequestRetrieveOutputBuffer(R, sizeof(GNSS_DEVICE_CAPABILITY), &p, &n);
         if (NT_SUCCESS(st)) {
             GNSS_DEVICE_CAPABILITY *c = (GNSS_DEVICE_CAPABILITY *)p;
-            RtlZeroMemory(c, sizeof(*c)); c->Size = sizeof(*c); c->Version = GNSS_DRIVER_VERSION_5; c->SupportContinuousTracking = TRUE;
+            RtlZeroMemory(c, sizeof(*c)); c->Size = sizeof(*c); c->Version = GNSS_DRIVER_VERSION_5; c->SupportContinuousTracking = TRUE; c->RequireAGnssInjection = TRUE; c->AgnssFormatSupported = GNSS_AGNSSFORMAT_XTRA3; c->AgnssFormatPreferred = GNSS_AGNSSFORMAT_XTRA3;
             info = sizeof(*c);
         }
         break;
@@ -118,7 +123,7 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         if (c->CommandType == GNSS_SetLocationServiceEnabled) {
             Log("Windows: ubicacion %s", v ? "activada" : "desactivada");
             Coge(); antes = SesEncendido(); g_Activado = v != 0;
-            if (!v) { for (i = 0; i < S_CLASES; i++) if (g_Ses[i].Va) Cerrar(i); RtlZeroMemory(&g_Dato, sizeof(g_Dato)); g_HayDato = FALSE; }
+            if (!v) { for (i = 0; i < S_CLASES; i++) if (g_Ses[i].Va) Cerrar(i); RtlZeroMemory(&g_Dato, sizeof(g_Dato)); g_HayDato = FALSE; g_Ay[TA_SITIO].Llego = 0; RtlZeroMemory(&g_AyDato[TA_SITIO], sizeof(g_AyDato[0])); }
             Deja(); Receptor(antes);
         } else if (c->CommandType == GNSS_ResetEngine || c->CommandType == GNSS_ClearAgnssData || c->CommandType == GNSS_ForceOperationMode || c->CommandType == GNSS_ForceSatelliteSystem) { /* de pruebas: se aceptan y no hacen nada */ }
         else { Log("Windows: orden %X, sin hacer", c->CommandType); st = STATUS_NOT_SUPPORTED; }
@@ -130,6 +135,7 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         Coge(); antes = SesEncendido();
         st = !g_Activado ? STATUS_DEVICE_NOT_READY : Cod == IOCTL_GNSS_START_FIXSESSION ? SesEmpezar(s, WdfRequestGetFileObject(R), Ms()) : SesCambiar(s);
         if (g_Dichas < 40 || !NT_SUCCESS(st)) Log("sesion %u, clase %u: %s (%08X), pide %u m, cada %u s", s->FixSessionID, s->SessionType, Cod == IOCTL_GNSS_START_FIXSESSION ? "empieza" : "cambia", st, s->HorizontalAccuracy, s->SessionType == GNSS_FixSession_ContinuousTracking ? s->ContinuousParam.PreferredInterval : 0);
+        if (NT_SUCCESS(st)) AyudaSeguir();
         if (g_Ses[S_SEGUIDO].Va && !g_RelojVa) { g_RelojVa = TRUE; WdfTimerStart(g_Reloj, WDF_REL_TIMEOUT_IN_SEC(1)); }
         Deja(); Receptor(antes);
         break; }
@@ -148,12 +154,19 @@ static VOID EvtPide(WDFQUEUE Q, WDFREQUEST R, size_t Sale, size_t Entra, ULONG C
         if (i < 0) st = STATUS_INVALID_DEVICE_STATE; else { st = WdfRequestForwardToIoQueue(R, g_Cola[i]); if (NT_SUCCESS(st)) { Repartir(); Deja(); return; } }
         Deja();
         break;
-    case IOCTL_GNSS_LISTEN_AGNSS: case IOCTL_GNSS_LISTEN_ERROR: case IOCTL_GNSS_LISTEN_NI: case IOCTL_GNSS_LISTEN_NMEA: case IOCTL_GNSS_LISTEN_GEOFENCE_ALERT:
+    case IOCTL_GNSS_LISTEN_AGNSS:
+        st = WdfRequestForwardToIoQueue(R, g_Ayuda);
+        if (NT_SUCCESS(st)) { Coge(); AyudaSeguir(); Deja(); return; }
+        break;
+    case IOCTL_GNSS_LISTEN_ERROR: case IOCTL_GNSS_LISTEN_NI: case IOCTL_GNSS_LISTEN_NMEA: case IOCTL_GNSS_LISTEN_GEOFENCE_ALERT:
     case IOCTL_GNSS_LISTEN_GEOFENCES_TRACKINGSTATUS: case IOCTL_GNSS_LISTEN_DRIVER_REQUEST: case IOCTL_GNSS_LISTEN_BREADCRUMBING_ALERT:
         st = WdfRequestForwardToIoQueue(R, g_Oyen);         /* no tenemos nada que contarle: se queda esperando */
         if (NT_SUCCESS(st)) return;
         break;
-    case IOCTL_GNSS_INJECT_AGNSS: break;
+    case IOCTL_GNSS_INJECT_AGNSS:
+        st = WdfRequestRetrieveInputBuffer(R, FIELD_OFFSET(GNSS_AGNSS_INJECT, Time), &p, &n);
+        if (NT_SUCCESS(st)) AyudaLlega((const GNSS_AGNSS_INJECT *)p, n);
+        break;
     default: st = STATUS_NOT_SUPPORTED;
     }
     WdfRequestCompleteWithInformation(R, st, NT_SUCCESS(st) ? info : 0);
@@ -180,11 +193,11 @@ static NTSTATUS EvtEmpieza(WDFDEVICE D)
 static VOID EvtAcaba(WDFDEVICE D)
 {
     UNREFERENCED_PARAMETER(D);
-    Coge(); g_RelojVa = FALSE; Deja(); WdfTimerStop(g_Reloj, TRUE);
+    Coge(); g_RelojVa = g_RelojAyVa = FALSE; Deja(); WdfTimerStop(g_Reloj, TRUE); WdfTimerStop(g_RelojAy, TRUE);
     if (SesEncendido()) Avisa(T500GPS_PARAR);
     if (g_Reg) { ExUnregisterCallback(g_Reg); g_Reg = NULL; }
     if (g_Obj) { ObDereferenceObject(g_Obj); g_Obj = NULL; }
-    RtlZeroMemory(g_Ses, sizeof(g_Ses)); RtlZeroMemory(&g_Dato, sizeof(g_Dato)); g_HayDato = g_Listo = FALSE; g_Dev = NULL;
+    AyudaFin(); RtlZeroMemory(g_Ses, sizeof(g_Ses)); RtlZeroMemory(&g_Dato, sizeof(g_Dato)); g_HayDato = g_Listo = FALSE; g_Dev = NULL;
 }
 static NTSTATUS Crear(PWDFDEVICE_INIT I)
 {
@@ -202,13 +215,14 @@ static NTSTATUS Crear(PWDFDEVICE_INIT I)
     st = WdfWaitLockCreate(&a, &g_L); if (!NT_SUCCESS(st)) return st;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchParallel); qc.EvtIoDeviceControl = EvtPide; qc.PowerManaged = WdfFalse;
     st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, NULL); if (!NT_SUCCESS(st)) return st;
-    for (LONG i = 0; i <= S_CLASES; i++) {
+    for (LONG i = 0; i <= S_CLASES + 1; i++) {
         WDF_IO_QUEUE_CONFIG_INIT(&qc, WdfIoQueueDispatchManual); qc.PowerManaged = WdfFalse;
-        st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, i < S_CLASES ? &g_Cola[i] : &g_Oyen); if (!NT_SUCCESS(st)) return st;
+        st = WdfIoQueueCreate(d, &qc, WDF_NO_OBJECT_ATTRIBUTES, i < S_CLASES ? &g_Cola[i] : i == S_CLASES ? &g_Oyen : &g_Ayuda); if (!NT_SUCCESS(st)) return st;
     }
     WDF_TIMER_CONFIG_INIT(&tc, EvtReloj); tc.AutomaticSerialization = FALSE; tc.TolerableDelay = 500;       /* a PASSIVE no puede ser periodico: se vuelve a poner el solo */
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = d; a.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfTimerCreate(&tc, &a, &g_Reloj); if (!NT_SUCCESS(st)) return st;
+    WDF_TIMER_CONFIG_INIT(&tc, EvtRelojAy); tc.AutomaticSerialization = FALSE; tc.TolerableDelay = 5000; st = WdfTimerCreate(&tc, &a, &g_RelojAy); if (!NT_SUCCESS(st)) return st;
 #ifdef GPS_FALSO
     WDF_TIMER_CONFIG_INIT(&tc, EvtInventa); tc.AutomaticSerialization = FALSE; st = WdfTimerCreate(&tc, &a, &g_Inventa); if (!NT_SUCCESS(st)) return st;
 #endif

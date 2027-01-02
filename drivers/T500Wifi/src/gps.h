@@ -9,7 +9,7 @@
 #pragma once
 #include "../../common/t500gps.h"
 #define P_GPS 0x4004u
-enum { GPS_AVISOS, GPS_MODO_MODEM, GPS_BLOQUEO, GPS_ABRIR, GPS_SOLO, GPS_HORA, GPS_EMPEZAR, GPS_EN_MARCHA };
+enum { GPS_AVISOS, GPS_MODO_MODEM, GPS_BLOQUEO, GPS_ABRIR, GPS_SOLO, GPS_HORA, GPS_SITIO, GPS_EMPEZAR, GPS_EN_MARCHA };
 static struct {
     BOOLEAN Va, Espera, Fijado, Prueba; ULONG Paso, Puerto, Modem, Desde, Mando, Dura, Dicho, DichoSat, Avisos, Vistos, Seguidos, Mejor, Sesiones; USHORT Num, Orden;
 } g_Gps;
@@ -45,12 +45,14 @@ static VOID GpsManda(ULONG Puerto, USHORT Orden, UCHAR *M, ULONG N)
     g_Gps.Orden = Orden; g_Gps.Espera = TRUE; g_Gps.Mando = Ms();
     if (!QMandar(P_GPS, Puerto, M, N)) { Log("GPS: no se puede mandar la orden %X", Orden); g_Gps.Espera = FALSE; }
 }
+static ULONG GpsPonHora(UCHAR *M);
+#include "ayuda.h"
 static ULONG GpsPonHora(UCHAR *M)
 {
-    LARGE_INTEGER t; ULONG64 ms;
-    KeQuerySystemTime(&t);
+    LARGE_INTEGER t; ULONG64 ms; const BOOLEAN buena = g_AyHora != 0;
+    if (buena) t.QuadPart = g_AyHora + (LONG64)KeQueryInterruptTime(); else KeQuerySystemTime(&t);       /* la de internet, si la hay */
     ms = (ULONG64)t.QuadPart / 10000 - 11644473600000ull;       /* de 1601 a 1970 */
-    return Pon32(M, Pon(M, 7, 1, &ms, 8), 2, 5000);              /* con 5 s de duda */
+    return Pon32(M, Pon(M, 7, 1, &ms, 8), 2, buena ? 2000 : 5000);       /* ms de duda */
 }
 /* Segundos = 0: para Windows, hasta que no la quiera nadie */
 static VOID GpsEmpezar(ULONG Segundos)
@@ -72,6 +74,7 @@ static VOID GpsFin(ULONG Estado)
     if (g_Gps.Prueba) { g_Gps.Prueba = FALSE; ParamPon(L"GpsEstado", Estado); }
     if (g_Gps.Paso > GPS_EMPEZAR) GpsManda(g_Gps.Puerto, 0x23, m, Pon8(m, 7, 1, 1));
     g_Gps.Va = FALSE;
+    if (g_AyVa) { g_AyVa = g_AySeguir = FALSE; g_AyFalta |= 1 << TA_ORBITAS; }
     Log("GPS: parado a los %u s, %s; %u avisos", (Ms() - g_Gps.Desde) / 1000, g_Gps.Fijado ? "con posicion" : "sin posicion", g_Gps.Avisos);
 }
 static VOID GpsSatelites(const PAQ *P)
@@ -136,9 +139,10 @@ static VOID GpsLlega(const PAQ *P)
         LONG e = -1;
         if (L16(P->D + 1) != g_Gps.Num) return;
         if ((c = Campo(P, 2, &n)) != NULL && n >= 4) e = L16(c) ? (LONG)L16(c + 2) : 0;
-        Log("GPS: orden %X: %d", orden, e);
+        if (orden != g_AyOrden || e) Log("GPS: orden %X: %d", orden, e);
         if (orden == 0x2D && (c = Campo(P, 1, &n)) != NULL && n) Log("GPS: modo del modem: %u (0 en marcha, 1 bajo consumo, 2 pruebas, 3 desconectado)", c[0]);
         g_Gps.Espera = FALSE;
+        if (orden == g_AyOrden && e) AyudaFallo((ULONG)e);
         if (orden == 0x22 && e) GpsFin(8);
         return;
     }
@@ -149,8 +153,10 @@ static VOID GpsLlega(const PAQ *P)
     case 0x25: GpsSatelites(P); return;
     case 0x26: return;
     case 0x28: Log("GPS: pide la hora"); if (g_Gps.Va && !g_Gps.Espera) { UCHAR m[64]; GpsManda(g_Gps.Puerto, 0x38, m, GpsPonHora(m)); } return;
-    case 0x29: Log("GPS: pide las orbitas de los proximos dias (sin ellas tarda mas)"); return;
-    case 0x2A: Log("GPS: pide una posicion aproximada"); return;
+    case 0x29: AyudaPideOrbitas(P); return;
+    case 0x35: case 0xA7: if (orden == g_AyOrden) AyudaSigue(P); return;
+    case 0x39: Campo32(P, 1, &v); Log("GPS: posicion aproximada %s (%u)", v ? "rechazada" : "aceptada", v); return;
+    case 0x2A: if (g_AySitio.Duda) g_AyFalta |= 1 << TA_SITIO; else GpsAvisa(T500GPS_PIDE, NULL); Log("GPS: pide una posicion aproximada%s", g_AySitio.Duda ? "" : ", y no hay"); return;
     case 0x2B: Campo32(P, 1, &v); Log("GPS: receptor %s", v == 1 ? "encendido" : v == 2 ? "apagado" : "?"); return;
     case 0x2C: Campo32(P, 1, &v); if (++g_Gps.Sesiones <= 4) Log("GPS: sesion %s", v == 1 ? "empezada" : v == 2 ? "acabada" : "?"); return;
     case 0x3B: Campo32(P, 0x10, &v); Log("GPS: bloqueo %u (1 = sin bloqueo)", v); return;
@@ -162,7 +168,8 @@ static PCALLBACK_OBJECT g_GpsObj; static PVOID g_GpsReg;
 static VOID GpsOye(PVOID C, PVOID Que, PVOID Dato)            /* en el hilo de T500Gps: solo se apunta */
 {
     const ULONG q = (ULONG)(ULONG_PTR)Que;
-    UNREFERENCED_PARAMETER(C); UNREFERENCED_PARAMETER(Dato);
+    UNREFERENCED_PARAMETER(C);
+    if (q == T500GPS_AYUDA) { AyudaOye((const T500GPS_AYUDAS *)Dato); return; }
     if (q == T500GPS_EMPEZAR) g_GpsQuiere = 1; else if (q == T500GPS_PARAR) g_GpsQuiere = 0; else if (q == T500GPS_ESTAS) g_GpsPregunta = 1; else return;
     KeSetEvent(&g_Trabajo, 0, FALSE);
 }
@@ -179,26 +186,29 @@ static VOID GpsCerrar(VOID)
     if (g_GpsDicho) GpsAvisa(T500GPS_NO_ESTA, NULL);
     if (g_GpsReg) { ExUnregisterCallback(g_GpsReg); g_GpsReg = NULL; }
     if (g_GpsObj) { ObDereferenceObject(g_GpsObj); g_GpsObj = NULL; }
-    g_GpsDicho = FALSE; g_GpsQuiere = 0;
+    g_GpsDicho = FALSE; g_GpsQuiere = 0; AyudaFuera();
 }
 /* En cada vuelta del hilo.  Hay: la radio esta lista y el modem no se ha caido */
 static VOID GpsVuelta(BOOLEAN Hay)
 {
     UCHAR m[64]; ULONG o; ULONG64 av;
-    if (!Hay) { if (g_GpsDicho) { g_GpsDicho = FALSE; GpsAvisa(T500GPS_NO_ESTA, NULL); } g_Gps.Va = FALSE; return; }
+    if (!Hay) { if (g_GpsDicho) { g_GpsDicho = FALSE; GpsAvisa(T500GPS_NO_ESTA, NULL); } g_Gps.Va = FALSE; AyudaOtraVez(); return; }
+    AyudaCoge();
     if (!g_GpsDicho || g_GpsPregunta) { g_GpsPregunta = 0; if (GpsServicio(16)) { g_GpsDicho = TRUE; GpsAvisa(T500GPS_LISTO, NULL); } }
     if (g_Gps.Prueba && Ms() - g_Gps.Desde > g_Gps.Dura) { if (g_GpsQuiere) { g_Gps.Prueba = FALSE; ParamPon(L"GpsEstado", g_Gps.Fijado ? 3 : 4); } else GpsFin(g_Gps.Fijado ? 3 : 4); }
     if (g_GpsQuiere) { g_GpsSobra = 0; if (!g_Gps.Va && (!g_GpsOtra || Ms() - g_GpsOtra > 10000)) { g_GpsOtra = NoCero(Ms()); GpsEmpezar(0); } }
     else { g_GpsOtra = 0; if (g_Gps.Va && !g_Gps.Prueba) { if (!g_GpsSobra) g_GpsSobra = NoCero(Ms()); else if (Ms() - g_GpsSobra > 5000) { g_GpsSobra = 0; GpsFin(0); } } }
-    if (!g_Gps.Va || g_Gps.Paso >= GPS_EN_MARCHA) return;
-    if (g_Gps.Espera) { if (Ms() - g_Gps.Mando < 3000) return; Log("GPS: la orden %X no tiene respuesta", g_Gps.Orden); g_Gps.Espera = FALSE; }
+    if (!g_Gps.Va) return;
+    if (g_Gps.Espera) { if (Ms() - g_Gps.Mando < 3000) return; Log("GPS: la orden %X no tiene respuesta", g_Gps.Orden); g_Gps.Espera = FALSE; if (g_Gps.Orden == g_AyOrden) AyudaFallo(99); }
+    if (g_Gps.Paso >= GPS_EN_MARCHA) { AyudaVuelta(); return; }
     switch (g_Gps.Paso++) {
     case GPS_AVISOS: av = 0x1F3; GpsManda(g_Gps.Puerto, 0x21, m, Pon(m, 7, 1, &av, 8)); break;    /* posicion, satelites, lo que pide, receptor y sesion */
     case GPS_MODO_MODEM: if (g_Gps.Modem) GpsManda(g_Gps.Modem, 0x2D, m, 7); break;
     case GPS_BLOQUEO: GpsManda(g_Gps.Puerto, 0x3B, m, 7); break;
     case GPS_ABRIR: GpsManda(g_Gps.Puerto, 0x3A, m, Pon32(m, 7, 1, 1)); break;
     case GPS_SOLO: GpsManda(g_Gps.Puerto, 0x4A, m, Pon32(m, 7, 1, 4)); break;                     /* sin ayuda de la red movil: no hay */
-    case GPS_HORA: GpsManda(g_Gps.Puerto, 0x38, m, GpsPonHora(m)); break;
+    case GPS_HORA: g_AyFalta &= ~(1u << TA_HORA); GpsManda(g_Gps.Puerto, 0x38, m, GpsPonHora(m)); break;
+    case GPS_SITIO: if (g_AyFalta & 1 << TA_SITIO) AyudaSitio(); break;
     case GPS_EMPEZAR:                            /* sesion 1, seguido, lo mas preciso, con avisos intermedios, cada segundo */
         o = Pon8(m, 7, 1, 1); o = Pon32(m, o, 0x10, 1); o = Pon32(m, o, 0x11, 3); o = Pon32(m, o, 0x12, 1); o = Pon32(m, o, 0x13, 1000);
         GpsManda(g_Gps.Puerto, 0x22, m, o); break;
