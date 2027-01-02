@@ -231,7 +231,8 @@ static VOID Hilo(PVOID C)
     relevo = RelevoCoger();
     if (!relevo) MemoriaPedir();
     /* al encender la tablet, sin prisa: que arranquen antes el sonido y lo demas, que tambien usan TrustZone */
-    while (KeQueryInterruptTime() < 250000000ull && !KeReadStateEvent(&g_Fin)) { RedSinRadio(); Espera(100); }
+    { const ULONGLONG yo = KeQueryInterruptTime();       /* y si el encendido ha ido lento y ya han pasado, 4 s desde que nos cargan: antes arrancabamos a la vez que el ADSP */
+      while (!KeReadStateEvent(&g_Fin) && (KeQueryInterruptTime() < 250000000ull || (yo < 900000000ull && KeQueryInterruptTime() - yo < 40000000ull))) { RedSinRadio(); Espera(100); } }
     /* al encender, durante un rato Windows no deja guardar en el registro: sin poder apuntar el intento no se arranca, asi que se espera */
     for (ULONG v = 0; !(bien = ParamPon(L"Fallos", g_FallosVa)) && v < 60 && !KeReadStateEvent(&g_Fin); v++) for (ULONG k = 0; k < 10; k++) { RedSinRadio(); Espera(100); }
     una.Mask = 1;
