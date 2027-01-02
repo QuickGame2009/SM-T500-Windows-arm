@@ -8,11 +8,17 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\gps-2.zip C:\q; cd C:\q\gps-2
-          dir -Recurse -Filter *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) errores: $($e.Count)" }
-          foreach ($s in 'T500Wifi','T500Rpm') { sc.exe create $s type= kernel start= demand binPath= C:\Windows\System32\drivers\null.sys | Out-Null }
-          cmd /c "echo N| INSTALAR.cmd" 2>&1 | % { "$_" }
-          "--- dos veces"; cmd /c "echo N| INSTALAR.cmd" 2>&1 | Select-String 'Gps|raiz|Driver' | % { "$_" }
-          "--- dispositivos"; Get-PnpDevice | ? { $_.HardwareID -contains 'ROOT\T500Gps' } | % { "$($_.InstanceId) $($_.Class) $($_.Status) $($_.Problem)" }
-          bcdedit | Select-String testsigning
-          "--- probar"; $env:T500_PRUEBA=1; cmd /c "(echo S& echo ventana& echo x)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1" 2>&1 | % { "$_" -replace '-?\d+\.\d{5,}','N' }; exit 0
+          [Environment]::OSVersion.Version.ToString(); sc.exe qc lfsvc | Select-String 'START_NAME|START_TYPE'
+          Expand-Archive dx\gps-2.zip C:\q; copy dx\falso\* C:\q\gps-2\drivers\T500Gps\ -Force; cd C:\q\gps-2
+          $c='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location'; sp $c Value Allow; ni "$c\NonPackaged" -Force | Out-Null; sp "$c\NonPackaged" Value Allow
+          $c='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location'; ni $c -Force | Out-Null; sp $c Value Allow; ni "$c\NonPackaged" -Force | Out-Null; sp "$c\NonPackaged" Value Allow
+          ni 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration' -Force | Out-Null; sp 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration' Status 1
+          Restart-Service lfsvc -Force
+          dir drivers\T500Gps\*.cer | % { certutil -f -addstore Root $_.FullName | Out-Null; certutil -f -addstore TrustedPublisher $_.FullName | Out-Null }
+          drivers\T500Instalar.exe instalar drivers\T500Gps\T500Gps.inf ROOT\T500Gps; sleep 5
+          Get-PnpDevice | ? { $_.HardwareID -contains 'ROOT\T500Gps' } | % { "$($_.InstanceId) $($_.Class) $($_.Status) $($_.Problem)" }
+          "--- registro"; type C:\Windows\T500Gps.log
+          "--- probar"; $env:T500_PRUEBA=1; cmd /c "(echo S& echo ventana& echo x)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1" 2>&1 | % { "$_" }
+          "--- registro"; sleep 8; type C:\Windows\T500Gps.log
+          "--- quitar"; drivers\T500Instalar.exe quitar ROOT\T500Gps; sleep 2; sc.exe query T500Gps | Select-String STATE; type C:\Windows\T500Gps.log | select -last 3
+          Get-WinEvent -FilterHashtable @{LogName='System';StartTime=(Get-Date).AddMinutes(-8)} -ErrorAction SilentlyContinue | ? ProviderName -match 'PnP|lfsvc|Service Control' | select -first 8 | % { "$($_.Id) $($_.Message.Substring(0,[Math]::Min(150,$_.Message.Length)))" }; exit 0
