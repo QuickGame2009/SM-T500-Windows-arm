@@ -34,6 +34,10 @@ extern "C" int Probar()
             MIRA(8, WDI_INDICATION_ROAMING_NEEDED_PARAMETERS, ParseWdiIndicationRoamingNeededFromIhv, CleanupParsedWdiIndicationRoamingNeededFromIhv)
             MIRA(14, WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2pSendRequestActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2pSendRequestActionFrameCompleteFromIhv)
             MIRA(2000, WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED_PARAMETERS, ParseWdiIndicationP2pActionFrameReceivedFromIhv, CleanupParsedWdiIndicationP2pActionFrameReceivedFromIhv)
+            MIRA(15, WDI_INDICATION_P2P_SEND_RESPONSE_ACTION_FRAME_COMPLETE_PARAMETERS, ParseWdiIndicationP2pSendResponseActionFrameCompleteFromIhv, CleanupParsedWdiIndicationP2pSendResponseActionFrameCompleteFromIhv)
+            MIRA(18, WDI_INDICATION_SEND_AP_ASSOCIATION_RESPONSE_COMPLETE_PARAMETERS, ParseWdiIndicationSendApAssociationResponseCompleteFromIhv, CleanupParsedWdiIndicationSendApAssociationResponseCompleteFromIhv)
+            MIRA(2100, WDI_INDICATION_AP_ASSOCIATION_REQUEST_PARAMETERS, ParseWdiIndicationApAssociationRequestReceivedFromIhv, CleanupParsedWdiIndicationApAssociationRequestReceivedFromIhv)
+            MIRA(2200, WDI_INDICATION_P2P_GROUP_OPERATING_CHANNEL_PARAMETERS, ParseWdiIndicationP2pGroupOperatingChannelFromIhv, CleanupParsedWdiIndicationP2pGroupOperatingChannelFromIhv)
             MIRA(7, WDI_GET_STATISTICS_PARAMETERS, ParseWdiGetStatisticsFromIhv, CleanupParsedWdiGetStatisticsFromIhv)
             }
             Di("aviso %lu, %lu bytes, version %lx: %08lx\n", h[0], n, v, (ULONG)nd);

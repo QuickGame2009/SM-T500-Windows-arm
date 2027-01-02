@@ -229,6 +229,8 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
         case Q_PEDIR: id = WDI_INDICATION_P2P_SEND_REQUEST_ACTION_FRAME_COMPLETE; break;
         case Q_RESPONDER: id = WDI_INDICATION_P2P_SEND_RESPONSE_ACTION_FRAME_COMPLETE; break;
         case Q_GRUPO: id = WDI_INDICATION_START_AP_COMPLETE; break;
+        case Q_CERRAR: id = WDI_INDICATION_STOP_AP_COMPLETE; break;
+        case Q_DEJAR_ENTRAR: id = WDI_INDICATION_SEND_AP_ASSOCIATION_RESPONSE_COMPLETE; break;
         default: return;
         }
         break;
@@ -240,6 +242,8 @@ extern "C" VOID RedAviso(ULONG Aviso, ULONG Que, ULONG Tx, USHORT Puerto, LONG E
     case A_SAE: id = WDI_INDICATION_SAE_AUTH_PARAMS_NEEDED; break;
     case A_MEJOR: id = WDI_INDICATION_ROAMING_NEEDED; break;
     case A_ACCION: id = WDI_INDICATION_P2P_ACTION_FRAME_RECEIVED; break;
+    case A_PIDE_ENTRAR: id = WDI_INDICATION_AP_ASSOCIATION_REQUEST_RECEIVED; break;
+    case A_CANAL: id = WDI_INDICATION_P2P_GROUP_OPERATING_CHANNEL; break;
     default: return;
     }
     if (g_Cerrada || (!g_Ada && Aviso != A_FIN)) return;      /* quitando el driver ya no hay a quien avisar */
@@ -299,6 +303,8 @@ static VOID EvtOrden(WDFDEVICE, WIFIREQUEST Req)        /* puede llegar a DISPAT
     case WDI_TASK_P2P_SEND_REQUEST_ACTION_FRAME: que = Q_PEDIR; break;
     case WDI_TASK_P2P_SEND_RESPONSE_ACTION_FRAME: que = Q_RESPONDER; break;
     case WDI_TASK_START_AP: que = Q_GRUPO; break;
+    case WDI_TASK_STOP_AP: que = Q_CERRAR; break;
+    case WDI_TASK_SEND_AP_ASSOCIATION_RESPONSE: que = Q_DEJAR_ENTRAR; break;
     case WDI_SET_P2P_LISTEN_STATE: que = Q_ESCUCHAR; tarea = FALSE; break;
     case WDI_SET_ADVERTISEMENT_INFORMATION: que = Q_ANUNCIAR; tarea = FALSE; break;
     case WDI_SET_P2P_WPS_ENABLED: WifiRequestComplete(Req, STATUS_SUCCESS, CABE); return;
@@ -368,7 +374,7 @@ static const struct { UCHAR Papeles, Local, Dirs, Servicios, Tabla; } VARIANTE[]
     { 1, 1, 1, 0, 4 },      /* 1 */
     { 2, 1, 2, 0, 4 },      /* 2: una tarjeta para cada papel */
     { 2, 1, 2, 1, 4 },      /* 3: y servicios, como el ejemplo WDI de Microsoft */
-    { 1, 0, 1, 0, 4 },      /* 4: la direccion de siempre */
+    { 1, 0, 1, 0, 8 },      /* 4: la direccion de siempre, y hasta 8 clientes */
     { 4, 1, 4, 1, 8 },      /* 5 */
 };
 static VOID Ofrecer(WDFDEVICE D)
@@ -383,7 +389,7 @@ static VOID Ofrecer(WDFDEVICE D)
     RtlCopyMemory(w.DeviceAddress, g_Dir, 6); if (v.Local) w.DeviceAddress[0] |= 2;
     for (ULONG j = 0; j < ARRAYSIZE(dirs); j++) { RtlCopyMemory(dirs[j].Address, g_Dir, 6); dirs[j].Address[0] |= 2; dirs[j].Address[4] ^= (UCHAR)(0x80 + j); }
     RtlCopyMemory(g_DirAparato, w.DeviceAddress, 6); RtlCopyMemory(g_DirPapel, dirs[0].Address, 6);
-    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.ConcurrentGOCount = 1; w.ConcurrentClientCount = 1;
+    w.Size = sizeof(w); w.WFDRoleCount = v.Papeles; w.GOon5GHzBandSupported = TRUE; w.ConcurrentGOCount = 1; w.ConcurrentClientCount = 1;
     if (v.Servicios) { w.ServiceDiscoverySupported = w.ServiceNameDiscoverySupported = w.ServiceInformationDiscoverySupported = TRUE; w.ServiceNameAdvertisementsMaxBytesSupported = 500; w.ServiceInformationAdvertisementsMaxBytesSupported = 5000; }
     w.DiscoveryFilterListSize = 2; w.GOClientTableSize = v.Tabla; w.MaxVendorSpecificExtensionIESize = 255;
     w.ScanSSIDListSize = 4; w.DesiredSSIDListSize = 1; w.PrivacyExemptionListSize = 1; w.AssociationTableSize = v.Tabla; w.DefaultKeyTableSize = 4; w.WEPKeyValueMaxLength = 0x20;
@@ -541,6 +547,9 @@ static NTSTATUS EvtNuevo(WDFDRIVER, PWDFDEVICE_INIT Init)
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, TARJETA); a.EvtCleanupCallback = EvtFuera;
     if (InterlockedExchange(&g_Una, 1)) { NucleoLog("red: ya hay otro dispositivo T500Wifi; este se ignora", 0, 0); return STATUS_DEVICE_ALREADY_ATTACHED; }
     st = WdfDeviceCreate(&Init, &a, &d); if (!NT_SUCCESS(st)) { InterlockedExchange(&g_Una, 0); return st; }
+    if (NucleoRelevo()) {       /* para pruebas: Windows da por imprescindible un dispositivo ACPI y no deja pararlo, asi que no se podia cambiar de driver sin reiniciar */
+        WDF_DEVICE_STATE e; WDF_DEVICE_STATE_INIT(&e); e.NotDisableable = WdfFalse; WdfDeviceSetDeviceState(d, &e);
+    }
     LaTarjeta(d)->Triage = WdfGetTriageInfo(); LaTarjeta(d)->Dev = d; g_Dev = d;
     WIFI_DEVICE_CONFIG_INIT(&c, WDI_VERSION_LATEST, EvtOrden, EvtCrearTarjeta, EvtCrearDirecto);
     st = WifiDeviceInitialize(d, &c);

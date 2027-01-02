@@ -26,10 +26,22 @@ function Despues($porque) {       # dejar el Wi-Fi sin arrancar en el siguiente 
 function Relevo {
   if ((Get-ItemProperty $par -ErrorAction SilentlyContinue).Relevo -ne 1) { return $false }
   $v = Aparato T500Wifi; if (-not $v) { return $false }
-  Disable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue
-  for ($i = 0; $i -lt 40; $i++) { if ((Get-ItemProperty "$srv\T500Wifi\Sesion" -ErrorAction SilentlyContinue).Relevo) { Di '  la radio sigue en marcha: se cambia el driver sin reiniciar'; return $true }; Start-Sleep -Milliseconds 500 }
-  Enable-PnpDevice -InstanceId $v.InstanceId -Confirm:$false -ErrorAction SilentlyContinue       # al reiniciar tiene que estar puesto
-  $false
+  $dice = "$env:windir\T500Wifi-relevo.log"; "RELEVO $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-File $dice -Encoding utf8
+  $va = $false
+  # si Windows no deja parar el driver a la primera, otra vez sin el servicio de Wi-Fi, que es quien lo usa
+  . { foreach ($como in 'normal', 'sin el servicio de Wi-Fi') {
+    if ($como -ne 'normal') { Stop-Service WlanSvc -Force -ErrorAction SilentlyContinue }
+    "== $como"; pnputil /disable-device "$($v.InstanceId)" 2>&1; "codigo $LASTEXITCODE"
+    for ($i = 0; $i -lt 30 -and -not $va; $i++) { if ((Get-ItemProperty "$srv\T500Wifi\Sesion" -ErrorAction SilentlyContinue).Relevo) { $va = $true } else { Start-Sleep -Milliseconds 500 } }
+    $w = Get-PnpDevice -InstanceId $v.InstanceId -ErrorAction SilentlyContinue; "estado $($w.Status) $($w.Problem), la radio $(if ($va) { 'queda en marcha' } else { 'no se ha dejado' })"
+    if ($va) { break }
+    pnputil /enable-device "$($v.InstanceId)" 2>&1       # al reiniciar tiene que estar puesto
+    if ($w.Problem -match 'DISABLED') { break }           # se ha parado, pero sin dejar la radio: ya no hay nada que repetir
+  } } *>&1 | Out-File $dice -Append -Encoding utf8
+  Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue | Where-Object ProviderName -match 'PnP' | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.Id) $($_.Message)" } | Out-File $dice -Append -Encoding utf8
+  Copy-Item $log "$env:windir\T500Wifi-antes.log" -Force -ErrorAction SilentlyContinue
+  if ($va) { Di '  la radio sigue en marcha: se cambia el driver sin reiniciar' } else { Start-Service WlanSvc -ErrorAction SilentlyContinue }
+  $va
 }
 . (Join-Path (Split-Path $aqui) 'android.ps1')       # leer las particiones de Android
 

@@ -8,8 +8,8 @@
 extern "C" {
 #endif
 
-enum { Q_NADA, Q_BUSCAR, Q_CONECTAR, Q_CAMBIAR, Q_DESCONECTAR, Q_REINICIAR, Q_RADIO, Q_MODO, Q_CLAVES, Q_CLAVES_FUERA, Q_SAE, Q_DESCUBRIR, Q_ESCUCHAR, Q_ANUNCIAR, Q_PEDIR, Q_RESPONDER, Q_GRUPO };   /* ordenes de Windows */
-enum { A_FIN, A_REDES, A_ASOCIADO, A_DESASOCIADO, A_ENLACE, A_RADIO, A_SAE, A_MEJOR = 8, A_ACCION = 20 };                                                      /* avisos nuestros */
+enum { Q_NADA, Q_BUSCAR, Q_CONECTAR, Q_CAMBIAR, Q_DESCONECTAR, Q_REINICIAR, Q_RADIO, Q_MODO, Q_CLAVES, Q_CLAVES_FUERA, Q_SAE, Q_DESCUBRIR, Q_ESCUCHAR, Q_ANUNCIAR, Q_PEDIR, Q_RESPONDER, Q_GRUPO, Q_CERRAR, Q_DEJAR_ENTRAR };   /* ordenes de Windows */
+enum { A_FIN, A_REDES, A_ASOCIADO, A_DESASOCIADO, A_ENLACE, A_RADIO, A_SAE, A_MEJOR = 8, A_ACCION = 20, A_PIDE_ENTRAR, A_CANAL };                                                      /* avisos nuestros */
 
 typedef struct _ENCARGO {
     LIST_ENTRY Lista;
@@ -46,7 +46,7 @@ extern UCHAR g_DirPapel[6], g_DirAparato[6];                                    
 BOOLEAN NucleoDirecto(VOID);                                            /* hay que ofrecer Wi-Fi Direct a Windows? */
 VOID NucleoVuelca(PCSTR Que, ULONG Id, ULONG Puerto, const UCHAR *D, ULONG N);
 NTSTATUS NucleoEmpezar(UCHAR Mac[6]);                                   /* PASSIVE.  La primera vez espera a que la radio diga su direccion */
-VOID NucleoParar(VOID);
+VOID NucleoParar(VOID); BOOLEAN NucleoRelevo(VOID);
 VOID NucleoApagar(VOID);
 VOID NucleoLog(PCSTR Que, ULONG A, ULONG B);
 #ifdef __cplusplus

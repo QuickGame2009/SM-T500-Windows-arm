@@ -54,6 +54,8 @@ static UCHAR g_MacDos[6]; static BOOLEAN g_PapelAlta;                   /* la di
 static const UCHAR *Yo(VOID) { return g_Cual ? g_MacDos : g_Mac; }
 static ULONG DeQuien(const UCHAR *Punto) { return !memcmp(Punto, g_ApT[1], 6) ? 1 : !memcmp(Punto, g_ApT[0], 6) ? 0 : g_Cual; }
 static ULONG g_Balizas;
+static BOOLEAN g_PtoVa;                         /* la segunda conexion es un punto de acceso nuestro, y esta abierto (punto.h) */
+static VOID DbmPon(const UCHAR *Punto, LONG Dbm) { for (ULONG i = 0; i < 2; i++) if (!memcmp(Punto, g_ApT[i], 6)) { g_DbmT[i] = Dbm; return; } }
 static BOOLEAN g_ClaveParT[2];
 #define g_ClavePar g_ClaveParT[g_Cual]
                     /* ya esta puesta nuestra clave: lo que salga, cifrado */
@@ -75,6 +77,8 @@ static ULONG CanalDicho(const UCHAR *Ies, ULONG N)
     return p && k == 1 && MhzDe(p[0]) ? p[0] : 0;
 }
 static VOID GestionPunto(const UCHAR *D, ULONG N, UCHAR tipo);
+static BOOLEAN PuntoLlega(const UCHAR *D, ULONG N, UCHAR Tipo, ULONG Canal);    /* wdi.h */
+static VOID LuegoSaQuery(const UCHAR *D, ULONG N);
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
 {
     const UCHAR tipo = N ? D[0] & 0xFC : 0;
@@ -102,6 +106,7 @@ static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm)
         { const UCHAR w = WpsEstado(r->T + 36, r->N - 36); static ULONG dichos; if ((w == 3) != (r->Wps == 3) && dichos++ < 40) Log("WPS: el punto %02X:..:%02X (canal %u) %s", r->Dir[0], r->Dir[5], r->Canal, w == 3 ? "ESPERA A ALGUIEN: le han dado al boton" : "ya no espera"); r->Wps = w; }
         return;
     }
+    if (PuntoLlega(D, N, tipo, Canal)) return;
     if (tipo == 0xD0 && DirectoAccion(D, N, Canal)) return;
     { const ULONG antes = g_Cual; g_Cual = DeQuien(D + 10); if (!memcmp(D + 10, g_Ap, 6)) GestionPunto(D, N, tipo); g_Cual = antes; }
 }
@@ -109,7 +114,7 @@ static VOID GestionPunto(const UCHAR *D, ULONG N, UCHAR tipo)          /* del pu
 {
     g_OyoAlgo = Ms();
     if (tipo == 0xB0 || tipo == 0x10 || tipo == 0x30) { if (!g_Resp.Hay) { g_Resp.N = min(N, sizeof(g_Resp.T)); RtlCopyMemory(g_Resp.T, D, g_Resp.N); g_Resp.Hay = TRUE; } }
-    else if (tipo == 0xD0) GestionResponder(D, N);
+    else if (tipo == 0xD0) LuegoSaQuery(D, N);
     else if ((tipo == 0xC0 || tipo == 0xA0) && (!(g_Mfp && g_ClavePar) || (D[1] & 0x40))) {        /* con la gestion protegida, las que vengan sin proteger pueden ser de cualquiera */
         const ULONG o = D[1] & 0x40 ? 32 : 24;  /* la radio la descifra, pero deja puestos los 8 bytes de delante */
         g_CorteMotivo = N >= o + 2 ? L16(D + o) : 0; Log("802.11: el punto de acceso nos echa (motivo %u)", g_CorteMotivo); g_Corte = TRUE; }
@@ -330,16 +335,19 @@ static BOOLEAN VdevEmpezar(const ENLACE *E)
     return TRUE;
 }
 static BOOLEAN PuntoOrden(ULONG Tipo, ULONG Id, const UCHAR *A, ULONG N) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, Tipo, N); p[0] = g_Cual; PonMac(p + 1, A); return WmiMandar(&o, Id); }
+static VOID EquipoBaja(const UCHAR *A) { g_EquipoFuera = FALSE; if (PuntoOrden(0x62, 0x6002, A, 12) && TieneServicio(92)) RadioEspera(&g_EquipoFuera, 500); }     /* y espera a que se haya ido */
 static BOOLEAN PuntoPon(ULONG Id, ULONG V) { ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x64, 20); p[0] = g_Cual; PonMac(p + 1, g_Ap); p[3] = Id; p[4] = V; return WmiMandar(&o, 0x6004); }
 
+static UCHAR g_ConPermisoT[2];                   /* clases para las que el punto de acceso exige pedir permiso: no se usan */
 /* Turnos para salir segun la prioridad (WMM), los que manda el punto de acceso; si no dice nada, los normales */
 static VOID TurnosPoner(const UCHAR *Ies, ULONG N)
 {
     /* en la radio van normal, fondo, video y voz, que es el orden del campo.  Cada uno: hueco, espera minima y maxima, tiempo seguido (32 us) */
     ULONG t[4][4] = { { 3, 15, 1023, 0 }, { 7, 15, 1023, 0 }, { 2, 7, 15, 94 }, { 2, 3, 7, 47 } }, k, *p; const UCHAR *w = Ies, *r; ORDEN o = Nueva();
+    g_ConPermisoT[g_Cual] = 0;
     for (ULONG q = N; (r = Ie(w, q, 221, &k)) != NULL; q -= (ULONG)(r + k - w), w = r + k)
         if (k >= 24 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 2 && r[4] == 1) {
-            for (ULONG i = 0; i < 4; i++) { const UCHAR *a = r + 8 + 4 * i; const ULONG c = (a[0] >> 5) & 3; if ((a[0] & 15) < 2) continue; t[c][0] = a[0] & 15; t[c][1] = (1u << (a[1] & 15)) - 1; t[c][2] = (1u << (a[1] >> 4)) - 1; t[c][3] = L16(a + 2); }
+            for (ULONG i = 0; i < 4; i++) { const UCHAR *a = r + 8 + 4 * i; const ULONG c = (a[0] >> 5) & 3; if (a[0] & 0x10) g_ConPermisoT[g_Cual] |= 1 << c; if ((a[0] & 15) < 2) continue; t[c][0] = a[0] & 15; t[c][1] = (1u << (a[1] & 15)) - 1; t[c][2] = (1u << (a[1] >> 4)) - 1; t[c][3] = L16(a + 2); }
             break;
         }
     p = Tlv(&o, 0xC7, 116); p[0] = g_Cual;
@@ -365,15 +373,22 @@ static VOID Llamarlo(const ENLACE *E)
     GestionMandar(b, o);
 }
 
-/* Lo que hemos acordado con el punto de acceso */
+/* Lo que hemos acordado con el punto de acceso, o con un cliente cuando el punto de acceso somos nosotros.  Un cliente dice todo lo que sabe hacer: a la
+   radio solo se le cuenta lo que sabemos los dos, como mac80211 */
 static BOOLEAN PuntoContar(ENLACE *E)
 {
+    const BOOLEAN cliente = g_Cual && g_PtoVa;
     const UCHAR *ies = E->Contesta + 6, *h = NULL, *v = NULL, *r, *w; const ULONG n = E->ContestaN - 6; ULONG k, marcas = 1, vel = 0, caps = 0, ht = 0, vht = 0, mpdu = 0xFFFF, nl = 0; UCHAR lv[32]; ORDEN o; ULONG *p; USHORT m1 = 0, m2 = 0, x1 = 0, x2 = 0;
     E->Wmm = FALSE;
     for (ULONG i = 0; i < 2; i++) { r = Ie(ies, n, i ? 50 : 1, &k); for (ULONG j = 0; r && j < k && nl < sizeof(lv); j++) lv[nl++] = r[j]; }
     w = ies; for (ULONG q = n; (r = Ie(w, q, 221, &k)) != NULL; ) { if (k >= 4 && r[0] == 0 && r[1] == 0x50 && r[2] == 0xF2 && r[3] == 2) { marcas |= 2; E->Wmm = TRUE; break; } q -= (ULONG)(r + k - w); w = r + k; }
     if (E->Modo >= 4 && (h = Ie(ies, n, 45, &k)) != NULL && k >= 26) {
-        marcas |= 0x1002; E->Wmm = TRUE; ht = L16(h); vel = 8; mpdu = (1u << (13 + (h[2] & 3))) - 1;
+        marcas |= 0x1002; E->Wmm = TRUE; ht = L16(h);
+        if (cliente) {
+            UCHAR m[28]; ULONG yo; HtMeter(m, E); yo = L16(m + 2);
+            ht &= yo | ~0x1073u; if (!(yo & 0x80)) ht &= ~0x300u; if (!(yo & 0x300)) ht &= ~0x80u;
+        }
+        vel = 8; mpdu = (1u << (13 + (h[2] & 3))) - 1;
         if ((ht & 1) && (g_HtCap & 0x40)) marcas |= 0x10000;
         if (E->Ancho >= 40) { marcas |= 0x2000; vel |= 2; }
         if (ht & 0x60) vel |= 4;
@@ -384,10 +399,18 @@ static BOOLEAN PuntoContar(ENLACE *E)
         marcas |= 0x2000000; vht = L32(v); mpdu = max(mpdu, (1u << (13 + ((vht >> 23) & 7))) - 1);
         x1 = (USHORT)L16(v + 6); m1 = (USHORT)L16(v + 4); x2 = (USHORT)L16(v + 10); m2 = (USHORT)L16(v + 8);
         if (E->Ancho == 80) marcas |= 0x4000000;
+        if (cliente) {
+            UCHAR m[14]; ULONG yo; VhtMeter(m); yo = L32(m + 2);
+            vht = (vht & 0x3FE00010) | min(vht & 3, yo & 3) | (vht & yo & 0x20) | (yo & 0x80 ? vht & 0x700 : 0) | (yo & 0x700 ? vht & 0x80 : 0);
+            m1 |= 0xFFFC; m2 |= 0xFFFC;
+        }
     }
-    if (E->Akm) marcas |= 4;
+    /* 4 = no le dejes pasar hasta que tenga clave.  A un cliente no se le pone, igual que Linux: junto con el permiso (1), la radio le quiere poner ya una
+       clave que todavia no existe y se cae (wal_peer_set_param:2100).  Hasta que la tiene, lo que no sea el saludo lo tiran PuntoDatos y Windows */
+    if (E->Akm && !cliente) marcas |= 4;
     if (E->Mfp) marcas |= 0x8000000;
     caps = L16(E->Contesta);
+    if (cliente) Log("PUNTO: con %02X:..:%02X: marcas %X, HT %X, VHT %X", E->Dir[0], E->Dir[5], marcas, ht, vht);
     o = Nueva(); p = Tlv(&o, 0x65, 76);
     PonMac(p, E->Dir); p[2] = g_Cual; p[3] = 1; p[4] = E->Aid; p[5] = marcas; p[6] = caps; p[7] = 1; p[8] = ht; p[9] = mpdu; p[10] = h ? ((h[2] >> 2) & 7 ? 1u << (((h[2] >> 2) & 7) > 3 ? ((h[2] >> 2) & 7) - 3 : 0) : 0) : 0; p[11] = vel; p[12] = 1;
     p[13] = vht; p[14] = E->Modo; p[17] = nl; p[18] = h ? 8 : 0;

@@ -349,6 +349,7 @@ VOID NucleoParar(VOID)
     KeWaitForSingleObject(g_Hilo, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(g_Hilo); g_Hilo = NULL;
 }
+BOOLEAN NucleoRelevo(VOID) { return ParamLee(L"Relevo", 0) != 0; }
 VOID NucleoApagar(VOID) { ParamPon(L"Fallos", 0); }     /* la tablet se apaga: no es un cuelgue */
 VOID NucleoLog(PCSTR Que, ULONG A, ULONG B) { Log(Que, A, B); }
 /* Parameters\Directa = 1: Windows tiene Wi-Fi Direct.  Si la vez anterior se corto al ponerlo (DirectaVa), este encendido va sin el */

@@ -281,7 +281,7 @@ static const UCHAR *Marca(const UCHAR *D, ULONG N, ULONG Que, ULONG K, ULONG *Ta
     return NULL;
 }
 
-static volatile BOOLEAN g_ServListo, g_RadioVa, g_VersionHtt, g_VdevEmpezo, g_VdevParo, g_ClavePuesta, g_BuscaFin, g_EnCanal, g_Salio; static ULONG g_SalioN, g_SalioMal;
+static volatile BOOLEAN g_ServListo, g_RadioVa, g_VersionHtt, g_VdevEmpezo, g_VdevParo, g_ClavePuesta, g_BuscaFin, g_EnCanal, g_Salio, g_EquipoFuera; static ULONG g_SalioN, g_SalioMal;
 static ULONG g_Serv1[32], g_VdevMal, g_ReqN, g_VerHtt, g_Buscando; static struct { ULONG Id, Tam, Info, Uds; } g_Req[16];
 static UCHAR g_Mac[6]; static ULONG g_Rd, g_HtCap, g_VhtCap, g_VhtMcs, g_Cadenas, g_Tx2, g_Bajo2, g_Alto2, g_Bajo5, g_Alto5;
 #define TieneServicio(s) ((g_Serv1[(s) / 4] >> ((s) % 4)) & 1)
@@ -290,6 +290,7 @@ static UCHAR g_Mac[6]; static ULONG g_Rd, g_HtCap, g_VhtCap, g_VhtMcs, g_Cadenas
    repetido, y los nombres de siempre son los de la que toca: g_Cual.  Lo que llega se mira de quien es, y se cambia mientras se atiende */
 static ULONG g_Cual;
 static ULONG DeQuien(const UCHAR *Punto);                                     /* redes.h */
+static VOID DbmPon(const UCHAR *Punto, LONG Dbm); static VOID NoContesta(const UCHAR *Dir); static VOID CuentasLlegan(const UCHAR *D, ULONG N);
 static VOID GestionLlega(const UCHAR *D, ULONG N, ULONG Canal, LONG Dbm);     /* redes.h: una trama de gestion */
 static ULONG g_SinBalizasT[2];
 #define g_SinBalizas g_SinBalizasT[g_Cual]
@@ -338,8 +339,11 @@ static VOID WmiLlega(const UCHAR *D, ULONG N)
     case 0x5003: g_ClavePuesta = TRUE; break;
     case 0xB001: p = Marca(D, N, 0x30, 0, &t); Log("WMI: cambio de cobertura, motivo %u", p && t >= 8 ? L32(p + 4) : 0); if (p && t >= 8 && (L32(p + 4) & 0xF) == 2) g_SinBalizasT[L32(p) == 1] = Ms() | 1; break;
     case 0x7006: p = Marca(D, N, 0x1A7, 0, &t); if (p && t >= 8) { g_SalioN = L32(p); g_SalioMal = L32(p + 4); g_Salio = TRUE; } break;      /* una trama de gestion ha salido: 0 = y han dicho que la tienen */
-    case 0x6001: { const ULONG a = g_Cual; p = Marca(D, N, 0x2B, 0, &t); if (p && t >= 6) g_Cual = DeQuien(p); Log("WMI: el punto de acceso no contesta (%u)", g_Cual); SeCorto(1); g_Cual = a; break; }
-    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x1D004: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7007: case 0x1D00A: break;
+    case 0x6001: p = Marca(D, N, 0x2B, 0, &t); if (p && t >= 6) NoContesta(p); else SeCorto(1); break;
+    case 0x6007: g_EquipoFuera = TRUE; break;
+    case 0x6006: break;                         /* lo acordado con un equipo, apuntado */
+    case 0x1D004: CuentasLlegan(D, N); break;
+    case 0x1D003: case 0x1D005: case 0x1D011: case 0x1D00D: case 0x4002: case 0x4003 /* pulsos de radar */: case 0x7007: case 0x1D00A: break;
     default: { static ULONG vistos; if (vistos++ < 30) Log("WMI: aviso %X, %u bytes", id, N); break; }
     }
 }
@@ -430,7 +434,7 @@ static VOID HttLlega(const UCHAR *D, ULONG N)
             if (!b) { g_RxMal++; if (g_RxMal < 5) Log("HTT: buffer desconocido %llX", f); continue; }
             CacheVacia(b, RX_CAB + min(tam, 2048 - RX_CAB));
             at = *(volatile ULONG *)b;
-            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) g_DbmT[DeQuien(b + RX_CAB + 10)] = (LONG)b[120] - 95; DatosLlegan(b + RX_CAB, tam, SumaBien(at, L32(b + 32))); } else g_RxMal++;
+            if ((at & 0x80000000) && !(at & 0x70000000) && !(D[1] & 0x20) && tam <= 2048 - RX_CAB) { g_RxPaq++; if ((at & 1) && b[120] && b[120] < 0x80) DbmPon(b + RX_CAB + 10, (LONG)b[120] - 95); DatosLlegan(b + RX_CAB, tam, SumaBien(at, L32(b + 32))); } else g_RxMal++;
             *(volatile ULONG *)b = 0; CacheVacia(b, 4);
             ((volatile ULONG64 *)g_RxAn.V)[g_RxPone] = f; g_RxPone = (g_RxPone + 1) & (RX_N - 1);
         }
