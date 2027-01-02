@@ -8,12 +8,12 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\SM-T500-wifi-2027-01-02.zip C:\q; cd C:\q\SM-T500-wifi
+          Expand-Archive dx\gps-1.zip C:\q; cd C:\q\gps-1
           dir -Recurse -Filter *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) errores: $($e.Count)" }
-          "--- sin nada"; cmd /c "echo.| INSTALAR.cmd"
-          "--- con los servicios"; foreach ($s in 'T500Wifi','T500Rpm') { sc.exe create $s type= kernel start= demand binPath= C:\Windows\System32\drivers\null.sys | Out-Null }
-          cmd /c "echo N| INSTALAR.cmd"
-          reg query HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters
-          "--- firma"; foreach ($a in 'Root','TrustedPublisher') { certutil -f -addstore $a drivers\T500Wifi\T500Wifi.cer | Out-Null }
-          Get-AuthenticodeSignature drivers\T500Wifi\T500Wifi.sys, drivers\T500Wifi\t500wifi.cat | % { "$($_.Status) $(Split-Path $_.Path -Leaf)" }
-          pnputil /add-driver drivers\T500Wifi\T500Wifi.inf; exit 0
+          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null
+          Set-Content C:\Windows\T500Wifi.log "12:00 GPS: hola`r`n12:00 WDI: mi red secreta"
+          $j = Start-Job { $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; while (!(gp $k).Gps) { sleep -m 300 }; sp $k Gps 0; sp $k GpsEstado 1; sp $k GpsVistos 9; sleep 6; sp $k GpsSats 5
+            reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters /v GpsLat /t REG_DWORD /d 394913000 /f; reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters /v GpsLon /t REG_DWORD /d 4290340296 /f; sp $k GpsSegundos 6; sp $k GpsDuda 12; sp $k GpsUsados 5; sp $k GpsEstado 2
+            while (!(gp $k).Gps) { sleep -m 300 }; sp $k GpsEstado 3 }
+          cmd /c "(echo S& echo ventana)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1"
+          "--- zip"; Expand-Archive gps.zip z; dir z -Name; type z\*; "--- registro"; (gp $k | select Gps*) | fl; exit 0
