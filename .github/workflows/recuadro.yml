@@ -8,14 +8,12 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 1
-          $f = 'dx\ESCRITORIO-REMOTO.cmd'; $t = [IO.File]::ReadAllText((Resolve-Path $f)); $e = $null
-          $null = [Management.Automation.Language.Parser]::ParseInput($t.Substring($t.LastIndexOf('#INICIO#')), [ref]$null, [ref]$e); "errores: $($e.Count)"; $e
-          cmd /c "echo.| $f" 2>&1 | % { "$_" -replace '\d+\.\d+\.\d+\.\d+', 'IP' }
-          "deny=" + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections
-          Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' | % { "$($_.Name) $($_.Enabled) $(($_ | Get-NetFirewallAddressFilter).RemoteAddress)" }
-          # deteccion de usuario sin contrasena
-          net accounts /minpwlen:0 | Out-Null
-          New-LocalUser vacio -NoPassword | Out-Null; New-LocalUser lleno -Password (ConvertTo-SecureString 'Xy9!prueba77' -AsPlainText -Force) | Out-Null
-          $s = $t.Substring($t.LastIndexOf('#INICIO#')); iex ($s.Substring(0, $s.IndexOf('function Texto')))
-          $u = 'vacio'; "vacio: $(SinClave) $cod"; net user vacio /logonpasswordchg:no | Out-Null; "vacio2: $(SinClave) $cod"; net user vacio3 /add | Out-Null; $u = 'vacio3'; "vacio3: $(SinClave) $cod"; $u = 'lleno'; "lleno: $(SinClave) $cod"; exit 0
+          Expand-Archive dx\SM-T500-wifi-2027-01-02.zip C:\q; cd C:\q\SM-T500-wifi
+          dir -Recurse -Filter *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) errores: $($e.Count)" }
+          "--- sin nada"; cmd /c "echo.| INSTALAR.cmd"
+          "--- con los servicios"; foreach ($s in 'T500Wifi','T500Rpm') { sc.exe create $s type= kernel start= demand binPath= C:\Windows\System32\drivers\null.sys | Out-Null }
+          cmd /c "echo N| INSTALAR.cmd"
+          reg query HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters
+          "--- firma"; foreach ($a in 'Root','TrustedPublisher') { certutil -f -addstore $a drivers\T500Wifi\T500Wifi.cer | Out-Null }
+          Get-AuthenticodeSignature drivers\T500Wifi\T500Wifi.sys, drivers\T500Wifi\t500wifi.cat | % { "$($_.Status) $(Split-Path $_.Path -Leaf)" }
+          pnputil /add-driver drivers\T500Wifi\T500Wifi.inf; exit 0
