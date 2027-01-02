@@ -48,5 +48,5 @@ Write-Host 'S = se ve bien: hacerlo siempre al encender la pantalla.   N = no ha
 $bien = $LASTEXITCODE -eq 1
 if ($bien) { $null = Pon 1 } else { $null = Pon 0 }
 $txt = @("$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  se ve bien: $(if ($bien) {'SI'} else {'NO o sin respuesta'}); siempre: $(if ($bien) {1} else {0})") + $nuevas + @(Get-Content $reg -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { "    $_" })
-Add-Content "$env:AQUIpanel.txt" $txt -Encoding UTF8
+Add-Content "${env:AQUI}panel.txt" $txt -Encoding UTF8
 Start-Sleep 2
