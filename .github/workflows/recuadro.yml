@@ -3,17 +3,16 @@ on: {push: {branches: [prueba-recuadro]}}
 jobs:
   p:
     runs-on: windows-11-arm
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          Expand-Archive dx\gps-1.zip C:\q; cd C:\q\gps-1
+          Expand-Archive dx\gps-2.zip C:\q; cd C:\q\gps-2
           dir -Recurse -Filter *.ps1 | % { $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$null,[ref]$e); "$($_.Name) errores: $($e.Count)" }
-          $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; New-Item $k -Force | Out-Null
-          Set-Content C:\Windows\T500Wifi.log "12:00 GPS: hola`r`n12:00 WDI: mi red secreta"
-          $j = Start-Job { $k='HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; while (!(gp $k).Gps) { sleep -m 300 }; sp $k Gps 0; sp $k GpsEstado 1; sp $k GpsVistos 9; sleep 6; sp $k GpsSats 5
-            reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters /v GpsLat /t REG_DWORD /d 394913000 /f; reg add HKLM\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters /v GpsLon /t REG_DWORD /d 4290340296 /f; sp $k GpsSegundos 6; sp $k GpsDuda 12; sp $k GpsUsados 5; sp $k GpsEstado 2
-            while (!(gp $k).Gps) { sleep -m 300 }; sp $k GpsEstado 3 }
-          cmd /c "(echo S& echo ventana)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1"
-          "--- zip"; Expand-Archive gps.zip z; dir z -Name; type z\*; "--- registro"; (gp $k | select Gps*) | fl; exit 0
+          foreach ($s in 'T500Wifi','T500Rpm') { sc.exe create $s type= kernel start= demand binPath= C:\Windows\System32\drivers\null.sys | Out-Null }
+          cmd /c "echo N| INSTALAR.cmd" 2>&1 | % { "$_" }
+          "--- dos veces"; cmd /c "echo N| INSTALAR.cmd" 2>&1 | Select-String 'Gps|raiz|Driver' | % { "$_" }
+          "--- dispositivos"; Get-PnpDevice | ? { $_.HardwareID -contains 'ROOT\T500Gps' } | % { "$($_.InstanceId) $($_.Class) $($_.Status) $($_.Problem)" }
+          bcdedit | Select-String testsigning
+          "--- probar"; $env:T500_PRUEBA=1; cmd /c "(echo S& echo ventana& echo x)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1" 2>&1 | % { "$_" -replace '-?\d+\.\d{5,}','N' }; exit 0
