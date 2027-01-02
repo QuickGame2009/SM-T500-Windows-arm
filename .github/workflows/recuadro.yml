@@ -8,9 +8,14 @@ jobs:
       - uses: actions/checkout@v4
       - shell: powershell
         run: |
-          md "C:\q a" | Out-Null; copy dx\RESETEAR-PANEL.cmd "C:\q a"; cd "C:\q a"
-          New-Item HKLM:\SOFTWARE\T500Brillo -Force | Out-Null
-          $L = 'C:\Windows\T500Plataforma.log'; Set-Content $L '[1] PANEL: despierto viejo'
-          $j = Start-Job { Start-Sleep 25; Add-Content C:\Windows\T500Plataforma.log '[2] PANEL: dormido (0x28 ok)'; Start-Sleep 5; Add-Content C:\Windows\T500Plataforma.log '[3] PANEL: configuracion completa: 45 ordenes'; Add-Content C:\Windows\T500Plataforma.log '[4] PANEL: despierto (0x11 ok)' }
-          cmd /c "echo S| RESETEAR-PANEL.cmd"
-          "PanelEntero = $((Get-ItemProperty HKLM:\SOFTWARE\T500Brillo).PanelEntero)"; type panel.txt; exit 0
+          Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 1
+          $f = 'dx\ESCRITORIO-REMOTO.cmd'; $t = [IO.File]::ReadAllText((Resolve-Path $f)); $e = $null
+          $null = [Management.Automation.Language.Parser]::ParseInput($t.Substring($t.LastIndexOf('#INICIO#')), [ref]$null, [ref]$e); "errores: $($e.Count)"; $e
+          cmd /c "echo.| $f" 2>&1 | % { "$_" -replace '\d+\.\d+\.\d+\.\d+', 'IP' }
+          "deny=" + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections
+          Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' | % { "$($_.Name) $($_.Enabled) $(($_ | Get-NetFirewallAddressFilter).RemoteAddress)" }
+          # deteccion de usuario sin contrasena
+          net accounts /minpwlen:0 | Out-Null
+          New-LocalUser vacio -NoPassword | Out-Null; New-LocalUser lleno -Password (ConvertTo-SecureString 'Xy9!prueba77' -AsPlainText -Force) | Out-Null
+          $s = $t.Substring($t.LastIndexOf('#INICIO#')); iex ($s.Substring(0, $s.IndexOf('function Texto')))
+          $u = 'vacio'; "vacio: $(SinClave)"; $u = 'lleno'; "lleno: $(SinClave)"; exit 0
