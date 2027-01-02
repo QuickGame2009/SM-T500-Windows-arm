@@ -22,6 +22,5 @@ jobs:
           Get-PnpDevice | ? { $_.HardwareID -contains 'ROOT\T500Gps' } | % { "$($_.InstanceId) $($_.Class) $($_.Status) $($_.Problem)" }
           "--- registro"; type C:\Windows\T500Gps.log
           "--- probar"; $env:T500_PRUEBA=1; cmd /c "(echo S& echo ventana& echo x)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1" 2>&1 | % { "$_" }
-          "--- registro"; sleep 8; type C:\Windows\T500Gps.log
-          "--- esperar"; cmd /c "(echo S& echo ventana& echo x)| powershell -NoProfile -ExecutionPolicy Bypass -File gps.ps1" 2>&1 | % { "$_" } | select -last 4; sleep 40; type C:\Windows\T500Gps.log
-          "--- servicio de microsoft"; gp "HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration" | fl *; Get-DnsClientCache | ? Entry -match "location|inference|orion|gnss|xtra" | % { $_.Entry }; exit 0
+          "--- sin ubicacion"; sp $c Value Deny; sp "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" Value Deny; sleep 6; sp $c Value Allow; sp "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" Value Allow; sleep 15
+          "--- servicio de nuevo"; Restart-Service lfsvc -Force; sleep 8; type C:\Windows\T500Gps.log; "--- quitar"; drivers\T500Instalar.exe quitar ROOT\T500Gps; sleep 2; sc.exe query T500Gps | Select-String STATE; exit 0
