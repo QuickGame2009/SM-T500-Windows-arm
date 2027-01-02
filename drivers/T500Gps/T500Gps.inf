@@ -31,6 +31,13 @@ CopyFiles = Gps_Files
 [Gps_Files]
 T500Gps.sys
 
+; solo el sistema (el servicio de ubicacion, que es quien mira los permisos) y los administradores
+[Gps_Inst.NT.HW]
+AddReg = Gps_Seguridad
+
+[Gps_Seguridad]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+
 [Gps_Inst.NT.Services]
 AddService = T500Gps, 0x00000002, Gps_Service
 

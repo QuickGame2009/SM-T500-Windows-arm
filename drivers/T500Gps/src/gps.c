@@ -9,7 +9,6 @@
 #include <wdf.h>
 #include <ntstrsafe.h>
 #include <initguid.h>
-#include <wdmsec.h>
 #include <gnssdriver.h>
 #define T500_LOG L"\\SystemRoot\\T500Gps.log"
 #include "../../common/t500log.h"
@@ -20,7 +19,12 @@ static WDFDEVICE g_Dev; static WDFQUEUE g_Cola[S_CLASES], g_Oyen; static WDFWAIT
 static PCALLBACK_OBJECT g_Obj; static PVOID g_Reg; static BOOLEAN g_Activado = TRUE, g_Listo; static ULONG g_Dichas, g_Fijas, g_Corto;
 
 static ULONG Ms(VOID) { return (ULONG)(KeQueryInterruptTime() / 10000); }
+#ifdef GPS_FALSO                                 /* solo para probar en GitHub: sin modem, con una posicion inventada */
+static VOID Falso(ULONG Que);
+#define Avisa Falso
+#else
 static VOID Avisa(ULONG Que) { if (g_Obj) ExNotifyCallback(g_Obj, (PVOID)(ULONG_PTR)Que, NULL); }
+#endif
 static VOID Coge(VOID) { WdfWaitLockAcquire(g_L, NULL); }
 static VOID Deja(VOID) { WdfWaitLockRelease(g_L); }
 
@@ -61,6 +65,22 @@ static VOID Oye(PVOID C, PVOID Que, PVOID Dato)
     WdfDeviceSetDeviceInterfaceState(g_Dev, &GUID_DEVINTERFACE_GNSS, NULL, g_Listo);
     if (pide) Avisa(T500GPS_EMPEZAR);
 }
+#ifdef GPS_FALSO
+static WDFTIMER g_Inventa; static BOOLEAN g_InvVa; static ULONG g_InvN;
+static VOID EvtInventa(WDFTIMER T)
+{
+    static T500GPS_DATO d; LARGE_INTEGER h;
+    Oye(NULL, (PVOID)T500GPS_LISTO, NULL);
+    if (!g_InvVa) return;
+    KeQuerySystemTime(&h);
+    d.Tam = sizeof(d); d.Vale = TG_DUDA | TG_ALTURA | TG_DOP | TG_HORA; d.Final = TRUE; d.Utc = (ULONG64)h.QuadPart / 10000 - 11644473600000ull;
+    d.Lat = 0x4043C00000000000ull; d.Lon = 0xBFE0000000000000ull; d.Altura = 0x42750000; d.Duda = g_InvN++ < 3 ? 0x42480000 : 0x40E00000; d.Confianza = 63; d.Pdop = 0x3FC00000; d.Hdop = d.Vdop = 0x3F800000;   /* 39,5 -0,5 61,25 50/7 m */
+    d.N = 1; d.Sat[0].Num = 7; d.Sat[0].Usado = 1; d.Sat[0].Fuerza = 0x42280000;
+    Oye(NULL, (PVOID)T500GPS_POSICION, &d);
+    WdfTimerStart(T, WDF_REL_TIMEOUT_IN_SEC(1));
+}
+static VOID Falso(ULONG Que) { Log("falso: %u", Que); if (Que == T500GPS_PARAR) { g_InvVa = FALSE; return; } if (Que == T500GPS_EMPEZAR) { g_InvVa = TRUE; g_InvN = 0; } WdfTimerStart(g_Inventa, WDF_REL_TIMEOUT_IN_SEC(1)); }
+#endif
 static BOOLEAN g_RelojVa;
 static VOID EvtReloj(WDFTIMER T) { Coge(); if (SesReloj(Ms())) Repartir(); if (g_RelojVa && !g_Ses[S_SEGUIDO].Va) g_RelojVa = FALSE; if (g_RelojVa) WdfTimerStart(T, WDF_REL_TIMEOUT_IN_SEC(1)); Deja(); }
 
@@ -166,18 +186,16 @@ static VOID EvtAcaba(WDFDEVICE D)
     if (g_Obj) { ObDereferenceObject(g_Obj); g_Obj = NULL; }
     RtlZeroMemory(g_Ses, sizeof(g_Ses)); RtlZeroMemory(&g_Dato, sizeof(g_Dato)); g_HayDato = g_Listo = FALSE; g_Dev = NULL;
 }
-static NTSTATUS EvtNuevo(WDFDRIVER Dr, PWDFDEVICE_INIT I)
+static NTSTATUS Crear(PWDFDEVICE_INIT I)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pp; WDF_FILEOBJECT_CONFIG fc; WDF_OBJECT_ATTRIBUTES a; WDF_IO_QUEUE_CONFIG qc; WDF_TIMER_CONFIG tc; WDFDEVICE d; NTSTATUS st;
-    UNREFERENCED_PARAMETER(Dr);
     if (g_Dev) return STATUS_DEVICE_ALREADY_ATTACHED;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pp); pp.EvtDeviceSelfManagedIoInit = EvtEmpieza; pp.EvtDeviceSelfManagedIoCleanup = EvtAcaba;
     WdfDeviceInitSetPnpPowerEventCallbacks(I, &pp);
     WDF_FILEOBJECT_CONFIG_INIT(&fc, WDF_NO_EVENT_CALLBACK, WDF_NO_EVENT_CALLBACK, EvtCierra);
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ExecutionLevel = WdfExecutionLevelPassive;
     WdfDeviceInitSetFileObjectConfig(I, &fc, &a);
-    WdfDeviceInitSetDeviceType(I, FILE_DEVICE_UNKNOWN); WdfDeviceInitSetCharacteristics(I, FILE_DEVICE_SECURE_OPEN, TRUE);
-    st = WdfDeviceInitAssignSDDLString(I, &SDDL_DEVOBJ_SYS_ALL_ADM_ALL); if (!NT_SUCCESS(st)) return st;
+    WdfDeviceInitSetDeviceType(I, FILE_DEVICE_UNKNOWN); WdfDeviceInitSetCharacteristics(I, FILE_DEVICE_SECURE_OPEN, TRUE);       /* quien puede abrirlo: en el .inf */
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfDeviceCreate(&I, &a, &d); if (!NT_SUCCESS(st)) return st;
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = d;
@@ -191,10 +209,20 @@ static NTSTATUS EvtNuevo(WDFDRIVER Dr, PWDFDEVICE_INIT I)
     WDF_TIMER_CONFIG_INIT(&tc, EvtReloj); tc.AutomaticSerialization = FALSE; tc.TolerableDelay = 500;       /* a PASSIVE no puede ser periodico: se vuelve a poner el solo */
     WDF_OBJECT_ATTRIBUTES_INIT(&a); a.ParentObject = d; a.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfTimerCreate(&tc, &a, &g_Reloj); if (!NT_SUCCESS(st)) return st;
+#ifdef GPS_FALSO
+    WDF_TIMER_CONFIG_INIT(&tc, EvtInventa); tc.AutomaticSerialization = FALSE; st = WdfTimerCreate(&tc, &a, &g_Inventa); if (!NT_SUCCESS(st)) return st;
+#endif
     st = WdfDeviceCreateDeviceInterface(d, &GUID_DEVINTERFACE_GNSS, NULL); if (!NT_SUCCESS(st)) return st;
     WdfDeviceSetDeviceInterfaceState(d, &GUID_DEVINTERFACE_GNSS, NULL, FALSE);       /* no se ensena hasta que el modem ofrezca la posicion */
     g_Dev = d;
     return STATUS_SUCCESS;
+}
+static NTSTATUS EvtNuevo(WDFDRIVER Dr, PWDFDEVICE_INIT I)
+{
+    const NTSTATUS st = Crear(I);
+    UNREFERENCED_PARAMETER(Dr);
+    if (!NT_SUCCESS(st)) Log("no se puede crear el dispositivo: %08X", st);
+    return st;
 }
 static VOID LogRecorta(VOID)                    /* pasados 100 KB, de cero */
 {

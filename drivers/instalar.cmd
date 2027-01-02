@@ -7,6 +7,7 @@ rem   T500Plataforma  CPU y brillo      T500Sd    ranura microSD
 rem   T500UsbC        conector USB-C    T500Wifi  Wi-Fi: el firmware lo saca de la propia tablet; al actualizar reinicia y termina solo
 rem   T500Dsp         sonido, giro y brillo automaticos (con T500Audio): saca lo que necesita de la propia tablet; al actualizar, igual que el Wi-Fi
 rem   T500Display     grafica, pantalla y video (con T500Gpu y T500Venus): el firmware lo saca de la propia tablet; se enciende al reiniciar
+rem   T500Gps         GPS (con T500Wifi): lo usan Mapas y los demas programas
 rem Con T500_CALLADO=1 no se para a preguntar (instalacion de Windows).
 rem T500Pep no se instala aqui: es un servicio de arranque y lo pone windows\preparar-imagen.
 fltmc >nul 2>&1 || (echo Hay que ejecutarlo como administrador. & pause & exit /b 1)
@@ -30,6 +31,7 @@ exit /b 0
 :uno
 echo --- %1
 if /i "%1"=="T500Wifi" goto :wifi
+if /i "%1"=="T500Gps" goto :gps
 if /i "%1"=="T500Dsp" goto :sonido
 if /i "%1"=="T500Audio" goto :sonido
 if /i "%1"=="T500Display" goto :grafica
@@ -47,6 +49,10 @@ exit /b 0
 
 :wifi
 powershell -NoProfile -ExecutionPolicy Bypass -File "T500Wifi\instalar-wifi.ps1"
+exit /b 0
+
+:gps
+T500Instalar.exe instalar "T500Gps\T500Gps.inf" ROOT\T500Gps
 exit /b 0
 
 :sonido
