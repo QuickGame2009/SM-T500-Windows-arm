@@ -284,8 +284,9 @@ static VOID PapelBaja(VOID)
     ORDEN o = Nueva(); ULONG *p = Tlv(&o, 0x57, 4);
     if (!g_PapelAlta) return;
     if (g_PapelDueno) { const ULONG a = g_Cual; g_Cual = 1; EquipoBaja(g_MacDos); g_Cual = a; o = Nueva(); p = Tlv(&o, 0x57, 4); }
-    p[0] = 1; g_PapelAlta = FALSE;
-    WmiMandar(&o, 0x5002);
+    p[0] = 1; g_PapelAlta = FALSE; g_VdevFuera = FALSE;
+    /* la quita cuando puede: si se le pide otra antes de que avise, se cae (wlan_vdev_create:906; 2-ene, al pasar de llevar un grupo a entrar en otro) */
+    if (WmiMandar(&o, 0x5002) && !RadioEspera(&g_VdevFuera, TieneServicio(92) ? 3000 : 200) && TieneServicio(92)) Log("DIRECTO: la radio no confirma que ha quitado la segunda conexion");
 }
 /* ---- acordar quien lleva el grupo, e invitar: los atributos de cada trama (Wi-Fi Peer-to-Peer, tablas 4.2.9.x).  Numeros: primero el byte bajo ---- */
 static UCHAR ClaseDe(ULONG Canal) { return Canal <= 13 ? 81 : Canal <= 48 ? 115 : Canal <= 64 ? 118 : Canal <= 144 ? 121 : 125; }
@@ -395,6 +396,7 @@ static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con l
     /* a una pantalla se le dice que queremos mandarle imagen: sin esto contesta que si, pero no abre el boton (1-ene) */
     if (PideTele(O->D, O->N) && !LlevaWfa(b + x, o - x, 10)) { RtlCopyMemory(b + o, g_Tele, sizeof(g_Tele)); o += sizeof(g_Tele); }
     NucleoVuelca("  mandamos", tipo, 0, b + x, o - x);
+    const BOOLEAN pide = O->Que == Q_PEDIR; const ULONG ventana = min(max(espera, 300), 1500);
     DescubrirFin(0); BusquedaFin(0);
     /* si ya estamos escuchando en ese canal, se contesta desde alli: el otro solo espera 100 ms */
     ya = g_Escu.Va && g_Buscando && g_EnCanal && !g_BuscaFin && MhzDe(g_Escu.Canal) == mhz && O->Que == Q_RESPONDER;
@@ -404,11 +406,16 @@ static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con l
     /* NO se da de alta al otro en la conexion de casa: con firmware como este no hace falta (Linux, ath10k_mac_tx_frm_has_freq) y dejaba la red de casa muerta (1-ene).
        Si asi no saliera, por la segunda conexion */
     for (ULONG v = 0; v < 2 && !salio && !g_Vino.Hay && !RedAbortar(O->Tx) && Vivo(); v++) {
+        if (v && g_PtoVa) break;       /* la segunda la ocupa nuestro grupo */
         if (v) { BuscarParar(); Log("DIRECTO: no sale por la conexion de casa: por la segunda"); if (!PapelAlta(FALSE)) break; }
         g_Cual = v; t0 = Ms();
-        if ((ya && !v) || CanalIr(mhz, min(max(espera, 300), 1500) + rato)) {
+        /* quien tambien esta buscando escucha en su canal solo a ratos de 100 a 300 ms (un movil, 2-ene): al pedir se insiste todo lo que deja Windows.  Al contestar, cinco veces */
+        for (BOOLEAN primera = TRUE; primera || (pide && !salio && !g_Vino.Hay && Ms() - t0 < (v ? 1000u : espera) && !RedAbortar(O->Tx) && Vivo()); primera = FALSE) {
+        const ULONG t2 = Ms();
+        if (!primera) { BuscarParar(); Rato(60, &g_Vino.Hay); }
+        if ((ya && !v && primera) || CanalIr(mhz, ventana + rato)) {
             g_FueraMhz = mhz;
-            for (ULONG n2 = 0; n2 < 5 && !salio && !g_Vino.Hay && (!n2 || Ms() - t0 < espera) && !RedAbortar(O->Tx) && Vivo(); n2++, veces++) {
+            for (ULONG n2 = 0; (pide ? !n2 || Ms() - t2 < ventana : n2 < 5) && !salio && !g_Vino.Hay && (!n2 || Ms() - t0 < espera) && !RedAbortar(O->Tx) && Vivo(); n2++, veces++) {
                 g_Salio = FALSE;
                 if (!GestionMandar(b, o)) break;
                 for (const ULONG t1 = Ms(); Ms() - t1 < 150 && !(g_Salio && g_SalioN == g_GestionN) && !g_Vino.Hay; ) { Vuelta(); Salir(); RedToca(); Espera(1); }
@@ -417,7 +424,8 @@ static LONG Pedir(const ENCARGO *O)             /* devuelve 0 y avisa ella con l
             }
             g_FueraMhz = 0;
             if (salio || g_Vino.Hay) Rato(rato, tipo == 6 || tipo == 1 || tipo == 2 || tipo == 4 ? &g_Vino.Hay : NULL);
-        } else Log("DIRECTO: la radio no va a ese canal");
+        } else { Log("DIRECTO: la radio no va a ese canal"); break; }
+        }
         g_Cual = 0;
     }
     BuscarParar();
