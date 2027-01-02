@@ -1,5 +1,5 @@
 ﻿# 1: abre la zona con cobertura inalambrica para conectar un movil.  2: entra en el grupo del PC por Wi-Fi Direct, como con la version 8.  No instala nada ni reinicia.
-$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\wifi11.zip"; $sal = "$t\resultado.txt"
+$ErrorActionPreference = 'Continue'; $aqui = $PSScriptRoot; $log = "$env:windir\T500Wifi.log"; $par = 'HKLM:\SYSTEM\CurrentControlSet\Services\T500Wifi\Parameters'; $t = "$aqui\t"; $zip = "$aqui\wifi12.zip"; $sal = "$t\resultado.txt"
 Remove-Item $t, $zip -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $t -Force | Out-Null
 function Di($x, $c = 'Gray') { Write-Host $x -ForegroundColor $c; Add-Content $sal $x -Encoding UTF8 }
 function Apunta($x) { Add-Content $sal $x -Encoding UTF8 }
@@ -7,7 +7,7 @@ function Lineas($f) { try { $s = New-Object IO.FileStream $f, 'Open', 'Read', 'R
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $global:asTask = ([WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Espera($op, $tipo, $seg) { $k = $global:asTask.MakeGenericMethod($tipo).Invoke($null, @($op)); if (-not $k.Wait($seg * 1000)) { throw "no acaba en $seg s" }; $k.Result }
-Di "WI-FI 11, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+Di "WI-FI 12, $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 $k = Get-ItemProperty $par -ErrorAction SilentlyContinue
 Apunta "Directa $($k.Directa) DirectaVa $($k.DirectaVa) Hecho $($k.Hecho) Fallos $($k.Fallos)"
 $n0 = [Math]::Max(0, @(Lineas $log).Count - 1)
@@ -46,7 +46,9 @@ try {
 Start-Sleep 3; $red = Test-Connection 1.1.1.1 -Count 2 -Quiet; Di "  internet despues: $(if ($red) { 'bien' } else { 'NO' })"
 # ---- 2. Wi-Fi Direct con el PC ----
 Di ''; Di '2. WI-FI DIRECT CON EL PC' Cyan
-$caida = Caida; if ($caida) { Di '  la radio se ha caido: esta parte no se puede probar.  Reinicia la tablet para recuperar el Wi-Fi.' Red }
+$caida = Caida; $sinpc = $false
+if (-not $caida -and -not $env:T500_PRUEBA) { $sinpc = (Read-Host 'Tienes el PC a mano para esta parte? (S/N)') -notmatch '^[sS]' }
+if ($sinpc) { Di '  sin PC: se salta' 'Yellow'; $caida = $true } elseif ($caida) { Di '  la radio se ha caido: esta parte no se puede probar.  Reinicia la tablet para recuperar el Wi-Fi.' Red }
 if (-not $caida -and -not $env:T500_PRUEBA) { Write-Host ''; Write-Host 'En el PC, abre la app Conectar y dejala esperando.  Si al probar sale un aviso, en el PC o aqui, aceptalo.' -ForegroundColor Yellow; Read-Host 'Cuando este, pulsa Intro' | Out-Null }
 $lista = @()
 if (-not $caida) { try {
@@ -79,4 +81,4 @@ Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WLAN-AutoConfig/Op
 Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = (Get-Date).AddMinutes(-30) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'NDIS|WiFi|Wlan|NetAdapter|PnP|T500|Service Control' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $(($_.Message -replace '\s+', ' '))" } | Set-Content "$t\sistema.txt" -Encoding UTF8
 Copy-Item "$env:windir\T500Wifi-antes.log", "$env:windir\T500Wifi-relevo.log" $t -ErrorAction SilentlyContinue
 Compress-Archive "$t\*" $zip -Force; Remove-Item $t -Recurse -Force
-Write-Host ''; Write-Host 'LISTO.  Mandame wifi11.zip, de esta misma carpeta.' -ForegroundColor Green
+Write-Host ''; Write-Host 'LISTO.  Mandame wifi12.zip, de esta misma carpeta.' -ForegroundColor Green
