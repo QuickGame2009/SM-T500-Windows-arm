@@ -7,7 +7,7 @@ Class       = Sensor
 ClassGuid   = {5175d334-c371-4806-b3ba-71fd53c9258d}
 Provider    = %Prov%
 CatalogFile = T500Gps.cat
-DriverVer = 01/02/2027,18.12.38.668
+DriverVer = 01/02/2027,18.44.35.184
 PnpLockdown = 1
 
 [DestinationDirs]
