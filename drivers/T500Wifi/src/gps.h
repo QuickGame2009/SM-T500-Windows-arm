@@ -1,6 +1,6 @@
 /*
  * gps.h - T500Wifi: la posicion.  El receptor de satelites es del modem, que ya esta en marcha para el Wi-Fi y ofrece el servicio 16 (LOC).  Lo incluye nucleo.c.
- * Fase 1, solo prueba: Parameters\Gps = segundos.  Se le pregunta como esta, se le da la hora y se le pide la posicion cada segundo.  No se espera nunca
+ * Fase 1, solo prueba: Parameters\Gps = segundos; si ya estaba en marcha, la para.  Se le pregunta como esta, se le da la hora y se le pide la posicion cada segundo.  No se espera nunca
  * una respuesta parados: el Wi-Fi va en el mismo hilo.
  * La posicion exacta NO va al registro (T500Wifi.log se comparte): se deja en Parameters (GpsLat, GpsLon, en diezmillonesimas de grado) y PROBAR-GPS la borra.
  * Datos de los mensajes: documentacion de libqmi (qmi-service-loc.json)

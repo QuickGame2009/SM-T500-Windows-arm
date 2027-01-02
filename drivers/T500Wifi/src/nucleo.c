@@ -286,7 +286,7 @@ static VOID Hilo(PVOID C)
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
         OrdenesDecir();
-        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } { const ULONG s = ParamLee(L"Gps", 0); if (s) { ParamPon(L"Gps", 0); if (g_Lista && !caido) GpsEmpezar(s); } } }
+        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } { const ULONG s = ParamLee(L"Gps", 0); if (s) { ParamPon(L"Gps", 0); if (g_Gps.Va) GpsFin(g_Gps.Fijado ? 3 : 4); else if (g_Lista && !caido) GpsEmpezar(s); } } }
         if (bien && !caido && !g_Can.Roto) GpsVuelta(); else g_Gps.Va = FALSE;
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);

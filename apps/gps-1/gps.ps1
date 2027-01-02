@@ -33,7 +33,11 @@ if ($g.Segundos -gt 0) {
   Di "Acierta: $(Read-Host 'Es donde estas? (S/N)')"
 } else { Di "SIN POSICION.  Estado $($g.Estado), $($g.Vistos) satelites vistos, $($g.Sats) seguidos, el mejor a $($g.Fuerza) dB" Yellow }
 Di "Donde estaba la tablet: $(Read-Host 'Donde estaba la tablet? (calle, terraza, ventana, dentro)')"
-if ($g.Estado -in 1, 2) { Write-Host 'La busqueda se para sola cuando acabe el tiempo.' }
+if ((Lee).Estado -in 1, 2) {      # parar el receptor, y borrar la posicion cuando ya no se escriba mas
+  Write-Host 'Apagando el GPS...'; Set-ItemProperty $par Gps 1 -Type DWord
+  for ($i = 0; $i -lt 30 -and (Lee).Estado -in 1, 2; $i++) { Start-Sleep 1 }
+  Start-Sleep 1
+}
 Borra
 Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'GPS:|QRTR: servicio (2|16) |SE HA CAIDO|RADIO LISTA|======' } | Select-Object -Last 600 | Set-Content "$t\gps.log" -Encoding UTF8
 Compress-Archive "$t\*" $zip -Force; Remove-Item $t -Recurse -Force
