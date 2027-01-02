@@ -15,7 +15,7 @@ jobs:
           ni 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration' -Force | Out-Null; sp 'HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration' Status 1
           ni 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -Force | Out-Null; sp 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' LetAppsAccessLocation 1 -Type DWord
           $s='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}'; ni $s -Force | Out-Null; sp $s SensorPermissionState 1 -Type DWord
-          reg query HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors 2>$null; reg query HKLM\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration
+          $ErrorActionPreference='Continue'
           Restart-Service camsvc -Force -ErrorAction SilentlyContinue; Restart-Service lfsvc -Force; "sesion $((Get-Process -Id $PID).SessionId), $(whoami)"
           dir drivers\T500Gps\*.cer | % { certutil -f -addstore Root $_.FullName | Out-Null; certutil -f -addstore TrustedPublisher $_.FullName | Out-Null }
           drivers\T500Instalar.exe instalar drivers\T500Gps\T500Gps.inf ROOT\T500Gps; sleep 5
