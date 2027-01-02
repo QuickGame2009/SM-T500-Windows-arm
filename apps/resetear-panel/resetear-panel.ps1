@@ -11,8 +11,6 @@ function Pon($v) {
   try { New-ItemProperty $k PanelEntero -Value $v -PropertyType DWord -Force -ErrorAction Stop | Out-Null; $true }
   catch { Write-Host "No se ha podido guardar el ajuste: $($_.Exception.Message)" -ForegroundColor Yellow; $false }
 }
-$antes = (Get-ItemProperty $k -ErrorAction SilentlyContinue).PanelEntero
-if ($null -eq $antes) { $antes = 0 }
 $n = @(Lineas).Count
 $null = Pon 1
 Write-Host ''
@@ -30,10 +28,10 @@ if (!$nuevas.Count) { Write-Host 'El panel no se ha llegado a apagar: prueba con
 elseif (!($nuevas -match 'configuracion completa')) { Write-Host 'Apagado y encendido simple (falta instalar el driver nuevo).' -ForegroundColor Yellow }
 else { Write-Host 'Panel reiniciado con su configuracion completa.' -ForegroundColor Green }
 Write-Host ''
-Write-Host 'S = se ve bien: hacerlo siempre al encender la pantalla.   N = no, o dejarlo como estaba.'
+Write-Host 'S = se ve bien: hacerlo siempre al encender la pantalla.   N = no hacerlo siempre.'
 & "$env:SystemRoot\System32\choice.exe" /c SN /t 30 /d N /m 'Se ve bien'
 $bien = $LASTEXITCODE -eq 1
-if ($bien) { $null = Pon 1 } else { $null = Pon $antes }
-$txt = @("$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  se ve bien: $(if ($bien) {'SI'} else {'NO o sin respuesta'}); siempre: $(if ($bien) {1} else {$antes})") + $nuevas
+if ($bien) { $null = Pon 1 } else { $null = Pon 0 }
+$txt = @("$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  se ve bien: $(if ($bien) {'SI'} else {'NO o sin respuesta'}); siempre: $(if ($bien) {1} else {0})") + $nuevas
 Add-Content "$PSScriptRoot\panel.txt" $txt -Encoding UTF8
 Start-Sleep 2
