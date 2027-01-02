@@ -10,6 +10,7 @@
  *   wdi.h                            las ordenes de Windows, que llegan por red.cpp (interfaz.h)
  *
  *   directo.h                        Wi-Fi Direct: buscar aparatos, emparejarse y entrar en un grupo (Parameters\Directa = 1)
+ *   gps.h                            la posicion: la da el modem (Parameters\Gps = segundos, prueba)
  *   relevo.h                         pasar la radio en marcha al siguiente driver, para no reiniciar (Parameters\Relevo = 1)
  *
  * Un solo hilo.  El modem solo se puede arrancar una vez por encendido.
@@ -98,6 +99,7 @@ static BOOLEAN Paso(ULONG N, PCSTR Que)
     Log("---- %u. %s", N, Que);
     return ParamPon(L"Paso", N);
 }
+#include "gps.h"
 
 /* La memoria que se comparte con el modem para sus ajustes: 2 MB, mas 4 KB libres a cada lado.  Se le pide a TrustZone que deje entrar al modem.
  * No se devuelve nunca a Windows: el modem puede seguir usandola hasta que se apague la tablet. */
@@ -284,7 +286,8 @@ static VOID Hilo(PVOID C)
         g_Denso = g_Cuenta[0] + g_Cuenta[1] - antes7 >= 8;
         g_Ocupado += KeQueryPerformanceCounter(NULL).QuadPart - q0; g_Vueltas++;
         OrdenesDecir();
-        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } }
+        if (!g_Denso && Ms() - leido > 5000) { leido = Ms(); g_Ahorro = ParamLee(L"Ahorro", 1); if (ParamLee(L"Directo", 0)) { ParamPon(L"Directo", 0); DirectoEmpezar(); } { const ULONG s = ParamLee(L"Gps", 0); if (s) { ParamPon(L"Gps", 0); if (g_Lista && !caido) GpsEmpezar(s); } } }
+        if (bien && !caido && !g_Can.Roto) GpsVuelta(); else g_Gps.Va = FALSE;
         ReposoContar(movida);
         d.QuadPart = -10000ll * RedRitmo(movida);
         if (movida && !fino) {
@@ -297,6 +300,7 @@ static VOID Hilo(PVOID C)
     }
     if (reloj) ExDeleteTimer(reloj, TRUE, TRUE, NULL);
     if (g_AvisoPantalla) { PoUnregisterPowerSettingCallback(g_AvisoPantalla); g_AvisoPantalla = NULL; }
+    if (!caido && !g_Can.Roto) GpsFin(4);
     if (g_Lista && !caido && ParamLee(L"Relevo", 0)) { g_Cerrando = TRUE; if (RelevoRecoger()) RelevoDejar(); g_Cerrando = FALSE; g_Lista = FALSE; }
     if (g_Lista) { BusquedaFin(0); g_Lista = FALSE; }
     if (fino) ExSetTimerResolution(0, FALSE);
